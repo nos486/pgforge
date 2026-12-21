@@ -55,10 +55,13 @@ type Server struct {
 	AuditExport *siem.Shipper
 	// Clock replaces time.Now in tests of maintenance windows.
 	Clock func() time.Time
+	// GitOps turns on the poller of a local git repository; nil disables it.
+	GitOps *GitOpsConfig
 
-	jobs  jobs
-	drift driftCache
-	pitr  pitrRequests
+	jobs   jobs
+	drift  driftCache
+	pitr   pitrRequests
+	gitops gitopsState
 
 	api      *http.ServeMux // the API routes, for replaying approved requests
 	authMu   sync.Mutex
@@ -138,6 +141,10 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/v1/catalog/{major}/check", s.checkParam)
 	api.HandleFunc("GET /api/v1/audit", s.audit)
 	api.HandleFunc("GET /api/v1/audit/export", s.getAuditExport)
+	api.HandleFunc("GET /api/v1/openapi.json", s.getOpenAPI)
+	api.HandleFunc("POST /api/v1/gitops/plan", s.gitopsPlan)
+	api.HandleFunc("GET /api/v1/gitops", s.getGitOps)
+	api.HandleFunc("POST /api/v1/gitops/poll", s.pollGitOps)
 
 	root := http.NewServeMux()
 	root.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -324,23 +331,7 @@ func (s *Server) putCluster(w http.ResponseWriter, r *http.Request) {
 		writeStoreErr(w, err)
 		return
 	}
-	var names []string
-	files, err := render.Cluster(c)
-	if err == nil {
-		seen := map[string]bool{}
-		for _, fl := range files {
-			for _, f := range fl {
-				for _, n := range render.SecretNames(f.Content) {
-					if !seen[n] {
-						seen[n] = true
-						names = append(names, n)
-					}
-				}
-			}
-		}
-		err = s.Store.EnsureSecrets(r.Context(), name, names)
-	}
-	if err != nil {
+	if err := s.storeSecretsFor(r.Context(), name, c); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
