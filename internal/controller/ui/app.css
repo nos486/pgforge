@@ -105,3 +105,8 @@ tr.blocker td { background: #fff4d6; }
 h2.inline { display: inline; }
 #whoami { color: #fff; }
 #login form { margin-bottom: .5rem; }
+#qiTable td.num { text-align: right; white-space: nowrap; }
+#qiTable td.query { min-width: 22rem; }
+#qiTable td.query code { display: block; max-width: 34rem; white-space: pre-wrap; word-break: break-word; font-size: .82rem; cursor: pointer; }
+#qiTable td.query code.full { max-width: 60rem; }
+.qibar { display: inline-block; height: .6rem; background: #1d3557; vertical-align: middle; }

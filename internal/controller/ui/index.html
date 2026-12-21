@@ -209,6 +209,36 @@
       <table id="corrApplies"><thead><tr><th>Version</th><th>Kind</th><th>Finished</th><th>By</th><th>Reason</th><th>Effect</th><th></th></tr></thead><tbody></tbody></table>
     </section>
 
+    <section id="queries">
+      <div class="row">
+        <h2>Query insights</h2>
+        <label>Node <select id="qiNode"></select></label>
+        <label>Database <select id="qiDb"></select></label>
+        <label>Role <select id="qiRole"></select></label>
+        <label>Rank by <select id="qiOrder">
+          <option value="total">total time</option>
+          <option value="mean">mean time</option>
+          <option value="calls">calls</option>
+          <option value="io">IO (blocks read and written)</option>
+          <option value="temp">temp files</option>
+          <option value="rows">rows</option>
+        </select></label>
+        <label>Top <select id="qiLimit"><option>20</option><option selected>50</option><option>100</option><option>500</option></select></label>
+        <span class="spacer"></span>
+        <button id="qiRefresh">Refresh</button>
+      </div>
+      <p id="qiSummary" class="muted"></p>
+      <p id="qiMsg" class="muted"></p>
+      <table id="qiTable"><thead><tr><th>Total</th><th>% of time</th><th>Calls</th><th>Mean</th><th>Max</th><th>Rows</th><th>Cache hit</th><th>Read / IO time</th><th>Temp written</th><th id="qiWaitHead" hidden>Wait samples</th><th>Role@DB</th><th>Query</th><th></th></tr></thead><tbody></tbody></table>
+      <h3>Wait profile (pg_wait_sampling)</h3>
+      <div id="qiWait"></div>
+      <div class="row">
+        <button id="qiReset">Reset statistics</button>
+        <label><input id="qiResetWaits" type="checkbox"> also the wait profile</label>
+        <span class="muted">Resets the shown database and role (or everything) on this node only; needs a reason and is audited.</span>
+      </div>
+    </section>
+
     <section>
       <div class="row">
         <h2>Templates and export</h2>
@@ -509,5 +539,6 @@
 <script src="nodes.js"></script>
 <script src="correlate.js"></script>
 <script src="audit.js"></script>
+<script src="queries.js"></script>
 </body>
 </html>

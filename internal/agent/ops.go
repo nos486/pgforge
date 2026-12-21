@@ -44,6 +44,8 @@ func (OSExec) ExecInput(ctx context.Context, input []byte, name string, args ...
 var Projects = map[string]bool{
 	"postgres": true, "pgbouncer": true, "etcd": true, "haproxy": true,
 	"keepalived": true, "pgbackrest": true, "exporters": true,
+	// Optional central logs (monitoring.loki).
+	"loki": true, "alloy": true,
 }
 
 var imageRefRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._/-]*(:[0-9]+)?(/[a-z0-9._-]+)*(:[A-Za-z0-9._-]+)?(@sha256:[a-f0-9]{64})?$`)

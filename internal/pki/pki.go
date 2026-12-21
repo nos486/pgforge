@@ -21,6 +21,7 @@ const (
 	CNHAProxy          = "haproxy"
 	CNPgBackRestClient = "pgbackrest-client" // DB nodes → repo
 	CNPgBackRestRepo   = "pgbackrest-repo"   // repo → DB nodes
+	CNLogShipper       = "log-shipper"       // Alloy → Loki (monitoring.loki)
 )
 
 type issuer struct {
@@ -150,6 +151,20 @@ func Server(root *ca.CA, c *spec.Cluster, s spec.Server) ([]render.File, error) 
 			i.put("/app/registry/config/certs/ca.crt", 1003, 0o644, root.PEM)
 			return i.pair("/app/registry/config/certs", "registry", 1003, ca.Request{CommonName: host, DNSNames: []string{host}, IPs: []string{s.IP}, Usage: ca.Server})
 		})
+	}
+	if c.Monitoring.Loki.Enabled {
+		steps = append(steps, func() error {
+			d := "/app/alloy/config/certs"
+			i.put(d+"/ca.crt", 0, 0o644, root.PEM)
+			return i.pair(d, "client", 0, ca.Request{CommonName: CNLogShipper, Usage: ca.Client})
+		})
+		if s.Has(spec.RoleController) {
+			steps = append(steps, func() error {
+				d := "/app/loki/config/certs"
+				i.put(d+"/ca.crt", render.UIDLoki, 0o644, root.PEM)
+				return i.pair(d, "server", render.UIDLoki, host(s, ca.Server))
+			})
+		}
 	}
 	for _, f := range steps {
 		if err := f(); err != nil {

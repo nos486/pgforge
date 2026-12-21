@@ -195,6 +195,10 @@ type Images struct {
 	NodeExporter      string `yaml:"node_exporter" json:"node_exporter"`
 	PostgresExporter  string `yaml:"postgres_exporter" json:"postgres_exporter"`
 	PgBouncerExporter string `yaml:"pgbouncer_exporter" json:"pgbouncer_exporter"`
+	// Optional central logs (monitoring.loki): Loki on the controller and
+	// the Alloy shipper on every server.
+	Loki  string `yaml:"loki,omitempty" json:"loki,omitempty"`
+	Alloy string `yaml:"alloy,omitempty" json:"alloy,omitempty"`
 }
 
 // Monitoring configures metrics and alert delivery (plan §8 step 9).
@@ -206,6 +210,8 @@ type Monitoring struct {
 	SMTPSmarthost string   `yaml:"smtp_smarthost,omitempty" json:"smtp_smarthost,omitempty"`
 	SMTPFrom      string   `yaml:"smtp_from,omitempty" json:"smtp_from,omitempty"`
 	EmailTo       []string `yaml:"email_to,omitempty" json:"email_to,omitempty"`
+	// Loki is the optional central log store (off by default).
+	Loki LokiSettings `yaml:"loki,omitempty" json:"loki,omitzero"`
 }
 
 // Cluster is the full desired state of one PGForge-managed cluster.
@@ -464,6 +470,7 @@ func (c *Cluster) ApplyDefaults() {
 	if c.Monitoring.ScrapeInterval == "" {
 		c.Monitoring.ScrapeInterval = "30s"
 	}
+	c.lokiDefaults()
 	if b.CompressType == "" {
 		b.CompressType = "zst"
 	}
@@ -809,7 +816,7 @@ func (c *Cluster) Validate() []Finding {
 			}
 		}
 	}
-	return fs
+	return append(fs, c.validateLoki()...)
 }
 
 // validIdent accepts an empty name or a PostgreSQL identifier that can be
