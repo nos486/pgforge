@@ -131,6 +131,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/clusters/{name}/metrics", s.getMetrics)
 	api.HandleFunc("GET /api/v1/clusters/{name}/correlation", s.getCorrelation)
 	api.HandleFunc("GET /api/v1/clusters/{name}/correlation/{job}", s.getCorrelationOne)
+	api.HandleFunc("GET /api/v1/clusters/{name}/queries", s.getQueries)
+	api.HandleFunc("POST /api/v1/clusters/{name}/queries/reset", s.resetQueries)
 	api.HandleFunc("GET /api/v1/templates", s.listTemplates)
 	api.HandleFunc("POST /api/v1/templates/import", s.importTemplate)
 	api.HandleFunc("GET /api/v1/templates/{tname}", s.getTemplate)

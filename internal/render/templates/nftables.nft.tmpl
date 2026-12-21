@@ -85,6 +85,12 @@ table inet pgforge {
     tcp dport {{ $.P.Registry }} ip saddr @{{ $set }} accept
     udp dport 123 ip saddr @{{ $set }} accept
 {{- end }}
+{{- if .C.Monitoring.Loki.Enabled }}
+    # Optional central logs: Alloy on every node pushes to Loki (TLS, client certificate).
+{{- range $set := .NodeSets }}
+    tcp dport {{ $.LokiPort }} ip saddr @{{ $set }} accept
+{{- end }}
+{{- end }}
 {{- end }}
 
     limit rate 5/second log prefix "pgforge-drop: " level info

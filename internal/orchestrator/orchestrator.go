@@ -362,6 +362,12 @@ func Images(c *spec.Cluster, s spec.Server) []string {
 	if s.Has(spec.RoleRepo) {
 		add(c.Images.Postgres)
 	}
+	if c.Monitoring.Loki.Enabled {
+		add(c.Images.Alloy)
+		if s.Has(spec.RoleController) {
+			add(c.Images.Loki)
+		}
+	}
 	out := make([]string, 0, len(set))
 	for k := range set {
 		out = append(out, k)
@@ -564,8 +570,28 @@ func (r *Rollout) monitoring(ctx context.Context) error {
 	if len(ctrl) == 0 {
 		return nil
 	}
+	if err := r.logs(ctx, ctrl[0]); err != nil {
+		return err
+	}
 	return r.forEach(ctx, "monitoring", ctrl[:1], func(ctx context.Context, s spec.Server) (string, error) {
 		return "scrape jobs and alert rules reloaded", r.Nodes[s.Name].ReloadMonitoring(ctx)
+	})
+}
+
+// logs starts the optional Loki on the controller, then the Alloy shipper
+// on every server (monitoring.loki). Turning it off later leaves the
+// containers running until they are removed by hand.
+func (r *Rollout) logs(ctx context.Context, ctrl spec.Server) error {
+	if !r.Cluster.Monitoring.Loki.Enabled {
+		return nil
+	}
+	if err := r.forEach(ctx, "loki", []spec.Server{ctrl}, func(ctx context.Context, s spec.Server) (string, error) {
+		return "", r.Nodes[s.Name].ComposeUp(ctx, "loki", false)
+	}); err != nil {
+		return err
+	}
+	return r.forEach(ctx, "log-shipper", r.Cluster.Servers, func(ctx context.Context, s spec.Server) (string, error) {
+		return "", r.Nodes[s.Name].ComposeUp(ctx, "alloy", false)
 	})
 }
 

@@ -1,0 +1,33 @@
+# Rendered by PGForge (plan §11.10): optional log shipper to the controller's
+# Loki (monitoring.loki.enabled). Read-only mounts of the log directories
+# only; it listens on localhost and pushes over TLS with a client certificate.
+name: alloy
+services:
+  alloy:
+    image: {{ .Image .C.Images.Alloy }}
+    container_name: alloy
+    restart: unless-stopped
+    network_mode: host
+    # root with only DAC_READ_SEARCH: the logs belong to several service
+    # users. Group 473 (alloy in the image) owns the positions volume.
+    user: "0:473"
+    command: ["run", "/etc/alloy/config.alloy", "--storage.path=/var/lib/alloy/data",
+              "--server.http.listen-addr=127.0.0.1:12345", "--disable-reporting"]
+    labels:
+      io.pgforge.config-sha256: "{{ .ConfigSHA }}"
+    read_only: true
+    volumes:
+      - ./config:/etc/alloy:ro
+      - alloy-data:/var/lib/alloy/data
+{{- range .LogDirs }}
+      - {{ . }}:{{ . }}:ro
+{{- end }}
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3", compress: "true" }
+
+volumes:
+  alloy-data:
