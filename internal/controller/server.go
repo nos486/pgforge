@@ -107,6 +107,15 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/v1/clusters/{name}/upgrade", s.upgradeRun)
 	api.HandleFunc("POST /api/v1/clusters/{name}/upgrade/finalize", s.upgradeFinalize)
 	api.HandleFunc("POST /api/v1/clusters/{name}/upgrade/rollback", s.upgradeRollback)
+	api.HandleFunc("GET /api/v1/clusters/{name}/dr", s.getDR)
+	api.HandleFunc("POST /api/v1/clusters/{name}/dr/sync", s.drSync)
+	api.HandleFunc("POST /api/v1/clusters/{name}/dr/promote", s.drPromote)
+	api.HandleFunc("POST /api/v1/clusters/{name}/dr/failback", s.drFailback)
+	api.HandleFunc("POST /api/v1/clusters/{name}/dr/rebuild", s.drRebuild)
+	api.HandleFunc("POST /api/v1/clusters/{name}/dr/switchover", s.drSwitchover)
+	api.HandleFunc("GET /api/v1/clusters/{name}/dr/drills", s.drillList)
+	api.HandleFunc("POST /api/v1/clusters/{name}/dr/drills", s.drillStart)
+	api.HandleFunc("GET /api/v1/clusters/{name}/dr/drills/{id}", s.drillGet)
 	api.HandleFunc("GET /api/v1/clusters/{name}/scheduled", s.listScheduled)
 	api.HandleFunc("DELETE /api/v1/clusters/{name}/scheduled/{id}", s.cancelScheduled)
 	api.HandleFunc("GET /api/v1/clusters/{name}/diff", s.versionDiff)
@@ -320,7 +329,19 @@ func (s *Server) putCluster(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusPreconditionRequired, errors.New("If-Match with the base version is required"))
 		return
 	}
+	drFs, drText, code, err := s.prepareDRSpec(r.Context(), c, base)
+	if err != nil {
+		writeErr(w, code, err)
+		return
+	}
+	if drText != "" {
+		text = drText
+	}
 	rep := s.report(c)
+	if len(drFs) > 0 {
+		rep.Findings = append(rep.Findings, drFs...)
+		rep.Blocked = rep.Blocked || spec.Blocked(drFs)
+	}
 	if rep.Blocked {
 		writeJSON(w, http.StatusUnprocessableEntity, rep)
 		return
@@ -329,6 +350,13 @@ func (s *Server) putCluster(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeStoreErr(w, err)
 		return
+	}
+	if c.IsStandbyCluster() {
+		// Before EnsureSecrets: a DR site uses the primary site's passwords.
+		if _, err := s.copyDRSecrets(r.Context(), c, c.DR.StandbyOf.Cluster); err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
 	}
 	var names []string
 	files, err := render.Cluster(c)

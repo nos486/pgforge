@@ -1028,7 +1028,7 @@ func (m *Membership) switchAway(ctx context.Context, cl *patroni.Cluster, base, 
 		return err
 	}
 	s, _ := m.Cluster.Server(cand)
-	if err := m.on(m.cur).waitFor(ctx, m.Options.PrimaryTimeout, m.patroniURL(s, "/primary"), statusOK); err != nil {
+	if err := m.on(m.cur).waitFor(ctx, m.Options.PrimaryTimeout, m.patroniURL(s, LeaderPath(m.Cluster)), statusOK); err != nil {
 		m.emit("switchover", name, Failed, err.Error())
 		return err
 	}

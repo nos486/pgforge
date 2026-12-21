@@ -1,0 +1,141 @@
+package render
+
+import (
+	"fmt"
+
+	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgforge/internal/tune"
+)
+
+// DRSourceConfig is the pgBackRest configuration on a DR site's database
+// nodes that reads the primary site's WAL archive (its repo2) as repo1.
+// The DR site's own pgbackrest.conf stays for its own stanza, which starts
+// archiving once the DR site is promoted.
+const DRSourceConfig = "/app/pgbackrest/config/dr-source.conf"
+
+// drSourceInContainer is DRSourceConfig inside the postgres container.
+const drSourceInContainer = "/etc/pgbackrest/dr-source.conf"
+
+// DRReplicaMethod is the Patroni replica method that restores the primary
+// site's latest backup from its archive.
+const DRReplicaMethod = "dr_pgbackrest"
+
+// restoreCommand is recovery_conf.restore_command: the local stanza, or on
+// a DR site with an archive the primary site's.
+func restoreCommand(c *spec.Cluster) string {
+	if c.DRArchiveEnabled() {
+		return drArchiveGet(c)
+	}
+	return fmt.Sprintf(`pgbackrest --stanza=%s archive-get %%f "%%p"`, c.Backup.Stanza)
+}
+
+func drArchiveGet(c *spec.Cluster) string {
+	return fmt.Sprintf(`pgbackrest --config=%s --stanza=%s archive-get %%f "%%p"`, drSourceInContainer, c.DR.StandbyOf.Archive.Stanza)
+}
+
+// replicaMethods are the create_replica_methods of the members. While the
+// cluster is a DR site its own stanza has no backups yet, so the replicas
+// come from the primary site's archive or from the standby_leader.
+func replicaMethods(c *spec.Cluster) []string {
+	switch {
+	case c.DRArchiveEnabled():
+		return []string{DRReplicaMethod, "basebackup"}
+	case c.IsStandbyCluster():
+		return []string{"basebackup"}
+	}
+	return []string{"pgbackrest", "basebackup"}
+}
+
+// drReplicaMethod defines DRReplicaMethod on a DR site with an archive.
+func drReplicaMethod(c *spec.Cluster) omap {
+	if !c.DRArchiveEnabled() {
+		return nil
+	}
+	return omap{{DRReplicaMethod, omap{
+		{"command", fmt.Sprintf("pgbackrest --config=%s --stanza=%s --delta --process-max=%d restore",
+			drSourceInContainer, c.DR.StandbyOf.Archive.Stanza, c.Backup.ProcessMax)},
+		{"keep_data", true},
+		{"no_params", true},
+		{"no_leader", true},
+	}}}
+}
+
+// standbyCluster is Patroni's standby_cluster block (nil when this cluster
+// is not a DR site). Removing it from the DCS promotes the DR site; the
+// controller does that only through the promotion checklist.
+func standbyCluster(c *spec.Cluster) omap {
+	so := c.DR.StandbyOf
+	if so == nil {
+		return nil
+	}
+	var m omap
+	if so.Source == spec.DRSourceStream {
+		m = append(m, kv{"host", so.Host}, kv{"port", so.Port}, kv{"primary_slot_name", so.SlotName})
+	}
+	methods := []string{"basebackup"}
+	switch {
+	case c.DRArchiveEnabled() && so.Source == spec.DRSourceArchive:
+		methods = []string{DRReplicaMethod}
+	case c.DRArchiveEnabled():
+		methods = []string{DRReplicaMethod, "basebackup"}
+	}
+	m = append(m, kv{"create_replica_methods", methods})
+	if c.DRArchiveEnabled() {
+		m = append(m, kv{"restore_command", drArchiveGet(c)})
+	}
+	return m
+}
+
+// drFiles renders DRSourceConfig on a DR site's database nodes.
+func drFiles(d data) ([]File, error) {
+	if !d.C.DRArchiveEnabled() || !d.S.Has(spec.RoleDB) {
+		return nil, nil
+	}
+	b, err := execute("pgbackrest-dr-source.conf.tmpl", d)
+	if err != nil {
+		return nil, err
+	}
+	// Holds the primary site's S3 keys and cipher passphrase.
+	return []File{{Path: DRSourceConfig, Mode: 0o600, UID: UIDPostgres, GID: UIDPostgres, Content: b}}, nil
+}
+
+// DRArchiveHost and DRArchivePort split the primary site's archive endpoint.
+func (d data) DRArchiveHost() string {
+	h, _ := splitEndpoint(d.C.DR.StandbyOf.Archive.Endpoint)
+	return h
+}
+
+// DRArchivePort is the S3 port of the primary site's archive.
+func (d data) DRArchivePort() int {
+	_, p := splitEndpoint(d.C.DR.StandbyOf.Archive.Endpoint)
+	return p
+}
+
+// SlotAlertBytes is the PgSlotRetainedBytes threshold: 80% of
+// max_slot_wal_keep_size, after which PostgreSQL invalidates the slot and
+// the DR site (or a replica) must be rebuilt. 0 when the size is unlimited.
+func (d data) SlotAlertBytes() int64 {
+	params, err := ClusterParameters(d.C)
+	if err != nil {
+		return 0
+	}
+	v, ok := params["max_slot_wal_keep_size"]
+	if !ok {
+		return 0
+	}
+	b, err := tune.ParseBytes(v, 1<<20)
+	if err != nil || b <= 0 {
+		return 0
+	}
+	return b / 10 * 8
+}
+
+// StandbyClusterConfig is the standby_cluster value for PATCH /config
+// (nil when the cluster is not a DR site).
+func StandbyClusterConfig(c *spec.Cluster) map[string]any {
+	sc := standbyCluster(c)
+	if sc == nil {
+		return nil
+	}
+	return plain(sc).(map[string]any)
+}

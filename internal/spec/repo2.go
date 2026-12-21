@@ -55,10 +55,19 @@ const (
 
 // OperatorSecrets are secrets that only an operator can provide.
 func (c *Cluster) OperatorSecrets() []string {
+	var out []string
 	if c.Backup.Repo2.Type == Repo2S3 {
-		return []string{SecretRepo2Key, SecretRepo2KeySecret}
+		out = append(out, SecretRepo2Key, SecretRepo2KeySecret)
 	}
-	return nil
+	// A DR site's shared secrets come from the primary site (copied by the
+	// controller), never generated.
+	if c.IsStandbyCluster() {
+		out = append(out, DRSharedSecrets...)
+		if c.DRArchiveEnabled() {
+			out = append(out, SecretDRSourceKey, SecretDRSourceKeySecret, SecretDRSourceCipher)
+		}
+	}
+	return out
 }
 
 // Repo2Endpoint is host:port of repo2's S3 API.

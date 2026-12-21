@@ -1,0 +1,30 @@
+# DR site (plan §3.2 profile DR, §11.24): a standby cluster of "main" (examples/standard.yaml
+# with network.enable_rw_direct: true and dr: {site_slot: true, site_nets: [10.30.0.0/24]}).
+# See docs/dr-site.md.
+name: dr
+profile: standard
+pg_major: 18
+timezone: Asia/Tehran
+servers:
+  - {name: dr-node1, ip: 10.30.0.11, roles: [db, etcd], ram_mb: 65536, cpus: 16}
+  - {name: dr-node2, ip: 10.30.0.12, roles: [db, etcd], ram_mb: 65536, cpus: 16}
+  - {name: dr-node3, ip: 10.30.0.13, roles: [db, etcd], ram_mb: 65536, cpus: 16}
+  - {name: dr-lb-a, ip: 10.30.0.21, interface: eth0, roles: [lb], ram_mb: 2048, cpus: 2}
+  - {name: dr-lb-b, ip: 10.30.0.22, interface: eth0, roles: [lb], ram_mb: 2048, cpus: 2}
+  - {name: dr-controller, ip: 10.30.0.5, roles: [controller], ram_mb: 8192, cpus: 4}
+  - {name: dr-repo, ip: 10.30.0.6, roles: [repo], ram_mb: 8192, cpus: 4}
+network:
+  vip: 10.60.0.100
+  cluster_cidr: 10.30.0.0/24
+  client_nets: [10.50.0.0/16]
+  admin_nets: [10.20.0.0/24]
+  enable_rw_direct: true
+backup:
+  cipher: true
+parameters:
+  cron.timezone: Asia/Tehran
+dr:
+  standby_of: {cluster: main}       # host, port and archive are filled from main
+  site_nets: [10.10.0.0/24]         # main's network, for failback and planned switchover
+  rto_target: 15m
+  rpo_target: 16MB

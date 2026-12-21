@@ -15,6 +15,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/nos486/pgforge/internal/correlate"
@@ -153,6 +155,9 @@ func (s *Server) Handler() http.Handler {
 			root = s.Files.Root
 		}
 		s.WriteMetrics(w, root, time.Now())
+		if _, err := os.Stat(filepath.Join(root, "app/postgres/docker-compose.yml")); err == nil && s.Ops != nil {
+			s.Ops.WriteSlotMetrics(r.Context(), w) // database nodes only
+		}
 	})
 	mux.HandleFunc("POST /v1/monitoring/reload", func(w http.ResponseWriter, r *http.Request) {
 		done, err := s.Ops.ReloadMonitoring(r.Context())
@@ -252,6 +257,7 @@ func (s *Server) Handler() http.Handler {
 	s.upgradeRoutes(mux)
 	s.metricsRoutes(mux)
 	s.queryRoutes(mux)
+	s.drRoutes(mux)
 	return requireController(mux)
 }
 

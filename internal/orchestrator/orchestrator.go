@@ -442,13 +442,22 @@ func (r *Rollout) patroniURL(s spec.Server, path string) string {
 func (r *Rollout) currentPrimary(ctx context.Context) string {
 	for _, s := range r.Cluster.With(spec.RoleDB) {
 		pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		code, _, err := r.Probe.Get(pctx, r.patroniURL(s, "/primary"))
+		code, _, err := r.Probe.Get(pctx, r.patroniURL(s, LeaderPath(r.Cluster)))
 		cancel()
 		if err == nil && code == http.StatusOK {
 			return s.Name
 		}
 	}
 	return ""
+}
+
+// LeaderPath is the Patroni health endpoint of the leader: /primary, or
+// /standby-leader on a DR site (a standby cluster has no primary).
+func LeaderPath(c *spec.Cluster) string {
+	if c.IsStandbyCluster() {
+		return "/standby-leader"
+	}
+	return "/primary"
 }
 
 // BootstrapNode picks the node that initialises a new cluster: the highest
@@ -493,7 +502,10 @@ func (r *Rollout) postgres(ctx context.Context, changed map[string]map[string]bo
 			r.emit("postgres", first.Name, Failed, err.Error())
 			return "", err
 		}
-		if err := r.waitFor(ctx, r.Options.PrimaryTimeout, r.patroniURL(first, "/primary"), statusOK); err != nil {
+		if r.Cluster.IsStandbyCluster() {
+			r.emit("postgres", first.Name, Started, "DR site: cloning the primary site as standby_leader")
+		}
+		if err := r.waitFor(ctx, r.Options.PrimaryTimeout, r.patroniURL(first, LeaderPath(r.Cluster)), statusOK); err != nil {
 			r.emit("postgres", first.Name, Failed, "did not become primary: "+err.Error())
 			return "", fmt.Errorf("%s did not become primary: %w", first.Name, err)
 		}
@@ -524,7 +536,7 @@ func (r *Rollout) postgres(ctx context.Context, changed map[string]map[string]bo
 		}
 		path, role := "/replica", "replica"
 		if s.Name == primary {
-			path, role = "/primary", "primary"
+			path, role = LeaderPath(r.Cluster), "primary"
 		}
 		if err := r.waitFor(ctx, r.Options.ReplicaTimeout, r.patroniURL(s, path), statusOK); err != nil {
 			r.emit("postgres", s.Name, Failed, "not a healthy "+role+": "+err.Error())
@@ -581,6 +593,11 @@ func (r *Rollout) backupStanza(ctx context.Context) error {
 	repos := r.Cluster.With(spec.RoleRepo)
 	if len(repos) == 0 {
 		r.emit("backup", "", Skipped, "no backup repository in this cluster")
+		return nil
+	}
+	if r.Cluster.IsStandbyCluster() {
+		// The stanza needs a primary; the DR promotion creates it.
+		r.emit("backup", "", Skipped, "DR site: the stanza is created when the site is promoted")
 		return nil
 	}
 	return r.forEach(ctx, "backup", repos[:1], func(ctx context.Context, s spec.Server) (string, error) {

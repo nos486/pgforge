@@ -83,7 +83,15 @@ func Server(root *ca.CA, c *spec.Cluster, s spec.Server) ([]render.File, error) 
 		d := "/app/postgres/config/certs"
 		steps = append(steps,
 			func() error { i.put(d+"/ca.crt", pg, 0o644, root.PEM); return nil },
-			func() error { return i.pair(d, "server", pg, host(s, ca.ServerClient)) },
+			func() error {
+				req := host(s, ca.ServerClient)
+				if len(c.DR.SiteNets) > 0 && c.Network.VIP != "" {
+					// The other site's standby_leader connects to the VIP
+					// with sslmode verify-full (plan §11.24).
+					req.IPs = append(req.IPs, c.Network.VIP)
+				}
+				return i.pair(d, "server", pg, req)
+			},
 			func() error { return i.pair(d, "patroni-api", pg, host(s, ca.Server)) },
 			func() error {
 				return i.pair(d, "patroni-ctl", pg, ca.Request{CommonName: CNPatroniCtl, Usage: ca.Client})

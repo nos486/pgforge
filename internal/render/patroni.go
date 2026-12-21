@@ -56,7 +56,7 @@ func dcsSection(c *spec.Cluster, params map[string]string) omap {
 		syncMode = "quorum"
 	}
 	p := c.Patroni
-	return omap{
+	m := omap{
 		{"ttl", p.TTL},
 		{"loop_wait", p.LoopWait},
 		{"retry_timeout", p.RetryTimeout},
@@ -77,6 +77,15 @@ func dcsSection(c *spec.Cluster, params map[string]string) omap {
 			{"pg_hba", c.HBA()},
 		}},
 	}
+	if slot := c.DRSlot(); slot != "" {
+		// Permanent physical slot for the DR site: Patroni keeps it on the
+		// primary and on the replicas, so it survives a failover (§11.24).
+		m = append(m, kv{"slots", omap{{slot, omap{{"type", "physical"}}}}})
+	}
+	if sc := standbyCluster(c); sc != nil {
+		m = append(m, kv{"standby_cluster", sc})
+	}
+	return m
 }
 
 // plain converts ordered maps to map[string]any for JSON bodies.
@@ -88,6 +97,12 @@ func plain(v any) any {
 			m[e.K] = plain(e.V)
 		}
 		return m
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = plain(e)
+		}
+		return out
 	case []string:
 		out := make([]any, len(x))
 		for i, s := range x {
@@ -180,7 +195,7 @@ func Patroni(c *spec.Cluster, s spec.Server) ([]byte, error) {
 			}},
 			{"post_bootstrap", "/etc/patroni/callbacks/post_bootstrap.sh"},
 		}},
-		{"postgresql", omap{
+		{"postgresql", append(omap{
 			{"listen", fmt.Sprintf("%s,127.0.0.1:%d", s.IP, ports.Postgres)},
 			{"connect_address", hostPort(s.IP, ports.Postgres)},
 			{"data_dir", "/var/lib/postgresql/data/pgdata"},
@@ -192,7 +207,7 @@ func Patroni(c *spec.Cluster, s spec.Server) ([]byte, error) {
 				{"rewind", omap{{"username", "rewind_user"}, {"password", Secret("pg_rewind")}, {"sslmode", "verify-full"}, {"sslrootcert", certs + "/ca.crt"}}},
 			}},
 			{"parameters", sortedParams(local)},
-			{"create_replica_methods", []string{"pgbackrest", "basebackup"}},
+			{"create_replica_methods", replicaMethods(c)},
 			{"pgbackrest", omap{
 				{"command", fmt.Sprintf("pgbackrest --stanza=%s --delta --process-max=%d restore", c.Backup.Stanza, c.Backup.ProcessMax)},
 				{"keep_data", true},
@@ -200,11 +215,11 @@ func Patroni(c *spec.Cluster, s spec.Server) ([]byte, error) {
 				{"no_leader", true},
 			}},
 			{"basebackup", omap{{"checkpoint", "fast"}, {"max-rate", "200M"}}},
-			{"recovery_conf", omap{{"restore_command", fmt.Sprintf(`pgbackrest --stanza=%s archive-get %%f "%%p"`, c.Backup.Stanza)}}},
+			{"recovery_conf", omap{{"restore_command", restoreCommand(c)}}},
 			{"remove_data_directory_on_rewind_failure", false},
 			{"remove_data_directory_on_diverged_timelines", false},
 			{"callbacks", omap{{"on_role_change", "/etc/patroni/callbacks/on_role_change.sh"}}},
-		}},
+		}, drReplicaMethod(c)...)},
 		{"watchdog", watchdog},
 		{"tags", omap{
 			{"noloadbalance", s.NoLoadBalance},

@@ -481,6 +481,50 @@
       </details>
     </section>
 
+    <section id="drBox">
+      <details>
+        <summary><h2 class="inline">DR site</h2> <span id="drState" class="muted"></span></summary>
+        <p class="muted">A DR site is a separate cluster with its own etcd that follows this one as a Patroni standby cluster (dr.standby_of), streaming from the primary site's VIP through the permanent slot dr_site and, with repo2, replaying its WAL archive. Promotion is always manual: two sites cannot tell a dead site from a cut link.</p>
+        <ul id="drFindings"></ul>
+        <p id="drLag" class="muted"></p>
+        <table id="drParams" hidden><thead><tr><th>Parameter</th><th>DR site</th><th>Primary site</th><th></th></tr></thead><tbody></tbody></table>
+        <div class="row" id="drSyncRow" hidden>
+          <button id="drSyncReq" title="Raise the parameters a standby needs at least as high as the primary">Sync required parameters</button>
+          <button id="drSyncAll" title="Also copy every cluster-wide parameter the primary site sets">Sync all parameters</button>
+          <button id="drSyncSecrets" title="Copy the role passwords and archive keys from the primary site">Sync secrets</button>
+        </div>
+        <fieldset id="drPromoteBox" hidden>
+          <legend>Promote this DR site</legend>
+          <ol id="drChecklist" class="muted"></ol>
+          <label><input type="checkbox" id="drDown"> The primary site is dead</label><br>
+          <label><input type="checkbox" id="drFenced"> The primary site is fenced (PostgreSQL stopped and cannot restart)</label><br>
+          <label><input type="checkbox" id="drFence"> Fence it now (stop PostgreSQL on every server of the primary site)</label><br>
+          <label>Accepted data loss (bytes) <input id="drRPO" type="number" min="0" size="14"></label><br>
+          <label><input type="checkbox" id="drRedirect"> Clients will be redirected to this site's VIP</label><br>
+          <label>Type the cluster name <input id="drConfirm" size="12"></label>
+          <div class="row">
+            <button id="drPromoteCheck">Check</button>
+            <button id="drPromote">Promote</button>
+            <span class="spacer"></span>
+            <button id="drSwitchover" title="Planned: demote the primary site, wait until everything is received, promote this site (no data loss)">Planned switchover to this site</button>
+            <button id="drRebuild" title="Set the local data aside and clone this site again from the primary site">Rebuild from the primary site</button>
+          </div>
+        </fieldset>
+        <div class="row" id="drFailbackRow" hidden>
+          <label>Follow the new primary site <input id="drNewPrimary" size="12" placeholder="cluster"></label>
+          <button id="drFailback" title="Set this site's data aside and rebuild it as a standby of the new primary site">Failback</button>
+        </div>
+        <div class="row" id="drDrillRow" hidden>
+          <button id="drDrillCheck">Run DR drill (check)</button>
+          <button id="drDrillSwitch" title="Switch to the DR site and back, measuring RTO; needs a second approver">Run DR drill (switchover and back)</button>
+          <span id="drNext" class="muted"></span>
+        </div>
+        <table id="drDrills" hidden><thead><tr><th>Started</th><th>Mode</th><th>Result</th><th>RPO</th><th>RTO</th><th>By</th><th></th></tr></thead><tbody></tbody></table>
+        <ul id="drEvents" class="muted"></ul>
+        <p id="drMsg" class="muted"></p>
+      </details>
+    </section>
+
     <section id="approvalsBox">
       <div class="row">
         <h2>Approvals</h2>
@@ -577,6 +621,7 @@
 <script src="activity.js"></script>
 <script src="pitr.js"></script>
 <script src="repo2.js"></script>
+<script src="dr.js"></script>
 <script src="nodes.js"></script>
 <script src="correlate.js"></script>
 <script src="audit.js"></script>

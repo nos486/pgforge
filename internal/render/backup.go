@@ -38,6 +38,11 @@ func BackupJob(c *spec.Cluster) ([]byte, error) {
 		}
 		return s
 	}
+	if c.IsStandbyCluster() {
+		// A DR site's own stanza gets WAL only after the promotion, which
+		// creates the stanza and takes the first full backup (§11.24).
+		off = func(string) string { return "" }
+	}
 	j := BackupJobSpec{
 		Stanza: c.Backup.Stanza, Timezone: c.Timezone,
 		Full: off(c.Backup.FullSchedule), Diff: off(c.Backup.DiffSchedule), Incr: off(c.Backup.IncrSchedule),

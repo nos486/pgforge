@@ -1,0 +1,34 @@
+; Rendered by PGForge (plan §11.24): the primary site's WAL archive (its repo2),
+; read-only from this DR site. Used by restore_command and the dr_pgbackrest
+; replica method while this cluster is a standby cluster.
+{{- with .C.DR.StandbyOf.Archive }}
+[global]
+repo1-type=s3
+repo1-s3-endpoint={{ $.DRArchiveHost }}
+repo1-storage-port={{ $.DRArchivePort }}
+repo1-s3-bucket={{ .Bucket }}
+repo1-s3-region={{ .Region }}
+repo1-s3-uri-style={{ .URIStyle }}
+repo1-s3-key={{ secret "dr_source_s3_key" }}
+repo1-s3-key-secret={{ secret "dr_source_s3_key_secret" }}
+{{- if eq .Type "minio" }}
+repo1-storage-ca-file=/etc/pgbackrest/certs/ca.crt
+{{- end }}
+repo1-path={{ .Path }}
+{{- if .Cipher }}
+repo1-cipher-type=aes-256-cbc
+repo1-cipher-pass={{ secret "dr_source_cipher" }}
+{{- end }}
+process-max={{ $.C.Backup.ProcessMax }}
+archive-async=y
+spool-path=/var/spool/pgbackrest
+archive-get-queue-max=2GiB
+log-level-console=warn
+log-level-file=info
+log-path=/var/log/pgbackrest
+
+[{{ .Stanza }}]
+pg1-path=/var/lib/postgresql/data/pgdata
+pg1-socket-path=/var/run/postgresql
+pg1-port={{ $.P.Postgres }}
+{{- end }}

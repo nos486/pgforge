@@ -1,0 +1,425 @@
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/nos486/pgforge/internal/agent"
+	"github.com/nos486/pgforge/internal/compat"
+	"github.com/nos486/pgforge/internal/orchestrator"
+	"github.com/nos486/pgforge/internal/patroni"
+	"github.com/nos486/pgforge/internal/pgconfig"
+	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgforge/internal/store"
+)
+
+// drSite is one site of the fake two-site world.
+type drSite struct {
+	nodes  []string
+	leader string
+	role   string // leader | standby_leader
+	lsn    uint64 // primary: current; standby: received
+	down   bool
+}
+
+type drWorld struct {
+	mu    sync.Mutex
+	calls []string
+	sites map[string]*drSite // by IP prefix: "10.10." main, "10.30." dr
+}
+
+func (w *drWorld) log(s string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.calls = append(w.calls, s)
+}
+
+func (w *drWorld) site(key string) *drSite {
+	for p, s := range w.sites {
+		if strings.Contains(key, p) {
+			return s
+		}
+		for _, n := range s.nodes {
+			if n == key {
+				return s
+			}
+		}
+	}
+	return nil
+}
+
+func (w *drWorld) Cluster(_ context.Context, base string) (*patroni.Cluster, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	st := w.site(base)
+	if st.down {
+		return nil, io.ErrUnexpectedEOF
+	}
+	cl := &patroni.Cluster{}
+	for _, n := range st.nodes {
+		m := patroni.Member{Name: n, Role: "replica", State: "streaming"}
+		if n == st.leader {
+			m.Role, m.State = st.role, "running"
+		}
+		cl.Members = append(cl.Members, m)
+	}
+	return cl, nil
+}
+func (w *drWorld) Config(context.Context, string) (map[string]any, error) {
+	return map[string]any{}, nil
+}
+func (w *drWorld) PatchConfig(_ context.Context, base string, p map[string]any) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	st := w.site(base)
+	if sc, ok := p["standby_cluster"]; ok {
+		if sc == nil {
+			st.role = "leader"
+			w.calls = append(w.calls, "promote "+st.nodes[0][:2])
+		} else {
+			st.role = "standby_leader"
+			w.calls = append(w.calls, "demote "+st.nodes[0][:2]+" to "+sc.(map[string]any)["host"].(string))
+		}
+	}
+	return nil
+}
+func (w *drWorld) Reload(context.Context, string) error                     { return nil }
+func (w *drWorld) Restart(context.Context, string, bool) error              { return nil }
+func (w *drWorld) Switchover(context.Context, string, string, string) error { return nil }
+func (w *drWorld) Reinitialize(context.Context, string) error               { return nil }
+
+type drNode struct {
+	okNode
+	name string
+	w    *drWorld
+}
+
+func (n drNode) Apply(context.Context, agent.ApplyRequest) ([]agent.FileResult, error) {
+	return []agent.FileResult{}, nil
+}
+func (n drNode) ComposeUp(_ context.Context, project string, _ bool) error {
+	n.w.mu.Lock()
+	defer n.w.mu.Unlock()
+	st := n.w.site(n.name)
+	if project == "postgres" && st.leader == "" {
+		st.leader, st.role, st.down = n.name, "standby_leader", false
+	}
+	n.w.calls = append(n.w.calls, "up "+n.name)
+	return nil
+}
+func (n drNode) BackupRun(_ context.Context, r agent.BackupRequest) (*agent.BackupRun, error) {
+	n.w.log("backup " + r.Kind + " " + n.name)
+	return &agent.BackupRun{Kind: r.Kind, OK: true}, nil
+}
+func (n drNode) Position(context.Context) (*agent.Position, error) {
+	n.w.mu.Lock()
+	defer n.w.mu.Unlock()
+	st := n.w.site(n.name)
+	lsn := "0/" + strings.ToUpper(strconvHex(st.lsn))
+	if st.role == "leader" {
+		return &agent.Position{Now: time.Now(), CurrentLSN: lsn}, nil
+	}
+	return &agent.Position{Now: time.Now(), InRecovery: true, ReceiveLSN: lsn, ReplayLSN: lsn, WALReceiver: "streaming"}, nil
+}
+func (n drNode) SetAsideData(context.Context, string) (string, error) {
+	n.w.log("set-aside " + n.name)
+	return "moved", nil
+}
+func (n drNode) PITRStopPostgres(context.Context) error {
+	n.w.mu.Lock()
+	defer n.w.mu.Unlock()
+	st := n.w.site(n.name)
+	if n.name == st.leader {
+		st.down = true
+		for _, o := range n.w.sites {
+			if o != st && st.role == "leader" {
+				o.lsn = st.lsn // the walsenders send everything before the shutdown
+			}
+		}
+	}
+	n.w.calls = append(n.w.calls, "stop "+n.name)
+	return nil
+}
+func (n drNode) WAL(context.Context) (*agent.WALReport, error) {
+	r := int64(1 << 20)
+	return &agent.WALReport{Slots: []agent.WALSlot{{Name: "dr_site", Type: "physical", Active: true, WALStatus: "reserved", RetainedBytes: &r}}}, nil
+}
+
+func strconvHex(v uint64) string {
+	const d = "0123456789abcdef"
+	if v == 0 {
+		return "0"
+	}
+	var b []byte
+	for v > 0 {
+		b = append([]byte{d[v%16]}, b...)
+		v /= 16
+	}
+	return string(b)
+}
+
+const drSiteSpec = `name: dr
+profile: standard
+pg_major: 18
+timezone: UTC
+servers:
+  - {name: dr-node1, ip: 10.30.0.11, roles: [db, etcd], ram_mb: 65536, cpus: 16}
+  - {name: dr-node2, ip: 10.30.0.12, roles: [db, etcd], ram_mb: 65536, cpus: 16}
+  - {name: dr-node3, ip: 10.30.0.13, roles: [db, etcd], ram_mb: 65536, cpus: 16}
+  - {name: dr-lb-a, ip: 10.30.0.21, interface: eth0, roles: [lb]}
+  - {name: dr-lb-b, ip: 10.30.0.22, interface: eth0, roles: [lb]}
+  - {name: dr-controller, ip: 10.30.0.5, roles: [controller]}
+  - {name: dr-repo, ip: 10.30.0.6, roles: [repo]}
+network:
+  vip: 10.60.0.100
+  cluster_cidr: 10.30.0.0/24
+  client_nets: [10.50.0.0/16]
+  admin_nets: [10.20.0.0/24]
+  enable_rw_direct: true
+parameters:
+  cron.timezone: Asia/Tehran
+dr:
+  standby_of: {cluster: main}
+  site_nets: [10.10.0.0/24]
+  rto_target: 15m
+  rpo_target: 32MB
+`
+
+func drMainSpec(t *testing.T) []byte {
+	b, err := os.ReadFile("../../examples/standard.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := strings.Replace(string(b), "  admin_nets: [10.20.0.0/24]\n", "  admin_nets: [10.20.0.0/24]\n  enable_rw_direct: true\n", 1)
+	return []byte(s + "dr: {site_slot: true, site_nets: [10.30.0.0/24]}\n")
+}
+
+func TestDRSite(t *testing.T) {
+	st, _ := store.Open(t.TempDir())
+	t.Cleanup(func() { st.Close() })
+	cf, _ := compat.Load("../../compat.yaml")
+	w := &drWorld{sites: map[string]*drSite{
+		"10.10.": {nodes: []string{"pg-node1", "pg-node2", "pg-node3"}, leader: "pg-node2", role: "leader", lsn: 0x5000000},
+		"10.30.": {nodes: []string{"dr-node1", "dr-node2", "dr-node3"}, leader: "dr-node1", role: "standby_leader", lsn: 0x4000000},
+	}}
+	saved := dcsDeletePrefix
+	dcsDeletePrefix = func(_ context.Context, _ *orchestrator.Conn, c *spec.Cluster, prefix string) error {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.calls = append(w.calls, "dcs "+prefix)
+		st := w.site(c.With(spec.RoleDB)[0].Name)
+		st.leader, st.role = "", ""
+		return nil
+	}
+	t.Cleanup(func() { dcsDeletePrefix = saved })
+	s := &Server{Store: st, Compat: cf, Token: "t0ken", Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)), BackupPoll: time.Millisecond,
+		ConfigOptions: pgconfig.Options{PollInterval: time.Millisecond, ConvergeTimeout: time.Second},
+		Connect: func(c *spec.Cluster) (*orchestrator.Conn, error) {
+			nodes := map[string]orchestrator.Node{}
+			for _, sv := range c.Servers {
+				nodes[sv.Name] = drNode{okNode{}, sv.Name, w}
+			}
+			return &orchestrator.Conn{Nodes: nodes, Probe: okProbe{}, Patroni: w}, nil
+		}}
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	api := ts.URL + "/api/v1/clusters/"
+	reason := map[string]string{"X-PGForge-Reason": "dr test"}
+	put := func(name string, body []byte, base string) (*http.Response, map[string]any) {
+		return req(t, "PUT", api+name, body, map[string]string{"If-Match": base, "X-PGForge-Reason": "dr test"})
+	}
+	if resp, out := put("main", drMainSpec(t), "0"); resp.StatusCode != 200 {
+		t.Fatalf("main: %d %v", resp.StatusCode, out)
+	}
+	if resp, out := put("dr", []byte(drSiteSpec), "0"); resp.StatusCode != 200 {
+		t.Fatalf("dr: %d %v", resp.StatusCode, out)
+	}
+
+	// standby_of is resolved from the primary site; the shared secrets are the primary's.
+	ctx := context.Background()
+	dr, _, err := s.loadDRSpec(ctx, "dr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if so := dr.DR.StandbyOf; so.Host != "10.50.0.100" || so.Port != 5434 || so.SlotName != "dr_site" || dr.Backup.Stanza != "pgf-dr" {
+		t.Fatalf("standby_of not resolved: %+v", so)
+	}
+	ms, _ := st.Secrets(ctx, "main")
+	ds, _ := st.Secrets(ctx, "dr")
+	for _, n := range spec.DRSharedSecrets {
+		if ms[n] == "" || ms[n] != ds[n] {
+			t.Errorf("secret %s not shared", n)
+		}
+	}
+	if ds["patroni_rest"] == ms["patroni_rest"] {
+		t.Error("site-local secrets must stay separate")
+	}
+
+	// A plain edit cannot promote or demote.
+	var m map[string]any
+	_ = yaml.Unmarshal([]byte(drSiteSpec), &m)
+	delete(m["dr"].(map[string]any), "standby_of")
+	noStandby, _ := yaml.Marshal(m)
+	if resp, _ := put("dr", noStandby, "1"); resp.StatusCode != http.StatusConflict {
+		t.Fatalf("removing standby_of by PUT: %d", resp.StatusCode)
+	}
+
+	// Status: lag = what a promotion would lose.
+	_, out := req(t, "GET", api+"dr/dr", nil, nil)
+	if out["role"] != "dr-site" || out["standby_leader"] != "dr-node1" {
+		t.Fatalf("%v", out)
+	}
+	if lag, _ := out["lag"].(map[string]any); lag == nil || lag["bytes"] != float64(16<<20) {
+		t.Fatalf("lag: %v (%v)", out["lag"], out["lag_error"])
+	}
+	_, out = req(t, "GET", api+"main/dr", nil, nil)
+	if out["role"] != "primary-site" || out["slot"] != "dr_site" {
+		t.Fatalf("%v", out)
+	}
+
+	// Check drill: stored, judged, exported.
+	resp, out := req(t, "POST", api+"dr/dr/drills", []byte(`{}`), reason)
+	if resp.StatusCode != 200 || out["ok"] != true || out["rpo_bytes"] != float64(16<<20) {
+		t.Fatalf("drill: %d %v", resp.StatusCode, out)
+	}
+	r, _ := http.NewRequest("GET", api+"dr/dr/drills/"+out["id"].(string)+"?format=md", nil)
+	r.Header.Set("Authorization", "Bearer t0ken")
+	mdResp, err := http.DefaultClient.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	md, _ := io.ReadAll(mdResp.Body)
+	mdResp.Body.Close()
+	if !strings.Contains(string(md), "# DR drill") || !strings.Contains(string(md), "| RPO | 16.0MB not yet received | 32MB | met |") {
+		t.Fatalf("markdown:\n%s", md)
+	}
+
+	// Promotion: the checklist, then refusal while the primary runs.
+	if resp, out := req(t, "POST", api+"dr/dr/promote", []byte(`{"confirm":"dr"}`), reason); resp.StatusCode != 400 || len(out["problems"].([]any)) != 3 {
+		t.Fatalf("checklist: %d %v", resp.StatusCode, out)
+	}
+	ok := `{"confirm":"dr","primary_site_down":true,"accept_rpo_bytes":16777216,"clients_redirect_planned":true}`
+	if resp, out := req(t, "POST", api+"dr/dr/promote", []byte(ok), reason); resp.StatusCode != http.StatusConflict {
+		t.Fatalf("primary alive: %d %v", resp.StatusCode, out)
+	}
+	fence := `{"confirm":"dr","fence_primary":true,"accept_rpo_bytes":16777216,"clients_redirect_planned":true}`
+	if resp, out := req(t, "POST", api+"dr/dr/promote?dry_run=1", []byte(fence), reason); resp.StatusCode != 200 || out["primary_running"] != true {
+		t.Fatalf("dry run: %d %v", resp.StatusCode, out)
+	}
+	resp, out = req(t, "POST", api+"dr/dr/promote", []byte(fence), reason)
+	if resp.StatusCode != 202 {
+		t.Fatalf("promote: %d %v", resp.StatusCode, out)
+	}
+	if j := waitJob(t, ts.URL, out["job"].(string)); j["error"] != nil {
+		t.Fatalf("promote job: %v", j)
+	}
+	dr, _, _ = s.loadDRSpec(ctx, "dr")
+	if dr.IsStandbyCluster() || !dr.DR.SiteSlot || dr.DR.SlotName != "dr_site" {
+		t.Fatalf("dr not stored as a primary site: %+v", dr.DR)
+	}
+	want := []string{"stop pg-node1", "stop pg-node3", "stop pg-node2", "promote dr", "backup stanza-create dr-repo", "backup check dr-repo", "backup full dr-repo"}
+	assertOrder(t, w.calls, want)
+	if ev := s.drEvents(ctx, "main"); len(ev) != 1 || ev[0].Kind != "promote" || ev[0].RTO == "" {
+		t.Fatalf("events: %+v", ev)
+	}
+
+	// Failback: main becomes a standby of dr and is cloned again.
+	w.calls = nil
+	if resp, out := req(t, "POST", api+"main/dr/failback", []byte(`{"confirm":"main","primary":"dr"}`), reason); resp.StatusCode != 202 {
+		t.Fatalf("failback: %d %v", resp.StatusCode, out)
+	} else if j := waitJob(t, ts.URL, out["job"].(string)); j["error"] != nil {
+		t.Fatalf("failback job: %v", j)
+	}
+	mainSpec, _, _ := s.loadDRSpec(ctx, "main")
+	if !mainSpec.IsStandbyCluster() || mainSpec.DR.StandbyOf.Host != "10.60.0.100" {
+		t.Fatalf("main not a DR site of dr: %+v", mainSpec.DR)
+	}
+	assertOrder(t, w.calls, []string{"stop pg-node1", "set-aside pg-node1", "dcs /pgforge/pgf-main/", "up pg-node1", "up pg-node2"})
+
+	// Planned switchover back to main: demote dr, then promote main.
+	w.calls = nil
+	w.sites["10.10."].lsn = 0x5000000
+	w.sites["10.30."].lsn = 0x5000000
+	if resp, out := req(t, "POST", api+"main/dr/switchover", []byte(`{"confirm":"main"}`), reason); resp.StatusCode != 202 {
+		t.Fatalf("switchover: %d %v", resp.StatusCode, out)
+	} else if j := waitJob(t, ts.URL, out["job"].(string)); j["error"] != nil {
+		t.Fatalf("switchover job: %v", j)
+	}
+	assertOrder(t, w.calls, []string{"demote dr to 10.50.0.100", "promote pg", "backup full repo"})
+	mainSpec, _, _ = s.loadDRSpec(ctx, "main")
+	dr, _, _ = s.loadDRSpec(ctx, "dr")
+	if mainSpec.IsStandbyCluster() || !dr.IsStandbyCluster() || dr.DR.StandbyOf.Cluster != "main" {
+		t.Fatalf("roles after switchover: main %+v dr %+v", mainSpec.DR, dr.DR)
+	}
+	ev := s.drEvents(ctx, "main")
+	if len(ev) < 3 || ev[0].Kind != "switchover" || ev[0].RPOBytes == nil || *ev[0].RPOBytes != 0 {
+		b, _ := json.Marshal(ev)
+		t.Fatalf("events: %s", b)
+	}
+}
+
+func assertOrder(t *testing.T, got, want []string) {
+	t.Helper()
+	i := 0
+	for _, g := range got {
+		if i < len(want) && g == want[i] {
+			i++
+		}
+	}
+	if i < len(want) {
+		t.Fatalf("calls %q do not contain %q in order (missing %q)", got, want, want[i])
+	}
+}
+
+func TestDRFourEyesAndPerms(t *testing.T) {
+	for _, p := range []string{"POST /api/v1/clusters/{name}/dr/promote", "POST /api/v1/clusters/{name}/dr/failback",
+		"POST /api/v1/clusters/{name}/dr/rebuild", "POST /api/v1/clusters/{name}/dr/switchover"} {
+		if fourEyesRules[p] == nil || routePerms[p] != PermConfigApply {
+			t.Errorf("%s must be config-apply with four eyes", p)
+		}
+	}
+	rule := fourEyesRules["POST /api/v1/clusters/{name}/dr/drills"]
+	r := httptest.NewRequest("POST", "/api/v1/clusters/dr/dr/drills", nil)
+	r.SetPathValue("name", "dr")
+	if need, _ := rule(nil, r, []byte(`{"mode":"check"}`)); need {
+		t.Error("a check drill must not need a second approver")
+	}
+	if need, _ := rule(nil, r, []byte(`{"mode":"switchover","confirm":"dr"}`)); !need {
+		t.Error("a switchover drill needs a second approver")
+	}
+}
+
+func TestDrillJudgeAndSchedule(t *testing.T) {
+	b := int64(20 << 20)
+	rep := DrillReport{RPOTarget: "16MB", RTOTarget: "1m", RPOBytes: &b, Checks: []DrillCheck{{Name: "x", OK: true}}}
+	judge(&rep, 30*time.Second)
+	if rep.OK || rep.MeetsRPO == nil || *rep.MeetsRPO || rep.MeetsRTO == nil || !*rep.MeetsRTO {
+		t.Fatalf("%+v", rep)
+	}
+	rep = DrillReport{RPOTarget: "30s", RPOBytes: &b, Lag: &DRLag{ReplayDelay: "5s"}}
+	judge(&rep, 0)
+	if !rep.OK || !*rep.MeetsRPO {
+		t.Fatalf("%+v", rep)
+	}
+	c := &spec.Cluster{Name: "dr", Timezone: "UTC", DR: spec.DR{StandbyOf: &spec.StandbyOf{Cluster: "main"}}}
+	c.ApplyDefaults()
+	next := nextDrill(c, time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC), time.Time{})
+	if want := time.Date(2027, 1, 1, 3, 0, 0, 0, time.UTC); !next.Equal(want) {
+		t.Fatalf("next drill %v, want %v", next, want)
+	}
+	c.DR.DrillSchedule = "off"
+	if !nextDrill(c, time.Now(), time.Now()).IsZero() {
+		t.Fatal("off")
+	}
+}
