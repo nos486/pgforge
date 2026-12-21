@@ -388,6 +388,40 @@
       <div id="nodePlan"></div>
     </section>
 
+    <section id="updates">
+      <div class="row">
+        <h2>Updates</h2>
+        <span class="spacer"></span>
+        <button id="updRefresh">Refresh</button>
+      </div>
+      <p class="muted">Upload a signed bundle; the controller checks its signature and every checksum, then pushes its images to the internal registry. A rolling update pre-pulls them on every node, then updates etcd, the replicas one at a time, switches over and updates the old primary, then the load balancers. The previous images stay on the nodes for a rollback.</p>
+      <div class="row">
+        <input id="updFile" type="file" accept=".zst,.tar">
+        <button id="updUpload">Upload and verify</button>
+        <progress id="updProgress" hidden></progress>
+        <span id="updProgressText" class="muted"></span>
+        <label><input id="updAck" type="checkbox"> I planned the reindex for a new base image (glibc/ICU)</label>
+      </div>
+      <p id="updMsg" class="muted"></p>
+      <table id="updBundles"><thead><tr><th>Bundle</th><th>Status</th><th>Version</th><th>PostgreSQL</th><th>Images</th><th>Uploaded</th><th></th></tr></thead><tbody></tbody></table>
+      <div class="row">
+        <button id="updResume" title="Finish an image update that stopped">Plan resume</button>
+        <input id="updRollback" type="number" min="1" placeholder="version">
+        <button id="updRollbackPlan" title="Roll the images of an earlier version out the same way">Plan rollback to version</button>
+      </div>
+      <div id="updPlan"></div>
+      <h3>Running images</h3>
+      <table id="updServices"><thead><tr><th>Server</th><th>Service</th><th>State</th><th>Running</th><th>Wanted</th></tr></thead><tbody></tbody></table>
+      <h3>Extension updates</h3>
+      <p class="muted">A separate step once every database server runs the new image. It is the point of no return: a restore point is created first, and afterwards the previous images can no longer be rolled back.</p>
+      <p id="updExtMsg" class="muted"></p>
+      <table id="updExt"><thead><tr><th>Database</th><th>Extension</th><th>Installed</th><th>Available</th></tr></thead><tbody></tbody></table>
+      <div class="row">
+        <input id="updRP" placeholder="restore point name (optional)" size="32">
+        <button id="updExtRun">Create restore point and update extensions</button>
+      </div>
+    </section>
+
     <section>
       <h2>Job</h2>
       <p id="jobHead" class="muted">No job started from this page yet.</p>
@@ -541,5 +575,6 @@
 <script src="correlate.js"></script>
 <script src="audit.js"></script>
 <script src="queries.js"></script>
+<script src="update.js"></script>
 </body>
 </html>

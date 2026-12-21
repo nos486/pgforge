@@ -56,6 +56,9 @@ type Server struct {
 	// Clock replaces time.Now in tests of maintenance windows.
 	Clock func() time.Time
 
+	// Bundles stores uploaded bundles and pushes their images; nil disables them.
+	Bundles *Bundles
+
 	jobs  jobs
 	drift driftCache
 	pitr  pitrRequests
@@ -128,6 +131,18 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/clusters/{name}/correlation/{job}", s.getCorrelationOne)
 	api.HandleFunc("GET /api/v1/clusters/{name}/queries", s.getQueries)
 	api.HandleFunc("POST /api/v1/clusters/{name}/queries/reset", s.resetQueries)
+	api.HandleFunc("GET /api/v1/clusters/{name}/update", s.updatePlan)
+	api.HandleFunc("POST /api/v1/clusters/{name}/update", s.startUpdate)
+	api.HandleFunc("GET /api/v1/clusters/{name}/update/status", s.updateStatus)
+	api.HandleFunc("GET /api/v1/clusters/{name}/update/extensions", s.extensionStatus)
+	api.HandleFunc("POST /api/v1/clusters/{name}/update/extensions", s.updateExtensions)
+	api.HandleFunc("GET /api/v1/bundles", s.listBundles)
+	api.HandleFunc("POST /api/v1/bundles", s.createBundle)
+	api.HandleFunc("GET /api/v1/bundles/{id}", s.getBundle)
+	api.HandleFunc("PUT /api/v1/bundles/{id}/data", s.uploadChunk)
+	api.HandleFunc("POST /api/v1/bundles/{id}/verify", s.verifyBundle)
+	api.HandleFunc("POST /api/v1/bundles/{id}/push", s.pushBundle)
+	api.HandleFunc("DELETE /api/v1/bundles/{id}", s.deleteBundle)
 	api.HandleFunc("GET /api/v1/templates", s.listTemplates)
 	api.HandleFunc("POST /api/v1/templates/import", s.importTemplate)
 	api.HandleFunc("GET /api/v1/templates/{tname}", s.getTemplate)
