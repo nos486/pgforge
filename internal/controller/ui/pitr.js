@@ -2,7 +2,9 @@
 // Point-in-time restore wizard (plan §11.17): pick a target on the backup
 // timeline, pre-check it against the repository, then restore into a side
 // instance or, with a second person's approval, in place.
-// Uses the helpers of app.js ($, el, api, base, reason, run, followJob, actionButton, dbNodes, bytes, cluster).
+// Uses the helpers of app.js ($, el, api, base, reason, run, followJob, actionButton, dbNodes, bytes, cluster)
+// and of auth.js (me, can). Signed-in users act as themselves; only the
+// shared bootstrap token needs a typed name to tell the two people apart.
 
 const actorKey = "pgforge.actor";
 let pitrWin = null;     // {from, to} of the restorable window, ms
@@ -83,7 +85,14 @@ function markTarget() {
 
 async function loadPITR() {
   $("pitrNode").replaceChildren(...dbNodes().map((n) => { const o = el("option", n); o.value = n; return o; }));
-  $("pitrActor").value = sessionStorage.getItem(actorKey) || "";
+  // auth.js loads the session after the first cluster; PITR needs it now.
+  if (!me) {
+    try { me = await api("GET", "/api/v1/me"); } catch (e) { /* older controller: no session */ }
+  }
+  const boot = !!me && me.kind === "bootstrap";
+  $("pitrActorBox").hidden = !boot;
+  $("pitrActor").value = boot ? (sessionStorage.getItem(actorKey) || "") : "";
+  $("pitrWho").textContent = me && !boot ? "Acting as " + me.user + "." : "";
   $("pitrCheckOut").replaceChildren();
   $("pitrWhere").hidden = true;
   pitrChecked = null;
@@ -128,7 +137,9 @@ async function loadPITRState() {
       const tr = el("tr");
       for (const v of [r.id, describe(r.target) + " (backup " + r.set + ")", r.node, r.actor, r.reason, new Date(r.expires).toLocaleTimeString()]) tr.appendChild(el("td", v));
       const td = el("td");
-      td.appendChild(actionButton("Approve", () => approve(r)));
+      const self = whoAmI() === r.actor;
+      if (can("approve") && !self) td.appendChild(actionButton("Approve", () => approve(r)));
+      else td.appendChild(el("span", self ? "needs another approver" : "needs the approve permission", "muted"));
       td.appendChild(actionButton("Cancel", async () => {
         try {
           await api("DELETE", base("/pitr/in-place/" + encodeURIComponent(r.id)), undefined, pitrHeaders());
@@ -166,9 +177,16 @@ async function loadPITRState() {
   }
 }
 
+// whoAmI is the actor the controller will record for this browser.
+function whoAmI() {
+  if (!me) return "";
+  if (me.kind === "bootstrap") return $("pitrActor").value.trim() || me.user;
+  return me.user;
+}
+
 function pitrHeaders() {
   const h = { "X-PGForge-Reason": reason() };
-  const who = $("pitrActor").value.trim();
+  const who = me && me.kind === "bootstrap" ? $("pitrActor").value.trim() : "";
   if (who) {
     sessionStorage.setItem(actorKey, who);
     h["X-PGForge-Actor"] = who;
@@ -240,7 +258,7 @@ async function startPITR() {
 async function approve(r) {
   try {
     const h = pitrHeaders();
-    if (!h["X-PGForge-Actor"]) throw new Error("Enter your name first: the approver must differ from " + r.actor + ".");
+    if (whoAmI() === r.actor) throw new Error(r.actor + " requested this restore; another person must approve it.");
     if (!window.confirm("Approve the IN-PLACE restore of " + cluster.name + " to " + describe(r.target) + " on " + r.node + ", requested by " + r.actor + "?")) return;
     const res = await api("POST", base("/pitr/in-place/" + encodeURIComponent(r.id) + "/approve"), undefined, h);
     pitrMsg("Approved; the restore runs. Progress is under Job.", "ok");

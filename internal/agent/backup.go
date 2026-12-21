@@ -37,12 +37,13 @@ type Backup struct {
 
 // Backup kinds.
 const (
-	KindFull         = "full"
-	KindDiff         = "diff"
-	KindIncr         = "incr"
-	KindStanzaCreate = "stanza-create"
-	KindCheck        = "check"
-	KindRestoreTest  = "restore-test"
+	KindFull          = "full"
+	KindDiff          = "diff"
+	KindIncr          = "incr"
+	KindStanzaCreate  = "stanza-create"
+	KindStanzaUpgrade = "stanza-upgrade" // after a PostgreSQL major upgrade
+	KindCheck         = "check"
+	KindRestoreTest   = "restore-test"
 	// KindRepo2Init creates repo2's bucket when it does not exist yet.
 	KindRepo2Init = "repo2-init"
 )
@@ -191,7 +192,7 @@ func scheduleOf(j *render.BackupJobSpec) map[string]string {
 // is the first repository's.
 func (b *Backup) Start(ctx context.Context, r BackupRequest, trigger string) (*BackupRun, error) {
 	switch r.Kind {
-	case KindFull, KindDiff, KindIncr, KindStanzaCreate, KindCheck, KindRestoreTest, KindRepo2Init:
+	case KindFull, KindDiff, KindIncr, KindStanzaCreate, KindStanzaUpgrade, KindCheck, KindRestoreTest, KindRepo2Init:
 	default:
 		return nil, fmt.Errorf("unknown backup operation %q", r.Kind)
 	}
@@ -304,6 +305,8 @@ func (b *Backup) do(ctx context.Context, j *render.BackupJobSpec, kind string, r
 	switch kind {
 	case KindStanzaCreate:
 		return pgbr("stanza-create")
+	case KindStanzaUpgrade:
+		return pgbr("stanza-upgrade")
 	case KindCheck:
 		return pgbr("check")
 	case KindFull, KindDiff, KindIncr:
