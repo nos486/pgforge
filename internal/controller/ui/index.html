@@ -188,6 +188,50 @@
       <table id="backupSets"><thead><tr><th>Backup</th><th>Type</th><th>Started</th><th>Finished</th><th>Size</th><th>In repository</th></tr></thead><tbody></tbody></table>
     </section>
 
+    <section id="pitr">
+      <div class="row">
+        <h2>Point-in-time restore</h2>
+        <span class="spacer"></span>
+        <input id="rpName" placeholder="restore point name, e.g. before_upgrade" size="30">
+        <button id="rpCreate" title="pg_create_restore_point on the primary, then a WAL switch so it reaches the repository">Create restore point</button>
+      </div>
+      <p class="muted">Restore to a time, a named restore point, an LSN or the end of the archived WAL. A side instance on the repository host leaves production untouched; an in-place restore rewinds the whole cluster and needs a second person to approve it.</p>
+      <ol class="steps" id="pitrSteps"><li data-step="1" class="on">1. Target</li><li data-step="2">2. Pre-check</li><li data-step="3">3. Where</li><li data-step="4">4. Run</li></ol>
+      <div id="pitrTimeline" class="pitr-tl" title="Restorable window: click to pick a time"></div>
+      <p id="pitrWindow" class="muted"></p>
+      <div class="row">
+        <label><input type="radio" name="pitrType" value="time" checked> Time</label>
+        <input id="pitrTime" type="datetime-local" step="1">
+        <label><input type="radio" name="pitrType" value="name"> Restore point</label>
+        <input id="pitrName" placeholder="name" size="18">
+        <label><input type="radio" name="pitrType" value="lsn"> LSN</label>
+        <input id="pitrLSN" placeholder="0/3000100" size="12">
+        <label><input type="radio" name="pitrType" value="latest"> Latest</label>
+        <label>Backup set <select id="pitrSet"><option value="">newest before the target</option></select></label>
+        <button id="pitrCheck">Pre-check</button>
+      </div>
+      <div id="pitrCheckOut"></div>
+      <div id="pitrWhere" hidden>
+        <div class="row">
+          <label><input type="radio" name="pitrMode" value="side" checked> Side instance on the repository host (safe)</label>
+          <label>port on 127.0.0.1 <input id="pitrPort" type="number" value="5499" min="1024" max="65535"></label>
+        </div>
+        <div class="row">
+          <label><input type="radio" name="pitrMode" value="in-place"> In place: the whole cluster goes back (destructive)</label>
+          <label>restore on <select id="pitrNode"></select></label>
+          <label>type the cluster name <input id="pitrConfirm" size="12" autocomplete="off"></label>
+        </div>
+        <div class="row">
+          <label>Your name (four eyes) <input id="pitrActor" size="14" autocomplete="off"></label>
+          <span class="spacer"></span>
+          <button id="pitrRun">Start</button>
+        </div>
+      </div>
+      <p id="pitrMsg" class="muted"></p>
+      <table id="pitrRequests" hidden><thead><tr><th>In-place request</th><th>Target</th><th>Node</th><th>Requested by</th><th>Reason</th><th>Expires</th><th></th></tr></thead><tbody></tbody></table>
+      <div id="pitrSide"></div>
+    </section>
+
     <section>
       <div class="row">
         <h2>Drift</h2>
@@ -266,5 +310,6 @@
 <script src="timescale.js"></script>
 <script src="advisor.js"></script>
 <script src="runbooks.js"></script>
+<script src="pitr.js"></script>
 </body>
 </html>
