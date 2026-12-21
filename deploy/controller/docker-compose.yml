@@ -1,0 +1,92 @@
+# PGForge controller (plan §1b.3, §4.2). Installed to /app/pgforge by install.sh.
+# Every service binds to the controller's management IP or localhost; the
+# panel (443 → 8443) is the only port meant for admin networks.
+name: pgforge
+services:
+  pgforge:
+    image: ${REGISTRY_LOCAL:-pgforge}/pgforge:${PGFORGE_VERSION}
+    container_name: pgforge
+    restart: unless-stopped
+    user: "1010:1010"
+    command: ["serve", "-listen", ":8443", "-data", "/app/pgforge/data",
+              "-compat", "/app/pgforge/config/compat.yaml", "-catalog", "/app/pgforge/config/catalog"]
+    ports:
+      - "${PANEL_BIND:-0.0.0.0}:443:8443"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    # No docker.sock here: self-update runs in the separate pgforge-updater (plan §1b.3).
+    volumes:
+      - /app/pgforge/data:/app/pgforge/data
+      - /app/pgforge/logs:/app/pgforge/logs
+    logging:
+      driver: json-file
+      options: { max-size: "50m", max-file: "5", compress: "true" }
+
+  registry:
+    image: ${REGISTRY_LOCAL:-pgforge}/registry:2
+    container_name: registry
+    restart: unless-stopped
+    user: "1003:1003"
+    ports:
+      - "${MGMT_IP:-127.0.0.1}:5000:5000"
+    environment:
+      REGISTRY_HTTP_TLS_CERTIFICATE: /certs/registry.crt
+      REGISTRY_HTTP_TLS_KEY: /certs/registry.key
+      REGISTRY_STORAGE_DELETE_ENABLED: "true"
+    volumes:
+      - /app/registry/data:/var/lib/registry
+      - /app/registry/config/certs:/certs:ro
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  victoriametrics:
+    image: ${REGISTRY_LOCAL:-pgforge}/victoria-metrics:stable
+    container_name: victoriametrics
+    restart: unless-stopped
+    user: "1004:1004"
+    command: ["-storageDataPath=/storage", "-retentionPeriod=90d", "-httpListenAddr=127.0.0.1:8428"]
+    network_mode: host
+    volumes:
+      - /app/victoriametrics/data:/storage
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  vmalert:
+    image: ${REGISTRY_LOCAL:-pgforge}/vmalert:stable
+    container_name: vmalert
+    restart: unless-stopped
+    user: "1004:1004"
+    network_mode: host
+    command: ["-rule=/rules/*.yml", "-datasource.url=http://127.0.0.1:8428",
+              "-remoteWrite.url=http://127.0.0.1:8428", "-notifier.url=http://127.0.0.1:9093",
+              "-httpListenAddr=127.0.0.1:8880"]
+    volumes:
+      - /app/vmalert/config/rules:/rules:ro
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  alertmanager:
+    image: ${REGISTRY_LOCAL:-pgforge}/alertmanager:latest
+    container_name: alertmanager
+    restart: unless-stopped
+    user: "1005:1005"
+    network_mode: host
+    command: ["--config.file=/etc/alertmanager/alertmanager.yml", "--storage.path=/alertmanager",
+              "--web.listen-address=127.0.0.1:9093", "--cluster.listen-address="]
+    volumes:
+      - /app/alertmanager/config:/etc/alertmanager:ro
+      - /app/alertmanager/data:/alertmanager
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  chrony:
+    # NTP server for the offline cluster (plan §6.2 port 123/udp).
+    image: ${REGISTRY_LOCAL:-pgforge}/chrony:latest
+    container_name: chrony
+    restart: unless-stopped
+    network_mode: host
+    cap_drop: [ALL]
+    cap_add: [SYS_TIME, NET_BIND_SERVICE]
+    volumes:
+      - /app/chrony/config/chrony.conf:/etc/chrony/chrony.conf:ro

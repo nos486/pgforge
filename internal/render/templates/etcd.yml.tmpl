@@ -1,0 +1,27 @@
+# Rendered by PGForge (plan §9.7).
+name: {{ .S.Name }}
+data-dir: /var/lib/etcd
+listen-client-urls: https://{{ .S.IP }}:{{ .P.EtcdClient }},https://127.0.0.1:{{ .P.EtcdClient }}
+advertise-client-urls: https://{{ .S.IP }}:{{ .P.EtcdClient }}
+listen-peer-urls: https://{{ .S.IP }}:{{ .P.EtcdPeer }}
+initial-advertise-peer-urls: https://{{ .S.IP }}:{{ .P.EtcdPeer }}
+initial-cluster: {{ range $i, $e := .Etcd }}{{ if $i }},{{ end }}{{ $e.Name }}=https://{{ $e.IP }}:{{ $.P.EtcdPeer }}{{ end }}
+initial-cluster-token: {{ .C.Scope }}-etcd
+initial-cluster-state: new
+heartbeat-interval: 100
+election-timeout: 1000
+quota-backend-bytes: 2147483648
+auto-compaction-mode: periodic
+auto-compaction-retention: "1h"
+snapshot-count: 10000
+listen-metrics-urls: http://{{ .S.IP }}:{{ .P.EtcdMetrics }}
+client-transport-security:
+  cert-file: /etc/etcd/certs/server.crt
+  key-file: /etc/etcd/certs/server.key
+  trusted-ca-file: /etc/etcd/certs/ca.crt
+  client-cert-auth: true
+peer-transport-security:
+  cert-file: /etc/etcd/certs/peer.crt
+  key-file: /etc/etcd/certs/peer.key
+  trusted-ca-file: /etc/etcd/certs/ca.crt
+  client-cert-auth: true

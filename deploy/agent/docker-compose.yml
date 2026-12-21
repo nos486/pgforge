@@ -1,0 +1,21 @@
+# pgforge-agent on every node (plan §1b.3): host network and PID namespace,
+# /app from the host and the Docker socket. The controller reaches it on 9443 (mTLS).
+name: pgforge-agent
+services:
+  pgforge-agent:
+    image: ${REGISTRY:-registry.pgforge.local:5000}/pgforge/pgforge-agent:${PGFORGE_VERSION}
+    container_name: pgforge-agent
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+    command: ["-listen", "${AGENT_IP}:9443", "-host-root", "/host",
+              "-certs", "/host/app/pgforge-agent/config/certs"]
+    volumes:
+      - /app:/host/app
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /etc/os-release:/host/etc/os-release:ro
+      - /proc/meminfo:/host/proc/meminfo:ro
+      - /sys/fs:/host/sys/fs:ro
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "3", compress: "true" }

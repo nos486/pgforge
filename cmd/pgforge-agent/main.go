@@ -1,0 +1,86 @@
+// Command pgforge-agent runs on every node (plan §1b.3): a typed mTLS API that
+// writes rendered configuration under /app and reports host facts. It accepts
+// only the controller's client certificate and never runs arbitrary commands.
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/nos486/pgforge/internal/agent"
+	"github.com/nos486/pgforge/internal/version"
+)
+
+func main() {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "version":
+			fmt.Printf("pgforge-agent %s (%s)\n", version.Version, version.Commit)
+			return
+		case "facts":
+			// Used by the standalone check and during bootstrap over SSH.
+			_ = json.NewEncoder(os.Stdout).Encode(agent.Gather(version.Version))
+			return
+		}
+	}
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	listen := flag.String("listen", ":9443", "listen address (bind to the node's internal IP)")
+	certDir := flag.String("certs", "/app/pgforge-agent/config/certs", "directory with ca.crt, agent.crt, agent.key")
+	hostRoot := flag.String("host-root", "/", "host filesystem root (\"/host\" when /app is bind-mounted there)")
+	chown := flag.Bool("chown", true, "set file ownership (needs root)")
+	flag.Parse()
+
+	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	caPEM, err := os.ReadFile(*certDir + "/ca.crt")
+	if err != nil {
+		return err
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caPEM) {
+		return errors.New("invalid ca.crt")
+	}
+	cert, err := tls.LoadX509KeyPair(*certDir+"/agent.crt", *certDir+"/agent.key")
+	if err != nil {
+		return err
+	}
+	srv := &agent.Server{
+		Version: version.Version,
+		Log:     log,
+		Files: &agent.Files{
+			Root: *hostRoot, Allowed: "/app/", Chown: *chown, Keep: 10,
+			History: "/app/pgforge-agent/data/config-history",
+		},
+	}
+	hs := &http.Server{Addr: *listen, Handler: srv.Handler(), TLSConfig: agent.TLSConfig(cert, pool), ReadHeaderTimeout: 10 * time.Second}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = hs.Shutdown(sctx)
+	}()
+	log.Info("pgforge-agent listening", "addr", *listen, "version", version.Version)
+	if err := hs.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}

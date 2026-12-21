@@ -1,0 +1,23 @@
+# Rendered by PGForge (plan §9.3). Reload: haproxy -c, then docker kill -s USR2 haproxy.
+name: haproxy
+services:
+  haproxy:
+    image: {{ .Image .C.Images.HAProxy }}
+    container_name: haproxy
+    network_mode: host
+    user: "99:99"
+    restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./config:/usr/local/etc/haproxy:ro
+      - ./data:/var/lib/haproxy
+    ulimits:
+      nofile: { soft: 200000, hard: 200000 }
+    healthcheck:
+      test: ["CMD", "haproxy", "-c", "-f", "/usr/local/etc/haproxy/haproxy.cfg"]
+      interval: 30s
+    logging:
+      driver: json-file
+      options: { max-size: "50m", max-file: "5", compress: "true" }

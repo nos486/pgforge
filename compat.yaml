@@ -1,0 +1,23 @@
+# PGForge compatibility matrix (plan §1b.1, §1b.4).
+# Versions with ".x" are pinned to an exact version/digest at `pgforge bundle build`.
+release: pgforge-1.0
+matrix:
+  - id: pg18-ts230
+    postgres: "18.7"
+    timescaledb: "2.30.x"
+    postgis: "3.6.x"
+    patroni: "4.1.6"
+    etcd: "3.6.x"
+    pgbouncer: "1.26.2"
+    pgbackrest: "2.x"
+    base_image: debian-13
+    arch: [amd64]
+    hosts:
+      - {os: rhel,   versions: ["9.*", "8.10"]}
+      - {os: rocky,  versions: ["9.*", "8.10"]}
+      - {os: alma,   versions: ["9.*", "8.10"]}
+      - {os: ubuntu, versions: ["22.04", "24.04"]}
+blocked:
+  - {os: rhel,  versions: ["8.0-8.9"], reason: "out of Red Hat / Docker support (plan §5b.1)"}
+  - {os: rocky, versions: ["8.0-8.9"], reason: "out of support"}
+  - {os: alma,  versions: ["8.0-8.9"], reason: "out of support"}

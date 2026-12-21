@@ -1,0 +1,42 @@
+# Rendered by PGForge (plan §9.5). Both nodes BACKUP + nopreempt: no flap when a node returns.
+global_defs {
+    enable_script_security
+    script_user root
+    router_id {{ .S.Name }}
+}
+
+vrrp_script chk_haproxy {
+    script "/etc/keepalived/check_haproxy.sh"
+    interval 2
+    timeout 2
+    fall 3
+    rise 2
+    weight -30
+}
+
+vrrp_instance PGF_VIP {
+    state BACKUP
+    nopreempt
+    interface {{ .S.Interface }}
+    virtual_router_id {{ .C.Network.VRID }}
+    priority {{ .Priority }}
+    advert_int 1
+    unicast_src_ip {{ .S.IP }}
+    unicast_peer {
+{{- range .Peers }}
+        {{ .IP }}
+{{- end }}
+    }
+    authentication {
+        auth_type PASS
+        auth_pass {{ secret "vrrp" }}
+    }
+    virtual_ipaddress {
+        {{ .C.Network.VIP }}/{{ .C.Network.VIPPrefix }} dev {{ .S.Interface }}
+    }
+    track_script {
+        chk_haproxy
+    }
+    garp_master_delay 1
+    garp_master_refresh 30
+}

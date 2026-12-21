@@ -1,0 +1,234 @@
+// Package render turns a cluster desired state into the files under /app on
+// every server (plan §4, §8b.7, §9). The controller renders; the agent writes
+// the files, substituting secrets, and reports hashes for drift detection.
+package render
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"embed"
+	"encoding/hex"
+	"fmt"
+	"io/fs"
+	"regexp"
+	"sort"
+	"strings"
+	"text/template"
+
+	"github.com/nos486/pgforge/internal/spec"
+)
+
+//go:embed templates/*
+var templateFS embed.FS
+
+// File is one rendered file destined for a server.
+type File struct {
+	Path    string      `json:"path"`
+	Mode    fs.FileMode `json:"mode"`
+	UID     int         `json:"uid"`
+	GID     int         `json:"gid"`
+	Content []byte      `json:"content"`
+}
+
+// SHA256 returns the hex digest of the rendered content (before secrets are filled in).
+func (f File) SHA256() string {
+	h := sha256.Sum256(f.Content)
+	return hex.EncodeToString(h[:])
+}
+
+// Fixed UIDs of plan §4.3.
+const (
+	UIDPostgres  = 999
+	UIDEtcd      = 1001
+	UIDPgBouncer = 1002
+	UIDHAProxy   = 99
+)
+
+// Secret returns the placeholder the agent replaces with a secret value.
+func Secret(name string) string { return "{{ secret:" + name + " }}" }
+
+var secretRE = regexp.MustCompile(`\{\{ secret:([a-z0-9_]+) \}\}`)
+
+// SecretNames lists the secret placeholders used in content.
+func SecretNames(content []byte) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, m := range secretRE.FindAllSubmatch(content, -1) {
+		n := string(m[1])
+		if !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ResolveSecrets substitutes placeholders. Every placeholder must have a value.
+func ResolveSecrets(content []byte, secrets map[string]string) ([]byte, error) {
+	var missing []string
+	out := secretRE.ReplaceAllFunc(content, func(m []byte) []byte {
+		name := string(secretRE.FindSubmatch(m)[1])
+		v, ok := secrets[name]
+		if !ok {
+			missing = append(missing, name)
+			return m
+		}
+		return []byte(v)
+	})
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("render: missing secrets: %s", strings.Join(missing, ", "))
+	}
+	return out, nil
+}
+
+type data struct {
+	C        *spec.Cluster
+	S        spec.Server
+	P        spec.Ports
+	DB       []spec.Server
+	Etcd     []spec.Server
+	LB       []spec.Server
+	Peers    []spec.Server
+	Repo     spec.Server
+	Ctrl     spec.Server
+	Priority int
+}
+
+// NodeSets lists the nftables sets that contain managed nodes.
+func (d data) NodeSets() []string {
+	out := []string{"cluster_nodes", "etcd_nodes"}
+	if len(d.LB) > 0 {
+		out = append(out, "lb_nodes")
+	}
+	if d.Repo.IP != "" {
+		out = append(out, "repo_nodes")
+	}
+	return out
+}
+
+// Image returns the full registry reference of an image.
+func (d data) Image(ref string) string { return d.C.Images.Registry + "/" + ref }
+
+var funcs = template.FuncMap{
+	"secret": Secret,
+	"inc":    func(i int) int { return i + 1 },
+	"join":   func(s []string) string { return strings.Join(s, ", ") },
+	"ips": func(ss []spec.Server) string {
+		var out []string
+		for _, s := range ss {
+			out = append(out, s.IP)
+		}
+		return strings.Join(out, ", ")
+	},
+}
+
+var tmpl = template.Must(template.New("").Funcs(funcs).Option("missingkey=error").ParseFS(templateFS, "templates/*"))
+
+func execute(name string, d data) ([]byte, error) {
+	var buf bytes.Buffer
+	t := tmpl.Lookup(name)
+	if t == nil {
+		return nil, fmt.Errorf("render: no template %s", name)
+	}
+	if err := t.Execute(&buf, d); err != nil {
+		return nil, fmt.Errorf("render %s: %w", name, err)
+	}
+	return buf.Bytes(), nil
+}
+
+// Cluster renders the files of every server, keyed by server name.
+func Cluster(c *spec.Cluster) (map[string][]File, error) {
+	out := map[string][]File{}
+	for _, s := range c.Servers {
+		files, err := Server(c, s)
+		if err != nil {
+			return nil, err
+		}
+		out[s.Name] = files
+	}
+	return out, nil
+}
+
+// Server renders all files for one server according to its roles.
+func Server(c *spec.Cluster, s spec.Server) ([]File, error) {
+	d := data{C: c, S: s, P: c.Network.Ports, DB: c.With(spec.RoleDB), Etcd: c.With(spec.RoleEtcd), LB: c.With(spec.RoleLB)}
+	if r := c.With(spec.RoleRepo); len(r) > 0 {
+		d.Repo = r[0]
+	}
+	if r := c.With(spec.RoleController); len(r) > 0 {
+		d.Ctrl = r[0]
+	}
+	var files []File
+	add := func(path, tmplName string, mode fs.FileMode, uid int) error {
+		b, err := execute(tmplName, d)
+		if err != nil {
+			return err
+		}
+		files = append(files, File{Path: path, Mode: mode, UID: uid, GID: uid, Content: b})
+		return nil
+	}
+	type item struct {
+		path, tmpl string
+		mode       fs.FileMode
+		uid        int
+	}
+	var items []item
+
+	if s.Has(spec.RoleDB) {
+		pat, err := Patroni(c, s)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, File{Path: "/app/postgres/config/patroni.yml", Mode: 0o600, UID: UIDPostgres, GID: UIDPostgres, Content: pat})
+		items = append(items,
+			item{"/app/postgres/docker-compose.yml", "postgres-compose.yml.tmpl", 0o640, 0},
+			item{"/app/postgres/.env", "env.tmpl", 0o600, 0},
+			item{"/app/postgres/config/callbacks/on_role_change.sh", "on_role_change.sh", 0o750, UIDPostgres},
+			item{"/app/pgbackrest/config/pgbackrest.conf", "pgbackrest-db.conf.tmpl", 0o640, UIDPostgres},
+			item{"/app/pgbouncer/docker-compose.yml", "pgbouncer-compose.yml.tmpl", 0o640, 0},
+			item{"/app/pgbouncer/.env", "env.tmpl", 0o600, 0},
+			item{"/app/pgbouncer/config/pgbouncer.ini", "pgbouncer.ini.tmpl", 0o600, UIDPgBouncer},
+			item{"/app/pgbouncer/config/userlist.txt", "userlist.txt.tmpl", 0o600, UIDPgBouncer},
+		)
+	}
+	if s.Has(spec.RoleEtcd) {
+		items = append(items,
+			item{"/app/etcd/docker-compose.yml", "etcd-compose.yml.tmpl", 0o640, 0},
+			item{"/app/etcd/.env", "env.tmpl", 0o600, 0},
+			item{"/app/etcd/config/etcd.yml", "etcd.yml.tmpl", 0o600, UIDEtcd},
+		)
+	}
+	if s.Has(spec.RoleLB) {
+		for i, l := range d.LB {
+			if l.Name == s.Name {
+				d.Priority = 110 - 10*i
+			} else {
+				d.Peers = append(d.Peers, l)
+			}
+		}
+		items = append(items,
+			item{"/app/haproxy/docker-compose.yml", "haproxy-compose.yml.tmpl", 0o640, 0},
+			item{"/app/haproxy/.env", "env.tmpl", 0o600, 0},
+			item{"/app/haproxy/config/haproxy.cfg", "haproxy.cfg.tmpl", 0o640, UIDHAProxy},
+			item{"/app/keepalived/docker-compose.yml", "keepalived-compose.yml.tmpl", 0o640, 0},
+			item{"/app/keepalived/config/keepalived.conf", "keepalived.conf.tmpl", 0o600, 0},
+			item{"/app/keepalived/config/check_haproxy.sh", "check_haproxy.sh", 0o700, 0},
+		)
+	}
+	if s.Has(spec.RoleRepo) {
+		items = append(items,
+			item{"/app/pgbackrest/docker-compose.yml", "pgbackrest-repo-compose.yml.tmpl", 0o640, 0},
+			item{"/app/pgbackrest/config/pgbackrest.conf", "pgbackrest-repo.conf.tmpl", 0o640, UIDPostgres},
+		)
+	}
+	items = append(items, item{"/app/pgforge-agent/config/nftables.nft", "nftables.nft.tmpl", 0o600, 0})
+
+	for _, it := range items {
+		if err := add(it.path, it.tmpl, it.mode, it.uid); err != nil {
+			return nil, err
+		}
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	return files, nil
+}

@@ -1,0 +1,81 @@
+# Rendered by PGForge (plan §9.2). Do not edit: changes are reported as drift.
+name: postgres
+services:
+  postgres:
+    image: {{ .Image .C.Images.Postgres }}
+    container_name: postgres
+    network_mode: host
+    init: true
+    user: "999:999"
+    command: ["patroni", "/etc/patroni/patroni.yml"]
+    restart: unless-stopped
+    stop_grace_period: 120s
+    stop_signal: SIGTERM
+    shm_size: "2gb"
+    oom_score_adj: -900
+    ulimits:
+      nofile: { soft: 1048576, hard: 1048576 }
+      memlock: { soft: -1, hard: -1 }
+      core: 0
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+{{- if ne .C.Replication.Watchdog "off" }}
+    devices:
+      - /dev/watchdog:/dev/watchdog
+{{- end }}
+    environment:
+      TZ: ${TZ}
+      PGBACKREST_CONFIG: /etc/pgbackrest/pgbackrest.conf
+      PROJ_NETWORK: "OFF"
+    volumes:
+      - ./config:/etc/patroni:ro
+      - ./data/pgdata:/var/lib/postgresql/data/pgdata
+      - ./data/wal:/var/lib/postgresql/wal
+      - ./logs/postgresql:/var/log/postgresql
+      - ./logs/patroni:/var/log/patroni
+      - /app/pgbackrest/config:/etc/pgbackrest:ro
+      - /app/pgbackrest/data/spool:/var/spool/pgbackrest
+      - /app/pgbackrest/logs:/var/log/pgbackrest
+      - pg_run:/var/run/postgresql
+    tmpfs:
+      - /run/patroni:uid=999,gid=999,mode=0700
+    healthcheck:
+      # Report only: nothing restarts postgres on health; Patroni decides (plan §9.2).
+      test: ["CMD", "curl", "-fsk", "https://{{ .S.IP }}:{{ .P.PatroniAPI }}/liveness"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 120s
+    logging:
+      driver: json-file
+      options: { max-size: "50m", max-file: "5", compress: "true" }
+
+  # pgBackRest TLS server so the repository host can reach this node (plan §6.2 port {{ .P.PgBackRest }}).
+  pgbackrest-server:
+    image: {{ .Image .C.Images.Postgres }}
+    container_name: pgbackrest-server
+    network_mode: host
+    init: true
+    user: "999:999"
+    command: ["pgbackrest", "server"]
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PGBACKREST_CONFIG: /etc/pgbackrest/pgbackrest.conf
+    volumes:
+      - ./data/pgdata:/var/lib/postgresql/data/pgdata
+      - ./data/wal:/var/lib/postgresql/wal
+      - /app/pgbackrest/config:/etc/pgbackrest:ro
+      - /app/pgbackrest/data/spool:/var/spool/pgbackrest
+      - /app/pgbackrest/logs:/var/log/pgbackrest
+      - pg_run:/var/run/postgresql
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "3", compress: "true" }
+
+volumes:
+  pg_run:
+    name: pg_run
+    driver: local
+    driver_opts: { type: tmpfs, device: tmpfs, o: "uid=999,gid=999,mode=0775" }

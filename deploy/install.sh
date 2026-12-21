@@ -1,0 +1,86 @@
+#!/bin/sh
+# PGForge controller installer, shipped inside the signed bundle (plan §1b.3):
+#   OS check -> Docker from the bundle's offline RPM/DEB -> docker load ->
+#   /app/pgforge -> docker compose up -d -> panel URL and one-time admin token.
+# Run from the extracted bundle directory as root:  sh deploy/install.sh
+set -eu
+
+BUNDLE_DIR=$(cd "$(dirname "$0")/.." && pwd)
+APP=/app
+say() { printf '==> %s\n' "$*"; }
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+
+[ "$(id -u)" -eq 0 ] || die "run as root"
+[ "$(uname -m)" = "x86_64" ] || die "only x86_64 is supported in v1"
+
+# ---- 1. operating system (plan §1b.2) ----
+. /etc/os-release
+case "$ID:$VERSION_ID" in
+  rhel:9.*|rocky:9.*|almalinux:9.*) FAMILY=rpm; EL=el9 ;;
+  rhel:8.10|rocky:8.10|almalinux:8.10) FAMILY=rpm; EL=el8 ;;
+  rhel:8.*|rocky:8.*|almalinux:8.*) die "$PRETTY_NAME is out of Red Hat/Docker support; upgrade to 8.10 or 9.x" ;;
+  ubuntu:22.04|ubuntu:24.04) FAMILY=deb ;;
+  *) die "$PRETTY_NAME is not supported (RHEL/Rocky/Alma 9.x or 8.10, Ubuntu 22.04/24.04)" ;;
+esac
+say "host: $PRETTY_NAME"
+
+# ---- 2. Docker Engine from the bundle (offline) ----
+if ! command -v docker >/dev/null 2>&1; then
+  say "installing Docker from the bundle"
+  if [ "$FAMILY" = rpm ]; then
+    dnf install -y --disablerepo='*' "$BUNDLE_DIR"/packages/rpm/"$EL"/*.rpm
+  else
+    dpkg -i "$BUNDLE_DIR"/packages/deb/"$ID$VERSION_ID"/*.deb || die "dpkg failed"
+  fi
+  install -d -m 0711 "$APP/docker/data"
+  install -d /etc/docker
+  [ -f /etc/docker/daemon.json ] || cat > /etc/docker/daemon.json <<JSON
+{
+  "data-root": "$APP/docker/data",
+  "live-restore": true,
+  "log-driver": "json-file",
+  "log-opts": {"max-size": "50m", "max-file": "5"},
+  "userland-proxy": false
+}
+JSON
+  systemctl enable --now docker
+fi
+docker compose version >/dev/null 2>&1 || die "docker compose plugin is missing"
+
+# ---- 3. images ----
+say "loading images"
+for img in "$BUNDLE_DIR"/images/*.tar.zst; do
+  [ -e "$img" ] || continue
+  zstd -dc "$img" | docker load
+done
+
+# ---- 4. /app layout (plan §4.2) ----
+say "creating $APP layout"
+install -d -m 0755 "$APP"
+install -d -o 1010 -g 1010 -m 0750 "$APP/pgforge" "$APP/pgforge/data" "$APP/pgforge/logs"
+install -d -m 0755 "$APP/pgforge/config" "$APP/pgforge/config/catalog"
+install -d -o 1003 -g 1003 -m 0750 "$APP/registry/data" "$APP/registry/config/certs"
+install -d -o 1004 -g 1004 -m 0750 "$APP/victoriametrics/data" "$APP/vmalert/config/rules"
+install -d -o 1005 -g 1005 -m 0750 "$APP/alertmanager/data" "$APP/alertmanager/config"
+install -d -m 0755 "$APP/chrony/config"
+install -m 0644 "$BUNDLE_DIR/compat.yaml" "$APP/pgforge/config/compat.yaml"
+cp "$BUNDLE_DIR"/catalog/*.json "$APP/pgforge/config/catalog/" 2>/dev/null || true
+install -m 0640 "$BUNDLE_DIR/deploy/controller/docker-compose.yml" "$APP/pgforge/docker-compose.yml"
+[ -f "$APP/alertmanager/config/alertmanager.yml" ] || printf 'route:\n  receiver: default\nreceivers:\n  - name: default\n' > "$APP/alertmanager/config/alertmanager.yml"
+[ -f "$APP/chrony/config/chrony.conf" ] || printf 'local stratum 8\nallow all\ndriftfile /var/lib/chrony/drift\n' > "$APP/chrony/config/chrony.conf"
+VERSION=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$BUNDLE_DIR/manifest.json" | head -n1)
+printf 'PGFORGE_VERSION=%s\n' "$VERSION" > "$APP/pgforge/.env"
+chmod 0600 "$APP/pgforge/.env"
+
+# ---- 5. start ----
+say "starting the controller"
+(cd "$APP/pgforge" && docker compose up -d)
+
+# ---- 6. one-time admin token ----
+i=0
+while [ ! -s "$APP/pgforge/data/admin.token" ] && [ $i -lt 30 ]; do sleep 1; i=$((i+1)); done
+IP=$(hostname -I 2>/dev/null | awk '{print $1}')
+say "PGForge is running: https://${IP:-<controller-ip>}/"
+if [ -s "$APP/pgforge/data/admin.token" ]; then
+  say "one-time admin token: $(cat "$APP/pgforge/data/admin.token")"
+fi

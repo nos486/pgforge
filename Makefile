@@ -1,0 +1,45 @@
+VERSION ?= 0.1.0-dev
+COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
+LDFLAGS := -s -w -X github.com/nos486/pgforge/internal/version.Version=$(VERSION) -X github.com/nos486/pgforge/internal/version.Commit=$(COMMIT)
+PG_MAJOR ?= 18
+PG_IMAGE ?= pgforge/postgres:$(PG_MAJOR)
+
+.PHONY: all build test lint render-example images image-postgres catalog bundle clean
+
+all: lint test build
+
+build:
+	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/ ./cmd/...
+
+test:
+	go test -race ./...
+
+lint:
+	@test -z "$$(gofmt -l .)" || (gofmt -l . && exit 1)
+	go vet ./...
+
+render-example: build
+	rm -rf rendered && bin/pgforge render -f examples/standard.yaml -o rendered
+
+image-postgres:
+	docker build -t $(PG_IMAGE) --build-arg PG_MAJOR=$(PG_MAJOR) images/postgres
+
+images: image-postgres
+	docker build -t pgforge/etcd:3.6 images/etcd
+	docker build -t pgforge/haproxy:3.2 images/haproxy
+	docker build -t pgforge/keepalived:2.3 images/keepalived
+	docker build -t pgforge/pgbouncer:1.26 images/pgbouncer
+	docker build --target controller -t pgforge/pgforge:$(VERSION) --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) .
+	docker build --target agent -t pgforge/pgforge-agent:$(VERSION) --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) .
+
+catalog: build
+	bin/pgforge catalog gen -image $(PG_IMAGE) -o catalog/pg$(PG_MAJOR).json
+
+# Requires a signing key from: bin/pgforge bundle keygen -out pgforge-signing
+bundle: build
+	bin/pgforge bundle build -key pgforge-signing.key -pg $(PG_MAJOR) \
+	  -bin bin/pgforge,bin/pgforge-agent -include deploy,docs,examples \
+	  -images $(PG_IMAGE),pgforge/etcd:3.6,pgforge/haproxy:3.2,pgforge/keepalived:2.3,pgforge/pgbouncer:1.26,pgforge/pgforge:$(VERSION),pgforge/pgforge-agent:$(VERSION)
+
+clean:
+	rm -rf bin rendered

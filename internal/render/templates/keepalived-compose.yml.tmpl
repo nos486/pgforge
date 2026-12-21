@@ -1,0 +1,17 @@
+# Rendered by PGForge (plan §9.5). keepalived is the only root container (NET_ADMIN).
+name: keepalived
+services:
+  keepalived:
+    image: {{ .Image .C.Images.Keepalived }}
+    container_name: keepalived
+    network_mode: host
+    restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, NET_BROADCAST, NET_RAW]
+    command: ["keepalived", "--dont-fork", "--log-console", "--use-file", "/etc/keepalived/keepalived.conf"]
+    volumes:
+      - ./config:/etc/keepalived:ro
+      - /app/haproxy/data:/var/lib/haproxy:ro
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "3", compress: "true" }

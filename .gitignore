@@ -1,0 +1,6 @@
+/bin/
+/rendered/
+*.tar.zst
+*.key
+!internal/**/*.key
+/pgforge-signing.*

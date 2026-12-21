@@ -1,0 +1,31 @@
+# pgforge/pgforge and pgforge/pgforge-agent images (plan §1b.3).
+# Build: docker build --target controller -t pgforge/pgforge:<ver> .
+#        docker build --target agent      -t pgforge/pgforge-agent:<ver> .
+FROM golang:1.26-trixie AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+ARG VERSION=0.1.0-dev
+ARG COMMIT=unknown
+RUN CGO_ENABLED=0 go build -trimpath \
+      -ldflags "-s -w -X github.com/nos486/pgforge/internal/version.Version=${VERSION} -X github.com/nos486/pgforge/internal/version.Commit=${COMMIT}" \
+      -o /out/ ./cmd/...
+
+FROM debian:trixie-slim AS controller
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tzdata \
+ && rm -rf /var/lib/apt/lists/* \
+ && groupadd -r -g 1010 pgforge && useradd -r -u 1010 -g 1010 -d /app/pgforge -s /usr/sbin/nologin pgforge
+COPY --from=build /out/pgforge /usr/local/bin/pgforge
+COPY compat.yaml /app/pgforge/config/compat.yaml
+COPY catalog/ /app/pgforge/config/catalog/
+USER 1010:1010
+EXPOSE 8443
+ENTRYPOINT ["/usr/local/bin/pgforge"]
+CMD ["serve"]
+
+FROM debian:trixie-slim AS agent
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates nftables \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=build /out/pgforge-agent /usr/local/bin/pgforge-agent
+ENTRYPOINT ["/usr/local/bin/pgforge-agent"]

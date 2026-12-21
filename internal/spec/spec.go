@@ -1,0 +1,539 @@
+// Package spec holds the cluster desired-state model that the wizard produces and
+// the controller stores (plan §8, §8b). It also implements the hard topology
+// rules of plan §3.1: a spec that violates a blocker rule can never be applied.
+package spec
+
+import (
+	"fmt"
+	"net/netip"
+	"os"
+	"sort"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Role is a function a server performs in the cluster.
+type Role string
+
+const (
+	RoleDB         Role = "db"         // PostgreSQL + Patroni + PgBouncer
+	RoleEtcd       Role = "etcd"       // DCS member
+	RoleLB         Role = "lb"         // HAProxy + keepalived
+	RoleController Role = "controller" // PGForge controller
+	RoleRepo       Role = "repo"       // pgBackRest repository host
+)
+
+// Profile is a topology profile from plan §3.2.
+type Profile string
+
+const (
+	ProfileLab            Profile = "lab"
+	ProfileMinimalWitness Profile = "minimal-witness"
+	ProfileMinimalHA      Profile = "minimal-ha"
+	ProfileStandard       Profile = "standard"
+	ProfileProduction     Profile = "production"
+)
+
+// Server is one host of the cluster.
+type Server struct {
+	Name string `yaml:"name" json:"name"`
+	// IP is the address on the cluster/replication network. Every internal
+	// service binds only to this address (plan §6.3).
+	IP string `yaml:"ip" json:"ip"`
+	// Interface carrying the VIP on LB nodes (e.g. eth0).
+	Interface string `yaml:"interface,omitempty" json:"interface,omitempty"`
+	Roles     []Role `yaml:"roles" json:"roles"`
+	RAMMB     int    `yaml:"ram_mb,omitempty" json:"ram_mb,omitempty"`
+	CPUs      int    `yaml:"cpus,omitempty" json:"cpus,omitempty"`
+	// Patroni tags (plan §8b.7).
+	NoFailover       bool `yaml:"nofailover,omitempty" json:"nofailover,omitempty"`
+	NoLoadBalance    bool `yaml:"noloadbalance,omitempty" json:"noloadbalance,omitempty"`
+	NoSync           bool `yaml:"nosync,omitempty" json:"nosync,omitempty"`
+	FailoverPriority int  `yaml:"failover_priority,omitempty" json:"failover_priority,omitempty"`
+	// Per-node PostgreSQL overrides (rendered into the local patroni.yml).
+	Overrides map[string]string `yaml:"overrides,omitempty" json:"overrides,omitempty"`
+}
+
+// Has reports whether the server has role r.
+func (s Server) Has(r Role) bool {
+	for _, x := range s.Roles {
+		if x == r {
+			return true
+		}
+	}
+	return false
+}
+
+// Ports are the configurable port numbers of plan §6.2.
+type Ports struct {
+	RW          int `yaml:"rw" json:"rw"`
+	RO          int `yaml:"ro" json:"ro"`
+	RWDirect    int `yaml:"rw_direct" json:"rw_direct"`
+	Postgres    int `yaml:"postgres" json:"postgres"`
+	PgBouncer   int `yaml:"pgbouncer" json:"pgbouncer"`
+	PatroniAPI  int `yaml:"patroni_api" json:"patroni_api"`
+	EtcdClient  int `yaml:"etcd_client" json:"etcd_client"`
+	EtcdPeer    int `yaml:"etcd_peer" json:"etcd_peer"`
+	EtcdMetrics int `yaml:"etcd_metrics" json:"etcd_metrics"`
+	PgBackRest  int `yaml:"pgbackrest" json:"pgbackrest"`
+	HAStats     int `yaml:"haproxy_stats" json:"haproxy_stats"`
+	Agent       int `yaml:"agent" json:"agent"`
+	Registry    int `yaml:"registry" json:"registry"`
+}
+
+// DefaultPorts returns the port matrix of plan §6.2.
+func DefaultPorts() Ports {
+	return Ports{RW: 5432, RO: 5433, RWDirect: 5434, Postgres: 5432, PgBouncer: 6432,
+		PatroniAPI: 8008, EtcdClient: 2379, EtcdPeer: 2380, EtcdMetrics: 2381,
+		PgBackRest: 8432, HAStats: 7000, Agent: 9443, Registry: 5000}
+}
+
+// Network describes the client/cluster/admin networks and the VIP.
+type Network struct {
+	VIP            string   `yaml:"vip" json:"vip"`
+	VIPPrefix      int      `yaml:"vip_prefix" json:"vip_prefix"`
+	VRID           int      `yaml:"vrid" json:"vrid"`
+	ClusterCIDR    string   `yaml:"cluster_cidr" json:"cluster_cidr"`
+	ClientNets     []string `yaml:"client_nets" json:"client_nets"`
+	AdminNets      []string `yaml:"admin_nets" json:"admin_nets"`
+	EnableRWDirect bool     `yaml:"enable_rw_direct" json:"enable_rw_direct"`
+	Ports          Ports    `yaml:"ports" json:"ports"`
+}
+
+// Replication is the replication / failover policy (wizard step 6).
+type Replication struct {
+	// SynchronousMode: "off", "on" or "quorum".
+	SynchronousMode     string `yaml:"synchronous_mode" json:"synchronous_mode"`
+	SynchronousStrict   bool   `yaml:"synchronous_strict" json:"synchronous_strict"`
+	SynchronousNodes    int    `yaml:"synchronous_node_count" json:"synchronous_node_count"`
+	MaxLagOnFailover    int64  `yaml:"maximum_lag_on_failover" json:"maximum_lag_on_failover"`
+	ROMaxLag            string `yaml:"ro_max_lag" json:"ro_max_lag"`
+	ROFallbackToPrimary bool   `yaml:"ro_fallback_to_primary" json:"ro_fallback_to_primary"`
+	Watchdog            string `yaml:"watchdog" json:"watchdog"` // off, automatic, required
+}
+
+// Backup is the pgBackRest policy (wizard step 7).
+type Backup struct {
+	Stanza         string `yaml:"stanza" json:"stanza"`
+	RetentionFull  int    `yaml:"retention_full" json:"retention_full"`
+	RetentionDiff  int    `yaml:"retention_diff" json:"retention_diff"`
+	ProcessMax     int    `yaml:"process_max" json:"process_max"`
+	PushQueueMax   string `yaml:"archive_push_queue_max" json:"archive_push_queue_max"`
+	FullSchedule   string `yaml:"full_schedule" json:"full_schedule"`
+	DiffSchedule   string `yaml:"diff_schedule" json:"diff_schedule"`
+	BackupStandby  bool   `yaml:"backup_standby" json:"backup_standby"`
+	RepoPath       string `yaml:"repo_path" json:"repo_path"`
+	CipherRequired bool   `yaml:"cipher" json:"cipher"`
+}
+
+// Images pins the container image references (by digest after bundle build).
+type Images struct {
+	Registry   string `yaml:"registry" json:"registry"`
+	Postgres   string `yaml:"postgres" json:"postgres"`
+	Etcd       string `yaml:"etcd" json:"etcd"`
+	HAProxy    string `yaml:"haproxy" json:"haproxy"`
+	Keepalived string `yaml:"keepalived" json:"keepalived"`
+	PgBouncer  string `yaml:"pgbouncer" json:"pgbouncer"`
+}
+
+// Cluster is the full desired state of one PGForge-managed cluster.
+type Cluster struct {
+	Name             string            `yaml:"name" json:"name"`
+	Profile          Profile           `yaml:"profile" json:"profile"`
+	PGMajor          int               `yaml:"pg_major" json:"pg_major"`
+	Timezone         string            `yaml:"timezone" json:"timezone"`
+	TimescaleLicense string            `yaml:"timescaledb_license" json:"timescaledb_license"` // timescale | apache
+	WALLevel         string            `yaml:"wal_level" json:"wal_level"`
+	Servers          []Server          `yaml:"servers" json:"servers"`
+	Network          Network           `yaml:"network" json:"network"`
+	Replication      Replication       `yaml:"replication" json:"replication"`
+	Backup           Backup            `yaml:"backup" json:"backup"`
+	Images           Images            `yaml:"images" json:"images"`
+	Parameters       map[string]string `yaml:"parameters,omitempty" json:"parameters,omitempty"`
+	ExtraHBA         []string          `yaml:"extra_hba,omitempty" json:"extra_hba,omitempty"`
+}
+
+// Load reads a cluster spec from YAML and applies defaults.
+func Load(path string) (*Cluster, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var c Cluster
+	dec := yaml.NewDecoder(strings.NewReader(string(b)))
+	dec.KnownFields(true)
+	if err := dec.Decode(&c); err != nil {
+		return nil, fmt.Errorf("spec: %w", err)
+	}
+	c.ApplyDefaults()
+	return &c, nil
+}
+
+// ApplyDefaults fills zero values with the plan's defaults.
+func (c *Cluster) ApplyDefaults() {
+	if c.Profile == "" {
+		c.Profile = ProfileStandard
+	}
+	if c.PGMajor == 0 {
+		c.PGMajor = 18
+	}
+	if c.Timezone == "" {
+		c.Timezone = "UTC"
+	}
+	if c.TimescaleLicense == "" {
+		c.TimescaleLicense = "timescale"
+	}
+	if c.WALLevel == "" {
+		c.WALLevel = "replica"
+	}
+	if c.Network.Ports == (Ports{}) {
+		c.Network.Ports = DefaultPorts()
+	}
+	if c.Network.VIPPrefix == 0 {
+		c.Network.VIPPrefix = 24
+	}
+	if c.Network.VRID == 0 {
+		c.Network.VRID = 57
+	}
+	r := &c.Replication
+	if r.SynchronousMode == "" {
+		r.SynchronousMode = "on"
+	}
+	if r.SynchronousNodes == 0 {
+		r.SynchronousNodes = 1
+	}
+	if r.MaxLagOnFailover == 0 {
+		r.MaxLagOnFailover = 1048576
+	}
+	if r.ROMaxLag == "" {
+		r.ROMaxLag = "64MB"
+	}
+	if r.Watchdog == "" {
+		r.Watchdog = "required"
+	}
+	b := &c.Backup
+	if b.Stanza == "" {
+		b.Stanza = "pgf-" + c.Name
+	}
+	if b.RetentionFull == 0 {
+		b.RetentionFull = 2
+	}
+	if b.RetentionDiff == 0 {
+		b.RetentionDiff = 7
+	}
+	if b.ProcessMax == 0 {
+		b.ProcessMax = 4
+	}
+	if b.PushQueueMax == "" {
+		b.PushQueueMax = "20GiB"
+	}
+	if b.FullSchedule == "" {
+		b.FullSchedule = "0 1 * * 0"
+	}
+	if b.DiffSchedule == "" {
+		b.DiffSchedule = "0 1 * * 1-6"
+	}
+	if b.RepoPath == "" {
+		b.RepoPath = "/var/lib/pgbackrest/repo"
+	}
+	im := &c.Images
+	if im.Registry == "" {
+		im.Registry = "registry.pgforge.local:5000"
+	}
+	if im.Postgres == "" {
+		im.Postgres = "pgforge/postgres:18"
+	}
+	if im.Etcd == "" {
+		im.Etcd = "pgforge/etcd:3.6"
+	}
+	if im.HAProxy == "" {
+		im.HAProxy = "pgforge/haproxy:3.2"
+	}
+	if im.Keepalived == "" {
+		im.Keepalived = "pgforge/keepalived:2.3"
+	}
+	if im.PgBouncer == "" {
+		im.PgBouncer = "pgforge/pgbouncer:1.26"
+	}
+}
+
+// Scope is the Patroni scope / cluster_name.
+func (c *Cluster) Scope() string { return "pgf-" + c.Name }
+
+// With returns servers that have role r, sorted by name for stable output.
+func (c *Cluster) With(r Role) []Server {
+	var out []Server
+	for _, s := range c.Servers {
+		if s.Has(r) {
+			out = append(out, s)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// Server returns the server named name.
+func (c *Cluster) Server(name string) (Server, bool) {
+	for _, s := range c.Servers {
+		if s.Name == name {
+			return s, true
+		}
+	}
+	return Server{}, false
+}
+
+// Severity of a validation finding.
+type Severity string
+
+const (
+	Blocker Severity = "blocker"
+	Warning Severity = "warning"
+	Info    Severity = "info"
+)
+
+// Finding is one result of Validate.
+type Finding struct {
+	Severity Severity `json:"severity"`
+	Rule     string   `json:"rule"`
+	Message  string   `json:"message"`
+}
+
+func (f Finding) String() string { return fmt.Sprintf("[%s] %s: %s", f.Severity, f.Rule, f.Message) }
+
+// Blocked reports whether any finding is a blocker.
+func Blocked(fs []Finding) bool {
+	for _, f := range fs {
+		if f.Severity == Blocker {
+			return true
+		}
+	}
+	return false
+}
+
+// Validate applies the hard rules of plan §3.1 plus structural checks.
+func (c *Cluster) Validate() []Finding {
+	var fs []Finding
+	add := func(sev Severity, rule, format string, a ...any) {
+		fs = append(fs, Finding{sev, rule, fmt.Sprintf(format, a...)})
+	}
+	lab := c.Profile == ProfileLab
+
+	if c.Name == "" || strings.ContainsAny(c.Name, " /:") {
+		add(Blocker, "name", "cluster name is required and must not contain spaces, '/' or ':'")
+	}
+	switch c.Profile {
+	case ProfileLab, ProfileMinimalWitness, ProfileMinimalHA, ProfileStandard, ProfileProduction:
+	default:
+		add(Blocker, "profile", "unknown profile %q", c.Profile)
+	}
+
+	// Unique names / IPs.
+	names, ips := map[string]bool{}, map[string]bool{}
+	for _, s := range c.Servers {
+		if s.Name == "" {
+			add(Blocker, "server.name", "every server needs a name")
+		} else if names[s.Name] {
+			add(Blocker, "server.name", "duplicate server name %q", s.Name)
+		}
+		names[s.Name] = true
+		if _, err := netip.ParseAddr(s.IP); err != nil {
+			add(Blocker, "server.ip", "server %q: invalid ip %q", s.Name, s.IP)
+		} else if ips[s.IP] {
+			add(Blocker, "server.ip", "duplicate ip %s", s.IP)
+		}
+		ips[s.IP] = true
+		if len(s.Roles) == 0 {
+			add(Blocker, "server.roles", "server %q has no roles", s.Name)
+		}
+	}
+
+	db, etcd, lb := c.With(RoleDB), c.With(RoleEtcd), c.With(RoleLB)
+	ctrl, repo := c.With(RoleController), c.With(RoleRepo)
+
+	// etcd membership: odd, 3 or 5 (1 only in Lab).
+	switch n := len(etcd); {
+	case n == 1 && lab:
+		add(Warning, "etcd.count", "single etcd member: no fault tolerance (Lab only)")
+	case n == 3 || n == 5:
+	default:
+		add(Blocker, "etcd.count", "etcd must have 3 or 5 members (1 only in Lab); got %d", n)
+	}
+
+	// PostgreSQL nodes.
+	switch n := len(db); {
+	case n == 0:
+		add(Blocker, "db.count", "at least one PostgreSQL node is required")
+	case n == 1 && !lab:
+		add(Blocker, "db.count", "at least 2 PostgreSQL nodes are required outside Lab")
+	case n == 2:
+		witness := false
+		for _, e := range etcd {
+			if !e.Has(RoleDB) {
+				witness = true
+			}
+		}
+		if !witness {
+			add(Blocker, "db.witness", "with 2 PostgreSQL nodes an etcd witness on a third server is required")
+		}
+	}
+	if len(db) == 2 && c.Replication.SynchronousMode != "off" {
+		if c.Replication.SynchronousStrict {
+			add(Blocker, "sync.nodes", "strict synchronous mode with 2 PostgreSQL nodes stops writes when the replica is down; use 3 nodes")
+		} else {
+			add(Warning, "sync.nodes", "synchronous mode with 2 PostgreSQL nodes degrades to async when the replica is down")
+		}
+	}
+	if c.Replication.SynchronousNodes >= len(db) && len(db) > 0 && c.Replication.SynchronousMode != "off" {
+		add(Blocker, "sync.count", "synchronous_node_count (%d) must be lower than the number of PostgreSQL nodes (%d)", c.Replication.SynchronousNodes, len(db))
+	}
+	switch c.Replication.SynchronousMode {
+	case "on", "off", "quorum":
+	default:
+		add(Blocker, "sync.mode", "synchronous_mode must be on, off or quorum")
+	}
+
+	// Load balancers and VIP.
+	if !lab {
+		if len(lb) < 2 {
+			add(Blocker, "lb.count", "a VIP needs at least 2 HAProxy+keepalived servers; got %d", len(lb))
+		}
+		vip, err := netip.ParseAddr(c.Network.VIP)
+		if err != nil {
+			add(Blocker, "network.vip", "invalid VIP %q", c.Network.VIP)
+		} else if ips[vip.String()] {
+			add(Blocker, "network.vip", "VIP %s equals a server address", vip)
+		}
+		for _, s := range lb {
+			if s.Interface == "" {
+				add(Blocker, "lb.interface", "LB server %q needs the VIP interface name", s.Name)
+			}
+		}
+		if c.Network.VRID < 1 || c.Network.VRID > 255 {
+			add(Blocker, "network.vrid", "VRID must be between 1 and 255")
+		}
+	}
+	for _, list := range [][]string{c.Network.ClientNets, c.Network.AdminNets} {
+		for _, n := range list {
+			p, err := netip.ParsePrefix(n)
+			if err != nil {
+				add(Blocker, "network.cidr", "invalid CIDR %q", n)
+			} else if p.Bits() == 0 {
+				add(Blocker, "network.cidr", "%s opens the service to everyone; 0.0.0.0/0 is not allowed", n)
+			}
+		}
+	}
+	if len(c.Network.ClientNets) == 0 && !lab {
+		add(Blocker, "network.client_nets", "at least one client CIDR is required")
+	}
+	if c.Network.ClusterCIDR != "" {
+		p, err := netip.ParsePrefix(c.Network.ClusterCIDR)
+		if err != nil {
+			add(Blocker, "network.cluster_cidr", "invalid cluster CIDR %q", c.Network.ClusterCIDR)
+		} else {
+			for _, s := range c.Servers {
+				if a, err := netip.ParseAddr(s.IP); err == nil && !p.Contains(a) {
+					add(Warning, "network.cluster_cidr", "server %q (%s) is outside cluster CIDR %s", s.Name, s.IP, p)
+				}
+			}
+		}
+	} else {
+		add(Blocker, "network.cluster_cidr", "cluster_cidr is required (used for pg_hba and firewall)")
+	}
+
+	// Controller and repo placement.
+	if len(ctrl) != 1 {
+		add(Blocker, "controller.count", "exactly one controller server is required; got %d", len(ctrl))
+	}
+	for _, s := range ctrl {
+		if s.Has(RoleDB) {
+			if lab {
+				add(Warning, "controller.colocated", "controller on a database node (allowed in Lab only)")
+			} else {
+				add(Blocker, "controller.colocated", "controller %q must not run on a database node outside Lab", s.Name)
+			}
+		}
+		if s.Has(RoleEtcd) {
+			add(Warning, "controller.quorum", "controller %q is an etcd member: it shares the DCS quorum", s.Name)
+		}
+	}
+	if len(repo) == 0 && !lab {
+		add(Blocker, "repo.count", "a pgBackRest repository host is required")
+	}
+	for _, s := range repo {
+		if s.Has(RoleDB) && !lab {
+			add(Blocker, "repo.colocated", "backup repository %q must not live on a database node", s.Name)
+		}
+	}
+
+	// LB colocated with DB: VIP traffic and postgres share the host (§6.2).
+	for _, s := range lb {
+		if s.Has(RoleDB) && c.Network.Ports.RW == c.Network.Ports.Postgres && c.Network.VIP == s.IP {
+			add(Blocker, "ports.conflict", "on %q HAProxy and postgres would bind the same address:port", s.Name)
+		}
+	}
+
+	// Heterogeneous RAM (>25%) among promotable nodes (§8b.6).
+	minR, maxR := 0, 0
+	for _, s := range db {
+		if s.RAMMB == 0 {
+			continue
+		}
+		if minR == 0 || s.RAMMB < minR {
+			minR = s.RAMMB
+		}
+		if s.RAMMB > maxR {
+			maxR = s.RAMMB
+		}
+	}
+	if minR > 0 && float64(maxR-minR)/float64(minR) > 0.25 {
+		add(Warning, "db.ram", "database nodes differ in RAM by more than 25%% (%d MB vs %d MB)", minR, maxR)
+	}
+
+	if c.PGMajor < 17 {
+		add(Blocker, "pg.major", "PGForge v1 supports PostgreSQL 18 only (compat.yaml)")
+	}
+	switch c.TimescaleLicense {
+	case "timescale", "apache":
+	default:
+		add(Blocker, "timescaledb.license", "timescaledb_license must be timescale or apache")
+	}
+	switch c.Replication.Watchdog {
+	case "off", "automatic", "required":
+	default:
+		add(Blocker, "watchdog", "watchdog must be off, automatic or required")
+	}
+	if c.Replication.Watchdog == "off" && !lab {
+		add(Warning, "watchdog", "watchdog is off: split-brain protection relies on Patroni alone")
+	}
+	return fs
+}
+
+// MinRAMMB returns the RAM of the smallest promotable DB node (0 if unknown).
+// Cluster-wide memory settings are sized for it, since any node may become primary.
+func (c *Cluster) MinRAMMB() int {
+	m := 0
+	for _, s := range c.With(RoleDB) {
+		if s.NoFailover || s.RAMMB == 0 {
+			continue
+		}
+		if m == 0 || s.RAMMB < m {
+			m = s.RAMMB
+		}
+	}
+	return m
+}
+
+// MinCPUs returns the CPU count of the smallest promotable DB node.
+func (c *Cluster) MinCPUs() int {
+	m := 0
+	for _, s := range c.With(RoleDB) {
+		if s.NoFailover || s.CPUs == 0 {
+			continue
+		}
+		if m == 0 || s.CPUs < m {
+			m = s.CPUs
+		}
+	}
+	return m
+}

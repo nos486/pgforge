@@ -1,0 +1,22 @@
+# Rendered by PGForge: pgBackRest repository host (TLS server, no SSH).
+name: pgbackrest
+services:
+  pgbackrest:
+    image: {{ .Image .C.Images.Postgres }}
+    container_name: pgbackrest
+    network_mode: host
+    init: true
+    user: "999:999"
+    command: ["pgbackrest", "server"]
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PGBACKREST_CONFIG: /etc/pgbackrest/pgbackrest.conf
+    volumes:
+      - ./config:/etc/pgbackrest:ro
+      - ./data/repo:{{ .C.Backup.RepoPath }}
+      - ./logs:/var/log/pgbackrest
+    logging:
+      driver: json-file
+      options: { max-size: "50m", max-file: "5", compress: "true" }

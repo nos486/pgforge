@@ -1,0 +1,31 @@
+; Rendered by PGForge (plan §9.8): database node.
+[global]
+repo1-host={{ .Repo.IP }}
+repo1-host-port={{ .P.PgBackRest }}
+repo1-host-type=tls
+repo1-host-cert-file=/etc/pgbackrest/certs/client.crt
+repo1-host-key-file=/etc/pgbackrest/certs/client.key
+repo1-host-ca-file=/etc/pgbackrest/certs/ca.crt
+compress-type=zst
+compress-level=3
+process-max={{ .C.Backup.ProcessMax }}
+archive-async=y
+spool-path=/var/spool/pgbackrest
+archive-push-queue-max={{ .C.Backup.PushQueueMax }}
+archive-get-queue-max=2GiB
+start-fast=y
+delta=y
+log-level-console=warn
+log-level-file=info
+log-path=/var/log/pgbackrest
+tls-server-address={{ .S.IP }}
+tls-server-port={{ .P.PgBackRest }}
+tls-server-cert-file=/etc/pgbackrest/certs/server.crt
+tls-server-key-file=/etc/pgbackrest/certs/server.key
+tls-server-ca-file=/etc/pgbackrest/certs/ca.crt
+tls-server-auth=pgbackrest-repo={{ .C.Backup.Stanza }}
+
+[{{ .C.Backup.Stanza }}]
+pg1-path=/var/lib/postgresql/data/pgdata
+pg1-socket-path=/var/run/postgresql
+pg1-port={{ .P.Postgres }}

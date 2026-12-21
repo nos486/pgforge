@@ -1,0 +1,26 @@
+# Rendered by PGForge (plan §9.6). PgBouncer talks only to the local postgres over the unix socket.
+name: pgbouncer
+services:
+  pgbouncer:
+    image: {{ .Image .C.Images.PgBouncer }}
+    container_name: pgbouncer
+    network_mode: host
+    user: "1002:1002"
+    command: ["pgbouncer", "/etc/pgbouncer/pgbouncer.ini"]
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ulimits:
+      nofile: { soft: 65536, hard: 65536 }
+    volumes:
+      - ./config:/etc/pgbouncer:ro
+      - ./data:/var/run/pgbouncer
+      - ./logs:/var/log/pgbouncer
+      - pg_run:/var/run/postgresql
+    logging:
+      driver: json-file
+      options: { max-size: "50m", max-file: "5", compress: "true" }
+volumes:
+  pg_run:
+    external: true
+    name: pg_run

@@ -1,0 +1,85 @@
+# Rendered by PGForge (plan §9.4). Health checks hit Patroni REST; traffic goes to PgBouncer.
+global
+    master-worker
+    maxconn 20000
+    log stdout format raw local0 info
+    stats socket /var/lib/haproxy/admin.sock mode 600 level admin expose-fd listeners
+    ssl-default-server-options ssl-min-ver TLSv1.2
+
+defaults
+    mode tcp
+    log global
+    option tcplog
+    option dontlognull
+    option clitcpka
+    option srvtcpka
+    retries 2
+    timeout connect 4s
+    timeout client  30m
+    timeout server  30m
+    timeout check   5s
+{{ $chk := printf "check port %d check-ssl verify required ca-file /usr/local/etc/haproxy/certs/ca.crt crt /usr/local/etc/haproxy/certs/haproxy-client.pem" .P.PatroniAPI }}
+# ---------- RW: primary only ----------
+listen pg_rw
+    bind {{ .C.Network.VIP }}:{{ .P.RW }}
+    maxconn 10000
+    option httpchk
+    http-check send meth GET uri /primary
+    http-check expect status 200
+    default-server inter 2s fastinter 1s downinter 2s fall 3 rise 2 on-marked-down shutdown-sessions {{ $chk }}
+{{- range .DB }}
+    server {{ .Name }} {{ .IP }}:{{ $.P.PgBouncer }}
+{{- end }}
+
+# ---------- RO: healthy replicas within lag ----------
+frontend pg_ro
+    bind {{ .C.Network.VIP }}:{{ .P.RO }}
+    maxconn 10000
+{{- if .C.Replication.ROFallbackToPrimary }}
+    use_backend pg_ro_primary if { nbsrv(pg_ro_replicas) eq 0 }
+{{- end }}
+    default_backend pg_ro_replicas
+
+backend pg_ro_replicas
+    balance leastconn
+    option httpchk
+    http-check send meth GET uri /replica?lag={{ .C.Replication.ROMaxLag }}&tag_noloadbalance=false
+    http-check expect status 200
+    default-server inter 2s fall 3 rise 3 on-marked-down shutdown-sessions {{ $chk }}
+{{- range .DB }}
+    server {{ .Name }} {{ .IP }}:{{ $.P.PgBouncer }}
+{{- end }}
+{{- if .C.Replication.ROFallbackToPrimary }}
+
+backend pg_ro_primary
+    option httpchk
+    http-check send meth GET uri /primary
+    http-check expect status 200
+    default-server inter 2s fall 3 rise 2 on-marked-down shutdown-sessions {{ $chk }}
+{{- range .DB }}
+    server {{ .Name }} {{ .IP }}:{{ $.P.PgBouncer }}
+{{- end }}
+{{- end }}
+{{- if .C.Network.EnableRWDirect }}
+
+# ---------- RW direct, bypassing PgBouncer (admin networks only) ----------
+listen pg_rw_direct
+    bind {{ .C.Network.VIP }}:{{ .P.RWDirect }}
+    option httpchk
+    http-check send meth GET uri /primary
+    http-check expect status 200
+    default-server inter 2s fall 3 rise 2 on-marked-down shutdown-sessions {{ $chk }}
+{{- range .DB }}
+    server {{ .Name }} {{ .IP }}:{{ $.P.Postgres }}
+{{- end }}
+{{- end }}
+
+# ---------- stats + metrics ----------
+frontend stats
+    mode http
+    bind {{ .S.IP }}:{{ .P.HAStats }} ssl crt /usr/local/etc/haproxy/certs/haproxy-server.pem
+    http-request use-service prometheus-exporter if { path /metrics }
+    stats enable
+    stats uri /stats
+    stats refresh 5s
+    stats auth admin:{{ secret "haproxy_stats" }}

@@ -1,0 +1,92 @@
+# Rendered by PGForge (plan §6.4). Validated with `nft -c -f` before loading. Only table inet pgforge is replaced atomically;
+# never "flush ruleset" (that would remove Docker's rules).
+table inet pgforge
+delete table inet pgforge
+table inet pgforge {
+  set cluster_nodes { type ipv4_addr; elements = { {{ ips .DB }} } }
+{{- if .LB }}
+  set lb_nodes      { type ipv4_addr; elements = { {{ ips .LB }} } }
+{{- end }}
+  set etcd_nodes    { type ipv4_addr; elements = { {{ ips .Etcd }} } }
+  set controller    { type ipv4_addr; elements = { {{ .Ctrl.IP }} } }
+{{- if .Repo.IP }}
+  set repo_nodes    { type ipv4_addr; elements = { {{ .Repo.IP }} } }
+{{- end }}
+{{- if .C.Network.AdminNets }}
+  set admin_nets    { type ipv4_addr; flags interval; elements = { {{ join .C.Network.AdminNets }} } }
+{{- end }}
+{{- if .C.Network.ClientNets }}
+  set client_nets   { type ipv4_addr; flags interval; elements = { {{ join .C.Network.ClientNets }} } }
+{{- end }}
+
+  chain input {
+    type filter hook input priority filter - 5; policy drop;
+    ct state established,related accept
+    ct state invalid drop
+    iif lo accept
+    meta l4proto { icmp, ipv6-icmp } accept
+    tcp dport 22 ip saddr @controller accept
+{{- if .C.Network.AdminNets }}
+    tcp dport 22 ip saddr @admin_nets accept
+{{- end }}
+    tcp dport {{ .P.Agent }} ip saddr @controller accept
+    tcp dport 9100 ip saddr @controller accept
+{{- if .S.Has "lb" }}
+
+    # ---- the only client entry: HAProxy on the VIP ----
+    ip daddr {{ .C.Network.VIP }} tcp dport { {{ .P.RW }}, {{ .P.RO }} } ip saddr @client_nets accept
+{{- if and .C.Network.EnableRWDirect .C.Network.AdminNets }}
+    ip daddr {{ .C.Network.VIP }} tcp dport {{ .P.RWDirect }} ip saddr @admin_nets accept
+{{- end }}
+    tcp dport {{ .P.HAStats }} ip saddr @controller accept
+    ip protocol vrrp ip saddr @lb_nodes accept
+{{- end }}
+{{- if .S.Has "db" }}
+
+    # ---- database node ----
+    ip daddr {{ .S.IP }} tcp dport {{ .P.Postgres }} ip saddr @cluster_nodes accept
+{{- if .Repo.IP }}
+    ip daddr {{ .S.IP }} tcp dport {{ .P.Postgres }} ip saddr @repo_nodes accept
+{{- end }}
+    ip daddr {{ .S.IP }} tcp dport {{ .P.Postgres }} ip saddr @controller accept
+{{- if .LB }}
+    tcp dport {{ .P.PgBouncer }} ip saddr @lb_nodes accept
+    tcp dport {{ .P.PatroniAPI }} ip saddr @lb_nodes accept
+{{- end }}
+    tcp dport {{ .P.PatroniAPI }} ip saddr @cluster_nodes accept
+    tcp dport {{ .P.PatroniAPI }} ip saddr @controller accept
+{{- if .Repo.IP }}
+    tcp dport {{ .P.PgBackRest }} ip saddr @repo_nodes accept
+{{- end }}
+    tcp dport { 9187, 9127 } ip saddr @controller accept
+{{- end }}
+{{- if .S.Has "etcd" }}
+
+    # ---- etcd member ----
+    tcp dport {{ .P.EtcdClient }} ip saddr @cluster_nodes accept
+    tcp dport {{ .P.EtcdClient }} ip saddr @etcd_nodes accept
+    tcp dport {{ .P.EtcdClient }} ip saddr @controller accept
+    tcp dport {{ .P.EtcdPeer }} ip saddr @etcd_nodes accept
+    tcp dport {{ .P.EtcdMetrics }} ip saddr @controller accept
+{{- end }}
+{{- if .S.Has "repo" }}
+
+    # ---- backup repository ----
+    tcp dport {{ .P.PgBackRest }} ip saddr @cluster_nodes accept
+{{- end }}
+{{- if .S.Has "controller" }}
+
+    # ---- controller: panel, registry, NTP ----
+{{- if .C.Network.AdminNets }}
+    tcp dport 443 ip saddr @admin_nets accept
+{{- end }}
+    # Registry and NTP for every managed node (nft sets cannot be listed inside { }).
+{{- range $set := .NodeSets }}
+    tcp dport {{ $.P.Registry }} ip saddr @{{ $set }} accept
+    udp dport 123 ip saddr @{{ $set }} accept
+{{- end }}
+{{- end }}
+
+    limit rate 5/second log prefix "pgforge-drop: " level info
+  }
+}

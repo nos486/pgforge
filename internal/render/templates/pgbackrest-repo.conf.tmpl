@@ -1,0 +1,39 @@
+; Rendered by PGForge (plan §9.8): repository host.
+[global]
+repo1-path={{ .C.Backup.RepoPath }}
+repo1-retention-full={{ .C.Backup.RetentionFull }}
+repo1-retention-diff={{ .C.Backup.RetentionDiff }}
+{{- if .C.Backup.CipherRequired }}
+repo1-cipher-type=aes-256-cbc
+repo1-cipher-pass={{ secret "pgbackrest_cipher" }}
+{{- end }}
+compress-type=zst
+compress-level=3
+process-max={{ .C.Backup.ProcessMax }}
+start-fast=y
+delta=y
+{{- if .C.Backup.BackupStandby }}
+backup-standby=y
+{{- end }}
+log-level-console=warn
+log-level-file=info
+log-path=/var/log/pgbackrest
+tls-server-address={{ .S.IP }}
+tls-server-port={{ .P.PgBackRest }}
+tls-server-cert-file=/etc/pgbackrest/certs/server.crt
+tls-server-key-file=/etc/pgbackrest/certs/server.key
+tls-server-ca-file=/etc/pgbackrest/certs/ca.crt
+tls-server-auth=pgbackrest-client={{ .C.Backup.Stanza }}
+
+[{{ .C.Backup.Stanza }}]
+{{- range $i, $d := .DB }}
+pg{{ inc $i }}-host={{ $d.IP }}
+pg{{ inc $i }}-host-port={{ $.P.PgBackRest }}
+pg{{ inc $i }}-host-type=tls
+pg{{ inc $i }}-host-cert-file=/etc/pgbackrest/certs/client.crt
+pg{{ inc $i }}-host-key-file=/etc/pgbackrest/certs/client.key
+pg{{ inc $i }}-host-ca-file=/etc/pgbackrest/certs/ca.crt
+pg{{ inc $i }}-path=/var/lib/postgresql/data/pgdata
+pg{{ inc $i }}-socket-path=/var/run/postgresql
+pg{{ inc $i }}-port={{ $.P.Postgres }}
+{{- end }}

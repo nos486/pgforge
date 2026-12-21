@@ -1,0 +1,425 @@
+// Command pgforge is the PGForge controller and operator CLI.
+//
+//	pgforge serve            run the controller (UI/API)
+//	pgforge validate         check a cluster spec against the plan's hard rules
+//	pgforge render           render every /app file of a cluster spec
+//	pgforge tune             RAM-based PostgreSQL starting values (plan §10)
+//	pgforge compat check     validate compat.yaml / a host OS
+//	pgforge ca init|issue    internal certificate authority
+//	pgforge catalog gen|build  parameter catalog from pg_settings
+//	pgforge bundle keygen|build|verify  signed offline bundle (plan §13)
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"sort"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/nos486/pgforge/internal/ca"
+	"github.com/nos486/pgforge/internal/catalog"
+	"github.com/nos486/pgforge/internal/compat"
+	"github.com/nos486/pgforge/internal/controller"
+	"github.com/nos486/pgforge/internal/render"
+	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgforge/internal/tune"
+	"github.com/nos486/pgforge/internal/version"
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(2)
+	}
+	var err error
+	args := os.Args[2:]
+	switch os.Args[1] {
+	case "serve":
+		err = cmdServe(args)
+	case "validate":
+		err = cmdValidate(args)
+	case "render":
+		err = cmdRender(args)
+	case "tune":
+		err = cmdTune(args)
+	case "compat":
+		err = cmdCompat(args)
+	case "ca":
+		err = cmdCA(args)
+	case "catalog":
+		err = cmdCatalog(args)
+	case "bundle":
+		err = cmdBundle(args)
+	case "version", "--version", "-v":
+		fmt.Printf("pgforge %s (%s)\n", version.Version, version.Commit)
+	case "help", "-h", "--help":
+		usage()
+	default:
+		fmt.Fprintf(os.Stderr, "unknown command %q\n\n", os.Args[1])
+		usage()
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+}
+
+func usage() {
+	fmt.Fprint(os.Stderr, `PGForge: offline PostgreSQL HA platform
+
+Usage: pgforge <command> [flags]
+
+Commands:
+  serve                     run the controller API and UI
+  validate -f spec.yaml     check a cluster spec (topology rules, parameters, memory)
+  render -f spec.yaml -o DIR [-server NAME]
+                            render the /app files of every server
+  tune -ram-mb N            RAM-based PostgreSQL starting values
+  compat check [-f compat.yaml] [-os ID -os-version V -arch A]
+  ca init -dir DIR          create the internal CA
+  ca issue -dir DIR -cn NAME [-ip IP,...] [-dns N,...] [-usage server|client|both] -out PREFIX
+  catalog gen -image IMG -o FILE     dump pg_settings from an image and build the catalog
+  catalog build -dump FILE -o FILE   build the catalog from a pg_settings dump
+  bundle keygen -out PREFIX
+  bundle build -key FILE -o FILE [flags]
+  bundle verify -pub FILE[,FILE] [-extract DIR] BUNDLE
+  version
+`)
+}
+
+func cmdServe(args []string) error {
+	fs := flag.NewFlagSet("serve", flag.ExitOnError)
+	listen := fs.String("listen", ":8443", "listen address")
+	dataDir := fs.String("data", "/app/pgforge/data", "state directory (SQLite, CA, bundles)")
+	compatPath := fs.String("compat", "/app/pgforge/config/compat.yaml", "compat.yaml path")
+	catalogDir := fs.String("catalog", "/app/pgforge/config/catalog", "directory of pg<major>.json catalogs")
+	tlsCert := fs.String("tls-cert", "", "TLS certificate (default: issued from the internal CA)")
+	tlsKey := fs.String("tls-key", "", "TLS key")
+	fs.Parse(args)
+
+	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	cf, err := compat.Load(*compatPath)
+	if err != nil {
+		return err
+	}
+	st, err := store.Open(*dataDir)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+
+	cats := map[int]*catalog.Catalog{}
+	if m, _ := filepath.Glob(filepath.Join(*catalogDir, "pg*.json")); len(m) > 0 {
+		for _, p := range m {
+			c, err := catalog.Load(p)
+			if err != nil {
+				return fmt.Errorf("catalog %s: %w", p, err)
+			}
+			cats[c.PGMajor] = c
+		}
+	}
+
+	token, err := bootstrapToken(*dataDir, log)
+	if err != nil {
+		return err
+	}
+	cert, key, err := serverCert(*dataDir, *tlsCert, *tlsKey)
+	if err != nil {
+		return err
+	}
+	srv := &controller.Server{Store: st, Compat: cf, Catalogs: cats, Token: token, Version: version.Version, Log: log}
+	hs := &http.Server{Addr: *listen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = hs.Shutdown(sctx)
+	}()
+	log.Info("pgforge controller listening", "addr", *listen, "version", version.Version, "catalogs", len(cats))
+	if err := hs.ListenAndServeTLS(cert, key); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+// bootstrapToken creates the one-time admin token on first start (plan §1b.3)
+// and prints it once; afterwards only its presence on disk is used.
+func bootstrapToken(dir string, log *slog.Logger) (string, error) {
+	p := filepath.Join(dir, "admin.token")
+	if b, err := os.ReadFile(p); err == nil {
+		return strings.TrimSpace(string(b)), nil
+	}
+	b := make([]byte, 24)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	tok := hex.EncodeToString(b)
+	if err := os.WriteFile(p, []byte(tok+"\n"), 0o600); err != nil {
+		return "", err
+	}
+	log.Warn("generated bootstrap admin token; store it safely", "file", p)
+	fmt.Fprintf(os.Stderr, "\n  PGForge admin token: %s\n\n", tok)
+	return tok, nil
+}
+
+// serverCert returns explicit cert/key paths, or issues a panel certificate
+// from the internal CA (created on first start) under dir/ca.
+func serverCert(dir, cert, key string) (string, string, error) {
+	if cert != "" && key != "" {
+		return cert, key, nil
+	}
+	caDir := filepath.Join(dir, "ca")
+	root, err := ca.Load(caDir)
+	if err != nil {
+		if root, err = ca.New("PGForge Internal CA"); err != nil {
+			return "", "", err
+		}
+		if err := root.Save(caDir); err != nil {
+			return "", "", err
+		}
+	}
+	cert, key = filepath.Join(caDir, "panel.crt"), filepath.Join(caDir, "panel.key")
+	if b, err := os.ReadFile(cert); err == nil {
+		if soon, _, _ := ca.ExpiresWithin(b, 30*24*time.Hour); !soon {
+			return cert, key, nil
+		}
+	}
+	host, _ := os.Hostname()
+	leaf, err := root.Issue(ca.Request{CommonName: "pgforge-panel", DNSNames: []string{host, "localhost"}, IPs: []string{"127.0.0.1"}, Usage: ca.Server})
+	if err != nil {
+		return "", "", err
+	}
+	if err := os.WriteFile(cert, leaf.CertPEM, 0o644); err != nil {
+		return "", "", err
+	}
+	return cert, key, os.WriteFile(key, leaf.KeyPEM, 0o600)
+}
+
+func loadSpec(path string) (*spec.Cluster, error) {
+	if path == "" {
+		return nil, errors.New("-f spec.yaml is required")
+	}
+	return spec.Load(path)
+}
+
+func cmdValidate(args []string) error {
+	fs := flag.NewFlagSet("validate", flag.ExitOnError)
+	f := fs.String("f", "", "cluster spec")
+	asJSON := fs.Bool("json", false, "JSON output")
+	fs.Parse(args)
+	c, err := loadSpec(*f)
+	if err != nil {
+		return err
+	}
+	findings := c.Validate()
+	var issues []tune.Issue
+	params, perr := render.ClusterParameters(c)
+	if perr == nil {
+		issues = tune.Validate(params, c.MinRAMMB())
+	} else {
+		findings = append(findings, spec.Finding{Severity: spec.Blocker, Rule: "parameters", Message: perr.Error()})
+	}
+	if *asJSON {
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{"findings": findings, "params": issues})
+	}
+	blocked := spec.Blocked(findings)
+	for _, x := range findings {
+		fmt.Println(x)
+	}
+	for _, i := range issues {
+		fmt.Printf("[%s] param %s: %s\n", i.Level, i.Param, i.Message)
+		if i.Level == tune.Blocker {
+			blocked = true
+		}
+	}
+	if blocked {
+		return errors.New("spec has blockers")
+	}
+	fmt.Println("spec is valid")
+	return nil
+}
+
+func cmdRender(args []string) error {
+	fs := flag.NewFlagSet("render", flag.ExitOnError)
+	f := fs.String("f", "", "cluster spec")
+	out := fs.String("o", "rendered", "output directory (one subdirectory per server)")
+	only := fs.String("server", "", "render only this server")
+	fs.Parse(args)
+	c, err := loadSpec(*f)
+	if err != nil {
+		return err
+	}
+	if fs := c.Validate(); spec.Blocked(fs) {
+		for _, x := range fs {
+			fmt.Fprintln(os.Stderr, x)
+		}
+		return errors.New("spec has blockers; fix them before rendering")
+	}
+	all, err := render.Cluster(c)
+	if err != nil {
+		return err
+	}
+	names := make([]string, 0, len(all))
+	for n := range all {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		if *only != "" && n != *only {
+			continue
+		}
+		for _, fl := range all[n] {
+			p := filepath.Join(*out, n, filepath.FromSlash(fl.Path))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				return err
+			}
+			if err := os.WriteFile(p, fl.Content, fl.Mode.Perm()|0o200); err != nil {
+				return err
+			}
+			fmt.Printf("%-12s %04o %4d:%-4d %s\n", n, fl.Mode, fl.UID, fl.GID, fl.Path)
+		}
+	}
+	return nil
+}
+
+func cmdTune(args []string) error {
+	fs := flag.NewFlagSet("tune", flag.ExitOnError)
+	ram := fs.Int("ram-mb", 0, "RAM of the smallest promotable DB node in MB")
+	fs.Parse(args)
+	if *ram <= 0 {
+		return errors.New("-ram-mb is required")
+	}
+	p := tune.Recommend(*ram)
+	keys := make([]string, 0, len(p))
+	for k := range p {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		fmt.Printf("%-36s %s\n", k, p[k])
+	}
+	e, err := tune.EstimateMemory(p, *ram)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("\nworst-case memory: %s of %s (%.0f%%, %s)\n", tune.HumanBytes(e.Total), tune.HumanBytes(e.RAM), e.Ratio*100, e.Level)
+	return nil
+}
+
+func cmdCompat(args []string) error {
+	if len(args) == 0 || args[0] != "check" {
+		return errors.New("usage: pgforge compat check [-f compat.yaml] [-pg 18] [-os ID -os-version V -arch A]")
+	}
+	fs := flag.NewFlagSet("compat check", flag.ExitOnError)
+	f := fs.String("f", "compat.yaml", "compat.yaml")
+	pg := fs.Int("pg", 18, "PostgreSQL major")
+	osID := fs.String("os", "", "os-release ID (rhel, rocky, alma, ubuntu)")
+	osVer := fs.String("os-version", "", "os-release VERSION_ID")
+	arch := fs.String("arch", "x86_64", "CPU architecture")
+	fs.Parse(args[1:])
+	cf, err := compat.Load(*f)
+	if err != nil {
+		return err
+	}
+	row, ok := cf.Find(*pg)
+	if !ok {
+		return fmt.Errorf("PostgreSQL %d is not in %s", *pg, *f)
+	}
+	fmt.Printf("%s: %s ok (row %s: PG %s, TimescaleDB %s, PostGIS %s, Patroni %s)\n", *f, cf.Release, row.ID, row.Postgres, row.TimescaleDB, row.PostGIS, row.Patroni)
+	if *osID != "" {
+		r := cf.CheckHost(row, *osID, *osVer, *arch)
+		if !r.Supported {
+			return errors.New(r.Reason)
+		}
+		fmt.Printf("host %s %s %s: supported\n", *osID, *osVer, *arch)
+	}
+	return nil
+}
+
+func cmdCA(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: pgforge ca init|issue ...")
+	}
+	switch args[0] {
+	case "init":
+		fs := flag.NewFlagSet("ca init", flag.ExitOnError)
+		dir := fs.String("dir", "ca", "CA directory")
+		cn := fs.String("cn", "PGForge Internal CA", "CA common name")
+		fs.Parse(args[1:])
+		if _, err := os.Stat(filepath.Join(*dir, "ca.key")); err == nil {
+			return fmt.Errorf("%s already contains a CA", *dir)
+		}
+		root, err := ca.New(*cn)
+		if err != nil {
+			return err
+		}
+		if err := root.Save(*dir); err != nil {
+			return err
+		}
+		fmt.Printf("CA created in %s (valid until %s)\n", *dir, root.Cert.NotAfter.Format(time.DateOnly))
+		return nil
+	case "issue":
+		fs := flag.NewFlagSet("ca issue", flag.ExitOnError)
+		dir := fs.String("dir", "ca", "CA directory")
+		cn := fs.String("cn", "", "certificate common name")
+		ips := fs.String("ip", "", "comma-separated IP SANs")
+		dns := fs.String("dns", "", "comma-separated DNS SANs")
+		usage := fs.String("usage", "both", "server, client or both")
+		out := fs.String("out", "", "output prefix (writes PREFIX.crt and PREFIX.key)")
+		fs.Parse(args[1:])
+		root, err := ca.Load(*dir)
+		if err != nil {
+			return err
+		}
+		u := map[string]ca.Usage{"server": ca.Server, "client": ca.Client, "both": ca.ServerClient}[*usage]
+		if u == 0 {
+			return fmt.Errorf("invalid -usage %q", *usage)
+		}
+		leaf, err := root.Issue(ca.Request{CommonName: *cn, IPs: split(*ips), DNSNames: split(*dns), Usage: u})
+		if err != nil {
+			return err
+		}
+		if *out == "" {
+			*out = *cn
+		}
+		if err := os.WriteFile(*out+".crt", leaf.CertPEM, 0o644); err != nil {
+			return err
+		}
+		if err := os.WriteFile(*out+".key", leaf.KeyPEM, 0o600); err != nil {
+			return err
+		}
+		fmt.Printf("issued %s.crt (CN=%s, until %s)\n", *out, *cn, leaf.Cert.NotAfter.Format(time.DateOnly))
+		return nil
+	}
+	return fmt.Errorf("unknown ca command %q", args[0])
+}
+
+func split(s string) []string {
+	if s == "" {
+		return nil
+	}
+	var out []string
+	for _, x := range strings.Split(s, ",") {
+		if x = strings.TrimSpace(x); x != "" {
+			out = append(out, x)
+		}
+	}
+	return out
+}

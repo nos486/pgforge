@@ -1,0 +1,386 @@
+// Package controller is the PGForge controller API (plan §1, §8, §8b). Phase 0
+// provides the skeleton: cluster desired state with optimistic locking and
+// immutable versions, validation, Plan (render + checks), the parameter
+// catalog, and the audit log. Apply/rollout arrives in phase 1.
+package controller
+
+import (
+	"crypto/subtle"
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/nos486/pgforge/internal/catalog"
+	"github.com/nos486/pgforge/internal/compat"
+	"github.com/nos486/pgforge/internal/render"
+	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgforge/internal/tune"
+)
+
+//go:embed ui/*
+var uiFS embed.FS
+
+// Server is the controller HTTP API.
+type Server struct {
+	Store    *store.Store
+	Compat   *compat.File
+	Catalogs map[int]*catalog.Catalog
+	Token    string // bootstrap admin token; RBAC/LDAP arrive in phase 3
+	Version  string
+	Log      *slog.Logger
+}
+
+// Handler returns the HTTP handler.
+func (s *Server) Handler() http.Handler {
+	api := http.NewServeMux()
+	api.HandleFunc("GET /api/v1/compat", s.getCompat)
+	api.HandleFunc("POST /api/v1/validate", s.validate)
+	api.HandleFunc("GET /api/v1/tune", s.tune)
+	api.HandleFunc("GET /api/v1/clusters", s.listClusters)
+	api.HandleFunc("GET /api/v1/clusters/{name}", s.getCluster)
+	api.HandleFunc("PUT /api/v1/clusters/{name}", s.putCluster)
+	api.HandleFunc("GET /api/v1/clusters/{name}/history", s.history)
+	api.HandleFunc("GET /api/v1/clusters/{name}/plan", s.plan)
+	api.HandleFunc("GET /api/v1/catalog/{major}", s.getCatalog)
+	api.HandleFunc("POST /api/v1/catalog/{major}/check", s.checkParam)
+	api.HandleFunc("GET /api/v1/audit", s.audit)
+
+	root := http.NewServeMux()
+	root.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "version": s.Version})
+	})
+	root.Handle("/api/", s.auth(api))
+	sub, _ := fs.Sub(uiFS, "ui")
+	root.Handle("/", http.FileServerFS(sub))
+	return securityHeaders(root)
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Content-Security-Policy", "default-src 'self'")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) auth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || s.Token == "" || subtle.ConstantTimeCompare([]byte(tok), []byte(s.Token)) != 1 {
+			writeErr(w, http.StatusUnauthorized, errors.New("unauthorized"))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func actor(r *http.Request) string {
+	if a := r.Header.Get("X-PGForge-Actor"); a != "" {
+		return a
+	}
+	return "admin"
+}
+
+func (s *Server) getCompat(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.Compat)
+}
+
+// parseSpec accepts YAML or JSON (JSON is valid YAML).
+func parseSpec(r io.Reader) (*spec.Cluster, string, error) {
+	b, err := io.ReadAll(io.LimitReader(r, 4<<20))
+	if err != nil {
+		return nil, "", err
+	}
+	var c spec.Cluster
+	dec := yaml.NewDecoder(strings.NewReader(string(b)))
+	dec.KnownFields(true)
+	if err := dec.Decode(&c); err != nil {
+		return nil, "", fmt.Errorf("spec: %w", err)
+	}
+	c.ApplyDefaults()
+	out, err := yaml.Marshal(&c)
+	return &c, string(out), err
+}
+
+// ValidationReport combines topology findings and parameter checks.
+type ValidationReport struct {
+	Blocked  bool                 `json:"blocked"`
+	Findings []spec.Finding       `json:"findings"`
+	Params   []tune.Issue         `json:"params"`
+	Memory   *tune.MemoryEstimate `json:"memory,omitempty"`
+}
+
+func (s *Server) report(c *spec.Cluster) ValidationReport {
+	rep := ValidationReport{Findings: append([]spec.Finding{}, c.Validate()...), Params: []tune.Issue{}}
+	if _, ok := s.Compat.Find(c.PGMajor); !ok {
+		rep.Findings = append(rep.Findings, spec.Finding{Severity: spec.Blocker, Rule: "compat", Message: fmt.Sprintf("PostgreSQL %d is not in compat.yaml", c.PGMajor)})
+	}
+	params, err := render.ClusterParameters(c)
+	if err != nil {
+		rep.Findings = append(rep.Findings, spec.Finding{Severity: spec.Blocker, Rule: "parameters", Message: err.Error()})
+	} else {
+		if cat := s.Catalogs[c.PGMajor]; cat != nil {
+			for k, v := range c.Parameters {
+				if err := cat.Check(k, v); err != nil {
+					rep.Params = append(rep.Params, tune.Issue{Level: tune.Blocker, Param: k, Message: err.Error()})
+				}
+			}
+		}
+		rep.Params = append(rep.Params, tune.Validate(params, c.MinRAMMB())...)
+		if ram := c.MinRAMMB(); ram > 0 {
+			if e, err := tune.EstimateMemory(params, ram); err == nil {
+				rep.Memory = &e
+			}
+		}
+	}
+	for _, s := range c.With(spec.RoleDB) {
+		if _, err := render.NodeParameters(s); err != nil {
+			rep.Findings = append(rep.Findings, spec.Finding{Severity: spec.Blocker, Rule: "overrides", Message: err.Error()})
+		}
+	}
+	rep.Blocked = spec.Blocked(rep.Findings)
+	for _, i := range rep.Params {
+		if i.Level == tune.Blocker {
+			rep.Blocked = true
+		}
+	}
+	return rep
+}
+
+func (s *Server) validate(w http.ResponseWriter, r *http.Request) {
+	c, _, err := parseSpec(r.Body)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.report(c))
+}
+
+func (s *Server) tune(w http.ResponseWriter, r *http.Request) {
+	ram, err := strconv.Atoi(r.URL.Query().Get("ram_mb"))
+	if err != nil || ram <= 0 {
+		writeErr(w, http.StatusBadRequest, errors.New("ram_mb is required"))
+		return
+	}
+	p := tune.Recommend(ram)
+	e, _ := tune.EstimateMemory(p, ram)
+	writeJSON(w, http.StatusOK, map[string]any{"parameters": p, "memory": e})
+}
+
+func (s *Server) listClusters(w http.ResponseWriter, r *http.Request) {
+	l, err := s.Store.ListClusters(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if l == nil {
+		l = []store.ClusterRow{}
+	}
+	writeJSON(w, http.StatusOK, l)
+}
+
+func (s *Server) getCluster(w http.ResponseWriter, r *http.Request) {
+	row, err := s.Store.GetCluster(r.Context(), r.PathValue("name"))
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, row)
+}
+
+// putCluster stores a new desired-state version. Headers:
+// If-Match: <base version> (0 for create), X-PGForge-Reason: <why> (required).
+func (s *Server) putCluster(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	c, text, err := parseSpec(r.Body)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if c.Name != name {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("spec name %q does not match URL %q", c.Name, name))
+		return
+	}
+	base, err := strconv.Atoi(strings.Trim(r.Header.Get("If-Match"), `"`))
+	if err != nil {
+		writeErr(w, http.StatusPreconditionRequired, errors.New("If-Match with the base version is required"))
+		return
+	}
+	rep := s.report(c)
+	if rep.Blocked {
+		writeJSON(w, http.StatusUnprocessableEntity, rep)
+		return
+	}
+	v, err := s.Store.PutCluster(r.Context(), name, text, base, actor(r), r.Header.Get("X-PGForge-Reason"))
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	var names []string
+	files, err := render.Cluster(c)
+	if err == nil {
+		seen := map[string]bool{}
+		for _, fl := range files {
+			for _, f := range fl {
+				for _, n := range render.SecretNames(f.Content) {
+					if !seen[n] {
+						seen[n] = true
+						names = append(names, n)
+					}
+				}
+			}
+		}
+		err = s.Store.EnsureSecrets(r.Context(), name, names)
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"version": v, "report": rep})
+}
+
+func (s *Server) history(w http.ResponseWriter, r *http.Request) {
+	h, err := s.Store.History(r.Context(), r.PathValue("name"))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, h)
+}
+
+// PlanFile is one rendered file in a Plan (content is shown without secrets).
+type PlanFile struct {
+	Path    string   `json:"path"`
+	Mode    string   `json:"mode"`
+	Owner   string   `json:"owner"`
+	SHA256  string   `json:"sha256"`
+	Secrets []string `json:"secrets,omitempty"`
+	Content string   `json:"content,omitempty"`
+}
+
+func (s *Server) plan(w http.ResponseWriter, r *http.Request) {
+	row, err := s.Store.GetCluster(r.Context(), r.PathValue("name"))
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	c, _, err := parseSpec(strings.NewReader(row.Spec))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	files, err := render.Cluster(c)
+	if err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, err)
+		return
+	}
+	withContent := r.URL.Query().Get("content") == "1"
+	nodes := map[string][]PlanFile{}
+	for node, fl := range files {
+		for _, f := range fl {
+			pf := PlanFile{Path: f.Path, Mode: fmt.Sprintf("%04o", f.Mode), Owner: fmt.Sprintf("%d:%d", f.UID, f.GID), SHA256: f.SHA256(), Secrets: render.SecretNames(f.Content)}
+			if withContent {
+				pf.Content = string(f.Content)
+			}
+			nodes[node] = append(nodes[node], pf)
+		}
+	}
+	dyn, _ := render.DynamicConfig(c)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"cluster": c.Name, "version": row.Version, "report": s.report(c),
+		"nodes": nodes, "dcs_patch": dyn,
+	})
+}
+
+func (s *Server) getCatalog(w http.ResponseWriter, r *http.Request) {
+	major, _ := strconv.Atoi(r.PathValue("major"))
+	cat := s.Catalogs[major]
+	if cat == nil {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("no catalog for PostgreSQL %d", major))
+		return
+	}
+	q := strings.ToLower(r.URL.Query().Get("q"))
+	if q == "" {
+		writeJSON(w, http.StatusOK, cat)
+		return
+	}
+	var out []catalog.Param
+	for _, n := range cat.Names() {
+		p := cat.Params[n]
+		if strings.Contains(n, q) || strings.Contains(strings.ToLower(p.ShortDesc), q) {
+			out = append(out, p)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) checkParam(w http.ResponseWriter, r *http.Request) {
+	major, _ := strconv.Atoi(r.PathValue("major"))
+	cat := s.Catalogs[major]
+	if cat == nil {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("no catalog for PostgreSQL %d", major))
+		return
+	}
+	var req struct{ Name, Value string }
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := cat.Check(req.Name, req.Value); err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"valid": false, "error": err.Error()})
+		return
+	}
+	p := cat.Params[req.Name]
+	writeJSON(w, http.StatusOK, map[string]any{
+		"valid": true, "apply": p.Apply, "danger": p.Danger,
+		"managed": p.Managed || render.Managed[req.Name],
+	})
+}
+
+func (s *Server) audit(w http.ResponseWriter, r *http.Request) {
+	l, err := s.Store.AuditLog(r.Context(), 200)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	_, verr := s.Store.VerifyAudit(r.Context())
+	writeJSON(w, http.StatusOK, map[string]any{"entries": l, "chain_ok": verr == nil})
+}
+
+func writeStoreErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, http.StatusNotFound, err)
+	case errors.Is(err, store.ErrConflict):
+		writeErr(w, http.StatusConflict, err)
+	default:
+		writeErr(w, http.StatusBadRequest, err)
+	}
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, code int, err error) {
+	writeJSON(w, code, map[string]string{"error": err.Error()})
+}
