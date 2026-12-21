@@ -94,6 +94,11 @@ Every `/api/` route requires `Authorization: Bearer <admin token>`.
 | `POST /api/v1/clusters/{name}/activity/{pid}/{cancel\|terminate}?node=` | Cancel the query of, or terminate, one client session (reason required, audited with user, database and query; other backend types are refused) |
 | `GET /api/v1/clusters/{name}/wal` | Why `pg_wal` is big on one DB node: size, archive backlog and last archived WAL, archive failures, WAL kept by each replication slot, old prepared transactions, WAL disk usage, with findings and fixes |
 | `GET /api/v1/clusters/{name}/diskguard` | Disk guard state of every agent: guarded paths, engaged or not, paused jobs, problems |
+| `GET /api/v1/clusters/{name}/nodes` | Membership view: every server with its agent, Patroni member and etcd member (learner or voting, healthy), plus etcd members the spec does not know |
+| `POST /api/v1/clusters/{name}/nodes` | `{"server": {...}, "nofailover_until_synced"?, "max_lag_bytes"?}`: add a bootstrapped node (pre-flight, files and firewalls everywhere, pgBackRest replica, lag wait, HAProxy reload, exporters). Every membership call takes `?dry_run=1` for the plan and validation, otherwise stores a new version and returns a job (reason required) |
+| `DELETE /api/v1/clusters/{name}/nodes/{node}` | Remove a node: out of HAProxy, switchover if it leads, Patroni stopped, etcd member removed, files and firewalls updated, services stopped (`?wipe=1` also removes PostgreSQL data). An unreachable node is removed without stopping it |
+| `POST /api/v1/clusters/{name}/nodes/{node}/replace` | `{"ip"?}`: rebuild a failed node with the same name and roles on a new machine (its etcd member is removed and joins again as a learner) |
+| `PUT /api/v1/clusters/{name}/etcd` | `{"members": [...]}`: the etcd member set (3 or 5); members are added first (learner, then promoted) and removed last, one at a time, and Patroni's etcd host list is reloaded after each step |
 | `GET /api/v1/jobs/{id}` | Progress and result of an apply, config or restart job |
 | `GET /api/v1/catalog/{major}`, `POST .../check` | Parameter catalog and single-value validation |
 | `GET /api/v1/tune?ram_mb=N` | Tuning suggestion |

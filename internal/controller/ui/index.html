@@ -296,6 +296,35 @@
     </section>
 
     <section>
+      <h2>Nodes and etcd members</h2>
+      <div class="row">
+        <button id="nodesRefresh">Refresh</button>
+        <label><input id="nodeWipe" type="checkbox"> Remove also deletes PostgreSQL data</label>
+      </div>
+      <p id="nodesMsg" class="muted"></p>
+      <table id="nodesTable"><thead><tr><th>Server</th><th>IP</th><th>Roles</th><th>Agent</th><th>Patroni</th><th>etcd</th><th></th></tr></thead><tbody></tbody></table>
+      <h3>Add a node</h3>
+      <p class="muted">Bootstrap the machine first (pgforge bootstrap, or pgforge node add -ssh-key): Standards, pre-flight checks, certificates and the agent.</p>
+      <div class="row">
+        <input id="nodeName" placeholder="name, e.g. pg-node4" size="16">
+        <input id="nodeIP" placeholder="IP" size="14">
+        <label><input id="nodeRole_db" type="checkbox" checked> db</label>
+        <label><input id="nodeRole_etcd" type="checkbox"> etcd</label>
+        <label><input id="nodeRole_lb" type="checkbox"> lb</label>
+        <input id="nodeRAM" type="number" placeholder="RAM MB" min="0" step="1024">
+        <input id="nodeCPUs" type="number" placeholder="CPUs" min="0">
+        <input id="nodeIface" placeholder="VIP interface (lb)" size="14">
+        <label><input id="nodeNoFailover" type="checkbox"> nofailover until synced</label>
+        <button id="nodeAdd">Plan</button>
+      </div>
+      <h3>etcd members</h3>
+      <p class="muted">Pick 3 or 5 servers. PGForge adds new members first (as learners, promoted once in sync) and removes old ones last, one at a time.</p>
+      <div class="row" id="etcdMembers"></div>
+      <button id="etcdPlan">Plan</button>
+      <div id="nodePlan"></div>
+    </section>
+
+    <section>
       <h2>Job</h2>
       <p id="jobHead" class="muted">No job started from this page yet.</p>
       <table id="events"><thead><tr><th>Time</th><th>Stage</th><th>Node</th><th>Status</th><th>Detail</th></tr></thead><tbody></tbody></table>
@@ -334,5 +363,6 @@
 <script src="runbooks.js"></script>
 <script src="activity.js"></script>
 <script src="pitr.js"></script>
+<script src="nodes.js"></script>
 </body>
 </html>

@@ -95,6 +95,7 @@ func (s *Server) Handler() http.Handler {
 		out, err := s.Ops.ComposeUp(r.Context(), req)
 		s.reply(w, r, "compose up "+req.Project, map[string]string{"output": out}, err)
 	})
+	mux.HandleFunc("POST /v1/compose/down", s.composeDown)
 	mux.HandleFunc("GET /v1/compose/ps", func(w http.ResponseWriter, r *http.Request) {
 		out, err := s.Ops.ComposePS(r.Context(), r.URL.Query().Get("project"))
 		s.reply(w, r, "", map[string]string{"output": out}, err)

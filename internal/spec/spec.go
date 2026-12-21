@@ -55,6 +55,10 @@ type Server struct {
 	NoLoadBalance    bool `yaml:"noloadbalance,omitempty" json:"noloadbalance,omitempty"`
 	NoSync           bool `yaml:"nosync,omitempty" json:"nosync,omitempty"`
 	FailoverPriority int  `yaml:"failover_priority,omitempty" json:"failover_priority,omitempty"`
+	// EtcdJoin marks an etcd member that joined a running etcd cluster
+	// (initial-cluster-state: existing). PGForge sets it when it adds the
+	// member (plan §11.12); a member of the first cluster leaves it unset.
+	EtcdJoin bool `yaml:"etcd_join,omitempty" json:"etcd_join,omitempty"`
 	// Per-node PostgreSQL overrides (rendered into the local patroni.yml).
 	Overrides map[string]string `yaml:"overrides,omitempty" json:"overrides,omitempty"`
 }

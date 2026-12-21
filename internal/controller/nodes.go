@@ -1,0 +1,372 @@
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/nos486/pgforge/internal/orchestrator"
+	"github.com/nos486/pgforge/internal/patroni"
+	"github.com/nos486/pgforge/internal/spec"
+)
+
+// Node membership (plan §11.25, §11.12): add, remove and replace nodes and
+// change etcd members. Each change stores a new version and runs as a job;
+// dry_run=1 returns the plan and the validation report instead.
+
+// AddNodeRequest is the body of POST /clusters/{name}/nodes.
+type AddNodeRequest struct {
+	Server spec.Server `json:"server"`
+	// NoFailoverUntilSynced keeps the new replica out of failover until it has caught up.
+	NoFailoverUntilSynced bool  `json:"nofailover_until_synced,omitempty"`
+	MaxLagBytes           int64 `json:"max_lag_bytes,omitempty"`
+}
+
+// ReplaceNodeRequest is the body of POST /clusters/{name}/nodes/{node}/replace.
+type ReplaceNodeRequest struct {
+	// IP of the new machine; empty keeps the old address.
+	IP          string `json:"ip,omitempty"`
+	MaxLagBytes int64  `json:"max_lag_bytes,omitempty"`
+}
+
+// EtcdMembersRequest is the body of PUT /clusters/{name}/etcd: the servers
+// that should be etcd members afterwards (3 or 5).
+type EtcdMembersRequest struct {
+	Members []string `json:"members"`
+}
+
+// MembershipPlan is what dry_run=1 answers and what a 422 carries.
+type MembershipPlan struct {
+	Change orchestrator.MembershipChange `json:"change"`
+	Steps  []string                      `json:"steps"`
+	Report ValidationReport              `json:"report"`
+}
+
+func decodeBody(w http.ResponseWriter, r *http.Request, v any) error {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	dec.DisallowUnknownFields()
+	return dec.Decode(v)
+}
+
+func (s *Server) addNode(w http.ResponseWriter, r *http.Request) {
+	var req AddNodeRequest
+	if err := decodeBody(w, r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	sv := req.Server
+	sv.EtcdJoin = false
+	s.membership(w, r, "node-add", nil, orchestrator.MemberOptions{NoFailoverUntilSynced: req.NoFailoverUntilSynced, MaxLagBytes: req.MaxLagBytes},
+		func(c *spec.Cluster) error {
+			if sv.Name == "" || net.ParseIP(sv.IP) == nil {
+				return errors.New("the new server needs a name and an IP address")
+			}
+			if _, ok := c.Server(sv.Name); ok {
+				return fmt.Errorf("server %q already exists; use replace to rebuild it", sv.Name)
+			}
+			c.Servers = append(c.Servers, sv)
+			return nil
+		})
+}
+
+func (s *Server) removeNode(w http.ResponseWriter, r *http.Request) {
+	node := r.PathValue("node")
+	wipe := r.URL.Query().Get("wipe") == "1"
+	s.membership(w, r, "node-remove", nil, orchestrator.MemberOptions{Wipe: wipe}, func(c *spec.Cluster) error {
+		if _, ok := c.Server(node); !ok {
+			return fmt.Errorf("no server %q", node)
+		}
+		c.Servers = slices.DeleteFunc(c.Servers, func(x spec.Server) bool { return x.Name == node })
+		return nil
+	})
+}
+
+func (s *Server) replaceNode(w http.ResponseWriter, r *http.Request) {
+	node := r.PathValue("node")
+	var req ReplaceNodeRequest
+	if r.ContentLength != 0 {
+		if err := decodeBody(w, r, &req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+	}
+	s.membership(w, r, "node-replace", []string{node}, orchestrator.MemberOptions{MaxLagBytes: req.MaxLagBytes}, func(c *spec.Cluster) error {
+		for i := range c.Servers {
+			if c.Servers[i].Name != node {
+				continue
+			}
+			if req.IP != "" {
+				if net.ParseIP(req.IP) == nil {
+					return fmt.Errorf("invalid IP %q", req.IP)
+				}
+				c.Servers[i].IP = req.IP
+			}
+			return nil
+		}
+		return fmt.Errorf("no server %q", node)
+	})
+}
+
+func (s *Server) setEtcdMembers(w http.ResponseWriter, r *http.Request) {
+	var req EtcdMembersRequest
+	if err := decodeBody(w, r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.membership(w, r, "etcd-members", nil, orchestrator.MemberOptions{}, func(c *spec.Cluster) error {
+		for _, n := range req.Members {
+			if _, ok := c.Server(n); !ok {
+				return fmt.Errorf("no server %q", n)
+			}
+		}
+		for i := range c.Servers {
+			sv := &c.Servers[i]
+			want := slices.Contains(req.Members, sv.Name)
+			sv.Roles = slices.DeleteFunc(sv.Roles, func(x spec.Role) bool { return x == spec.RoleEtcd })
+			if want {
+				sv.Roles = append(sv.Roles, spec.RoleEtcd)
+			} else {
+				sv.EtcdJoin = false
+			}
+		}
+		return nil
+	})
+}
+
+// membership turns a spec edit into a stored version and a job.
+func (s *Server) membership(w http.ResponseWriter, r *http.Request, kind string, replace []string, opts orchestrator.MemberOptions, mutate func(*spec.Cluster) error) {
+	name := r.PathValue("name")
+	dry := r.URL.Query().Get("dry_run") == "1"
+	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	if reason == "" && !dry {
+		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		return
+	}
+	row, err := s.Store.GetCluster(r.Context(), name)
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	before, _, err := parseSpec(strings.NewReader(row.Spec))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	after, _, err := parseSpec(strings.NewReader(row.Spec))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if err := mutate(after); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	after.ApplyDefaults()
+	ch, err := orchestrator.DiffMembership(before, after, replace)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if ch.Empty() {
+		writeErr(w, http.StatusBadRequest, errors.New("nothing changes"))
+		return
+	}
+	orchestrator.MarkEtcdJoin(after, ch)
+	plan := MembershipPlan{Change: ch, Steps: ch.Steps(before, after), Report: s.report(after)}
+	if plan.Report.Blocked {
+		writeJSON(w, http.StatusUnprocessableEntity, plan)
+		return
+	}
+	if dry {
+		writeJSON(w, http.StatusOK, plan)
+		return
+	}
+	if s.Connect == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("agent connections are not configured"))
+		return
+	}
+	if s.jobs.busy(name) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": errBusy{}.Error()})
+		return
+	}
+	conn, secrets, err := s.connect(r.Context(), after)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	// Leaving nodes and the old address of a replaced node.
+	if old, err := s.Connect(before); err == nil {
+		for n, node := range old.Nodes {
+			if _, ok := conn.Nodes[n]; !ok {
+				conn.Nodes[n] = node
+			}
+		}
+	}
+	text, err := yaml.Marshal(after)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	version, err := s.Store.PutCluster(r.Context(), name, string(text), row.Version, actor(r), reason)
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	ro := &orchestrator.Rollout{Cluster: after, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets, Options: s.ApplyOptions, HTTP: conn.HTTP, Patroni: conn.Patroni}
+	if ro.Patroni == nil && conn.HTTP != nil {
+		ro.Patroni = &patroni.Client{HTTP: conn.HTTP, Username: "patroni", Password: secrets["patroni_rest"]}
+	}
+	m := &orchestrator.Membership{Rollout: ro, Before: before, Replace: replace, Etcd: etcdClient(conn), Member: opts, Certs: conn.Certs}
+	s.startJob(w, r, kind, name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+		m.OnEvent = emit
+		rep := m.Run(ctx)
+		if rep.Error != "" {
+			return rep.Primary, errors.New(rep.Error + " (the new version is stored; fix the cause and run the same change again, or apply the previous version)")
+		}
+		return rep.Primary, nil
+	})
+}
+
+func etcdClient(conn *orchestrator.Conn) orchestrator.EtcdAPI {
+	if conn.Etcd != nil {
+		return conn.Etcd
+	}
+	if conn.HTTP != nil {
+		return orchestrator.EtcdHTTP{Client: conn.HTTP}
+	}
+	return nil
+}
+
+// NodeView is one server with its live state.
+type NodeView struct {
+	Name     string                   `json:"name"`
+	IP       string                   `json:"ip"`
+	Roles    []spec.Role              `json:"roles"`
+	Agent    string                   `json:"agent,omitempty"` // agent version, empty when it does not answer
+	AgentErr string                   `json:"agent_error,omitempty"`
+	Patroni  *patroni.Member          `json:"patroni,omitempty"`
+	Etcd     *orchestrator.EtcdMember `json:"etcd,omitempty"`
+	EtcdOK   bool                     `json:"etcd_healthy,omitempty"`
+}
+
+// listNodes is the membership view: every server of the spec with its
+// agent, Patroni member and etcd member, plus members the spec does not know.
+func (s *Server) listNodes(w http.ResponseWriter, r *http.Request) {
+	row, err := s.Store.GetCluster(r.Context(), r.PathValue("name"))
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	c, _, err := parseSpec(strings.NewReader(row.Spec))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	out := map[string]any{"cluster": c.Name, "version": row.Version}
+	views := make([]NodeView, len(c.Servers))
+	for i, sv := range c.Servers {
+		views[i] = NodeView{Name: sv.Name, IP: sv.IP, Roles: sv.Roles}
+	}
+	out["servers"] = views
+	if s.Connect == nil {
+		out["error"] = "agent connections are not configured"
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
+	conn, secrets, err := s.connect(r.Context(), c)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	var wg sync.WaitGroup
+	for i, sv := range c.Servers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			n := conn.Nodes[sv.Name]
+			if n == nil {
+				views[i].AgentErr = "no connection"
+				return
+			}
+			f, err := n.Facts(ctx)
+			if err != nil {
+				views[i].AgentErr = err.Error()
+				return
+			}
+			views[i].Agent = f.AgentVer
+			if views[i].Agent == "" {
+				views[i].Agent = "unknown"
+			}
+		}()
+	}
+	wg.Wait()
+
+	api := conn.Patroni
+	if api == nil && conn.HTTP != nil {
+		api = &patroni.Client{HTTP: conn.HTTP, Username: "patroni", Password: secrets["patroni_rest"]}
+	}
+	if api != nil {
+		var cl *patroni.Cluster
+		err := errors.New("no database server")
+		for _, sv := range c.With(spec.RoleDB) {
+			if cl, err = api.Cluster(ctx, fmt.Sprintf("https://%s:%d", sv.IP, c.Network.Ports.PatroniAPI)); err == nil {
+				break
+			}
+		}
+		if err != nil {
+			out["patroni_error"] = err.Error()
+		} else {
+			for i := range views {
+				if m, ok := cl.Member(views[i].Name); ok {
+					views[i].Patroni = &m
+				}
+			}
+		}
+	}
+	if e := etcdClient(conn); e != nil && len(c.With(spec.RoleEtcd)) > 0 {
+		var ms []orchestrator.EtcdMember
+		err := errors.New("no etcd member")
+		for _, sv := range c.With(spec.RoleEtcd) {
+			if ms, err = e.Members(ctx, fmt.Sprintf("https://%s:%d", sv.IP, c.Network.Ports.EtcdClient)); err == nil {
+				break
+			}
+		}
+		if err != nil {
+			out["etcd_error"] = err.Error()
+		} else {
+			var unknown []orchestrator.EtcdMember
+			for _, m := range ms {
+				found := false
+				for i := range views {
+					peer := fmt.Sprintf("https://%s:%d", views[i].IP, c.Network.Ports.EtcdPeer)
+					if m.Name == views[i].Name || slices.Contains(m.PeerURLs, peer) {
+						mm := m
+						views[i].Etcd, found = &mm, true
+					}
+				}
+				if !found {
+					unknown = append(unknown, m)
+				}
+			}
+			out["etcd_unknown_members"] = unknown
+		}
+		for i := range views {
+			if sv, _ := c.Server(views[i].Name); sv.Has(spec.RoleEtcd) && conn.Probe != nil {
+				code, body, err := conn.Probe.Get(ctx, fmt.Sprintf("https://%s:%d/health", sv.IP, c.Network.Ports.EtcdClient))
+				views[i].EtcdOK = err == nil && code == http.StatusOK && strings.Contains(string(body), `"health":"true"`)
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}

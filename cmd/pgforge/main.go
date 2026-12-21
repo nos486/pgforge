@@ -8,6 +8,7 @@
 //	pgforge ca init|issue    internal certificate authority
 //	pgforge catalog gen|build  parameter catalog from pg_settings
 //	pgforge bundle keygen|build|verify  signed offline bundle (plan §13)
+//	pgforge node|etcd         node and etcd membership changes (plan §11.25)
 package main
 
 import (
@@ -67,6 +68,10 @@ func main() {
 		err = cmdConfig(args)
 	case "restart":
 		err = cmdRestart(args)
+	case "node":
+		err = cmdNode(args)
+	case "etcd":
+		err = cmdEtcd(args)
 	case "template":
 		err = cmdTemplate(args)
 	case "export":
@@ -116,6 +121,14 @@ Commands:
   config rollback -cluster NAME -to VERSION -reason TEXT
   config plan|set -cluster NAME -template T [name=value ...]
                             plan or apply a stored parameter template
+  node list -cluster NAME
+  node add -cluster NAME -name N -ip IP -roles db[,lb] -reason TEXT [-ram-mb N -cpus N]
+           [-nofailover-until-synced] [-ssh-key KEY -ca DIR] [-dry-run]
+  node remove -cluster NAME -name N -reason TEXT [-wipe] [-dry-run]
+  node replace -cluster NAME -name N [-ip NEW] -reason TEXT [-ssh-key KEY -ca DIR] [-dry-run]
+                            add, remove or rebuild a node (plan §11.25)
+  etcd set -cluster NAME -members a,b,c[,d,e] -reason TEXT [-dry-run]
+                            etcd membership, one member at a time (plan §11.12)
   template list
   template save NAME -cluster C -reason TEXT [-description D] [-replace VERSION]
   template export NAME [-o FILE]          signed YAML

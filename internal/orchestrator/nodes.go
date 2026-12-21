@@ -1,0 +1,1128 @@
+package orchestrator
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/nos486/pgforge/internal/agent"
+	"github.com/nos486/pgforge/internal/patroni"
+	"github.com/nos486/pgforge/internal/render"
+	"github.com/nos486/pgforge/internal/spec"
+)
+
+// composeDowner is implemented by agents that can stop a compose project
+// (*agent.Client). Membership type-asserts it so the Node interface and its
+// test fakes stay unchanged.
+type composeDowner interface {
+	ComposeDown(ctx context.Context, project string, removeData bool) error
+}
+
+// MembershipChange is what moves between two versions of a cluster: nodes
+// added, removed or rebuilt, and servers that join or leave etcd.
+type MembershipChange struct {
+	Add        []string `json:"add,omitempty"`
+	Remove     []string `json:"remove,omitempty"`
+	Replace    []string `json:"replace,omitempty"`
+	EtcdAdd    []string `json:"etcd_add,omitempty"`
+	EtcdRemove []string `json:"etcd_remove,omitempty"`
+}
+
+// Empty reports whether nothing changes.
+func (m MembershipChange) Empty() bool {
+	return len(m.Add)+len(m.Remove)+len(m.Replace)+len(m.EtcdAdd)+len(m.EtcdRemove) == 0
+}
+
+// managedRoles may only change by adding or removing the node; etcd
+// membership is the one role that changes in place.
+var managedRoles = []spec.Role{spec.RoleDB, spec.RoleLB, spec.RoleRepo, spec.RoleController}
+
+// DiffMembership compares two versions. replace names servers rebuilt on a
+// new machine (same name and roles, possibly a new IP).
+func DiffMembership(before, after *spec.Cluster, replace []string) (MembershipChange, error) {
+	var ch MembershipChange
+	rep := map[string]bool{}
+	for _, n := range replace {
+		b, ok1 := before.Server(n)
+		a, ok2 := after.Server(n)
+		if !ok1 || !ok2 {
+			return ch, fmt.Errorf("server %q must exist before and after a replace", n)
+		}
+		for _, r := range append(managedRoles, spec.RoleEtcd) {
+			if b.Has(r) != a.Has(r) {
+				return ch, fmt.Errorf("a replaced server keeps its roles; %s changes role %s", n, r)
+			}
+		}
+		rep[n] = true
+		ch.Replace = append(ch.Replace, n)
+	}
+	for _, a := range after.Servers {
+		b, ok := before.Server(a.Name)
+		switch {
+		case !ok:
+			ch.Add = append(ch.Add, a.Name)
+			if a.Has(spec.RoleEtcd) {
+				ch.EtcdAdd = append(ch.EtcdAdd, a.Name)
+			}
+			continue
+		case rep[a.Name]:
+			if a.Has(spec.RoleEtcd) {
+				ch.EtcdAdd = append(ch.EtcdAdd, a.Name)
+			}
+			continue
+		}
+		if a.IP != b.IP {
+			return ch, fmt.Errorf("server %s changes its IP; replace the node instead", a.Name)
+		}
+		for _, r := range managedRoles {
+			if b.Has(r) != a.Has(r) {
+				return ch, fmt.Errorf("server %s changes role %s; remove the node and add it again", a.Name, r)
+			}
+		}
+		switch {
+		case a.Has(spec.RoleEtcd) && !b.Has(spec.RoleEtcd):
+			ch.EtcdAdd = append(ch.EtcdAdd, a.Name)
+		case !a.Has(spec.RoleEtcd) && b.Has(spec.RoleEtcd):
+			ch.EtcdRemove = append(ch.EtcdRemove, a.Name)
+		}
+	}
+	for _, b := range before.Servers {
+		if _, ok := after.Server(b.Name); !ok {
+			ch.Remove = append(ch.Remove, b.Name)
+			if b.Has(spec.RoleEtcd) {
+				ch.EtcdRemove = append(ch.EtcdRemove, b.Name)
+			}
+		}
+	}
+	return ch, nil
+}
+
+// MarkEtcdJoin flags the servers that join a running etcd cluster in the
+// target (initial-cluster-state: existing), so later rollouts render the
+// same etcd.yml.
+func MarkEtcdJoin(after *spec.Cluster, ch MembershipChange) {
+	for i := range after.Servers {
+		if slices.Contains(ch.EtcdAdd, after.Servers[i].Name) {
+			after.Servers[i].EtcdJoin = true
+		}
+	}
+}
+
+// Steps describes, in order, what Membership.Run does for the change
+// (shown in the panel before the operator confirms).
+func (m MembershipChange) Steps(before, after *spec.Cluster) []string {
+	var out []string
+	add := func(f string, a ...any) { out = append(out, fmt.Sprintf(f, a...)) }
+	add("pre-flight: agents answer, hardware matches the spec, etcd and Patroni are healthy")
+	for _, n := range m.Replace {
+		s, _ := before.Server(n)
+		if s.Has(spec.RoleEtcd) {
+			add("%s: remove the failed etcd member", n)
+		}
+		add("%s: forget the failed machine and rebuild it as a new node", n)
+	}
+	for _, n := range append(append([]string{}, m.Add...), m.Replace...) {
+		add("%s: write files on every node, reload the firewall everywhere, pre-pull images", n)
+	}
+	for _, n := range m.EtcdAdd {
+		add("%s: etcd member add as a learner, start etcd, promote once in sync, then reload Patroni's etcd host list", n)
+	}
+	for _, n := range append(append([]string{}, m.Add...), m.Replace...) {
+		if s, _ := after.Server(n); s.Has(spec.RoleDB) {
+			add("%s: start Patroni; the replica is restored from pgBackRest, then waits until its lag has caught up", n)
+		}
+	}
+	if len(m.Add)+len(m.Replace) > 0 {
+		add("load balancers: reload HAProxy backends (VIP holder last) and check pg_rw")
+	}
+	for _, n := range m.Remove {
+		if s, _ := before.Server(n); s.Has(spec.RoleDB) {
+			add("%s: take it out of HAProxy, switch over if it is the primary, stop Patroni", n)
+		}
+	}
+	for _, n := range m.EtcdRemove {
+		add("%s: drop it from Patroni's etcd host list, etcd member remove, stop etcd and remove its data", n)
+	}
+	add("all nodes: final files, firewall, pg_hba in the DCS, exporters and monitoring")
+	for _, n := range m.Remove {
+		add("%s: stop the remaining PGForge services on the node", n)
+	}
+	return out
+}
+
+// MemberOptions tune a membership change.
+type MemberOptions struct {
+	// MaxLagBytes is how far a new replica may trail before it counts as
+	// caught up (default 16 MiB).
+	MaxLagBytes int64
+	// NoFailoverUntilSynced starts a new replica tagged nofailover and
+	// removes the tag once it has caught up (plan §11.25).
+	NoFailoverUntilSynced bool
+	// Wipe removes PostgreSQL data on removed nodes after they stop.
+	Wipe bool
+	// MemberGoneTimeout bounds the wait for a stopped member to leave Patroni (default 2m).
+	MemberGoneTimeout time.Duration
+}
+
+func (o *MemberOptions) defaults() {
+	if o.MaxLagBytes <= 0 {
+		o.MaxLagBytes = 16 << 20
+	}
+	if o.MemberGoneTimeout <= 0 {
+		o.MemberGoneTimeout = 2 * time.Minute
+	}
+}
+
+// Membership moves a running cluster from Before to Rollout.Cluster (the
+// target): it adds, removes and replaces nodes and changes etcd membership
+// one member at a time, adding before removing (plan §11.25, §11.12).
+// Nodes must hold a connection for every server of both versions.
+type Membership struct {
+	*Rollout
+	Before  *spec.Cluster
+	Replace []string
+	Etcd    EtcdAPI
+	Member  MemberOptions
+	// Certs, when set, issues the etcd certificates of a server that
+	// becomes a member (Conn.Certs); otherwise bootstrap must have placed them.
+	Certs func(c *spec.Cluster, s spec.Server) ([]render.File, error)
+
+	cur     *spec.Cluster
+	dead    map[string]bool // agents that do not answer (nodes leaving or being replaced)
+	fresh   map[string]bool // new nodes whose PostgreSQL has not started yet
+	reload  map[string]bool // DB nodes whose patroni.yml changed since the last Patroni reload
+	changed map[string]map[string]bool
+	cmu     sync.Mutex
+}
+
+// Run performs the change and stops at the first failing step.
+func (m *Membership) Run(ctx context.Context) Report {
+	m.Options.defaults()
+	m.Member.defaults()
+	primary, err := m.run(ctx)
+	rep := Report{Primary: primary}
+	if err != nil {
+		rep.Error = err.Error()
+	}
+	m.mu.Lock()
+	rep.Events = append([]Event(nil), m.events...)
+	m.mu.Unlock()
+	return rep
+}
+
+func (m *Membership) run(ctx context.Context) (string, error) {
+	ch, err := DiffMembership(m.Before, m.Cluster, m.Replace)
+	if err != nil {
+		return "", err
+	}
+	if ch.Empty() {
+		return "", errors.New("the new version adds, removes and replaces no node and changes no etcd member")
+	}
+	MarkEtcdJoin(m.Cluster, ch)
+	m.cur = cloneCluster(m.Before)
+	m.dead, m.fresh, m.reload = map[string]bool{}, map[string]bool{}, map[string]bool{}
+	m.changed = map[string]map[string]bool{}
+	if err := m.preflight(ctx, ch); err != nil {
+		return "", err
+	}
+	for _, n := range ch.Replace {
+		if err := m.dropReplaced(ctx, n); err != nil {
+			return "", err
+		}
+	}
+	joining := append(append([]string{}, ch.Add...), ch.Replace...)
+	for _, n := range joining {
+		if err := m.prepare(ctx, n); err != nil {
+			return "", err
+		}
+	}
+	for _, n := range ch.EtcdAdd {
+		if err := m.etcdJoin(ctx, n); err != nil {
+			return "", err
+		}
+	}
+	for _, n := range joining {
+		if s, _ := m.Cluster.Server(n); s.Has(spec.RoleDB) {
+			if err := m.replica(ctx, n); err != nil {
+				return "", err
+			}
+		}
+	}
+	if len(joining) > 0 {
+		if err := m.balancers(ctx, m.cur, m.Before); err != nil {
+			return "", err
+		}
+	}
+	for _, n := range ch.Remove {
+		if err := m.retire(ctx, n); err != nil {
+			return "", err
+		}
+	}
+	for _, n := range ch.EtcdRemove {
+		if err := m.etcdLeave(ctx, n); err != nil {
+			return "", err
+		}
+	}
+	if err := m.finish(ctx, joining); err != nil {
+		return "", err
+	}
+	for _, n := range ch.Remove {
+		if err := m.decommission(ctx, n); err != nil {
+			return "", err
+		}
+	}
+	primary := m.on(m.Cluster).currentPrimary(ctx)
+	m.emit("done", "", OK, "membership changed; primary is "+primary)
+	return primary, nil
+}
+
+// ---- spec helpers ---------------------------------------------------------------
+
+func cloneCluster(c *spec.Cluster) *spec.Cluster {
+	b, err := json.Marshal(c)
+	if err != nil {
+		panic(err)
+	}
+	var out spec.Cluster
+	if err := json.Unmarshal(b, &out); err != nil {
+		panic(err)
+	}
+	return &out
+}
+
+// edit returns a copy of c with fn applied to server name.
+func edit(c *spec.Cluster, name string, fn func(*spec.Server)) *spec.Cluster {
+	out := cloneCluster(c)
+	for i := range out.Servers {
+		if out.Servers[i].Name == name {
+			fn(&out.Servers[i])
+		}
+	}
+	return out
+}
+
+func withoutRole(roles []spec.Role, r spec.Role) []spec.Role {
+	return slices.DeleteFunc(slices.Clone(roles), func(x spec.Role) bool { return x == r })
+}
+
+// put returns a copy of c with s added or replaced, servers in the
+// target's order (servers the target no longer has keep their place at the end).
+func (m *Membership) put(c *spec.Cluster, s spec.Server) *spec.Cluster {
+	out := cloneCluster(c)
+	out.Servers = slices.DeleteFunc(out.Servers, func(x spec.Server) bool { return x.Name == s.Name })
+	out.Servers = append(out.Servers, s)
+	idx := func(n string) int {
+		for i, x := range m.Cluster.Servers {
+			if x.Name == n {
+				return i
+			}
+		}
+		return len(m.Cluster.Servers)
+	}
+	sort.SliceStable(out.Servers, func(i, j int) bool { return idx(out.Servers[i].Name) < idx(out.Servers[j].Name) })
+	return out
+}
+
+func without(c *spec.Cluster, name string) *spec.Cluster {
+	out := cloneCluster(c)
+	out.Servers = slices.DeleteFunc(out.Servers, func(x spec.Server) bool { return x.Name == name })
+	return out
+}
+
+// on is a Rollout over c that shares this change's connections and event log.
+func (m *Membership) on(c *spec.Cluster) *Rollout {
+	return &Rollout{Cluster: c, Nodes: m.Nodes, Probe: m.Probe, Secrets: m.Secrets, Options: m.Options,
+		Patroni: m.Patroni, HTTP: m.HTTP, Previous: m.cur, OnEvent: m.forward}
+}
+
+func (m *Membership) forward(e Event) {
+	m.mu.Lock()
+	m.events = append(m.events, e)
+	m.mu.Unlock()
+	if m.OnEvent != nil {
+		m.OnEvent(e)
+	}
+}
+
+// active lists the servers of c that stay in the cluster and answer.
+func (m *Membership) active(c *spec.Cluster) []spec.Server {
+	var out []spec.Server
+	for _, s := range c.Servers {
+		if _, keep := m.Cluster.Server(s.Name); keep && !m.dead[s.Name] {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func (m *Membership) node(name string) Node { return m.Nodes[name] }
+
+func (m *Membership) down(ctx context.Context, name, project string, removeData bool) error {
+	d, ok := m.node(name).(composeDowner)
+	if !ok {
+		return fmt.Errorf("the agent on %s cannot stop services; upgrade it", name)
+	}
+	return d.ComposeDown(ctx, project, removeData)
+}
+
+// ---- files ----------------------------------------------------------------------
+
+// write sends the files of c to servers and records what changed.
+func (m *Membership) write(ctx context.Context, stage string, c *spec.Cluster, servers []spec.Server) error {
+	files, err := render.Cluster(c)
+	if err != nil {
+		return err
+	}
+	return m.on(c).forEach(ctx, stage, servers, func(ctx context.Context, s spec.Server) (string, error) {
+		req := agent.ApplyRequest{Secrets: map[string]string{}}
+		for _, f := range files[s.Name] {
+			req.Files = append(req.Files, agent.FileSpec{Path: f.Path, Mode: f.Mode, UID: f.UID, GID: f.GID, Content: f.Content})
+			for _, n := range render.SecretNames(f.Content) {
+				v, ok := m.Secrets[n]
+				if !ok {
+					return "", fmt.Errorf("secret %q is not set", n)
+				}
+				req.Secrets[n] = v
+			}
+		}
+		res, err := m.node(s.Name).Apply(ctx, req)
+		if err != nil {
+			return "", err
+		}
+		n := 0
+		m.cmu.Lock()
+		if m.changed[s.Name] == nil {
+			m.changed[s.Name] = map[string]bool{}
+		}
+		for _, fr := range res {
+			if fr.Changed {
+				n++
+				m.changed[s.Name][fr.Path] = true
+				if fr.Path == patroniYML && s.Has(spec.RoleDB) && !m.fresh[s.Name] {
+					m.reload[s.Name] = true
+				}
+			}
+		}
+		m.cmu.Unlock()
+		return fmt.Sprintf("%d files, %d changed", len(res), n), nil
+	})
+}
+
+// spread writes c to every active server and reloads their firewalls.
+func (m *Membership) spread(ctx context.Context, c *spec.Cluster) error {
+	servers := m.active(c)
+	if err := m.write(ctx, "files", c, servers); err != nil {
+		return err
+	}
+	if m.Options.SkipFirewall {
+		return nil
+	}
+	sub := m.on(c)
+	return sub.forEach(ctx, "firewall", servers, func(ctx context.Context, s spec.Server) (string, error) {
+		n := m.node(s.Name)
+		if err := n.ApplyFirewall(ctx, m.Options.FirewallConfirmSeconds); err != nil {
+			return "", err
+		}
+		if err := n.ConfirmFirewall(ctx); err != nil {
+			return "", fmt.Errorf("controller lost access after the new ruleset; it rolls back in %ds: %w", m.Options.FirewallConfirmSeconds, err)
+		}
+		return "applied and confirmed", nil
+	})
+}
+
+// flushReload reloads Patroni on running members whose patroni.yml changed
+// (a new etcd host list is read on reload, without a restart).
+func (m *Membership) flushReload(ctx context.Context) error {
+	var names []string
+	m.cmu.Lock()
+	for n := range m.reload {
+		names = append(names, n)
+	}
+	m.reload = map[string]bool{}
+	m.cmu.Unlock()
+	sort.Strings(names)
+	for _, n := range names {
+		s, ok := m.cur.Server(n)
+		if !ok || !s.Has(spec.RoleDB) || m.dead[n] {
+			continue
+		}
+		if m.Patroni == nil {
+			m.emit("patroni-reload", n, Skipped, "no Patroni client; reload pending")
+			continue
+		}
+		if err := m.Patroni.Reload(ctx, m.patroniURL(s, "")); err != nil {
+			m.emit("patroni-reload", n, Failed, err.Error())
+			return fmt.Errorf("%s: patroni reload: %w", n, err)
+		}
+		m.emit("patroni-reload", n, OK, "patroni.yml reloaded")
+	}
+	return nil
+}
+
+// ---- pre-flight -----------------------------------------------------------------
+
+func (m *Membership) facts(ctx context.Context, name string) (agent.Facts, error) {
+	n := m.node(name)
+	if n == nil {
+		return agent.Facts{}, fmt.Errorf("no agent connection for %s", name)
+	}
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return n.Facts(cctx)
+}
+
+func (m *Membership) preflight(ctx context.Context, ch MembershipChange) error {
+	stage := "preflight"
+	fail := func(node, f string, a ...any) error {
+		msg := fmt.Sprintf(f, a...)
+		m.emit(stage, node, Failed, msg)
+		return errors.New(msg)
+	}
+	m.emit(stage, "", Started, strings.Join(ch.Steps(m.Before, m.Cluster), "; "))
+	leaving := map[string]bool{}
+	for _, n := range append(append([]string{}, ch.Remove...), ch.Replace...) {
+		leaving[n] = true
+	}
+	for _, n := range append(append([]string{}, ch.Remove...), ch.Replace...) {
+		s, _ := m.Before.Server(n)
+		if s.Has(spec.RoleRepo) || s.Has(spec.RoleController) {
+			return fail(n, "%s runs the backup repository or the controller; moving those is not part of node membership changes", n)
+		}
+	}
+	etcdChanges := len(ch.EtcdAdd)+len(ch.EtcdRemove) > 0
+	if etcdChanges && m.Etcd == nil {
+		return fail("", "no etcd membership client")
+	}
+	// Agents: new machines must answer; nodes that stay must answer; a
+	// leaving node may be dead.
+	for _, s := range m.Cluster.Servers {
+		f, err := m.facts(ctx, s.Name)
+		if err != nil {
+			if slices.Contains(ch.Add, s.Name) || slices.Contains(ch.Replace, s.Name) {
+				return fail(s.Name, "the agent on %s (%s) does not answer; run pgforge bootstrap -server %s first: %v", s.Name, s.IP, s.Name, err)
+			}
+			return fail(s.Name, "the agent on %s does not answer (%v); replace the node first", s.Name, err)
+		}
+		if !slices.Contains(ch.Add, s.Name) && !slices.Contains(ch.Replace, s.Name) {
+			continue
+		}
+		if s.RAMMB > 0 && f.MemTotalMB > 0 && f.MemTotalMB < s.RAMMB*9/10 {
+			return fail(s.Name, "%s has %d MB RAM; the spec says %d MB", s.Name, f.MemTotalMB, s.RAMMB)
+		}
+		if s.CPUs > 0 && f.CPUs > 0 && f.CPUs < s.CPUs {
+			return fail(s.Name, "%s has %d CPUs; the spec says %d", s.Name, f.CPUs, s.CPUs)
+		}
+		detail := fmt.Sprintf("agent %s on %s %s, %d CPUs, %d MB RAM", f.AgentVer, f.OSID, f.OSVersion, f.CPUs, f.MemTotalMB)
+		if s.Has(spec.RoleDB) {
+			if min := m.Before.MinRAMMB(); s.RAMMB > 0 && min > 0 && s.RAMMB < min {
+				detail += fmt.Sprintf("; warning: smaller than the other DB nodes (%d MB), the cluster-wide memory settings were sized for them", min)
+			}
+			if len(m.Cluster.With(spec.RoleRepo)) == 0 {
+				detail += "; warning: no backup repository, the replica is cloned from the primary with pg_basebackup"
+			}
+		}
+		m.emit(stage, s.Name, OK, detail)
+	}
+	for _, n := range ch.Remove {
+		if _, err := m.facts(ctx, n); err != nil {
+			m.dead[n] = true
+			m.emit(stage, n, Skipped, "the agent does not answer; the node is removed without stopping its services")
+		}
+	}
+	// etcd: every member that stays must be healthy before anything changes.
+	for _, s := range m.Before.With(spec.RoleEtcd) {
+		if slices.Contains(ch.Replace, s.Name) || (leaving[s.Name] && m.dead[s.Name]) {
+			continue
+		}
+		if !m.etcdMemberHealthy(ctx, s) {
+			if slices.Contains(ch.EtcdRemove, s.Name) {
+				m.emit(stage, s.Name, Skipped, "etcd member is not healthy; it is removed anyway")
+				continue
+			}
+			return fail(s.Name, "etcd on %s is not healthy; fix it (or replace the node) before changing membership", s.Name)
+		}
+	}
+	// Patroni: a leader, and a replaced node really is down.
+	if m.Patroni != nil && len(m.Before.With(spec.RoleDB)) > 0 {
+		cl, _, err := m.patroniCluster(ctx, m.Before, "")
+		if err != nil {
+			return fail("", "Patroni does not answer: %v", err)
+		}
+		leader, ok := cl.Leader()
+		if !ok {
+			return fail("", "the cluster has no leader")
+		}
+		for _, n := range ch.Replace {
+			if mem, ok := cl.Member(n); ok && mem.Healthy() {
+				return fail(n, "%s is a healthy Patroni member (%s); replace is for failed nodes, remove and add it instead", n, mem.State)
+			}
+			if leader.Name == n {
+				return fail(n, "%s still holds the leader key; wait for the failover", n)
+			}
+		}
+		for _, n := range ch.Remove {
+			if leader.Name == n && m.dead[n] {
+				return fail(n, "%s is the leader but does not answer; wait for the failover", n)
+			}
+		}
+		m.emit(stage, "", OK, "Patroni leader is "+leader.Name)
+	}
+	if m.Etcd != nil && etcdChanges {
+		if _, _, err := m.etcdEndpoint(ctx, ""); err != nil {
+			return fail("", "%v", err)
+		}
+	}
+	return nil
+}
+
+// patroniCluster asks the DB nodes of c (except skip) for the Patroni view.
+func (m *Membership) patroniCluster(ctx context.Context, c *spec.Cluster, skip string) (*patroni.Cluster, string, error) {
+	var last error = errors.New("no database server")
+	for _, s := range c.With(spec.RoleDB) {
+		if s.Name == skip || m.dead[s.Name] || m.fresh[s.Name] {
+			continue
+		}
+		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		base := m.patroniURL(s, "")
+		cl, err := m.Patroni.Cluster(cctx, base)
+		cancel()
+		if err == nil {
+			return cl, base, nil
+		}
+		last = err
+	}
+	return nil, "", last
+}
+
+// ---- etcd -----------------------------------------------------------------------
+
+// etcdEndpoint picks a healthy etcd member of the current state other than skip.
+func (m *Membership) etcdEndpoint(ctx context.Context, skip string) (string, []EtcdMember, error) {
+	for _, s := range m.cur.With(spec.RoleEtcd) {
+		if s.Name == skip || m.dead[s.Name] || !m.etcdMemberHealthy(ctx, s) {
+			continue
+		}
+		ep := strings.TrimSuffix(m.etcdURL(s, ""), "/")
+		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		ms, err := m.Etcd.Members(cctx, ep)
+		cancel()
+		if err == nil {
+			return ep, ms, nil
+		}
+	}
+	return "", nil, errors.New("no healthy etcd member answers the member list")
+}
+
+func (m *Membership) peerURL(s spec.Server) string {
+	return fmt.Sprintf("https://%s:%d", s.IP, m.Cluster.Network.Ports.EtcdPeer)
+}
+
+func findMember(ms []EtcdMember, name, peer string) (EtcdMember, bool) {
+	for _, x := range ms {
+		if (name != "" && x.Name == name) || slices.Contains(x.PeerURLs, peer) {
+			return x, true
+		}
+	}
+	return EtcdMember{}, false
+}
+
+// removeEtcdMember removes the member by name or peer URL, if present.
+func (m *Membership) removeEtcdMember(ctx context.Context, stage string, s spec.Server) error {
+	ep, ms, err := m.etcdEndpoint(ctx, s.Name)
+	if err != nil {
+		return err
+	}
+	mem, ok := findMember(ms, s.Name, m.peerURL(s))
+	if !ok {
+		m.emit(stage, s.Name, Skipped, "not an etcd member")
+		return nil
+	}
+	// etcd refuses a removal that could cost quorum ("unhealthy cluster")
+	// until every member has been connected for a few seconds.
+	deadline := time.Now().Add(m.Options.EtcdTimeout)
+	for {
+		err := m.Etcd.Remove(ctx, ep, mem.ID)
+		if err == nil {
+			break
+		}
+		if !strings.Contains(err.Error(), "unhealthy cluster") || time.Now().After(deadline) {
+			m.emit(stage, s.Name, Failed, err.Error())
+			return fmt.Errorf("etcd member remove %s: %w", s.Name, err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(m.Options.PollInterval):
+		}
+	}
+	m.emit(stage, s.Name, OK, "etcd member "+mem.ID.String()+" removed")
+	return nil
+}
+
+// dropReplaced forgets a failed machine: its etcd member goes and the
+// server leaves the working state until it is added back.
+func (m *Membership) dropReplaced(ctx context.Context, name string) error {
+	old, _ := m.Before.Server(name)
+	m.dead[name] = true
+	if old.Has(spec.RoleEtcd) {
+		if err := m.removeEtcdMember(ctx, "replace", old); err != nil {
+			return err
+		}
+	}
+	m.cur = without(m.cur, name)
+	m.emit("replace", name, OK, "the failed machine is forgotten; the node is rebuilt from scratch")
+	delete(m.dead, name)
+	return nil
+}
+
+// prepare brings a new machine into the cluster: files everywhere (its
+// address enters pg_hba, the firewalls and the HAProxy backends), firewalls,
+// images. Its etcd role is added later, one member at a time.
+func (m *Membership) prepare(ctx context.Context, name string) error {
+	s, _ := m.Cluster.Server(name)
+	s.Roles = withoutRole(s.Roles, spec.RoleEtcd)
+	s.EtcdJoin = false
+	m.fresh[name] = true
+	m.cur = m.put(m.cur, s)
+	if err := m.spread(ctx, m.cur); err != nil {
+		return err
+	}
+	if m.Options.SkipPull {
+		return nil
+	}
+	target, _ := m.Cluster.Server(name)
+	return m.on(m.cur).forEach(ctx, "pull", []spec.Server{s}, func(ctx context.Context, _ spec.Server) (string, error) {
+		imgs := Images(m.Cluster, target)
+		return fmt.Sprintf("%d images", len(imgs)), m.node(name).Pull(ctx, imgs)
+	})
+}
+
+// etcdJoin adds one member: learner first, promoted once it is in sync.
+func (m *Membership) etcdJoin(ctx context.Context, name string) error {
+	stage := "etcd-add"
+	for _, e := range m.cur.With(spec.RoleEtcd) {
+		if !m.dead[e.Name] && !m.etcdMemberHealthy(ctx, e) {
+			m.emit(stage, name, Failed, "etcd on "+e.Name+" is not healthy")
+			return fmt.Errorf("etcd on %s is not healthy; not adding %s", e.Name, name)
+		}
+	}
+	m.cur = edit(m.cur, name, func(s *spec.Server) {
+		s.Roles = append(withoutRole(s.Roles, spec.RoleEtcd), spec.RoleEtcd)
+		s.EtcdJoin = true
+	})
+	s, _ := m.cur.Server(name)
+	if err := m.etcdCerts(ctx, s); err != nil {
+		return err
+	}
+	if err := m.spread(ctx, m.cur); err != nil {
+		return err
+	}
+	ep, ms, err := m.etcdEndpoint(ctx, name)
+	if err != nil {
+		m.emit(stage, name, Failed, err.Error())
+		return err
+	}
+	mem, found := findMember(ms, "", m.peerURL(s))
+	if !found {
+		m.emit(stage, name, Started, "member add --learner "+m.peerURL(s))
+		if mem, err = m.Etcd.AddLearner(ctx, ep, m.peerURL(s)); err != nil {
+			m.emit(stage, name, Failed, err.Error())
+			return fmt.Errorf("etcd member add %s: %w", name, err)
+		}
+	}
+	if err := m.node(name).ComposeUp(ctx, "etcd", false); err != nil {
+		m.emit(stage, name, Failed, err.Error())
+		return err
+	}
+	if !found || mem.IsLearner {
+		if err := m.promote(ctx, ep, name, mem.ID); err != nil {
+			return err
+		}
+	}
+	if err := m.on(m.cur).waitFor(ctx, m.Options.EtcdTimeout, m.etcdURL(s, "/health"), etcdOK); err != nil {
+		m.emit(stage, name, Failed, err.Error())
+		return err
+	}
+	m.emit(stage, name, OK, "voting member "+mem.ID.String()+", healthy")
+	return m.flushReload(ctx)
+}
+
+const etcdCertDir = "/app/etcd/config/certs/"
+
+// etcdCerts places the etcd server and peer certificates on a new member.
+func (m *Membership) etcdCerts(ctx context.Context, s spec.Server) error {
+	if m.Certs == nil {
+		m.emit("etcd-certs", s.Name, Skipped, "no CA here; the certificates must come from pgforge bootstrap")
+		return nil
+	}
+	files, err := m.Certs(m.cur, s)
+	if err != nil {
+		m.emit("etcd-certs", s.Name, Failed, err.Error())
+		return err
+	}
+	req := agent.ApplyRequest{}
+	for _, f := range files {
+		if strings.HasPrefix(f.Path, etcdCertDir) {
+			req.Files = append(req.Files, agent.FileSpec{Path: f.Path, Mode: f.Mode, UID: f.UID, GID: f.GID, Content: f.Content})
+		}
+	}
+	if _, err := m.node(s.Name).Apply(ctx, req); err != nil {
+		m.emit("etcd-certs", s.Name, Failed, err.Error())
+		return err
+	}
+	m.emit("etcd-certs", s.Name, OK, fmt.Sprintf("%d files issued from the internal CA", len(req.Files)))
+	return nil
+}
+
+func etcdOK(code int, body []byte) bool {
+	var h struct {
+		Health string `json:"health"`
+	}
+	return code == http.StatusOK && json.Unmarshal(body, &h) == nil && h.Health == "true"
+}
+
+// promote retries until the learner has caught up with the leader.
+func (m *Membership) promote(ctx context.Context, ep, name string, id EtcdID) error {
+	deadline := time.Now().Add(m.Options.EtcdTimeout)
+	for {
+		err := m.Etcd.Promote(ctx, ep, id)
+		if err == nil || strings.Contains(err.Error(), "only promote a learner") {
+			m.emit("etcd-add", name, OK, "learner promoted")
+			return nil
+		}
+		if time.Now().After(deadline) {
+			m.emit("etcd-add", name, Failed, "learner was not promoted: "+err.Error())
+			return fmt.Errorf("etcd learner %s was not promoted in %s: %w", name, m.Options.EtcdTimeout, err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(m.Options.PollInterval):
+		}
+	}
+}
+
+// etcdLeave removes one member: Patroni stops using it first, then it
+// leaves etcd, stops and loses its data so it cannot rejoin by itself.
+func (m *Membership) etcdLeave(ctx context.Context, name string) error {
+	stage := "etcd-remove"
+	s, _ := m.cur.Server(name)
+	m.cur = edit(m.cur, name, func(s *spec.Server) {
+		s.Roles = withoutRole(s.Roles, spec.RoleEtcd)
+		s.EtcdJoin = false
+	})
+	if err := m.write(ctx, "files", m.cur, m.active(m.cur)); err != nil {
+		return err
+	}
+	if err := m.flushReload(ctx); err != nil {
+		return err
+	}
+	if err := m.removeEtcdMember(ctx, stage, s); err != nil {
+		return err
+	}
+	if !m.dead[name] {
+		if err := m.down(ctx, name, "etcd", true); err != nil {
+			m.emit(stage, name, Failed, "stop etcd: "+err.Error())
+			return err
+		}
+		m.emit(stage, name, OK, "etcd stopped and its data removed")
+	}
+	for _, e := range m.cur.With(spec.RoleEtcd) {
+		if m.dead[e.Name] {
+			continue
+		}
+		if err := m.on(m.cur).waitFor(ctx, m.Options.EtcdTimeout, m.etcdURL(e, "/health"), etcdOK); err != nil {
+			m.emit(stage, e.Name, Failed, err.Error())
+			return err
+		}
+	}
+	return nil
+}
+
+// ---- PostgreSQL -----------------------------------------------------------------
+
+// replica starts Patroni on a new node (pgBackRest restore, the first
+// create_replica_method) and waits until it streams with little lag.
+func (m *Membership) replica(ctx context.Context, name string) error {
+	stage := "replica"
+	s, _ := m.cur.Server(name)
+	tagged := m.Member.NoFailoverUntilSynced && !s.NoFailover
+	if tagged {
+		tmp := edit(m.cur, name, func(s *spec.Server) { s.NoFailover, s.FailoverPriority = true, 0 })
+		if err := m.write(ctx, "files", tmp, []spec.Server{s}); err != nil {
+			return err
+		}
+	}
+	m.emit(stage, name, Started, "Patroni starts; the replica is restored from pgBackRest")
+	if err := m.node(name).ComposeUp(ctx, "postgres", false); err != nil {
+		m.emit(stage, name, Failed, err.Error())
+		return err
+	}
+	if err := m.on(m.cur).waitFor(ctx, m.Options.ReplicaTimeout, m.patroniURL(s, "/replica"), statusOK); err != nil {
+		m.emit(stage, name, Failed, "not a healthy replica: "+err.Error())
+		return fmt.Errorf("%s is not a healthy replica: %w", name, err)
+	}
+	delete(m.fresh, name)
+	if err := m.waitLag(ctx, name); err != nil {
+		return err
+	}
+	if tagged {
+		if err := m.write(ctx, "files", m.cur, []spec.Server{s}); err != nil {
+			return err
+		}
+		if err := m.flushReload(ctx); err != nil {
+			return err
+		}
+		m.emit(stage, name, OK, "caught up; nofailover tag removed")
+	}
+	if err := m.node(name).ComposeUp(ctx, "pgbouncer", false); err != nil {
+		m.emit(stage, name, Failed, "pgbouncer: "+err.Error())
+		return err
+	}
+	m.emit(stage, name, OK, "replica streaming; PgBouncer started")
+	return nil
+}
+
+func (m *Membership) waitLag(ctx context.Context, name string) error {
+	if m.Patroni == nil {
+		m.emit("catch-up", name, Skipped, "no Patroni client; lag not checked")
+		return nil
+	}
+	m.emit("catch-up", name, Started, fmt.Sprintf("waiting for lag ≤ %d bytes", m.Member.MaxLagBytes))
+	deadline := time.Now().Add(m.Options.ReplicaTimeout)
+	last := "not listed yet"
+	for {
+		if cl, _, err := m.patroniCluster(ctx, m.cur, ""); err == nil {
+			if mem, ok := cl.Member(name); ok {
+				lag := mem.LagBytes()
+				last = fmt.Sprintf("%s, lag %d", mem.State, lag)
+				if mem.State == "streaming" && lag >= 0 && lag <= m.Member.MaxLagBytes {
+					m.emit("catch-up", name, OK, fmt.Sprintf("streaming, lag %d bytes", lag))
+					return nil
+				}
+			}
+		} else {
+			last = err.Error()
+		}
+		if time.Now().After(deadline) {
+			m.emit("catch-up", name, Failed, "did not catch up: "+last)
+			return fmt.Errorf("%s did not catch up in %s (%s)", name, m.Options.ReplicaTimeout, last)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(m.Options.PollInterval):
+		}
+	}
+}
+
+// balancers writes c to the load balancers and reloads them (pg_rw check,
+// VIP holder last, previous configuration back on failure).
+func (m *Membership) balancers(ctx context.Context, c *spec.Cluster, prev *spec.Cluster) error {
+	var lbs []spec.Server
+	for _, s := range m.active(c) {
+		if s.Has(spec.RoleLB) {
+			lbs = append(lbs, s)
+		}
+	}
+	if len(lbs) == 0 {
+		return nil
+	}
+	if err := m.write(ctx, "files", c, lbs); err != nil {
+		return err
+	}
+	sub := m.on(c)
+	if prev != nil {
+		sub.Previous = prev
+	}
+	m.cmu.Lock()
+	changed := map[string]map[string]bool{}
+	for _, s := range lbs {
+		changed[s.Name] = map[string]bool{haproxyCFG: m.changed[s.Name][haproxyCFG], keepalivedConf: m.changed[s.Name][keepalivedConf]}
+		delete(m.changed[s.Name], haproxyCFG)
+		delete(m.changed[s.Name], keepalivedConf)
+	}
+	m.cmu.Unlock()
+	return sub.loadBalancers(ctx, changed, true)
+}
+
+// retire takes a database node out of service: out of HAProxy, switchover
+// if it leads, Patroni stopped and its member gone from the DCS.
+func (m *Membership) retire(ctx context.Context, name string) error {
+	stage := "retire"
+	s, _ := m.cur.Server(name)
+	if !s.Has(spec.RoleDB) {
+		return nil
+	}
+	prev := m.cur
+	m.cur = edit(m.cur, name, func(s *spec.Server) { s.Roles = withoutRole(s.Roles, spec.RoleDB) })
+	if err := m.balancers(ctx, m.cur, prev); err != nil {
+		return err
+	}
+	if m.dead[name] {
+		m.emit(stage, name, Skipped, "agent does not answer; Patroni forgets the member when its key expires")
+		return nil
+	}
+	if m.Patroni != nil {
+		cl, base, err := m.patroniCluster(ctx, prev, "")
+		if err != nil {
+			m.emit(stage, name, Failed, err.Error())
+			return err
+		}
+		if leader, ok := cl.Leader(); ok && leader.Name == name {
+			if err := m.switchAway(ctx, cl, base, name); err != nil {
+				return err
+			}
+		}
+	}
+	m.emit(stage, name, Started, "stopping Patroni and PgBouncer")
+	for _, p := range []string{"pgbouncer", "postgres"} {
+		if err := m.down(ctx, name, p, false); err != nil {
+			m.emit(stage, name, Failed, p+": "+err.Error())
+			return err
+		}
+	}
+	if m.Patroni != nil {
+		if err := m.waitGone(ctx, name); err != nil {
+			return err
+		}
+	}
+	m.emit(stage, name, OK, "Patroni stopped and the member left the DCS; Patroni drops its replication slot (after member_slots_ttl when set)")
+	return nil
+}
+
+// switchAway moves the leader off name to the best replica.
+func (m *Membership) switchAway(ctx context.Context, cl *patroni.Cluster, base, name string) error {
+	cand := ""
+	best := int64(-1)
+	for _, mem := range cl.Members {
+		s, ok := m.Cluster.Server(mem.Name)
+		if mem.Name == name || !ok || s.NoFailover || !mem.Healthy() {
+			continue
+		}
+		lag := mem.LagBytes()
+		if lag < 0 {
+			continue
+		}
+		if mem.Role == "sync_standby" || mem.Role == "quorum_standby" {
+			lag = -1 // prefer a synchronous standby
+		}
+		if cand == "" || lag < best {
+			cand, best = mem.Name, lag
+		}
+	}
+	if cand == "" {
+		m.emit("switchover", name, Failed, "no healthy replica may become primary")
+		return fmt.Errorf("%s is the primary and no healthy replica may take over", name)
+	}
+	m.emit("switchover", name, Started, "to "+cand)
+	if err := m.Patroni.Switchover(ctx, base, name, cand); err != nil {
+		m.emit("switchover", name, Failed, err.Error())
+		return err
+	}
+	s, _ := m.Cluster.Server(cand)
+	if err := m.on(m.cur).waitFor(ctx, m.Options.PrimaryTimeout, m.patroniURL(s, "/primary"), statusOK); err != nil {
+		m.emit("switchover", name, Failed, err.Error())
+		return err
+	}
+	m.emit("switchover", name, OK, cand+" is the primary")
+	return nil
+}
+
+func (m *Membership) waitGone(ctx context.Context, name string) error {
+	deadline := time.Now().Add(m.Member.MemberGoneTimeout)
+	for {
+		cl, _, err := m.patroniCluster(ctx, m.cur, name)
+		if err == nil {
+			mem, ok := cl.Member(name)
+			if !ok || mem.State == "stopped" {
+				return nil
+			}
+		}
+		if time.Now().After(deadline) {
+			m.emit("retire", name, Failed, "the member is still listed by Patroni")
+			return fmt.Errorf("%s is still a Patroni member %s after the stop", name, m.Member.MemberGoneTimeout)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(m.Options.PollInterval):
+		}
+	}
+}
+
+// finish brings every remaining node to the target: files, firewalls,
+// Patroni reloads, pg_hba in the DCS, load balancers and monitoring.
+func (m *Membership) finish(ctx context.Context, joining []string) error {
+	prev := m.cur
+	m.cur = cloneCluster(m.Cluster)
+	if err := m.spread(ctx, m.cur); err != nil {
+		return err
+	}
+	if err := m.flushReload(ctx); err != nil {
+		return err
+	}
+	sub := m.on(m.cur)
+	if len(m.cur.With(spec.RoleDB)) > 0 {
+		if err := sub.dcs(ctx); err != nil {
+			return err
+		}
+	}
+	if err := m.balancers(ctx, m.cur, prev); err != nil {
+		return err
+	}
+	var news []spec.Server
+	for _, n := range joining {
+		s, _ := m.cur.Server(n)
+		news = append(news, s)
+	}
+	if err := sub.forEach(ctx, "exporters", news, func(ctx context.Context, s spec.Server) (string, error) {
+		return "", m.node(s.Name).ComposeUp(ctx, "exporters", false)
+	}); err != nil {
+		return err
+	}
+	ctrl := m.cur.With(spec.RoleController)
+	if len(ctrl) == 0 {
+		return nil
+	}
+	return sub.forEach(ctx, "monitoring", ctrl[:1], func(ctx context.Context, s spec.Server) (string, error) {
+		return "scrape targets and alert rules reloaded", m.node(s.Name).ReloadMonitoring(ctx)
+	})
+}
+
+// decommission stops what still runs on a removed node.
+func (m *Membership) decommission(ctx context.Context, name string) error {
+	stage := "decommission"
+	if m.dead[name] {
+		m.emit(stage, name, Skipped, "agent does not answer; stop the services and clean /app by hand if the machine returns")
+		return nil
+	}
+	s, _ := m.Before.Server(name)
+	projects := []string{"exporters"}
+	if s.Has(spec.RoleLB) {
+		projects = append(projects, "keepalived", "haproxy")
+	}
+	if s.Has(spec.RoleDB) {
+		projects = append(projects, "pgbouncer", "postgres")
+	}
+	for _, p := range projects {
+		wipe := m.Member.Wipe && p == "postgres"
+		if err := m.down(ctx, name, p, wipe); err != nil {
+			m.emit(stage, name, Failed, p+": "+err.Error())
+			return err
+		}
+	}
+	detail := "services stopped: " + strings.Join(projects, ", ")
+	if m.Member.Wipe && s.Has(spec.RoleDB) {
+		detail += "; PostgreSQL data removed"
+	}
+	m.emit(stage, name, OK, detail)
+	return nil
+}
