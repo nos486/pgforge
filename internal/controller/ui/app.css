@@ -110,3 +110,18 @@ h2.inline { display: inline; }
 #qiTable td.query code { display: block; max-width: 34rem; white-space: pre-wrap; word-break: break-word; font-size: .82rem; cursor: pointer; }
 #qiTable td.query code.full { max-width: 60rem; }
 .qibar { display: inline-block; height: .6rem; background: #1d3557; vertical-align: middle; }
+.badge.h-healthy { background: #e6f4ea; color: #1b7f3b; }
+.badge.h-degraded { background: #ffe8b3; }
+.badge.h-down { background: #b00020; color: #fff; }
+.badge.h-unknown { background: #e8ecf1; }
+.badge.s-in_sync { background: #e6f4ea; color: #1b7f3b; }
+.badge.s-differs { background: #ffe8b3; }
+.badge.s-blocked, .badge.s-error { background: #fdecee; color: #b00020; }
+#ovClusters td.pick { cursor: pointer; font-weight: 600; }
+#ovClusters td.pick:hover { text-decoration: underline; }
+#ovClusters tr.current td { background: #f3f6fa; }
+#ovSummary .badge { margin-right: .2rem; }
+#ovSync table { width: auto; min-width: 60%; }
+h3 { margin: .8rem 0 .3rem; font-size: 1rem; }
+#overview .badge, #overview .small { white-space: nowrap; word-break: normal; }
+#overview td.note div { white-space: normal; word-break: normal; }

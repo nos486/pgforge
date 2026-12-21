@@ -34,6 +34,20 @@ async function loadTemplates() {
       const tr = el("tr");
       const params = Object.entries(t.parameters).map(([k, v]) => k + "=" + v).join(", ");
       for (const v of [t.name + " v" + t.version, t.pg_major, t.description, params, t.updated_at.slice(0, 16).replace("T", " ") + " by " + t.author]) tr.appendChild(el("td", v));
+      const sh = el("td");
+      const box = el("input");
+      box.type = "checkbox";
+      box.checked = !!t.shared;
+      box.title = "Compare with every cluster of PostgreSQL " + t.pg_major + " under All clusters";
+      box.addEventListener("change", async () => {
+        try {
+          await api("PUT", "/api/v1/templates/" + encodeURIComponent(t.name) + "/shared", { shared: box.checked }, { "X-PGForge-Reason": reason() });
+          tplMsg((box.checked ? "Shared " : "Unshared ") + t.name + ".", "ok");
+          if (typeof loadOverview === "function") loadOverview(false);
+        } catch (e) { box.checked = !box.checked; tplMsg(e.message, "err"); }
+      });
+      sh.appendChild(box);
+      tr.appendChild(sh);
       const td = el("td");
       if (t.pg_major === cluster.pg_major) {
         td.appendChild(actionButton("Plan here", () => {

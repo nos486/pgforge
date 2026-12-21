@@ -51,6 +51,7 @@ var routePerms = map[string]string{
 	"POST /api/v1/clusters/{name}/config/plan":  PermRead,
 	"POST /api/v1/clusters/{name}/hba/simulate": PermRead,
 	"POST /api/v1/clusters/{name}/pitr/check":   PermRead,
+	"POST /api/v1/templates/{tname}/plan":       PermRead,
 
 	"POST /api/v1/clusters/{name}/restart":                  PermOps,
 	"POST /api/v1/clusters/{name}/switchover":               PermOps,
@@ -65,10 +66,11 @@ var routePerms = map[string]string{
 	"POST /api/v1/clusters/{name}/pitr/side":                PermOps,
 	"DELETE /api/v1/clusters/{name}/pitr/side":              PermOps,
 
-	"PUT /api/v1/clusters/{name}":      PermConfigEdit,
-	"PUT /api/v1/templates/{tname}":    PermConfigEdit,
-	"DELETE /api/v1/templates/{tname}": PermConfigEdit,
-	"POST /api/v1/templates/import":    PermConfigEdit,
+	"PUT /api/v1/clusters/{name}":          PermConfigEdit,
+	"PUT /api/v1/templates/{tname}":        PermConfigEdit,
+	"DELETE /api/v1/templates/{tname}":     PermConfigEdit,
+	"POST /api/v1/templates/import":        PermConfigEdit,
+	"PUT /api/v1/templates/{tname}/shared": PermConfigEdit,
 
 	"POST /api/v1/clusters/{name}/apply":                      PermConfigApply,
 	"POST /api/v1/clusters/{name}/config/apply":               PermConfigApply,

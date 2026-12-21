@@ -71,11 +71,24 @@ var Catalog = []Series{
 		Query: `3600 * (sum(rate(pg_stat_checkpointer_num_timed_total$C[5m])) or sum(rate(pg_stat_bgwriter_checkpoints_timed_total$C[5m])))`},
 }
 
-// Find returns a catalog series by name.
+// Status lists series that the panel overview reads but that are not
+// charted or compared after a change: the alerts vmalert writes back to
+// VictoriaMetrics as ALERTS. $L stands for the bare cluster matcher
+// (cluster="name") inside a selector that has other matchers.
+var Status = []Series{
+	{Name: "alerts_firing", Title: "Firing alerts", Unit: "alerts",
+		Query: `count(ALERTS{alertstate="firing",$L})`},
+	{Name: "alerts_critical", Title: "Firing critical alerts", Unit: "alerts",
+		Query: `count(ALERTS{alertstate="firing",severity="critical",$L})`},
+}
+
+// Find returns a catalog or status series by name.
 func Find(name string) (Series, bool) {
-	for _, s := range Catalog {
-		if s.Name == name {
-			return s, true
+	for _, l := range [][]Series{Catalog, Status} {
+		for _, s := range l {
+			if s.Name == name {
+				return s, true
+			}
 		}
 	}
 	return Series{}, false
@@ -92,7 +105,8 @@ func Query(series, cluster string) (string, error) {
 	if !clusterName.MatchString(cluster) {
 		return "", fmt.Errorf("invalid cluster name %q", cluster)
 	}
-	return strings.ReplaceAll(s.Query, "$C", `{cluster="`+cluster+`"}`), nil
+	q := strings.ReplaceAll(s.Query, "$C", `{cluster="`+cluster+`"}`)
+	return strings.ReplaceAll(q, "$L", `cluster="`+cluster+`"`), nil
 }
 
 // Request asks for one series of one cluster over a time range.

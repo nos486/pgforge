@@ -20,8 +20,11 @@ type Template struct {
 	Description string            `json:"description"`
 	Parameters  map[string]string `json:"parameters"`
 	Version     int               `json:"version"`
-	Author      string            `json:"author"`
-	UpdatedAt   string            `json:"updated_at"`
+	// Shared templates are compared with every cluster of the same major
+	// on the overview (plan §8b.6 template sync).
+	Shared    bool   `json:"shared"`
+	Author    string `json:"author"`
+	UpdatedAt string `json:"updated_at"`
 }
 
 // PutTemplate creates (baseVersion 0) or replaces a template; baseVersion
@@ -64,8 +67,8 @@ func (s *Store) PutTemplate(ctx context.Context, t Template, baseVersion int, au
 func (s *Store) GetTemplate(ctx context.Context, name string) (*Template, error) {
 	var t Template
 	var params string
-	err := s.db.QueryRowContext(ctx, `SELECT name,pg_major,description,parameters,version,author,updated_at FROM templates WHERE name=?`, name).
-		Scan(&t.Name, &t.PGMajor, &t.Description, &params, &t.Version, &t.Author, &t.UpdatedAt)
+	err := s.db.QueryRowContext(ctx, `SELECT name,pg_major,description,parameters,version,author,updated_at,EXISTS(SELECT 1 FROM template_shares s WHERE s.name=templates.name) FROM templates WHERE name=?`, name).
+		Scan(&t.Name, &t.PGMajor, &t.Description, &params, &t.Version, &t.Author, &t.UpdatedAt, &t.Shared)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -77,7 +80,7 @@ func (s *Store) GetTemplate(ctx context.Context, name string) (*Template, error)
 
 // Templates lists every template, by name.
 func (s *Store) Templates(ctx context.Context) ([]Template, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT name,pg_major,description,parameters,version,author,updated_at FROM templates ORDER BY name`)
+	rows, err := s.db.QueryContext(ctx, `SELECT name,pg_major,description,parameters,version,author,updated_at,EXISTS(SELECT 1 FROM template_shares s WHERE s.name=templates.name) FROM templates ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +89,7 @@ func (s *Store) Templates(ctx context.Context) ([]Template, error) {
 	for rows.Next() {
 		var t Template
 		var params string
-		if err := rows.Scan(&t.Name, &t.PGMajor, &t.Description, &params, &t.Version, &t.Author, &t.UpdatedAt); err != nil {
+		if err := rows.Scan(&t.Name, &t.PGMajor, &t.Description, &params, &t.Version, &t.Author, &t.UpdatedAt, &t.Shared); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(params), &t.Parameters); err != nil {
@@ -113,6 +116,9 @@ func (s *Store) DeleteTemplate(ctx context.Context, name, author, reason string)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM template_shares WHERE name=?`, name); err != nil {
+		return err
 	}
 	if err := appendAudit(ctx, tx, author, "template.delete", name, reason); err != nil {
 		return err

@@ -40,6 +40,27 @@
   </section>
 
   <div id="app" hidden>
+    <section id="overview">
+      <div class="row">
+        <h2>All clusters</h2>
+        <span id="ovSummary" class="row"></span>
+        <span class="spacer"></span>
+        <span id="ovAt" class="muted"></span>
+        <button id="ovRefresh" title="Read health and alerts from every cluster again">Refresh</button>
+      </div>
+      <table id="ovClusters">
+        <thead><tr><th>Cluster</th><th>Health</th><th>PostgreSQL</th><th>Version</th><th>Drift</th><th>Alerts</th><th>Jobs</th><th>Shared templates</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <div id="ovShared" hidden>
+        <h3>Template sync</h3>
+        <p class="muted">A shared template is compared with every cluster of its PostgreSQL major. Plan it onto one cluster or several at once; apply each cluster on its own under Configuration (there is no bulk apply).</p>
+        <table id="ovTemplates"><thead><tr><th>Template</th><th>PostgreSQL</th><th>Clusters</th><th>Differs</th><th>Blocked</th><th></th></tr></thead><tbody></tbody></table>
+        <div id="ovSync"></div>
+      </div>
+      <p id="ovMsg" class="muted"></p>
+    </section>
+
     <nav id="clusterNav">
       <label for="cluster">Cluster</label>
       <select id="cluster"></select>
@@ -245,8 +266,8 @@
         <span class="spacer"></span>
         <button id="exportCluster" title="Download the stored desired state (no secrets)">Export cluster.yaml</button>
       </div>
-      <p class="muted">A template is a named parameter set for one PostgreSQL major. Pick it under Configuration to plan it onto this cluster. Exports are signed by this controller; an import checks the signature.</p>
-      <table id="templates"><thead><tr><th>Template</th><th>PostgreSQL</th><th>Description</th><th>Parameters</th><th>Updated</th><th></th></tr></thead><tbody></tbody></table>
+      <p class="muted">A template is a named parameter set for one PostgreSQL major. Pick it under Configuration to plan it onto this cluster. A shared template is compared with every cluster of its major under All clusters. Exports are signed by this controller; an import checks the signature.</p>
+      <table id="templates"><thead><tr><th>Template</th><th>PostgreSQL</th><th>Description</th><th>Parameters</th><th>Updated</th><th>Shared</th><th></th></tr></thead><tbody></tbody></table>
       <div class="row">
         <input id="tplName" placeholder="template name, e.g. timeseries-64g" size="30">
         <input id="tplDesc" placeholder="description" size="30">
@@ -540,5 +561,6 @@
 <script src="correlate.js"></script>
 <script src="audit.js"></script>
 <script src="queries.js"></script>
+<script src="overview.js"></script>
 </body>
 </html>

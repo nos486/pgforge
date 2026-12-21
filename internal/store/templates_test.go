@@ -55,3 +55,43 @@ func TestTemplatesAndSigning(t *testing.T) {
 		t.Fatal("audit chain", n, err)
 	}
 }
+
+func TestTemplateShared(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.SetTemplateShared(ctx, "none", true, "ops", "why"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing template: %v", err)
+	}
+	if _, err := st.PutTemplate(ctx, Template{Name: "ts", PGMajor: 18, Parameters: map[string]string{"work_mem": "8MB"}}, 0, "ops", "init"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetTemplateShared(ctx, "ts", true, "ops", ""); err == nil {
+		t.Fatal("no reason accepted")
+	}
+	if err := st.SetTemplateShared(ctx, "ts", true, "ops", "fleet profile"); err != nil {
+		t.Fatal(err)
+	}
+	if tp, _ := st.GetTemplate(ctx, "ts"); !tp.Shared {
+		t.Fatal("not shared")
+	}
+	// A new version keeps the flag; delete and re-create clears it.
+	if _, err := st.PutTemplate(ctx, Template{Name: "ts", PGMajor: 18, Parameters: map[string]string{"work_mem": "16MB"}}, 1, "ops", "bump"); err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := st.Templates(ctx); len(l) != 1 || !l[0].Shared {
+		t.Fatalf("%+v", l)
+	}
+	if err := st.DeleteTemplate(ctx, "ts", "ops", "gone"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.PutTemplate(ctx, Template{Name: "ts", PGMajor: 18, Parameters: map[string]string{"work_mem": "8MB"}}, 0, "ops", "again"); err != nil {
+		t.Fatal(err)
+	}
+	if tp, _ := st.GetTemplate(ctx, "ts"); tp.Shared {
+		t.Fatal("shared flag survived the delete")
+	}
+}
