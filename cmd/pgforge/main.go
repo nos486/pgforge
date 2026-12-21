@@ -9,6 +9,8 @@
 //	pgforge catalog gen|build  parameter catalog from pg_settings
 //	pgforge bundle keygen|build|verify  signed offline bundle (plan §13)
 //	pgforge node|etcd         node and etcd membership changes (plan §11.25)
+//	pgforge backup-controller|restore   controller backup and restore (plan §11.15)
+//	pgforge adopt            rebuild a cluster's desired state from its nodes
 package main
 
 import (
@@ -84,6 +86,12 @@ func main() {
 		err = cmdCatalog(args)
 	case "bundle":
 		err = cmdBundle(args)
+	case "backup-controller":
+		err = cmdBackupController(args)
+	case "restore":
+		err = cmdRestore(args)
+	case "adopt":
+		err = cmdAdopt(args)
 	case "version", "--version", "-v":
 		fmt.Printf("pgforge %s (%s)\n", version.Version, version.Commit)
 	case "help", "-h", "--help":
@@ -148,6 +156,14 @@ Commands:
   bundle keygen -out PREFIX
   bundle build -key FILE -o FILE [flags]
   bundle verify -pub FILE[,FILE] [-extract DIR] BUNDLE
+  backup-controller keygen -out PREFIX    recovery key pair (keep PREFIX.key offline)
+  backup-controller [-data DIR] [-recipient PUB | -passphrase-file F] [-o FILE]
+                            encrypted archive of the controller state, keys, CA and config
+  backup-controller list [-dir DIR] | verify -key KEY ARCHIVE
+  restore [-data DIR] [-config DIR] -key KEY|-passphrase-file F [-force] ARCHIVE
+                            rebuild the controller state from an archive (controller stopped)
+  adopt -hosts IP[,IP] -ssh-key KEY -reason TEXT [-dry-run] [-cluster C] [-from NODE]
+                            rebuild a cluster's desired state and secrets from its nodes
   version
 `)
 }
@@ -161,6 +177,7 @@ func cmdServe(args []string) error {
 	tlsCert := fs.String("tls-cert", "", "TLS certificate (default: issued from the internal CA)")
 	tlsKey := fs.String("tls-key", "", "TLS key")
 	driftEvery := fs.Duration("drift-interval", 5*time.Minute, "how often every cluster is checked for configuration drift (0 disables)")
+	cbf := ctlBackupFlags(fs)
 	fs.Parse(args)
 
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -201,12 +218,19 @@ func cmdServe(args []string) error {
 		Connect: func(c *spec.Cluster) (*orchestrator.Conn, error) {
 			return orchestrator.Connect(c, root)
 		}}
+	if srv.CtlBackup, err = cbf.scheduler(st, *dataDir, filepath.Dir(*compatPath), srv, log); err != nil {
+		return err
+	}
 	hs := &http.Server{Addr: *listen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	go srv.DriftLoop(ctx, *driftEvery)
 	go srv.SchedulerLoop(ctx, 30*time.Second)
+	go srv.VaultSyncLoop(ctx, cbf.stateSync)
+	if srv.CtlBackup != nil && cbf.at != "off" {
+		go srv.CtlBackup.Loop(ctx)
+	}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

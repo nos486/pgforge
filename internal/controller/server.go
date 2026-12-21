@@ -23,6 +23,7 @@ import (
 
 	"github.com/nos486/pgforge/internal/catalog"
 	"github.com/nos486/pgforge/internal/compat"
+	"github.com/nos486/pgforge/internal/ctlbackup"
 	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/pgconfig"
 	"github.com/nos486/pgforge/internal/render"
@@ -50,10 +51,13 @@ type Server struct {
 	BackupPoll time.Duration
 	// Clock replaces time.Now in tests of maintenance windows.
 	Clock func() time.Time
+	// CtlBackup writes the controller's own nightly backup (nil: not configured).
+	CtlBackup *ctlbackup.Scheduler
 
 	jobs  jobs
 	drift driftCache
 	pitr  pitrRequests
+	vault vaultState
 }
 
 // Handler returns the HTTP handler.
@@ -123,6 +127,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/catalog/{major}", s.getCatalog)
 	api.HandleFunc("POST /api/v1/catalog/{major}/check", s.checkParam)
 	api.HandleFunc("GET /api/v1/audit", s.audit)
+	api.HandleFunc("GET /api/v1/controller/backups", s.getControllerBackups)
+	api.HandleFunc("POST /api/v1/controller/backups", s.runControllerBackup)
 
 	root := http.NewServeMux()
 	root.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {

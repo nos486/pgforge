@@ -42,7 +42,9 @@ type Server struct {
 	Backup  *Backup
 	Guard   *DiskGuard
 	PITR    *PITR
-	Log     *slog.Logger
+	// Vault keeps controller backups and desired states (nil: DefaultVaultDir).
+	Vault *ControllerVault
+	Log   *slog.Logger
 }
 
 // Handler returns the API mux.
@@ -245,6 +247,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	s.activityRoutes(mux)
 	s.pitrRoutes(mux)
+	s.vaultRoutes(mux)
 	return requireController(mux)
 }
 

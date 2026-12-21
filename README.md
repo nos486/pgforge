@@ -47,6 +47,11 @@ make images catalog
 bin/pgforge bundle keygen -out pgforge-signing
 make bundle
 bin/pgforge bundle verify -pub pgforge-signing.pub pgforge-bundle-*.tar.zst
+
+# Controller backup (nightly once data/recovery.pub exists) and recovery, see docs/controller-recovery.md
+bin/pgforge backup-controller keygen -out recovery        # keep recovery.key offline
+bin/pgforge restore -data /app/pgforge/data -key recovery.key pgforge-controller-*.pgfbak
+bin/pgforge adopt -hosts 10.10.0.11 -ssh-key ~/.ssh/id_ed25519 -reason "controller lost" -dry-run
 ```
 
 ## Controller API
@@ -103,6 +108,8 @@ Every `/api/` route requires `Authorization: Bearer <admin token>`.
 | `GET /api/v1/catalog/{major}`, `POST .../check` | Parameter catalog and single-value validation |
 | `GET /api/v1/tune?ram_mb=N` | Tuning suggestion |
 | `GET /api/v1/audit` | Audit log with hash-chain verification |
+| `GET /api/v1/controller/backups` | Controller backup schedule, recovery key fingerprint, last run with its copies on the nodes, local archives, and the desired-state copy of every cluster on its nodes |
+| `POST /api/v1/controller/backups` | Write an encrypted controller backup now (reason required, audited) and copy it to the repository host and a second node of every cluster |
 
 ## Development and testing
 

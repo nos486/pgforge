@@ -48,6 +48,9 @@ Based on §16 of the plan. Each phase ships in one or more commits.
 
 As listed in the plan's §16 table.
 
+- [x] Controller backup and restore (§11.15): `pgforge backup-controller` writes an archive of the SQLite state (desired state, full config history, audit chain, encrypted secrets), keys, CA, config and registry tag digests, encrypted to an offline X25519 recovery key (or a passphrase); nightly on the controller with retention and a copy on the repository host and a second node of every cluster; `pgforge restore` checks integrity and the audit chain
+- [x] Adopt/Import (§11.15): every agent keeps the current desired state of its cluster; `pgforge adopt` reads it over SSH, recovers the secrets from the rendered files under `/app`, reports drifted files and DCS parameters, and stores the cluster in a new controller
+
 ## Deviations from the plan text
 
 | Item | Plan text | Implementation | Reason |
