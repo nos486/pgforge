@@ -102,6 +102,7 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 		res.Report = doctor.Run(ctx, sshx.Host{R: r, Ctx: ctx}, doctor.Options{
 			Roles: s.Roles, Compat: o.Compat, PGMaj: c.PGMajor, Ports: c.PortsOn(s),
 			ReferenceTime: o.Now(), Production: c.Profile == spec.ProfileProduction,
+			Firewall: c.Network.FirewallBackend(),
 		})
 		var failed []string
 		for _, ch := range res.Report.Checks {
@@ -195,6 +196,19 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 		return "pgforge-agent started", nil
 	}); err != nil {
 		return res, err
+	}
+
+	// 4b. SELinux pre-flight (§5b.3): a confined container can use /app.
+	if rhel && selinux && !o.SkipStandards {
+		if err := step("selinux-probe", func() (string, error) {
+			out, err := r.Run(ctx, "sh -s", []byte(standards.SELinuxProbe(s, c.Images.Registry+"/"+c.Images.Agent)))
+			if err != nil {
+				return "", fmt.Errorf("SELinux denies a container on /app (never disable SELinux; check the labels and the pgforge module): %s", strings.TrimSpace(out))
+			}
+			return strings.TrimSpace(out), nil
+		}); err != nil {
+			return res, err
+		}
 	}
 
 	// 5. Verify mTLS reachability from the controller.

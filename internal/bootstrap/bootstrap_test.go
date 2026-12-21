@@ -18,6 +18,8 @@ type fakeRemote struct {
 	files   map[string]string
 	uploads map[string]string
 	cmds    []string
+	probes  []string // SELinux pre-flight scripts
+	avc     string   // when set, the pre-flight reports these denials
 }
 
 func (f *fakeRemote) Run(_ context.Context, cmd string, stdin []byte) (string, error) {
@@ -38,6 +40,12 @@ func (f *fakeRemote) Run(_ context.Context, cmd string, stdin []byte) (string, e
 		return "", nil
 	case strings.HasPrefix(cmd, "sh /app/pgforge-agent/data/standards.sh"), strings.HasPrefix(cmd, "cd /app/pgforge-agent"):
 		return "", nil
+	case cmd == "sh -s":
+		f.probes = append(f.probes, string(stdin))
+		if f.avc != "" {
+			return f.avc, errors.New("exit 1")
+		}
+		return "no SELinux denials for containers\n", nil
 	}
 	return "", errors.New("not available in fake")
 }
@@ -82,7 +90,7 @@ func TestForcedBootstrap(t *testing.T) {
 	if err != nil || !res.OK || !probed {
 		t.Fatalf("bootstrap: %v %+v", err, res.Steps)
 	}
-	if got := strings.Join(steps, " "); got != "prerequisites:done standards:done certificates:done agent:done agent-verify:done" {
+	if got := strings.Join(steps, " "); got != "prerequisites:done standards:done certificates:done agent:done selinux-probe:done agent-verify:done" {
 		t.Fatalf("steps %s", got)
 	}
 	for _, p := range []string{
@@ -99,5 +107,31 @@ func TestForcedBootstrap(t *testing.T) {
 	}
 	if !strings.Contains(fr.uploads["/app/pgforge-agent/docker-compose.yml"], `"10.10.0.11:9443"`) {
 		t.Error("agent must bind the node IP")
+	}
+}
+
+func TestSELinuxProbeFailsBootstrap(t *testing.T) {
+	o, fr := setup(t)
+	o.Force = true
+	fr.avc = "type=AVC msg=audit(1): avc:  denied  { write } scontext=system_u:system_r:container_t:s0:c1,c2 tcontext=unconfined_u:object_r:default_t:s0"
+	res, err := Run(context.Background(), o)
+	if err == nil || res.OK || !strings.Contains(err.Error(), "container_t") {
+		t.Fatalf("denials must fail the bootstrap: %v", err)
+	}
+	if len(fr.probes) != 1 || !strings.Contains(fr.probes[0], "-v /app/postgres/data/pgdata:/probe/app/postgres/data/pgdata") ||
+		strings.Contains(fr.probes[0], "/app/docker/data") || !strings.Contains(fr.probes[0], "registry.pgforge.local:5000/") {
+		t.Fatalf("probe script:\n%v", fr.probes)
+	}
+}
+
+func TestNoSELinuxProbeWhenPermissive(t *testing.T) {
+	o, fr := setup(t)
+	o.Force = true
+	fr.files["/sys/fs/selinux/enforce"] = "0"
+	if _, err := Run(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	if len(fr.probes) != 0 {
+		t.Fatal("the SELinux pre-flight runs only in enforcing mode")
 	}
 }
