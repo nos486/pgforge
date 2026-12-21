@@ -32,12 +32,3 @@ func (s *Store) IntegrityCheck(ctx context.Context) error {
 	}
 	return nil
 }
-
-// AuditHead returns the id and hash of the newest audit entry ("" when empty).
-func (s *Store) AuditHead(ctx context.Context) (int64, string, error) {
-	e, err := s.AuditLog(ctx, 1)
-	if err != nil || len(e) == 0 {
-		return 0, "", err
-	}
-	return e[0].ID, e[0].Hash, nil
-}

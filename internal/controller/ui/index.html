@@ -12,13 +12,31 @@
   <span id="ver"></span>
   <span class="spacer"></span>
   <a href="wizard.html" class="hdr-link">New cluster wizard</a>
+  <span id="whoami" hidden></span>
+  <button id="logoutBtn" hidden>Sign out</button>
 </header>
 <main>
   <section id="login">
-    <label for="token">Admin token</label>
-    <input id="token" type="password" autocomplete="off">
-    <button id="save">Sign in</button>
-    <span id="loginErr" class="err"></span>
+    <form id="loginForm" class="row">
+      <label for="loginUser">User</label>
+      <input id="loginUser" autocomplete="username" size="18">
+      <label for="loginPass">Password</label>
+      <input id="loginPass" type="password" autocomplete="current-password" size="18">
+      <span id="codeBox" hidden>
+        <label for="loginCode">Code</label>
+        <input id="loginCode" inputmode="numeric" autocomplete="one-time-code" size="7" maxlength="6">
+      </span>
+      <button id="loginBtn" type="submit">Sign in</button>
+    </form>
+    <details>
+      <summary>Sign in with a token</summary>
+      <div class="row">
+        <label for="token">Bootstrap or API token</label>
+        <input id="token" type="password" autocomplete="off" size="40">
+        <button id="save">Use token</button>
+      </div>
+    </details>
+    <p id="loginErr" class="err"></p>
   </section>
 
   <div id="app" hidden>
@@ -174,6 +192,21 @@
       <h3>Disk guard</h3>
       <p id="guardMsg" class="muted"></p>
       <table id="guardNodes"><thead><tr><th>Node</th><th>State</th><th>Fullest path</th><th>Paused jobs</th><th>Problems</th></tr></thead><tbody></tbody></table>
+    </section>
+
+    <section id="correlation">
+      <div class="row">
+        <h2>Changes and metrics</h2>
+        <label>Range <select id="corrRange"><option value="1">1 hour</option><option value="6" selected>6 hours</option><option value="24">24 hours</option><option value="168">7 days</option></select></label>
+        <button id="corrZoom" hidden>Back to range</button>
+        <span class="spacer"></span>
+        <button id="corrRefresh">Refresh</button>
+      </div>
+      <p id="corrMsg" class="muted"></p>
+      <div id="corrCharts" class="corr-grid"></div>
+      <h3>Rollouts and before/after reports</h3>
+      <p id="corrHint" class="muted"></p>
+      <table id="corrApplies"><thead><tr><th>Version</th><th>Kind</th><th>Finished</th><th>By</th><th>Reason</th><th>Effect</th><th></th></tr></thead><tbody></tbody></table>
     </section>
 
     <section>
@@ -346,15 +379,125 @@
       <table id="runbookList"><thead><tr><th>Alert</th><th>Severity</th><th>What it means</th></tr></thead><tbody></tbody></table>
     </section>
 
+    <section id="audit">
+      <div class="row">
+        <h2>Audit log</h2>
+        <span class="spacer"></span>
+        <button id="audDownload" title="Download the entries matching the filter as JSON lines">Download JSONL</button>
+        <button id="audRefresh">Refresh</button>
+      </div>
+      <p id="audChain" class="muted"></p>
+      <div id="audExport"></div>
+      <form id="audFilter" class="row">
+        <input id="audActor" list="audActors" placeholder="actor (prefix*)" size="14">
+        <datalist id="audActors"></datalist>
+        <input id="audAction" list="audActions" placeholder="action (prefix*)" size="18">
+        <datalist id="audActions"></datalist>
+        <input id="audTarget" placeholder="target contains" size="14">
+        <input id="audText" placeholder="detail contains" size="16">
+        <label>From <input id="audSince" type="date"></label>
+        <label>to <input id="audUntil" type="date"></label>
+        <button type="submit">Filter</button>
+        <button type="button" id="audClear">Clear</button>
+      </form>
+      <p id="audMsg" class="muted"></p>
+      <table id="audEntries"><thead><tr><th>#</th><th>Time</th><th>Actor</th><th>Action</th><th>Target</th><th>Detail</th></tr></thead><tbody></tbody></table>
+      <button id="audOlder" hidden>Older entries</button>
+    </section>
+
     <section>
       <h2>RAM-based tuning suggestion</h2>
       <input id="ram" type="number" value="65536" min="1024" step="1024"> MB
       <button id="tune">Calculate</button>
       <pre id="tuneOut"></pre>
     </section>
+
+    <section id="approvalsBox">
+      <div class="row">
+        <h2>Approvals</h2>
+        <span id="fourEyesState" class="muted"></span>
+        <span class="spacer"></span>
+        <select id="apprFilter"><option value="pending">pending</option><option value="">all</option></select>
+        <button id="apprRefresh">Refresh</button>
+      </div>
+      <p class="muted">Destructive operations (removing or replacing a node, changing etcd members, reinitializing a member, dropping a database or using CASCADE, dangerous parameters) wait here until a second person with the approve permission approves them. They run in the requester's name.</p>
+      <table id="approvals"><thead><tr><th>Requested</th><th>By</th><th>Operation</th><th>Reason</th><th>Status</th><th></th></tr></thead><tbody></tbody></table>
+      <p id="apprMsg" class="muted"></p>
+    </section>
+
+    <section id="accountBox">
+      <details>
+        <summary><h2 class="inline">My account</h2></summary>
+        <h3>Password</h3>
+        <div class="row">
+          <input id="pwCur" type="password" placeholder="current password" autocomplete="current-password">
+          <input id="pwNew" type="password" placeholder="new password (12+ characters)" autocomplete="new-password">
+          <button id="pwBtn">Change password</button>
+        </div>
+        <h3>Two-factor sign-in (TOTP)</h3>
+        <p id="totpState" class="muted"></p>
+        <div id="totpEnroll" hidden>
+          <p>Add this secret to an authenticator app (manual entry, time based, 6 digits), then enter the code it shows.</p>
+          <p><code id="totpSecret"></code></p>
+          <p class="muted small"><code id="totpURI"></code></p>
+          <div class="row"><input id="totpCode" inputmode="numeric" maxlength="6" size="7" placeholder="123456"><button id="totpConfirm">Turn on</button></div>
+        </div>
+        <button id="totpStart">Set up two-factor sign-in</button>
+        <h3>Sessions and API tokens</h3>
+        <table id="mySessions"><thead><tr><th>Kind</th><th>Name</th><th>Created</th><th>Expires</th><th>Last used</th><th></th></tr></thead><tbody></tbody></table>
+        <div class="row">
+          <input id="tokName" placeholder="token name, e.g. grafana" size="24">
+          <input id="tokDays" type="number" min="1" max="365" value="90" size="5"> days
+          <button id="tokBtn">Create API token</button>
+        </div>
+        <p id="tokOut"></p>
+        <p id="acctMsg" class="muted"></p>
+      </details>
+    </section>
+
+    <section id="adminBox" hidden>
+      <details>
+        <summary><h2 class="inline">Panel users and access</h2></summary>
+        <p class="muted">Roles: viewer reads; auditor also reads the audit log; operator runs operations (restarts, switchover, backups); dba also edits and applies configuration and approves; admin also manages users and settings.</p>
+        <table id="users"><thead><tr><th>User</th><th>Source</th><th>Role</th><th>Two-factor</th><th>Last sign-in</th><th>State</th><th></th></tr></thead><tbody></tbody></table>
+        <div class="row">
+          <input id="newUser" placeholder="user name" size="18">
+          <select id="newRole"><option>viewer</option><option>auditor</option><option>operator</option><option>dba</option><option>admin</option></select>
+          <input id="newPass" type="password" placeholder="initial password (12+)" autocomplete="new-password">
+          <button id="addUser">Add user</button>
+        </div>
+        <h3>LDAP / Active Directory</h3>
+        <div class="grid2">
+          <label><input id="ldapEnabled" type="checkbox"> Allow directory sign-in</label><span></span>
+          <label for="ldapURL">URL</label><input id="ldapURL" placeholder="ldaps://dc1.example.com:636">
+          <label><input id="ldapStartTLS" type="checkbox"> StartTLS (for ldap://)</label><span></span>
+          <label for="ldapCA">CA certificate (PEM)</label><textarea id="ldapCA" rows="3"></textarea>
+          <label for="ldapBindDN">Service bind DN</label><input id="ldapBindDN">
+          <label for="ldapBindPW">Service bind password</label><input id="ldapBindPW" type="password" autocomplete="off" placeholder="unchanged">
+          <label for="ldapBase">Base DN</label><input id="ldapBase" placeholder="dc=example,dc=com">
+          <label for="ldapFilter">User filter</label><input id="ldapFilter" placeholder="(&amp;(objectClass=user)(sAMAccountName=%s))">
+          <label for="ldapGroupAttr">Group attribute</label><input id="ldapGroupAttr" placeholder="memberOf">
+          <label for="ldapGroups">Role groups (role=group DN, one per line)</label><textarea id="ldapGroups" rows="4" placeholder="admin=CN=PG Admins,OU=Groups,DC=example,DC=com"></textarea>
+          <label for="ldapDefault">Role without a group</label><select id="ldapDefault"><option value="">refuse sign-in</option><option>viewer</option><option>auditor</option><option>operator</option></select>
+        </div>
+        <div class="row">
+          <button id="ldapSave">Save</button>
+          <input id="ldapTestUser" placeholder="test user (optional)" size="16">
+          <input id="ldapTestPass" type="password" placeholder="test password" size="16" autocomplete="off">
+          <button id="ldapTest">Test</button>
+        </div>
+        <h3>Bootstrap token</h3>
+        <p class="muted">The token from the controller's start-up is a break-glass admin. Once named admin users exist, turn it off; the controller host can turn it back on.</p>
+        <label><input id="bootstrapOff" type="checkbox"> Bootstrap token disabled</label>
+        <h3>All sessions</h3>
+        <table id="allSessions"><thead><tr><th>User</th><th>Kind</th><th>Name</th><th>Created</th><th>Last used</th><th></th></tr></thead><tbody></tbody></table>
+        <p id="adminMsg" class="muted"></p>
+      </details>
+    </section>
   </div>
 </main>
 <script src="app.js"></script>
+<script src="auth.js"></script>
 <script src="components.js"></script>
 <script src="templates.js"></script>
 <script src="objects.js"></script>
@@ -364,5 +507,7 @@
 <script src="activity.js"></script>
 <script src="pitr.js"></script>
 <script src="nodes.js"></script>
+<script src="correlate.js"></script>
+<script src="audit.js"></script>
 </body>
 </html>

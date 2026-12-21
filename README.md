@@ -14,11 +14,11 @@ phase by phase, following its roadmap (§16). Progress per phase is tracked in
 | Version and host OS compatibility matrix | `compat.yaml`, `internal/compat` | 1b |
 | Cluster desired-state model and hard topology rules | `internal/spec`, `examples/` | 3.1, 8 |
 | RAM-based tuning, memory estimate, worker rules | `internal/tune` | 7.2, 8b.3, 10 |
-| Config renderer (patroni.yml, haproxy.cfg, keepalived, PgBouncer, etcd, pgBackRest, nftables, compose) | `internal/render` | 4, 6.4, 9 |
+| Config renderer (patroni.yml, haproxy.cfg, keepalived, PgBouncer, etcd, pgBackRest, nftables or a firewalld policy, compose) | `internal/render` | 4, 5b.4, 6.4, 9 |
 | Internal CA for mTLS | `internal/ca` | 14 |
 | Parameter catalog from `pg_settings` with type/range/unit checks | `internal/catalog`, `catalog/` | 8b.2, 8b.3 |
 | Prerequisites Doctor, per-server prereq script and `pgforge-check` | `internal/doctor`, `cmd/pgforge-check` | 5.1, 5b.5, 5c |
-| Standards step: sysctl, THP, limits, watchdog, journald, daemon.json, chrony, logrotate, /etc/hosts, users, /app tree | `internal/standards` | 4, 5.2, 5b.3 |
+| Standards step: sysctl, THP, limits, watchdog, journald, daemon.json, chrony, logrotate, /etc/hosts, users, /app tree, SELinux labels and module (RHEL enforcing) | `internal/standards` | 4, 5.2, 5b.3 |
 | Per-server certificate set (agent, Patroni REST/ctl, etcd client/peer, PgBouncer, pgBackRest, HAProxy, registry) | `internal/pki` | 14 |
 | SSH bootstrap: doctor over SSH, Standards step, certificates, agent start, mTLS check; pinned host keys | `internal/sshx`, `internal/bootstrap` | 1b.3, 5c, 15 |
 | Images (postgres, etcd, haproxy, keepalived, pgbouncer, controller, agent) | `images/`, `Dockerfile` | 1b.3, 7 |
@@ -56,7 +56,29 @@ bin/pgforge adopt -hosts 10.10.0.11 -ssh-key ~/.ssh/id_ed25519 -reason "controll
 
 ## Controller API
 
-Every `/api/` route requires `Authorization: Bearer <admin token>`.
+Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer <value>`: a login session (`pgfs_...`), an API token (`pgft_...`) or the bootstrap admin token printed at the first start (break-glass; it can be turned off once named admin users exist).
+
+### Panel access (plan §14)
+
+- **Roles**: `viewer` reads; `auditor` also reads the audit log; `operator` runs operations (restarts, switchover, backups, job control); `dba` also stores and applies configuration and approves four-eyes requests; `admin` also manages users and settings. Editing (`config.edit`) and applying (`config.apply`) are separate permissions. Every route is classified in `internal/controller/auth.go`; an unlisted write route needs `admin`.
+- **Sessions** end after 30 minutes without use or 12 hours at most; API tokens last up to 365 days. Only hashes of both are stored. Five failed logins lock an account for 5 minutes.
+- **TOTP** (RFC 6238, works offline): each user turns it on under My account; once on, every login needs a code, and a code is accepted once. An admin can reset it.
+- **LDAP / Active Directory**: service bind, user search, bind as the user over LDAPS or StartTLS; the role comes from group membership (`role_groups`, highest role wins) at every login. Local accounts are never taken over by the directory.
+- **Four-eyes**: removing or replacing a node, changing etcd members, reinitializing a member, dropping a database or using CASCADE, and configuration changes with `danger: four-eyes` parameters answer `202 {"approval_required": true}` and wait (24 hours at most) for a second user with the approve permission; on approval the stored request runs in the requester's name. Four-eyes is active once two enabled users can approve. `?dry_run=1` requests are never held. PITR in-place restore keeps its own approval flow.
+- **Locked out**: on the controller host, `pgforge admin user -data DIR -name N -role admin` (password from stdin) creates or repairs a user, `-reset-totp` turns off its TOTP, and `pgforge admin bootstrap-token -data DIR on` turns the bootstrap token back on.
+
+| Route | Purpose |
+| --- | --- |
+| `POST /api/v1/login` | `{user, password, code?}` → session token; `401 {"totp_required": true}` when a code is needed |
+| `GET /api/v1/me`, `POST /api/v1/logout` | The caller (user, role, permissions, four-eyes state); end the session |
+| `POST /api/v1/me/password`, `POST /api/v1/me/totp`, `POST /api/v1/me/totp/confirm` | Change the own password; start TOTP enrollment (secret and otpauth URI shown once); turn it on with a code |
+| `GET /api/v1/me/sessions`, `POST /api/v1/me/tokens`, `DELETE /api/v1/me/sessions/{id}` | Own sessions and API tokens; create a token (`{name, days}`, shown once); revoke |
+| `GET /api/v1/users`, `PUT /api/v1/users/{user}`, `DELETE /api/v1/users/{user}`, `POST /api/v1/users/{user}/reset-totp` | User administration (`{role, password?, disabled?}`; disabling ends the user's sessions) |
+| `GET /api/v1/sessions`, `DELETE /api/v1/sessions/{id}` | Every session and token |
+| `GET/PUT /api/v1/settings/ldap`, `POST /api/v1/settings/ldap/test` | LDAP configuration (the bind password is write-only and stored encrypted); test the connection or a user's role without saving |
+| `GET/PUT /api/v1/settings/bootstrap_token_disabled` | `{"value": "true"}` turns the bootstrap token off (needs an enabled local admin user) |
+| `GET /api/v1/approvals[?status=pending]`, `GET /api/v1/approvals/{id}` | Held requests (with the stored body) |
+| `POST /api/v1/approvals/{id}/approve`, `POST .../reject`, `DELETE /api/v1/approvals/{id}` | Approve and run (another user than the requester; not the bootstrap token), reject (`{note}`), or withdraw (the requester or an admin) |
 
 | Route | Purpose |
 | --- | --- |
@@ -82,7 +104,7 @@ Every `/api/` route requires `Authorization: Bearer <admin token>`.
 | `POST /api/v1/clusters/{name}/restore-points` | `{name}`: `pg_create_restore_point` on the primary and a WAL switch |
 | `GET /api/v1/clusters/{name}/drift` | Last drift report (`?refresh=1` checks now): DCS edits, `ALTER SYSTEM`, edited files, `ALTER DATABASE/ROLE ... SET` outside the panel |
 | `POST /api/v1/clusters/{name}/drift/resolve` | `{"action": "revert"\|"adopt", "ids": [...]}`: put items back, or store their live values as a new version (`If-Match` for adopt) |
-| `GET /metrics` | Controller metrics (drift counts per cluster) for the `ConfigDrift` alert; no names or values |
+| `GET /metrics` | Controller metrics: drift counts per cluster for the `ConfigDrift` alert, and the newest applied version, when it finished and how many series got worse in its before/after report (`pgforge_config_applied_version`, `pgforge_config_applied_timestamp_seconds`, `pgforge_config_change_regressions`); no names or values |
 | `GET /runbooks/`, `/runbooks/{alert}`, `/runbooks/{alert}.md`, `/runbooks/index.json` | Alert runbooks from `docs/runbooks` (viewer page, Markdown source, list); public, linked by the `runbook_url` of every vmalert rule |
 | `GET /api/v1/clusters/{name}/export` | The stored desired state as `cluster.yaml` (`?version=N`); secrets are not included. Import it with `PUT /api/v1/clusters/{name}` |
 | `GET /api/v1/templates`, `GET\|PUT\|DELETE /api/v1/templates/{t}` | Parameter templates: a named parameter set for one PostgreSQL major. `PUT` takes `{pg_major, description, parameters}` or `{from_cluster}` with `If-Match` (0 = new) and a reason; managed parameters are refused and values are checked against the catalog |
@@ -104,12 +126,32 @@ Every `/api/` route requires `Authorization: Bearer <admin token>`.
 | `DELETE /api/v1/clusters/{name}/nodes/{node}` | Remove a node: out of HAProxy, switchover if it leads, Patroni stopped, etcd member removed, files and firewalls updated, services stopped (`?wipe=1` also removes PostgreSQL data). An unreachable node is removed without stopping it |
 | `POST /api/v1/clusters/{name}/nodes/{node}/replace` | `{"ip"?}`: rebuild a failed node with the same name and roles on a new machine (its etcd member is removed and joins again as a learner) |
 | `PUT /api/v1/clusters/{name}/etcd` | `{"members": [...]}`: the etcd member set (3 or 5); members are added first (learner, then promoted) and removed last, one at a time, and Patroni's etcd host list is reloaded after each step |
+| `GET /api/v1/clusters/{name}/metrics` | Panel charts from VictoriaMetrics (read through the controller host's agent): `?series=latency,tps,lag,temp_files,temp_bytes,checkpoints_req,checkpoints_timed` (default all), `from`/`to` (unix seconds or RFC 3339, default the last 6 hours), `step`; with the rollouts in range as annotations |
+| `GET /api/v1/clusters/{name}/correlation`, `GET .../correlation/{job}` | Configuration rollouts (apply, config, restart) with who, why, result and the before/after report written 30 minutes after each one (mean of 30 minutes before vs minutes 5-30 after; worse/better past 20% and a minimum step) |
 | `GET /api/v1/jobs/{id}` | Progress and result of an apply, config or restart job |
 | `GET /api/v1/catalog/{major}`, `POST .../check` | Parameter catalog and single-value validation |
 | `GET /api/v1/tune?ram_mb=N` | Tuning suggestion |
-| `GET /api/v1/audit` | Audit log with hash-chain verification |
 | `GET /api/v1/controller/backups` | Controller backup schedule, recovery key fingerprint, last run with its copies on the nodes, local archives, and the desired-state copy of every cluster on its nodes |
 | `POST /api/v1/controller/backups` | Write an encrypted controller backup now (reason required, audited) and copy it to the repository host and a second node of every cluster |
+| `GET /api/v1/audit` | Audit log, newest first, filtered by `actor`, `action` (exact, or a prefix ending in `*`), `target`, `q` (detail substring), `since`/`until` (RFC 3339 or `YYYY-MM-DD`, UTC), paged with `before`/`limit` (`next_before` in the reply); with the whole hash chain verified (`verification`: ok, entries checked, newest hash, first broken entry), the actor and action lists and the SIEM export state. `&format=jsonl` downloads the matching entries |
+| `GET /api/v1/audit/export` | SIEM export per sink: last shipped entry, entries behind, last success, consecutive failures and last error, first entry shipped as `chain=broken` |
+
+### Audit export to a SIEM
+
+`pgforge serve` ships every audit entry, in chain order, to syslog and/or a JSON-lines file:
+
+```sh
+bin/pgforge serve ... \
+  -audit-syslog tls://siem.example:6514 -audit-syslog-ca siem-ca.pem \
+  [-audit-syslog-cert client.crt -audit-syslog-key client.key] [-audit-syslog-facility authpriv] \
+  -audit-file /app/pgforge/log/audit.jsonl
+```
+
+- Syslog is RFC 5424 over TCP+TLS (`tls://`, RFC 5425), plain TCP (`tcp://`, octet counting) or UDP (`udp://`, RFC 5426; datagrams over 8 KiB have their detail cut and `truncated="1"`). MSGID is `audit`, severity notice; the structured data `[audit@32473 id actor action target hash prev chain]` carries the fields SIEM rules filter on, and the message is the entry as JSON.
+- The JSON-lines file is appended and fsynced per batch, and reopened for every batch, so logrotate can move it away.
+- The position of the last shipped entry (id and hash) is kept per destination in the controller database. A restart resumes from it; a new destination receives the whole log. Over TCP a batch only counts as shipped once the receiver's TCP stack acknowledged every byte and the connection is still open; otherwise it is sent again. Delivery is at least once: deduplicate on `id`.
+- Every record carries `id`, `hash` and `prev_hash`, so the chain can be checked on the SIEM side. An entry that does not follow the previous one shipped is still sent, marked `chain="broken"`, and logged as an error.
+- `/metrics` exposes `pgforge_audit_export_lag_entries`, `pgforge_audit_export_failures`, `pgforge_audit_export_last_shipped_timestamp_seconds` and `pgforge_audit_export_chain_broken_entry` per sink.
 
 ## Development and testing
 

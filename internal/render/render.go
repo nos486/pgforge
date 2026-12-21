@@ -158,8 +158,7 @@ func Cluster(c *spec.Cluster) (map[string][]File, error) {
 	return out, nil
 }
 
-// Server renders all files for one server according to its roles.
-func Server(c *spec.Cluster, s spec.Server) ([]File, error) {
+func newData(c *spec.Cluster, s spec.Server) data {
 	d := data{C: c, S: s, P: c.Network.Ports, DB: c.With(spec.RoleDB), Etcd: c.With(spec.RoleEtcd), LB: c.With(spec.RoleLB)}
 	if r := c.With(spec.RoleRepo); len(r) > 0 {
 		d.Repo = r[0]
@@ -167,6 +166,12 @@ func Server(c *spec.Cluster, s spec.Server) ([]File, error) {
 	if r := c.With(spec.RoleController); len(r) > 0 {
 		d.Ctrl = r[0]
 	}
+	return d
+}
+
+// Server renders all files for one server according to its roles.
+func Server(c *spec.Cluster, s spec.Server) ([]File, error) {
+	d := newData(c, s)
 	var files []File
 	add := func(path, tmplName string, mode fs.FileMode, uid int) error {
 		b, err := execute(tmplName, d)
@@ -254,10 +259,16 @@ func Server(c *spec.Cluster, s spec.Server) ([]File, error) {
 	if s.Has(spec.RoleDB) {
 		items = append(items, item{"/app/exporters/.env", "exporters-env.tmpl", 0o600, 0})
 	}
-	items = append(items,
-		item{"/app/pgforge-agent/config/nftables.nft", "nftables.nft.tmpl", 0o600, 0},
-		item{"/app/pgforge-agent/docker-compose.yml", "agent-compose.yml.tmpl", 0o640, 0},
-	)
+	if c.Network.FirewallBackend() == spec.FirewallFirewalld {
+		pol, err := firewalldPolicy(d)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, File{Path: FirewalldPath, Mode: 0o600, Content: pol})
+	} else {
+		items = append(items, item{NftablesPath, "nftables.nft.tmpl", 0o600, 0})
+	}
+	items = append(items, item{"/app/pgforge-agent/docker-compose.yml", "agent-compose.yml.tmpl", 0o640, 0})
 
 	for _, it := range items {
 		if err := add(it.path, it.tmpl, it.mode, it.uid); err != nil {

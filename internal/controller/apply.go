@@ -196,6 +196,9 @@ func (s *Server) launchJob(ctx context.Context, who, kind, name string, version 
 		}
 		_ = s.Store.Audit(context.Background(), job.Actor, kind+".finish", name, fmt.Sprintf("job %s: %s", job.ID, result))
 		now := time.Now().UTC()
+		// The identity fields never change after creation; record the
+		// annotation before the job shows as finished.
+		s.recordApply(Job{ID: job.ID, Kind: kind, Cluster: name, Version: version, Actor: job.Actor, Reason: reason, Started: job.Started}, now, err)
 		s.jobs.mu.Lock()
 		job.Running, job.Finished, job.Primary = false, &now, primary
 		if err != nil {

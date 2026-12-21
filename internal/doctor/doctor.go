@@ -79,6 +79,9 @@ type Options struct {
 	Production bool
 	// AppPath is the /app mount point (default /app).
 	AppPath string
+	// Firewall is the cluster's firewall backend (spec.Network.Firewall);
+	// empty when the check runs without a cluster spec.
+	Firewall string
 }
 
 // Minimum resources by role (plan §3.3).
@@ -138,6 +141,7 @@ func Run(ctx context.Context, h Host, o Options) Report {
 	c.filesystemChecks()
 	c.conflictChecks()
 	c.securityChecks()
+	c.firewallChecks()
 	c.timeChecks()
 
 	r.Ready = true

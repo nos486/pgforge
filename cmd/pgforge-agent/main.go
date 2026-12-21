@@ -22,6 +22,7 @@ import (
 	_ "time/tzdata" // backup schedules run in the cluster's time zone
 
 	"github.com/nos486/pgforge/internal/agent"
+	"github.com/nos486/pgforge/internal/correlate"
 	"github.com/nos486/pgforge/internal/version"
 )
 
@@ -49,6 +50,7 @@ func run() error {
 	hostRoot := flag.String("host-root", "/", "where the host's /etc, /proc and /sys are visible (\"/host\" in the agent container)")
 	filesRoot := flag.String("files-root", "/", "root for managed files; /app must be mounted at the same path as on the host")
 	nftTable := flag.String("nft-table", "pgforge", "the only nftables table the agent manages")
+	vmURL := flag.String("vm-url", "http://127.0.0.1:8428", "VictoriaMetrics on this host, for the controller's metric queries (empty disables; only the controller host has one)")
 	chown := flag.Bool("chown", true, "set file ownership (needs root)")
 	flag.Parse()
 
@@ -81,6 +83,9 @@ func run() error {
 		},
 	}
 	srv.Vault = &agent.ControllerVault{Dir: filepath.Join(*filesRoot, "app/pgforge-agent/data/controller")}
+	if *vmURL != "" {
+		srv.Metrics = &correlate.Client{URL: *vmURL}
+	}
 	srv.Guard = &agent.DiskGuard{X: agent.OSExec{}, Root: *filesRoot, Log: log}
 	srv.Backup = &agent.Backup{X: agent.OSExec{}, Root: *filesRoot, Log: log, Hold: srv.Guard.Engaged}
 	hs := &http.Server{Addr: *listen, Handler: srv.Handler(), TLSConfig: agent.TLSConfig(cert, pool), ReadHeaderTimeout: 10 * time.Second}

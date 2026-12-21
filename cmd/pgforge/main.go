@@ -74,6 +74,8 @@ func main() {
 		err = cmdNode(args)
 	case "etcd":
 		err = cmdEtcd(args)
+	case "admin":
+		err = cmdAdmin(args)
 	case "template":
 		err = cmdTemplate(args)
 	case "export":
@@ -137,6 +139,10 @@ Commands:
                             add, remove or rebuild a node (plan §11.25)
   etcd set -cluster NAME -members a,b,c[,d,e] -reason TEXT [-dry-run]
                             etcd membership, one member at a time (plan §11.12)
+  admin users|user|bootstrap-token -data DIR
+                            on the controller host: list users; create or change a
+                            user (-name N -role R [-disable] [-reset-totp]; password
+                            from stdin or PGFORGE_PASSWORD); bootstrap-token on|off
   template list
   template save NAME -cluster C -reason TEXT [-description D] [-replace VERSION]
   template export NAME [-o FILE]          signed YAML
@@ -178,6 +184,8 @@ func cmdServe(args []string) error {
 	tlsKey := fs.String("tls-key", "", "TLS key")
 	driftEvery := fs.Duration("drift-interval", 5*time.Minute, "how often every cluster is checked for configuration drift (0 disables)")
 	cbf := ctlBackupFlags(fs)
+	var ae auditExportFlags
+	ae.register(fs)
 	fs.Parse(args)
 
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -221,6 +229,9 @@ func cmdServe(args []string) error {
 	if srv.CtlBackup, err = cbf.scheduler(st, *dataDir, filepath.Dir(*compatPath), srv, log); err != nil {
 		return err
 	}
+	if srv.AuditExport, err = ae.shipper(st, log); err != nil {
+		return err
+	}
 	hs := &http.Server{Addr: *listen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -231,6 +242,8 @@ func cmdServe(args []string) error {
 	if srv.CtlBackup != nil && cbf.at != "off" {
 		go srv.CtlBackup.Loop(ctx)
 	}
+	go srv.CorrelateLoop(ctx, time.Minute)
+	go srv.AuditExport.Run(ctx)
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

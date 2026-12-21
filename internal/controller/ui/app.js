@@ -26,6 +26,14 @@ async function api(method, path, body, headers) {
   const text = await r.text();
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch (e) { data = { error: text }; }
+  if (r.status === 202 && data && data.approval_required) {
+    if (typeof loadApprovals === "function") loadApprovals();
+    const err = new Error("Sent for approval: " + data.approval.summary + ". A second person with the approve permission must approve it under Approvals.");
+    err.data = data;
+    err.status = r.status;
+    throw err;
+  }
+  if (r.status === 401 && path !== "/api/v1/login" && typeof signedOut === "function") signedOut();
   if (!r.ok) {
     const err = new Error((data && data.error) || r.statusText);
     err.data = data;
@@ -80,6 +88,7 @@ async function selectCluster(name) {
   if (typeof loadActivity === "function") loadActivity();
   if (typeof loadPITR === "function") loadPITR();
   if (typeof loadNodes === "function") loadNodes();
+  if (typeof loadCorrelation === "function") loadCorrelation();
   await Promise.all([loadStatus(), loadHistory(), loadBackups(), loadDrift(false), loadScheduled()]);
 }
 
@@ -470,6 +479,7 @@ async function start() {
     await loadClusters();
     $("login").hidden = true;
     $("app").hidden = false;
+    if (typeof loadSession === "function") loadSession();
   } catch (e) {
     $("login").hidden = false;
     $("app").hidden = true;

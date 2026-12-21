@@ -685,6 +685,7 @@ func (p *PITR) StartSide(req PITRSideRequest) (*PITRRun, error) {
 	if err := p.begin(&p.side, run); err != nil {
 		return nil, err
 	}
+	started := copyRun(run) // before the goroutine can change run
 	go func() {
 		log, summary, err := p.runSide(context.Background(), req, j.Stanza, j.Image, j.PGBin, j.RepoPath)
 		p.mu.Lock()
@@ -692,7 +693,7 @@ func (p *PITR) StartSide(req PITRSideRequest) (*PITRRun, error) {
 		p.mu.Unlock()
 		p.finish(run, PITRReady, log, err)
 	}()
-	return copyRun(run), nil
+	return started, nil
 }
 
 func (p *PITR) runSide(ctx context.Context, req PITRSideRequest, stanza, image, pgBin, repoPath string) (string, string, error) {
@@ -866,11 +867,12 @@ func (p *PITR) StartRestore(ctx context.Context, req PITRRestoreRequest) (*PITRR
 	if err := p.begin(&p.restore, run); err != nil {
 		return nil, err
 	}
+	started := copyRun(run) // before the goroutine can change run
 	go func() {
 		log, err := p.inPlace(context.Background(), req)
 		p.finish(run, PITRDone, log, err)
 	}()
-	return copyRun(run), nil
+	return started, nil
 }
 
 func (p *PITR) inPlace(ctx context.Context, req PITRRestoreRequest) (string, error) {

@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/nos486/pgforge/internal/correlate"
 	"github.com/nos486/pgforge/internal/render"
 )
 
@@ -44,7 +45,9 @@ type Server struct {
 	PITR    *PITR
 	// Vault keeps controller backups and desired states (nil: DefaultVaultDir).
 	Vault *ControllerVault
-	Log   *slog.Logger
+	// Metrics queries the local VictoriaMetrics (controller host only).
+	Metrics *correlate.Client
+	Log     *slog.Logger
 }
 
 // Handler returns the API mux.
@@ -248,6 +251,7 @@ func (s *Server) Handler() http.Handler {
 	s.activityRoutes(mux)
 	s.pitrRoutes(mux)
 	s.vaultRoutes(mux)
+	s.metricsRoutes(mux)
 	return requireController(mux)
 }
 
