@@ -129,3 +129,7 @@ func (okNode) Hashes(context.Context, []string) (map[string]string, error) {
 func (okNode) DBRoleSettings(context.Context) ([]agent.DBRoleSetting, error) { return nil, nil }
 func (okNode) ApplyDBRole(context.Context, []agent.DBRoleChange) error       { return nil }
 func (okNode) ResetAutoConf(context.Context) error                           { return nil }
+
+func (okNode) Sandbox(context.Context, agent.SandboxRequest) (*agent.SandboxResult, error) {
+	return &agent.SandboxResult{OK: true, Stage: "ok", Errors: []string{}}, nil
+}

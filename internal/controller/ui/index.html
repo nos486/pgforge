@@ -38,9 +38,12 @@
         <button id="refresh">Refresh</button>
         <button id="applyBtn" title="Roll the current version out to every node">Apply version</button>
         <button id="rollingBtn" title="Restart members with a pending restart">Rolling restart</button>
+        <button id="rollingWinBtn" title="Run the rolling restart in the next maintenance window">Restart in window</button>
         <button id="switchBtn" title="Hand the primary role to the best replica">Switchover</button>
       </div>
       <p id="statusMsg" class="muted"></p>
+      <p id="windowMsg" class="muted"></p>
+      <table id="scheduled" hidden><thead><tr><th>Scheduled</th><th>Requested by</th><th>Reason</th><th>Status</th><th></th></tr></thead><tbody></tbody></table>
       <table id="members">
         <thead><tr><th>Member</th><th>Role</th><th>State</th><th>Timeline</th><th>Lag</th><th>Pending restart</th><th></th></tr></thead>
         <tbody></tbody>
@@ -61,7 +64,12 @@
       <div class="row">
         <button id="addChange">Add parameter</button>
         <span class="spacer"></span>
-        <label><input id="restartNow" type="checkbox"> Rolling restart right away if needed</label>
+        <label>If a restart is needed
+          <select id="restartMode">
+            <option value="">leave it pending</option>
+            <option value="now">rolling restart now</option>
+            <option value="window">in the maintenance window</option>
+          </select></label>
         <button id="planBtn">Plan</button>
         <button id="cfgApplyBtn" disabled>Apply change set</button>
       </div>

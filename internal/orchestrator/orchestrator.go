@@ -39,6 +39,7 @@ type Node interface {
 	DBRoleSettings(ctx context.Context) ([]agent.DBRoleSetting, error)
 	ApplyDBRole(ctx context.Context, changes []agent.DBRoleChange) error
 	ResetAutoConf(ctx context.Context) error
+	Sandbox(ctx context.Context, req agent.SandboxRequest) (*agent.SandboxResult, error)
 }
 
 // Prober performs health-check GETs (Patroni REST API, etcd /health).

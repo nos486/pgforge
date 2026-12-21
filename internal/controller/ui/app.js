@@ -73,7 +73,7 @@ async function selectCluster(name) {
     try { catalog = await api("GET", "/api/v1/catalog/" + cluster.pg_major); }
     catch (e) { $("paramHint").textContent = "No catalog for PostgreSQL " + cluster.pg_major + "; values are checked by PostgreSQL only."; }
   }
-  await Promise.all([loadStatus(), loadHistory(), loadBackups(), loadDrift(false)]);
+  await Promise.all([loadStatus(), loadHistory(), loadBackups(), loadDrift(false), loadScheduled()]);
 }
 
 function base(path) { return "/api/v1/clusters/" + encodeURIComponent(cluster.name) + path; }
@@ -241,7 +241,14 @@ function showPlan(res) {
   const rep = res.report || {};
   for (const p of rep.params || []) out.appendChild(el("p", p.level + ": " + p.message, p.level === "blocker" ? "problem" : "warn"));
   for (const f of rep.findings || []) out.appendChild(el("p", f.severity + ": " + f.message, f.severity === "blocker" ? "problem" : "warn"));
-  const blocked = plan.problems.length > 0 || rep.blocked || plan.changes.length === 0;
+  for (const run of res.sandbox || []) {
+    const ok = run.result.ok;
+    out.appendChild(el("p", "Sandbox for " + run.nodes.join(", ") + " (on " + run.ran_on + ", " + run.result.duration + "): " +
+      (ok ? "PostgreSQL accepts the configuration." : run.result.stage + " failed: " + run.result.errors.join("; ")), ok ? "ok" : "problem"));
+  }
+  if (res.sandbox_error) out.appendChild(el("p", "Sandbox not run: " + res.sandbox_error + ". Apply runs it again.", "warn"));
+  const sandboxFailed = (res.sandbox || []).some((r) => !r.result.ok);
+  const blocked = plan.problems.length > 0 || rep.blocked || plan.changes.length === 0 || sandboxFailed;
   if (plan.changes.length === 0) out.appendChild(el("p", "Nothing changes.", "muted"));
   plannedBase = res.base_version;
   $("cfgApplyBtn").disabled = blocked;
@@ -249,14 +256,16 @@ function showPlan(res) {
 
 async function doPlan(cs) {
   try {
-    showPlan(await api("POST", base("/config/plan"), cs || changeSet()));
+    $("planOut").replaceChildren(el("p", "Planning; PostgreSQL checks the values in a sandbox...", "muted"));
+    showPlan(await api("POST", base("/config/plan?sandbox=1"), cs || changeSet()));
   } catch (e) {
     $("planOut").replaceChildren(el("p", e.message, "err"));
   }
 }
 
 async function doApplyConfig() {
-  const q = $("restartNow").checked ? "?restart=now" : "";
+  const m = $("restartMode").value;
+  const q = m ? "?restart=" + m : "";
   await run("POST", base("/config/apply" + q), "Apply this change set to every node?", changeSet(), { "If-Match": String(plannedBase) });
   $("cfgApplyBtn").disabled = true;
 }
@@ -349,6 +358,40 @@ async function loadHistory() {
 }
 let rollbackTo = 0;
 
+// ---- maintenance windows ----------------------------------------------------
+
+async function loadScheduled() {
+  try {
+    const r = await api("GET", base("/scheduled"));
+    const w = r.windows || [];
+    $("windowMsg").textContent = w.length === 0 ? "No maintenance window: add maintenance.windows to the spec to schedule restarts." :
+      "Maintenance windows (" + r.timezone + "): " + w.join("; ") + ". " +
+      (r.open ? "A window is open until " + new Date(r.open_until).toLocaleString() + "." : (r.next_window ? "Next: " + new Date(r.next_window).toLocaleString() + "." : ""));
+    $("rollingWinBtn").disabled = w.length === 0;
+    const ops = r.operations.filter((o) => o.status === "waiting" || Date.now() - new Date(o.updated_at) < 7 * 86400e3);
+    $("scheduled").hidden = ops.length === 0;
+    $("scheduled").querySelector("tbody").replaceChildren(...ops.map((o) => {
+      const tr = el("tr");
+      for (const v of [o.kind + " (" + new Date(o.created_at).toLocaleString() + ")", o.actor, o.reason, o.status + (o.detail ? ": " + o.detail : "")]) tr.appendChild(el("td", v));
+      const td = el("td");
+      if (o.status === "waiting") {
+        td.appendChild(actionButton("Cancel", async () => {
+          try {
+            await api("DELETE", base("/scheduled/" + encodeURIComponent(o.id)), undefined, { "X-PGForge-Reason": reason() });
+            loadScheduled();
+          } catch (e) { report(e.message, "err"); }
+        }));
+      } else if (o.job) {
+        td.appendChild(actionButton("Show job", () => followJob(o.job)));
+      }
+      tr.appendChild(td);
+      return tr;
+    }));
+  } catch (e) {
+    $("windowMsg").textContent = e.message;
+  }
+}
+
 // ---- drift -----------------------------------------------------------------
 
 function driftTarget(it) {
@@ -431,12 +474,20 @@ $("cluster").addEventListener("change", (e) => selectCluster(e.target.value));
 $("refresh").addEventListener("click", () => selectCluster(cluster.name));
 $("applyBtn").addEventListener("click", () => run("POST", base("/apply"), "Roll version " + cluster.version + " out to every node?"));
 $("rollingBtn").addEventListener("click", () => run("POST", base("/restart"), "Restart every member that has a pending restart, one at a time?"));
+$("rollingWinBtn").addEventListener("click", async () => {
+  try {
+    const r = await api("POST", base("/restart?when=window"), undefined, { "X-PGForge-Reason": reason() });
+    report("Rolling restart scheduled for " + new Date(r.next_window).toLocaleString() + ".", "ok");
+    loadScheduled();
+  } catch (e) { report(e.message, "err"); }
+});
 $("switchBtn").addEventListener("click", () => run("POST", base("/switchover"), "Hand the primary role to the best replica?"));
 $("addChange").addEventListener("click", () => addChangeRow());
 $("planBtn").addEventListener("click", () => { rollbackTo = 0; doPlan(); });
 $("cfgApplyBtn").addEventListener("click", () => {
   if (rollbackTo) {
-    const q = $("restartNow").checked ? "?restart=now" : "";
+    const m = $("restartMode").value;
+    const q = m ? "?restart=" + m : "";
     run("POST", base("/config/apply" + q), "Roll the parameters back to version " + rollbackTo + "?", { rollback_to: rollbackTo }, { "If-Match": String(plannedBase) });
     rollbackTo = 0;
     $("cfgApplyBtn").disabled = true;

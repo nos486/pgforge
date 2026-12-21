@@ -131,3 +131,26 @@ func TestDriftDetectAndRevert(t *testing.T) {
 		t.Fatalf("still drifted: %+v", r.Items)
 	}
 }
+
+func TestSandboxParamsAndGroups(t *testing.T) {
+	c := load(t)
+	p, err := SandboxParams(c, c.With(spec.RoleDB)[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p["ssl"] != "off" || p["archive_mode"] != "off" || p["shared_buffers"] != "32MB" {
+		t.Fatalf("%v", p)
+	}
+	for _, k := range []string{"ssl_cert_file", "archive_command", "log_directory"} {
+		if _, ok := p[k]; ok {
+			t.Errorf("%s kept", k)
+		}
+	}
+	cur := load(t)
+	cur.Servers[0].Overrides = map[string]string{"work_mem": "8MB"}
+	e, _, _ := executor(t, c, cur)
+	runs, err := e.Sandbox(context.Background(), true)
+	if err != nil || len(runs) != 2 || !SandboxOK(runs) {
+		t.Fatalf("%v %+v", err, runs)
+	}
+}

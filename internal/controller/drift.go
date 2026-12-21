@@ -221,7 +221,7 @@ func (s *Server) resolveDrift(w http.ResponseWriter, r *http.Request) {
 			cs.DBRole = append(cs.DBRole, DBRoleEdit{Database: it.Database, Role: it.Role, Parameters: map[string]*string{it.Key: p}})
 		}
 	}
-	s.runChangeSet(w, r, "drift-adopt", name, base, "adopt drift: "+reason, cs, false, func(ctx context.Context, ex *pgconfig.Executor) error {
+	s.runChangeSet(w, r, "drift-adopt", name, base, "adopt drift: "+reason, cs, "", func(ctx context.Context, ex *pgconfig.Executor) error {
 		var reset []pgconfig.DriftItem
 		for n := range resetNodes {
 			reset = append(reset, pgconfig.DriftItem{Kind: pgconfig.DriftAutoConf, Node: n})

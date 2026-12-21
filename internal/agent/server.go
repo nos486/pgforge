@@ -174,6 +174,15 @@ func (s *Server) Handler() http.Handler {
 		}
 		s.reply(w, r, fmt.Sprintf("%d database/role settings applied", len(req.Changes)), map[string]int{"applied": len(req.Changes)}, s.Ops.ApplyDBRole(r.Context(), req))
 	})
+	mux.HandleFunc("POST /v1/pg/sandbox", func(w http.ResponseWriter, r *http.Request) {
+		var req SandboxRequest
+		if err := decode(r, &req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		out, err := s.Ops.Sandbox(r.Context(), req)
+		s.reply(w, r, "", out, err)
+	})
 	mux.HandleFunc("POST /v1/pg/reset-auto-conf", func(w http.ResponseWriter, r *http.Request) {
 		s.reply(w, r, "postgresql.auto.conf reset", map[string]bool{"reset": true}, s.Ops.ResetAutoConf(r.Context()))
 	})
@@ -380,4 +389,10 @@ func (c *Client) ApplyDBRole(ctx context.Context, changes []DBRoleChange) error 
 func (c *Client) ResetAutoConf(ctx context.Context) error {
 	var out map[string]bool
 	return c.do(ctx, http.MethodPost, "/v1/pg/reset-auto-conf", struct{}{}, &out)
+}
+
+// Sandbox validates parameters in a throwaway container on the node.
+func (c *Client) Sandbox(ctx context.Context, req SandboxRequest) (*SandboxResult, error) {
+	var out SandboxResult
+	return &out, c.do(ctx, http.MethodPost, "/v1/pg/sandbox", req, &out)
 }

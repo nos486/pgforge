@@ -61,9 +61,10 @@ Every `/api/` route requires `Authorization: Bearer <admin token>`.
 | `GET /api/v1/clusters/{name}/plan` | Plan: rendered files per node (hash, owner, mode, required secrets) and the `PATCH /config` body |
 | `GET /api/v1/clusters/{name}/history` | Version history |
 | `POST /api/v1/clusters/{name}/apply` | Roll a stored version out through the agents (`?version=N`, reason required); returns a job |
-| `POST /api/v1/clusters/{name}/config/plan` | Change set (cluster `parameters`, per-node `overrides`, per-database/role `db_role`) → diff, apply mode (reload/restart/new-session), restart order, problems and warnings |
-| `POST /api/v1/clusters/{name}/config/apply` | Store and apply a change set: `PATCH /config`, per-node confirmation, automatic revert of rejected values; `?restart=now` adds the rolling restart |
-| `POST /api/v1/clusters/{name}/restart` | Rolling restart of members with a pending restart (`?all=1`, `?order=primary-first`) |
+| `POST /api/v1/clusters/{name}/config/plan` | (`?sandbox=1` adds the sandbox check) Change set (cluster `parameters`, per-node `overrides`, per-database/role `db_role`) → diff, apply mode (reload/restart/new-session), restart order, problems and warnings |
+| `POST /api/v1/clusters/{name}/config/apply` | Store and apply a change set: sandbox check by PostgreSQL first (`?sandbox=off` skips it), `PATCH /config`, per-node confirmation, automatic revert of rejected values; `?restart=now` adds the rolling restart, `?restart=window` schedules it in the next maintenance window |
+| `POST /api/v1/clusters/{name}/restart` | Rolling restart of members with a pending restart (`?all=1`, `?order=primary-first`, `?when=window` to schedule it) |
+| `GET /api/v1/clusters/{name}/scheduled`, `DELETE .../scheduled/{id}` | Maintenance windows, the next one, and operations waiting for them; cancel one (reason required) |
 | `GET /api/v1/clusters/{name}/status` | Live Patroni view: roles, state, lag, pending restarts |
 | `POST /api/v1/clusters/{name}/switchover` | Switchover to `?candidate=` or the best healthy replica (the synchronous standby first) |
 | `POST /api/v1/clusters/{name}/members/{member}/restart`, `.../reinit` | Restart one member in place; rebuild a replica |

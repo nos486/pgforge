@@ -561,3 +561,7 @@ func (s *sim) Config(context.Context, string) (map[string]any, error) {
 	}
 	return map[string]any{"postgresql": map[string]any{"parameters": pp}}, nil
 }
+
+func (simNode) Sandbox(context.Context, agent.SandboxRequest) (*agent.SandboxResult, error) {
+	return &agent.SandboxResult{OK: true, Stage: "ok", Errors: []string{}}, nil
+}

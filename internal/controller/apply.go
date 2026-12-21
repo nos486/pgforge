@@ -132,24 +132,40 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 // jobFunc runs in the background; emit appends to the job's event log.
 type jobFunc func(ctx context.Context, emit func(orchestrator.Event)) (primary string, err error)
 
+// errBusy means another job runs on the cluster.
+type errBusy struct{ job string }
+
+func (e errBusy) Error() string { return "another operation is already running on this cluster" }
+
 // startJob registers a job (one per cluster at a time), audits its start and
 // end, runs it in the background and answers 202 with its id.
 func (s *Server) startJob(w http.ResponseWriter, r *http.Request, kind, name string, version int, reason string, run jobFunc) {
+	id, err := s.launchJob(r.Context(), actor(r), kind, name, version, reason, run)
+	var busy errBusy
+	if errors.As(err, &busy) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "job": busy.job})
+		return
+	}
+	w.Header().Set("Location", "/api/v1/jobs/"+id)
+	writeJSON(w, http.StatusAccepted, map[string]any{"job": id, "version": version})
+}
+
+// launchJob starts a job without an HTTP request (also used by the scheduler).
+func (s *Server) launchJob(ctx context.Context, who, kind, name string, version int, reason string, run jobFunc) (string, error) {
 	s.jobs.mu.Lock()
 	if s.jobs.byID == nil {
 		s.jobs.byID, s.jobs.active = map[string]*Job{}, map[string]string{}
 	}
 	if id, busy := s.jobs.active[name]; busy {
 		s.jobs.mu.Unlock()
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "another operation is already running on this cluster", "job": id})
-		return
+		return "", errBusy{id}
 	}
-	job := &Job{ID: newID(), Kind: kind, Cluster: name, Version: version, Actor: actor(r), Reason: reason, Started: time.Now().UTC(), Running: true, Events: []orchestrator.Event{}}
+	job := &Job{ID: newID(), Kind: kind, Cluster: name, Version: version, Actor: who, Reason: reason, Started: time.Now().UTC(), Running: true, Events: []orchestrator.Event{}}
 	s.jobs.byID[job.ID] = job
 	s.jobs.active[name] = job.ID
 	s.jobs.mu.Unlock()
 
-	_ = s.Store.Audit(r.Context(), job.Actor, kind+".start", name, fmt.Sprintf("version %d, job %s: %s", version, job.ID, reason))
+	_ = s.Store.Audit(ctx, job.Actor, kind+".start", name, fmt.Sprintf("version %d, job %s: %s", version, job.ID, reason))
 	emit := func(e orchestrator.Event) {
 		if e.Time.IsZero() {
 			e.Time = time.Now().UTC()
@@ -177,8 +193,7 @@ func (s *Server) startJob(w http.ResponseWriter, r *http.Request, kind, name str
 			s.Log.Info("job finished", "kind", kind, "cluster", name, "job", job.ID, "result", result)
 		}
 	}()
-	w.Header().Set("Location", "/api/v1/jobs/"+job.ID)
-	writeJSON(w, http.StatusAccepted, map[string]any{"job": job.ID, "version": version})
+	return job.ID, nil
 }
 
 func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {

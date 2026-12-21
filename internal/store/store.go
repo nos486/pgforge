@@ -60,6 +60,19 @@ CREATE TABLE IF NOT EXISTS secrets (
   value      BLOB NOT NULL,
   PRIMARY KEY (cluster, name)
 );
+CREATE TABLE IF NOT EXISTS scheduled_ops (
+  id         TEXT PRIMARY KEY,
+  cluster    TEXT NOT NULL,
+  kind       TEXT NOT NULL,
+  params     TEXT NOT NULL DEFAULT '{}',
+  actor      TEXT NOT NULL,
+  reason     TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  status     TEXT NOT NULL,
+  job        TEXT NOT NULL DEFAULT '',
+  detail     TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS agents (
   node       TEXT PRIMARY KEY,
   cluster    TEXT NOT NULL,

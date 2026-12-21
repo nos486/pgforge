@@ -344,3 +344,7 @@ func (fakeNode) Hashes(context.Context, []string) (map[string]string, error) {
 func (fakeNode) DBRoleSettings(context.Context) ([]agent.DBRoleSetting, error) { return nil, nil }
 func (fakeNode) ApplyDBRole(context.Context, []agent.DBRoleChange) error       { return nil }
 func (fakeNode) ResetAutoConf(context.Context) error                           { return nil }
+
+func (fakeNode) Sandbox(context.Context, agent.SandboxRequest) (*agent.SandboxResult, error) {
+	return &agent.SandboxResult{OK: true, Stage: "ok", Errors: []string{}}, nil
+}

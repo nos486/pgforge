@@ -14,6 +14,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/nos486/pgforge/internal/version"
+	"github.com/nos486/pgforge/internal/window"
 )
 
 // Role is a function a server performs in the cluster.
@@ -211,11 +212,18 @@ type Cluster struct {
 	Backup           Backup            `yaml:"backup" json:"backup"`
 	Images           Images            `yaml:"images" json:"images"`
 	Monitoring       Monitoring        `yaml:"monitoring" json:"monitoring"`
+	Maintenance      Maintenance       `yaml:"maintenance,omitempty" json:"maintenance,omitempty"`
 	Parameters       map[string]string `yaml:"parameters,omitempty" json:"parameters,omitempty"`
 	ExtraHBA         []string          `yaml:"extra_hba,omitempty" json:"extra_hba,omitempty"`
 	// DBRoleSettings are per-database and per-role settings (plan §8b.5),
 	// applied with ALTER DATABASE/ROLE ... SET on the primary.
 	DBRoleSettings []DBRoleSetting `yaml:"db_role_settings,omitempty" json:"db_role_settings,omitempty"`
+}
+
+// Maintenance holds the windows in which scheduled operations (a rolling
+// restart for a parameter change, ...) may run, in the cluster time zone.
+type Maintenance struct {
+	Windows []string `yaml:"windows,omitempty" json:"windows,omitempty"` // "sun 02:00-04:00", "mon-fri 23:30-01:00"
 }
 
 // DBRoleSetting is one scope of pg_db_role_setting: a database, a role, or a
@@ -617,6 +625,9 @@ func (c *Cluster) Validate() []Finding {
 	}
 	if c.Replication.Watchdog == "off" && !lab {
 		add(Warning, "watchdog", "watchdog is off: split-brain protection relies on Patroni alone")
+	}
+	if _, err := window.ParseAll(c.Maintenance.Windows); err != nil {
+		add(Blocker, "maintenance", "%v", err)
 	}
 	seenScope := map[string]bool{}
 	for _, d := range c.DBRoleSettings {

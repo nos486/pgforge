@@ -27,6 +27,8 @@ backup:
   retention_full: 2
   retention_diff: 7
   cipher: true
+maintenance:
+  windows: ["sun 02:00-04:00"]
 parameters:
   cron.timezone: Asia/Tehran
 # Per-database and per-role settings (ALTER DATABASE/ROLE ... SET), e.g.:

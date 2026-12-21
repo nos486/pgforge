@@ -172,7 +172,21 @@ func (s *Server) configPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	plan := pgconfig.Diff(old, cur, s.Catalogs[cur.PGMajor])
-	writeJSON(w, http.StatusOK, map[string]any{"base_version": version, "plan": plan, "report": s.report(cur)})
+	out := map[string]any{"base_version": version, "plan": plan, "report": s.report(cur)}
+	if r.URL.Query().Get("sandbox") == "1" && len(plan.Changes) > 0 && !plan.Blocked() {
+		if s.Connect == nil {
+			out["sandbox_error"] = "agent connections are not configured"
+		} else if conn, secrets, err := s.connect(r.Context(), cur); err != nil {
+			out["sandbox_error"] = err.Error()
+		} else {
+			runs, err := s.executor(old, cur, plan, conn, secrets, nil).Sandbox(r.Context(), true)
+			out["sandbox"] = runs
+			if err != nil {
+				out["sandbox_error"] = err.Error()
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // configApply stores the change set as a new version and applies it:
@@ -190,7 +204,11 @@ func (s *Server) configApply(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusPreconditionRequired, errors.New("If-Match with the base version is required"))
 		return
 	}
-	restartNow := r.URL.Query().Get("restart") == "now"
+	restart := r.URL.Query().Get("restart")
+	if restart != "" && restart != "now" && restart != "window" {
+		writeErr(w, http.StatusBadRequest, errors.New("restart must be now or window"))
+		return
+	}
 	if s.Connect == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("agent connections are not configured"))
 		return
@@ -200,12 +218,14 @@ func (s *Server) configApply(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	s.runChangeSet(w, r, "config", name, base, reason, cs, restartNow, nil)
+	s.runChangeSet(w, r, "config", name, base, reason, cs, restart, nil)
 }
 
 // runChangeSet stores a change set as a new version and applies it as a job;
 // after, if set, runs once the new values are active.
-func (s *Server) runChangeSet(w http.ResponseWriter, r *http.Request, kind, name string, base int, reason string, cs ChangeSet, restartNow bool,
+// restart is "" (leave it pending), "now" or "window" (schedule it in the
+// next maintenance window).
+func (s *Server) runChangeSet(w http.ResponseWriter, r *http.Request, kind, name string, base int, reason string, cs ChangeSet, restart string,
 	after func(ctx context.Context, ex *pgconfig.Executor) error) {
 	old, cur, version, err := s.configTarget(r.Context(), name, cs)
 	if err != nil {
@@ -240,6 +260,24 @@ func (s *Server) runChangeSet(w http.ResponseWriter, r *http.Request, kind, name
 		writeErr(w, http.StatusServiceUnavailable, fmt.Errorf("nothing was changed: %w", err))
 		return
 	}
+	// Plan §8b.3: PostgreSQL itself checks the new configuration in a
+	// throwaway container before anything is stored. sandbox=off skips it
+	// (recorded in the version's reason).
+	if r.URL.Query().Get("sandbox") == "off" {
+		reason += " (sandbox skipped)"
+	} else if len(plan.Changes) > len(plan.DBRole) { // database/role settings are checked by their own transaction
+		sctx, cancel := context.WithTimeout(r.Context(), 4*time.Minute)
+		runs, err := s.executor(old, cur, plan, conn, secrets, nil).Sandbox(sctx, true)
+		cancel()
+		if err != nil {
+			writeErr(w, http.StatusServiceUnavailable, fmt.Errorf("nothing was changed: %w; retry, or pass sandbox=off to skip the check", err))
+			return
+		}
+		if !pgconfig.SandboxOK(runs) {
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "PostgreSQL rejected the configuration in the sandbox; nothing was changed", "plan": plan, "sandbox": runs})
+			return
+		}
+	}
 	text, err := yaml.Marshal(cur)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -257,8 +295,15 @@ func (s *Server) runChangeSet(w http.ResponseWriter, r *http.Request, kind, name
 		if err == nil && after != nil {
 			err = after(ctx, ex)
 		}
-		if err == nil && plan.Restart && restartNow {
+		if err == nil && plan.Restart && restart == "now" {
 			err = ex.RollingRestart(ctx, pgconfig.RestartRequest{Order: plan.Order, OnCanaryFail: ex.Revert})
+		} else if err == nil && plan.Restart && restart == "window" {
+			op, next, serr := s.scheduleRestart(ctx, cur, who, reason, restartParams{Order: plan.Order})
+			if serr != nil {
+				emit(orchestrator.Event{Stage: "restart", Status: orchestrator.Failed, Detail: "could not schedule the restart: " + serr.Error()})
+			} else {
+				emit(orchestrator.Event{Stage: "restart", Status: orchestrator.Skipped, Detail: fmt.Sprintf("rolling restart %s scheduled for the maintenance window starting %s", op.ID, next.Format(time.RFC3339))})
+			}
 		} else if err == nil && plan.Restart {
 			emit(orchestrator.Event{Stage: "restart", Status: orchestrator.Skipped, Detail: "a restart is pending; run a rolling restart to finish this change"})
 		}
@@ -301,15 +346,29 @@ func (s *Server) rollingRestart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	all := r.URL.Query().Get("all") == "1"
+	if r.URL.Query().Get("when") == "window" {
+		op, next, err := s.scheduleRestart(r.Context(), c, actor(r), reason, restartParams{Order: order, All: all})
+		if err != nil {
+			writeErr(w, http.StatusUnprocessableEntity, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"scheduled": op.ID, "next_window": next})
+		return
+	}
 	conn, secrets, err := s.connect(r.Context(), c)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	s.startJob(w, r, "restart", name, row.Version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+	s.startJob(w, r, "restart", name, row.Version, reason, s.restartJob(c, conn, secrets, restartParams{Order: order, All: all}))
+}
+
+// restartJob is a rolling restart of the members with a pending restart.
+func (s *Server) restartJob(c *spec.Cluster, conn *orchestrator.Conn, secrets map[string]string, p restartParams) jobFunc {
+	return func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		ex := s.executor(c, c, pgconfig.Plan{}, conn, secrets, emit)
-		return "", ex.RollingRestart(ctx, pgconfig.RestartRequest{Order: order, All: all})
-	})
+		return "", ex.RollingRestart(ctx, pgconfig.RestartRequest{Order: p.Order, All: p.All})
+	}
 }
 
 // clusterStatus is the live Patroni view of the cluster.

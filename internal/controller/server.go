@@ -48,6 +48,8 @@ type Server struct {
 	ConfigOptions pgconfig.Options
 	// BackupPoll is how often a backup job polls the repository host.
 	BackupPoll time.Duration
+	// Clock replaces time.Now in tests of maintenance windows.
+	Clock func() time.Time
 
 	jobs  jobs
 	drift driftCache
@@ -76,6 +78,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/v1/clusters/{name}/backups", s.backupRun)
 	api.HandleFunc("POST /api/v1/clusters/{name}/members/{member}/restart", s.restartMember)
 	api.HandleFunc("POST /api/v1/clusters/{name}/members/{member}/reinit", s.reinitMember)
+	api.HandleFunc("GET /api/v1/clusters/{name}/scheduled", s.listScheduled)
+	api.HandleFunc("DELETE /api/v1/clusters/{name}/scheduled/{id}", s.cancelScheduled)
 	api.HandleFunc("GET /api/v1/clusters/{name}/drift", s.getDrift)
 	api.HandleFunc("POST /api/v1/clusters/{name}/drift/resolve", s.resolveDrift)
 	api.HandleFunc("GET /api/v1/catalog/{major}", s.getCatalog)

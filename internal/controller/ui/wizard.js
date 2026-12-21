@@ -95,11 +95,11 @@ function field(grid, label, path, opts) {
   } else {
     input = el("input");
     if (opts.number) input.type = "number";
-    input.value = Array.isArray(v) ? v.join(", ") : (v === undefined ? "" : v);
+    input.value = Array.isArray(v) ? v.join((opts.sep || ",") + " ") : (v === undefined ? "" : v);
     if (opts.placeholder) input.placeholder = opts.placeholder;
     input.addEventListener("input", () => {
       let x = input.value.trim();
-      if (opts.list) x = x ? x.split(",").map((s) => s.trim()).filter(Boolean) : [];
+      if (opts.list) x = x ? x.split(opts.sep || ",").map((s) => s.trim()).filter(Boolean) : [];
       else if (opts.number) x = x === "" ? undefined : Number(x);
       set(path, x);
     });
@@ -284,6 +284,8 @@ function stepBackup() {
   field(g, "process-max", ["backup", "process_max"], { number: true, placeholder: "4" });
   field(g, "Archive push queue max", ["backup", "archive_push_queue_max"], { placeholder: "20GiB" });
   field(g, "Back up from a standby", ["backup", "backup_standby"], { bool: true });
+  field(g, "Maintenance windows", ["maintenance", "windows"], { list: true, sep: ";", placeholder: "sun 02:00-04:00; mon-fri 23:30-01:00",
+    hint: "cluster time zone; scheduled rolling restarts run only inside a window" });
 }
 
 function stepSecurity() {
