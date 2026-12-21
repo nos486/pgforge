@@ -232,3 +232,32 @@ func TestTimescalePage(t *testing.T) {
 		t.Fatalf("%+v", db.ops)
 	}
 }
+
+func (n objNode) Stats(context.Context) (*agent.PGStats, error) {
+	return &agent.PGStats{StatsAgeSeconds: 86400, CheckpointsTimed: 2, CheckpointsReq: 18, AutovacuumMax: 3, MaxConnections: 300, Connections: 5}, nil
+}
+
+func TestSuggestions(t *testing.T) {
+	st, _ := store.Open(t.TempDir())
+	t.Cleanup(func() { st.Close() })
+	cf, _ := compat.Load("../../compat.yaml")
+	pg := &livePG{dcs: map[string]string{}}
+	open := make(chan struct{})
+	close(open)
+	s := &Server{Store: st, Compat: cf, Token: "t0ken", Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Connect: func(c *spec.Cluster) (*orchestrator.Conn, error) {
+			nodes := map[string]orchestrator.Node{}
+			for _, sv := range c.Servers {
+				nodes[sv.Name] = objNode{liveNode{okNode{open}, pg}, &fakeDB{}}
+			}
+			return &orchestrator.Conn{Nodes: nodes, Probe: okProbe{}, Patroni: pg}, nil
+		}}
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	base, _ := os.ReadFile("../../examples/standard.yaml")
+	req(t, "PUT", ts.URL+"/api/v1/clusters/main", base, map[string]string{"If-Match": "0", "X-PGForge-Reason": "x"})
+	resp, out := req(t, "GET", ts.URL+"/api/v1/clusters/main/suggestions", nil, nil)
+	if resp.StatusCode != 200 || !strings.Contains(stringify(out), `"name":"max_wal_size"`) {
+		t.Fatalf("%d %s", resp.StatusCode, stringify(out))
+	}
+}

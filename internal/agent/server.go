@@ -233,6 +233,10 @@ func (s *Server) Handler() http.Handler {
 		}
 		s.reply(w, r, "timescaledb "+req.Op+" on "+req.Schema+"."+req.Table, map[string]bool{"ok": true}, s.Ops.TimescaleOp(r.Context(), req))
 	})
+	mux.HandleFunc("GET /v1/pg/stats", func(w http.ResponseWriter, r *http.Request) {
+		out, err := s.Ops.Stats(r.Context())
+		s.reply(w, r, "", out, err)
+	})
 	mux.HandleFunc("POST /v1/pg/reset-auto-conf", func(w http.ResponseWriter, r *http.Request) {
 		s.reply(w, r, "postgresql.auto.conf reset", map[string]bool{"reset": true}, s.Ops.ResetAutoConf(r.Context()))
 	})
@@ -494,4 +498,10 @@ func (c *Client) TimescaleJob(ctx context.Context, req TSJobRequest) error {
 func (c *Client) TimescaleOp(ctx context.Context, op TSOp) error {
 	var out map[string]bool
 	return c.do(ctx, http.MethodPost, "/v1/pg/timescale/op", op, &out)
+}
+
+// Stats reads the advisor's live counters on the node.
+func (c *Client) Stats(ctx context.Context) (*PGStats, error) {
+	var out PGStats
+	return &out, c.do(ctx, http.MethodGet, "/v1/pg/stats", nil, &out)
 }

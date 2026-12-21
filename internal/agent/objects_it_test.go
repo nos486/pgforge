@@ -178,3 +178,22 @@ func TestTimescaleWizardLive(t *testing.T) {
 		t.Fatal("bad interval accepted")
 	}
 }
+
+func TestStatsLive(t *testing.T) {
+	if os.Getenv("PGFORGE_IT_DOCKER") != "1" {
+		t.Skip("set PGFORGE_IT_DOCKER=1 with a container named postgres")
+	}
+	ctx := context.Background()
+	o := &Ops{X: OSExec{}}
+	// Force a temp file: a sort larger than work_mem.
+	if _, err := o.psql(ctx, "postgres", "SET work_mem = '64kB'; SELECT count(*) FROM (SELECT g FROM generate_series(1, 200000) g ORDER BY g DESC) x"); err != nil {
+		t.Fatal(err)
+	}
+	st, err := o.Stats(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.VersionNum < 160000 || st.TempFiles == 0 || st.MaxConnections == 0 || st.AutovacuumMax == 0 || st.CheckpointsTimed+st.CheckpointsReq == 0 && st.StatsAgeSeconds > 600 {
+		t.Fatalf("%+v", st)
+	}
+}

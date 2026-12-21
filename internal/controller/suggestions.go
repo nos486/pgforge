@@ -1,0 +1,107 @@
+package controller
+
+import (
+	"context"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/nos486/pgforge/internal/advisor"
+	"github.com/nos486/pgforge/internal/agent"
+	"github.com/nos486/pgforge/internal/render"
+	"github.com/nos486/pgforge/internal/spec"
+)
+
+type statsNode interface {
+	Stats(ctx context.Context) (*agent.PGStats, error)
+}
+
+// suggestion adds how a suggested parameter takes effect.
+type suggestion struct {
+	advisor.Suggestion
+	Apply string `json:"apply,omitempty"` // reload | restart | new-session (from the catalog)
+}
+
+// getSuggestions runs the advisor (plan §8b.6 auto-tune) on the live RAM of
+// every DB server and the primary's counters. It changes nothing: the panel
+// copies chosen suggestions into a draft change set.
+func (s *Server) getSuggestions(w http.ResponseWriter, r *http.Request) {
+	c, version, err := s.currentSpec(r)
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	params, err := render.ClusterParameters(c)
+	if err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, err)
+		return
+	}
+	in := advisor.Input{Cluster: c, Params: params, RAM: map[string]int{}}
+	errs := []string{}
+	if s.Connect == nil {
+		errs = append(errs, "agent connections are not configured")
+	} else if conn, _, err := s.connect(r.Context(), c); err != nil {
+		errs = append(errs, err.Error())
+	} else {
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+		for _, sv := range c.With(spec.RoleDB) {
+			n, ok := conn.Nodes[sv.Name]
+			if !ok {
+				continue
+			}
+			wg.Add(1)
+			go func(name string) {
+				defer wg.Done()
+				ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+				defer cancel()
+				f, err := n.Facts(ctx)
+				mu.Lock()
+				defer mu.Unlock()
+				if err != nil {
+					errs = append(errs, name+": "+err.Error())
+					return
+				}
+				if f.MemTotalMB > 0 {
+					in.RAM[name] = f.MemTotalMB
+				}
+			}(sv.Name)
+		}
+		wg.Wait()
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		if primary, node, _, err := s.primaryNode(ctx, c); err != nil {
+			errs = append(errs, err.Error())
+		} else {
+			if sn, ok := node.(statsNode); ok {
+				if in.Stats, err = sn.Stats(ctx); err != nil {
+					errs = append(errs, primary+": "+err.Error())
+					in.Stats = nil
+				}
+			}
+			if tn, ok := node.(timescaleNode); ok {
+				if dbs, err := tn.Timescale(ctx); err == nil {
+					for _, d := range dbs {
+						for _, j := range d.Jobs {
+							if j.Scheduled && j.NextStart != nil && j.NextStart.Before(time.Now().Add(-5*time.Minute)) {
+								in.LateJobs++
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	cat := s.Catalogs[c.PGMajor]
+	out := []suggestion{}
+	for _, sg := range advisor.Advise(in) {
+		x := suggestion{Suggestion: sg}
+		if cat != nil && sg.Name != "" {
+			if p, ok := cat.Params[sg.Name]; ok {
+				x.Apply = p.Apply
+			}
+		}
+		out = append(out, x)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"version": version, "suggestions": out, "ram": in.RAM, "stats": in.Stats, "errors": errs})
+}

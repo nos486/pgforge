@@ -63,6 +63,7 @@
       </table>
       <div class="row">
         <button id="addChange">Add parameter</button>
+        <button id="suggestBtn" title="pgtune for the real RAM plus live counters: temp files, checkpoints, autovacuum, TimescaleDB workers">Suggestions</button>
         <label>Template
           <select id="cfgTemplate" title="Merge a stored parameter template into the change set; rows above win"><option value="">none</option></select></label>
         <span class="spacer"></span>
@@ -75,6 +76,7 @@
         <button id="planBtn">Plan</button>
         <button id="cfgApplyBtn" disabled>Apply change set</button>
       </div>
+      <div id="suggestOut"></div>
       <div id="planOut"></div>
     </section>
 
@@ -252,6 +254,7 @@
 <script src="templates.js"></script>
 <script src="objects.js"></script>
 <script src="timescale.js"></script>
+<script src="advisor.js"></script>
 <script src="runbooks.js"></script>
 </body>
 </html>
