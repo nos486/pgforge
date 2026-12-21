@@ -1,0 +1,264 @@
+package render
+
+import (
+	"bytes"
+	"encoding/xml"
+	"fmt"
+	"sort"
+	"strconv"
+
+	"github.com/nos486/pgforge/internal/spec"
+)
+
+// FirewalldPath is where the rendered firewalld policy is written; the agent
+// copies it to /etc/firewalld/policies/pgforge.xml and reloads firewalld.
+const FirewalldPath = "/app/pgforge-agent/config/firewalld.xml"
+
+// NftablesPath is the rendered nftables ruleset (the default backend).
+const NftablesPath = "/app/pgforge-agent/config/nftables.nft"
+
+// Rich rule priorities inside the policy: every accept runs before every drop.
+const (
+	firewalldAcceptPriority = -20
+	firewalldDropPriority   = -10
+)
+
+// FirewalldPolicy is the XML of a firewalld policy object (firewalld >= 0.9).
+// PGForge coexists with the organization's zones (plan §5b.4): the policy
+// covers traffic from ANY zone to the HOST, runs before the zones (negative
+// priority) and only ever names PGForge's own ports. SSH, ICMP and anything
+// else stay with the organization's zones.
+type FirewalldPolicy struct {
+	XMLName     xml.Name        `xml:"policy"`
+	Target      string          `xml:"target,attr"`
+	Priority    int             `xml:"priority,attr"`
+	Short       string          `xml:"short"`
+	Description string          `xml:"description"`
+	Ingress     []FirewalldZone `xml:"ingress-zone"`
+	Egress      []FirewalldZone `xml:"egress-zone"`
+	Rules       []FirewalldRule `xml:"rule"`
+}
+
+// FirewalldZone names a zone (or the ANY/HOST pseudo zones).
+type FirewalldZone struct {
+	Name string `xml:"name,attr"`
+}
+
+// FirewalldRule is one rich rule.
+type FirewalldRule struct {
+	Family      string             `xml:"family,attr"`
+	Priority    int                `xml:"priority,attr"`
+	Source      *FirewalldAddr     `xml:"source"`
+	Destination *FirewalldAddr     `xml:"destination"`
+	Port        *FirewalldPort     `xml:"port"`
+	Protocol    *FirewalldProtocol `xml:"protocol"`
+	Log         *FirewalldLog      `xml:"log"`
+	Accept      *struct{}          `xml:"accept"`
+	Drop        *struct{}          `xml:"drop"`
+}
+
+// FirewalldAddr is a source or destination address or CIDR.
+type FirewalldAddr struct {
+	Address string `xml:"address,attr"`
+}
+
+// FirewalldPort is a port and protocol.
+type FirewalldPort struct {
+	Port     string `xml:"port,attr"`
+	Protocol string `xml:"protocol,attr"`
+}
+
+// FirewalldProtocol matches an IP protocol (vrrp).
+type FirewalldProtocol struct {
+	Value string `xml:"value,attr"`
+}
+
+// FirewalldLog logs the drops, rate limited like the nftables ruleset.
+type FirewalldLog struct {
+	Prefix string          `xml:"prefix,attr"`
+	Level  string          `xml:"level,attr"`
+	Limit  *FirewalldLimit `xml:"limit"`
+}
+
+// FirewalldLimit is a rate such as 5/s.
+type FirewalldLimit struct {
+	Value string `xml:"value,attr"`
+}
+
+// fwService is one PGForge listener and who may reach it.
+type fwService struct {
+	proto string // tcp, udp or an IP protocol such as vrrp
+	port  int    // 0 for an IP protocol
+	dest  string // optional destination address
+	from  []string
+}
+
+// firewallServices is the port matrix of plan §6.2 for one server. It is the
+// same matrix as nftables.nft.tmpl (a test keeps the two in step), except
+// for SSH and ICMP, which firewalld leaves to the organization's zones.
+func firewallServices(d data) []fwService {
+	ips := func(ss ...[]spec.Server) []string {
+		var out []string
+		for _, l := range ss {
+			for _, s := range l {
+				out = append(out, s.IP)
+			}
+		}
+		return out
+	}
+	one := func(s spec.Server) []spec.Server {
+		if s.IP == "" {
+			return nil
+		}
+		return []spec.Server{s}
+	}
+	ctrl, repo := ips(one(d.Ctrl)), ips(one(d.Repo))
+	net := d.C.Network
+	var out []fwService
+	add := func(proto string, port int, dest string, from ...[]string) {
+		var all []string
+		for _, f := range from {
+			all = append(all, f...)
+		}
+		if len(all) > 0 {
+			out = append(out, fwService{proto, port, dest, all})
+		}
+	}
+	p := d.P
+	add("tcp", p.Agent, "", ctrl)
+	add("tcp", 9100, "", ctrl)
+	if d.S.Has(spec.RoleLB) {
+		add("tcp", p.RW, net.VIP, net.ClientNets)
+		if p.RO != p.RW {
+			add("tcp", p.RO, net.VIP, net.ClientNets)
+		}
+		if net.EnableRWDirect {
+			add("tcp", p.RWDirect, net.VIP, net.AdminNets)
+		}
+		add("tcp", p.HAStats, "", ctrl)
+		add("vrrp", 0, "", ips(d.LB))
+	}
+	if d.S.Has(spec.RoleDB) {
+		add("tcp", p.Postgres, d.S.IP, ips(d.DB), repo, ctrl)
+		add("tcp", p.PgBouncer, "", ips(d.LB))
+		add("tcp", p.PatroniAPI, "", ips(d.LB), ips(d.DB), ctrl)
+		add("tcp", p.PgBackRest, "", repo)
+		add("tcp", 9187, "", ctrl)
+		add("tcp", 9127, "", ctrl)
+	}
+	if d.S.Has(spec.RoleEtcd) {
+		add("tcp", p.EtcdClient, "", ips(d.DB), ips(d.Etcd), ctrl)
+		add("tcp", p.EtcdPeer, "", ips(d.Etcd))
+		add("tcp", p.EtcdMetrics, "", ctrl)
+	}
+	if d.S.Has(spec.RoleRepo) {
+		add("tcp", p.PgBackRest, "", ips(d.DB))
+	}
+	if d.S.Has(spec.RoleController) {
+		add("tcp", 443, "", net.AdminNets)
+		nodes := ips(d.DB, d.Etcd, d.LB, one(d.Repo))
+		add("tcp", p.Registry, "", nodes)
+		add("udp", 123, "", nodes)
+	}
+	return out
+}
+
+// Firewalld renders the firewalld policy of one server.
+func Firewalld(c *spec.Cluster, s spec.Server) ([]byte, error) {
+	return firewalldPolicy(newData(c, s))
+}
+
+func firewalldPolicy(d data) ([]byte, error) {
+	pol := FirewalldPolicy{
+		Target:      "CONTINUE",
+		Priority:    -100,
+		Short:       "PGForge",
+		Description: "Rendered by PGForge (plan §5b.4) for " + d.S.Name + ". Only this policy is managed; edits are replaced on the next apply.",
+		Ingress:     []FirewalldZone{{"ANY"}},
+		Egress:      []FirewalldZone{{"HOST"}},
+	}
+	type key struct {
+		proto string
+		port  int
+	}
+	seenAccept := map[string]bool{}
+	seenDrop := map[key]bool{}
+	var drops []key
+	for _, sv := range firewallServices(d) {
+		k := key{sv.proto, sv.port}
+		if !seenDrop[k] {
+			seenDrop[k] = true
+			drops = append(drops, k)
+		}
+		for _, src := range sv.from {
+			id := fmt.Sprint(sv.proto, sv.port, sv.dest, src)
+			if seenAccept[id] {
+				continue
+			}
+			seenAccept[id] = true
+			r := FirewalldRule{Family: "ipv4", Priority: firewalldAcceptPriority, Source: &FirewalldAddr{src}, Accept: &struct{}{}}
+			setMatch(&r, sv.proto, sv.port)
+			if sv.dest != "" {
+				r.Destination = &FirewalldAddr{sv.dest}
+			}
+			pol.Rules = append(pol.Rules, r)
+		}
+	}
+	sort.SliceStable(drops, func(i, j int) bool {
+		if drops[i].proto != drops[j].proto {
+			return drops[i].proto < drops[j].proto
+		}
+		return drops[i].port < drops[j].port
+	})
+	for _, k := range drops {
+		r := FirewalldRule{Family: "ipv4", Priority: firewalldDropPriority, Drop: &struct{}{},
+			Log: &FirewalldLog{Prefix: "pgforge-drop: ", Level: "info", Limit: &FirewalldLimit{"5/s"}}}
+		setMatch(&r, k.proto, k.port)
+		pol.Rules = append(pol.Rules, r)
+	}
+	var b bytes.Buffer
+	b.WriteString(xml.Header)
+	enc := xml.NewEncoder(&b)
+	enc.Indent("", "  ")
+	if err := enc.Encode(pol); err != nil {
+		return nil, err
+	}
+	b.WriteString("\n")
+	return b.Bytes(), nil
+}
+
+func setMatch(r *FirewalldRule, proto string, port int) {
+	if port == 0 {
+		r.Protocol = &FirewalldProtocol{proto}
+		return
+	}
+	r.Port = &FirewalldPort{strconv.Itoa(port), proto}
+}
+
+// ParseFirewalld checks a rendered policy before the agent hands it to
+// firewalld: well-formed, a policy from ANY to HOST, and nothing but accept
+// and drop rules on explicit ports or protocols.
+func ParseFirewalld(b []byte) (*FirewalldPolicy, error) {
+	var p FirewalldPolicy
+	if err := xml.Unmarshal(b, &p); err != nil {
+		return nil, fmt.Errorf("firewalld policy: %w", err)
+	}
+	if len(p.Ingress) != 1 || p.Ingress[0].Name != "ANY" || len(p.Egress) != 1 || p.Egress[0].Name != "HOST" {
+		return nil, fmt.Errorf("firewalld policy: must go from ANY to HOST")
+	}
+	if p.Priority >= 0 {
+		return nil, fmt.Errorf("firewalld policy: priority must be negative to run before the zones")
+	}
+	for i, r := range p.Rules {
+		if (r.Accept == nil) == (r.Drop == nil) {
+			return nil, fmt.Errorf("firewalld policy: rule %d must either accept or drop", i+1)
+		}
+		if (r.Port == nil) == (r.Protocol == nil) {
+			return nil, fmt.Errorf("firewalld policy: rule %d must name one port or protocol", i+1)
+		}
+		if r.Accept != nil && r.Source == nil {
+			return nil, fmt.Errorf("firewalld policy: accept rule %d has no source", i+1)
+		}
+	}
+	return &p, nil
+}

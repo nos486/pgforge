@@ -57,6 +57,9 @@ type Ops struct {
 	RulesPath string
 	// BackupPath keeps the previous ruleset for rollback.
 	BackupPath string
+	// Firewalld* are the firewalld backend's paths; empty means the defaults
+	// next to RulesPath and BackupPath and under the host root (firewalld.go).
+	FirewalldRules, FirewalldPolicy, FirewalldBackup string
 
 	mu       sync.Mutex
 	rollback *time.Timer
@@ -127,6 +130,8 @@ type FirewallRequest struct {
 	// ConfirmWithin is how long the controller has to call /v1/firewall/confirm
 	// before the previous ruleset is restored (plan §6.4: 60 seconds).
 	ConfirmSeconds int `json:"confirm_seconds"`
+	// Backend is "nftables" (default) or "firewalld" (plan §5b.4, firewalld.go).
+	Backend string `json:"backend,omitempty"`
 }
 
 // ErrNoRules means the rendered ruleset has not been written yet.
@@ -135,12 +140,19 @@ var ErrNoRules = errors.New("firewall: rendered ruleset is missing")
 // ApplyFirewall checks the rendered ruleset with nft -c, saves the current
 // table, loads the new one atomically and arms the rollback timer.
 func (o *Ops) ApplyFirewall(ctx context.Context, r FirewallRequest) error {
-	if _, err := os.Stat(o.RulesPath); err != nil {
-		return ErrNoRules
-	}
 	within := time.Duration(r.ConfirmSeconds) * time.Second
 	if within <= 0 {
 		within = 60 * time.Second
+	}
+	switch r.Backend {
+	case "firewalld":
+		return o.applyFirewalld(ctx, within)
+	case "", "nftables":
+	default:
+		return fmt.Errorf("unknown firewall backend %q", r.Backend)
+	}
+	if _, err := os.Stat(o.RulesPath); err != nil {
+		return ErrNoRules
 	}
 	if _, err := o.X.Exec(ctx, "nft", "-c", "-f", o.RulesPath); err != nil {
 		return fmt.Errorf("ruleset rejected by nft -c: %w", err)

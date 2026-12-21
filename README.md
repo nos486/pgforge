@@ -14,11 +14,11 @@ phase by phase, following its roadmap (§16). Progress per phase is tracked in
 | Version and host OS compatibility matrix | `compat.yaml`, `internal/compat` | 1b |
 | Cluster desired-state model and hard topology rules | `internal/spec`, `examples/` | 3.1, 8 |
 | RAM-based tuning, memory estimate, worker rules | `internal/tune` | 7.2, 8b.3, 10 |
-| Config renderer (patroni.yml, haproxy.cfg, keepalived, PgBouncer, etcd, pgBackRest, nftables, compose) | `internal/render` | 4, 6.4, 9 |
+| Config renderer (patroni.yml, haproxy.cfg, keepalived, PgBouncer, etcd, pgBackRest, nftables or a firewalld policy, compose) | `internal/render` | 4, 5b.4, 6.4, 9 |
 | Internal CA for mTLS | `internal/ca` | 14 |
 | Parameter catalog from `pg_settings` with type/range/unit checks | `internal/catalog`, `catalog/` | 8b.2, 8b.3 |
 | Prerequisites Doctor, per-server prereq script and `pgforge-check` | `internal/doctor`, `cmd/pgforge-check` | 5.1, 5b.5, 5c |
-| Standards step: sysctl, THP, limits, watchdog, journald, daemon.json, chrony, logrotate, /etc/hosts, users, /app tree | `internal/standards` | 4, 5.2, 5b.3 |
+| Standards step: sysctl, THP, limits, watchdog, journald, daemon.json, chrony, logrotate, /etc/hosts, users, /app tree, SELinux labels and module (RHEL enforcing) | `internal/standards` | 4, 5.2, 5b.3 |
 | Per-server certificate set (agent, Patroni REST/ctl, etcd client/peer, PgBouncer, pgBackRest, HAProxy, registry) | `internal/pki` | 14 |
 | SSH bootstrap: doctor over SSH, Standards step, certificates, agent start, mTLS check; pinned host keys | `internal/sshx`, `internal/bootstrap` | 1b.3, 5c, 15 |
 | Images (postgres, etcd, haproxy, keepalived, pgbouncer, controller, agent) | `images/`, `Dockerfile` | 1b.3, 7 |
