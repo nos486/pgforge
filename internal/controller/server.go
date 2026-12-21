@@ -26,6 +26,7 @@ import (
 	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/pgconfig"
 	"github.com/nos486/pgforge/internal/render"
+	"github.com/nos486/pgforge/internal/siem"
 	"github.com/nos486/pgforge/internal/spec"
 	"github.com/nos486/pgforge/internal/store"
 	"github.com/nos486/pgforge/internal/tune"
@@ -48,6 +49,8 @@ type Server struct {
 	ConfigOptions pgconfig.Options
 	// BackupPoll is how often a backup job polls the repository host.
 	BackupPoll time.Duration
+	// AuditExport ships the audit log to syslog/SIEM; nil disables it.
+	AuditExport *siem.Shipper
 	// Clock replaces time.Now in tests of maintenance windows.
 	Clock func() time.Time
 
@@ -126,6 +129,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/catalog/{major}", s.getCatalog)
 	api.HandleFunc("POST /api/v1/catalog/{major}/check", s.checkParam)
 	api.HandleFunc("GET /api/v1/audit", s.audit)
+	api.HandleFunc("GET /api/v1/audit/export", s.getAuditExport)
 
 	root := http.NewServeMux()
 	root.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -480,16 +484,6 @@ func (s *Server) checkParam(w http.ResponseWriter, r *http.Request) {
 		"valid": true, "apply": p.Apply, "danger": p.Danger,
 		"managed": p.Managed || render.Managed[req.Name],
 	})
-}
-
-func (s *Server) audit(w http.ResponseWriter, r *http.Request) {
-	l, err := s.Store.AuditLog(r.Context(), 200)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	_, verr := s.Store.VerifyAudit(r.Context())
-	writeJSON(w, http.StatusOK, map[string]any{"entries": l, "chain_ok": verr == nil})
 }
 
 func writeStoreErr(w http.ResponseWriter, err error) {
