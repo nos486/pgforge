@@ -1,36 +1,322 @@
 "use strict";
+// PGForge panel: cluster status and Patroni operations, the parameter
+// editor (change set -> Plan -> Apply), job progress and version history.
 const tokenKey = "pgforge.token";
 const $ = (id) => document.getElementById(id);
+let cluster = null;       // selected cluster row
+let catalog = null;       // parameter catalog of the cluster's PG major
+let plannedBase = 0;      // base version the shown plan was computed on
+let pollTimer = null;
 
-async function api(path) {
-  const r = await fetch(path, { headers: { Authorization: "Bearer " + (sessionStorage.getItem(tokenKey) || "") } });
-  if (!r.ok) throw new Error((await r.json()).error || r.statusText);
-  return r.json();
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text !== undefined && text !== null) e.textContent = String(text);
+  if (cls) e.className = cls;
+  return e;
 }
 
-async function load() {
+async function api(method, path, body, headers) {
+  const h = Object.assign({ Authorization: "Bearer " + (sessionStorage.getItem(tokenKey) || "") }, headers || {});
+  const opt = { method, headers: h };
+  if (body !== undefined) {
+    h["Content-Type"] = "application/json";
+    opt.body = JSON.stringify(body);
+  }
+  const r = await fetch(path, opt);
+  const text = await r.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch (e) { data = { error: text }; }
+  if (!r.ok) {
+    const err = new Error((data && data.error) || r.statusText);
+    err.data = data;
+    err.status = r.status;
+    throw err;
+  }
+  return data;
+}
+
+function reason() {
+  const v = $("reason").value.trim();
+  if (!v) {
+    $("reason").focus();
+    throw new Error("Enter a reason for the change first.");
+  }
+  return v;
+}
+
+function report(msg, cls) {
+  $("statusMsg").textContent = msg;
+  $("statusMsg").className = cls || "muted";
+}
+
+// ---- clusters --------------------------------------------------------------
+
+async function loadClusters() {
+  const rows = await api("GET", "/api/v1/clusters");
+  const sel = $("cluster");
+  const keep = sel.value;
+  sel.replaceChildren(...rows.map((c) => { const o = el("option", c.name); o.value = c.name; return o; }));
+  if (rows.length === 0) {
+    report("No cluster stored yet. PUT a spec to /api/v1/clusters/{name} (the wizard comes later).");
+    return;
+  }
+  if (keep && rows.some((c) => c.name === keep)) sel.value = keep;
+  await selectCluster(sel.value);
+}
+
+async function selectCluster(name) {
+  cluster = await api("GET", "/api/v1/clusters/" + encodeURIComponent(name));
+  $("clusterVer").textContent = "version " + cluster.version + ", updated " + cluster.updated_at;
+  catalog = null;
+  $("paramHint").textContent = "";
+  if (cluster.pg_major) {
+    try { catalog = await api("GET", "/api/v1/catalog/" + cluster.pg_major); }
+    catch (e) { $("paramHint").textContent = "No catalog for PostgreSQL " + cluster.pg_major + "; values are checked by PostgreSQL only."; }
+  }
+  await Promise.all([loadStatus(), loadHistory()]);
+}
+
+function base(path) { return "/api/v1/clusters/" + encodeURIComponent(cluster.name) + path; }
+
+// ---- status ----------------------------------------------------------------
+
+async function loadStatus() {
+  const tb = $("members").querySelector("tbody");
+  tb.replaceChildren();
+  try {
+    const st = await api("GET", base("/status"));
+    const p = st.patroni;
+    report(p.pause ? "Patroni is paused (maintenance mode)." : "Live view from Patroni.", p.pause ? "warn" : "muted");
+    for (const m of p.members) {
+      const tr = el("tr");
+      tr.appendChild(el("td", m.name));
+      const role = el("td");
+      role.appendChild(el("span", m.role, "badge" + (m.role === "leader" ? " leader" : "")));
+      tr.appendChild(role);
+      tr.appendChild(el("td", m.state, m.state === "running" || m.state === "streaming" ? "ok" : "err"));
+      tr.appendChild(el("td", m.timeline));
+      tr.appendChild(el("td", m.lag === undefined ? "" : m.lag));
+      const pend = el("td");
+      if (m.pending_restart) {
+        const reasons = m.pending_restart_reason ? Object.entries(m.pending_restart_reason).map(([k, v]) => k + " " + v.old_value + " -> " + v.new_value).join(", ") : "yes";
+        pend.appendChild(el("span", reasons, "badge pending"));
+      }
+      tr.appendChild(pend);
+      const act = el("td");
+      act.appendChild(actionButton("Restart", () => run("POST", base("/members/" + encodeURIComponent(m.name) + "/restart"),
+        m.role === "leader" ? "Restart the PRIMARY " + m.name + " in place? Clients see a short outage." : "Restart " + m.name + "?")));
+      if (m.role !== "leader") {
+        act.appendChild(actionButton("Switch over here", () => run("POST", base("/switchover?candidate=" + encodeURIComponent(m.name)), "Make " + m.name + " the primary?")));
+        act.appendChild(actionButton("Reinit", () => run("POST", base("/members/" + encodeURIComponent(m.name) + "/reinit"), "Wipe and re-clone " + m.name + "?")));
+      }
+      tr.appendChild(act);
+      tb.appendChild(tr);
+    }
+  } catch (e) {
+    report("Status unavailable: " + e.message, "err");
+  }
+}
+
+function actionButton(label, fn) {
+  const b = el("button", label);
+  b.addEventListener("click", fn);
+  return b;
+}
+
+async function run(method, path, question, body, headers) {
+  try {
+    const h = Object.assign({ "X-PGForge-Reason": reason() }, headers || {});
+    if (question && !window.confirm(question)) return;
+    const r = await api(method, path, body, h);
+    followJob(r.job);
+  } catch (e) {
+    report(e.message, "err");
+  }
+}
+
+// ---- jobs ------------------------------------------------------------------
+
+function followJob(id) {
+  if (pollTimer) clearTimeout(pollTimer);
+  const tick = async () => {
+    try {
+      const j = await api("GET", "/api/v1/jobs/" + id);
+      $("jobHead").textContent = j.kind + " on " + j.cluster + " (version " + j.version + ") by " + j.actor + ": " +
+        (j.running ? "running" : (j.error ? "FAILED: " + j.error : "done" + (j.primary ? ", primary is " + j.primary : "")));
+      $("jobHead").className = j.running ? "muted" : (j.error ? "err" : "ok");
+      $("events").querySelector("tbody").replaceChildren(...j.events.map((e) => {
+        const tr = el("tr");
+        tr.appendChild(el("td", new Date(e.time).toLocaleTimeString()));
+        tr.appendChild(el("td", e.stage));
+        tr.appendChild(el("td", e.node || ""));
+        tr.appendChild(el("td", e.status, e.status === "failed" ? "err" : (e.status === "ok" ? "ok" : "")));
+        tr.appendChild(el("td", e.detail || ""));
+        return tr;
+      }));
+      if (j.running) { pollTimer = setTimeout(tick, 2000); return; }
+      await selectCluster(cluster.name);
+    } catch (e) {
+      $("jobHead").textContent = e.message;
+    }
+  };
+  tick();
+}
+
+// ---- configuration ---------------------------------------------------------
+
+function addChangeRow(name, value, scope) {
+  const tr = el("tr");
+  const sc = el("select");
+  const nodes = ["cluster"].concat(dbNodes());
+  for (const n of nodes) { const o = el("option", n); o.value = n; sc.appendChild(o); }
+  sc.value = scope || "cluster";
+  const nm = el("input"); nm.value = name || ""; nm.size = 28;
+  const val = el("input"); val.value = value || ""; val.size = 18;
+  if (catalog && name && catalog.params[name]) {
+    const p = catalog.params[name];
+    val.placeholder = (p.unit ? p.unit : p.vartype) + (p.apply === "restart" ? ", restart" : "");
+    val.title = (p.help || p.short_desc || "");
+  }
+  for (const c of [sc, nm, val]) { const td = el("td"); td.appendChild(c); tr.appendChild(td); }
+  const td = el("td");
+  td.appendChild(actionButton("Remove", () => { tr.remove(); $("cfgApplyBtn").disabled = true; }));
+  tr.appendChild(td);
+  $("changes").querySelector("tbody").appendChild(tr);
+  $("cfgApplyBtn").disabled = true;
+}
+
+function dbNodes() {
+  return (cluster.servers || []).filter((s) => (s.roles || []).includes("db")).map((s) => s.name);
+}
+
+function changeSet() {
+  const cs = { parameters: {}, overrides: {} };
+  for (const tr of $("changes").querySelector("tbody").children) {
+    const [sc, nm, val] = tr.querySelectorAll("select, input");
+    const name = nm.value.trim();
+    if (!name) continue;
+    const v = val.value.trim() === "" ? null : val.value.trim();
+    if (sc.value === "cluster") cs.parameters[name] = v;
+    else (cs.overrides[sc.value] = cs.overrides[sc.value] || {})[name] = v;
+  }
+  if (Object.keys(cs.overrides).length === 0) delete cs.overrides;
+  return cs;
+}
+
+function showPlan(res) {
+  const out = $("planOut");
+  out.replaceChildren();
+  const plan = res.plan;
+  const t = el("table");
+  const head = el("tr");
+  for (const h of ["Scope", "Parameter", "Before", "After", "Applies by"]) head.appendChild(el("th", h));
+  t.appendChild(head);
+  for (const c of plan.changes) {
+    const tr = el("tr");
+    for (const v of [c.scope, c.name, c.before || "(default)", c.after || "(default)", c.apply]) tr.appendChild(el("td", v));
+    t.appendChild(tr);
+  }
+  out.appendChild(t);
+  if (plan.restart) out.appendChild(el("p", "Needs a rolling restart (" + plan.order + ").", "warn"));
+  for (const w of plan.warnings) out.appendChild(el("p", "Warning: " + w, "warn"));
+  for (const p of plan.problems) out.appendChild(el("p", "Problem: " + p, "problem"));
+  const rep = res.report || {};
+  for (const p of rep.params || []) out.appendChild(el("p", p.level + ": " + p.message, p.level === "blocker" ? "problem" : "warn"));
+  for (const f of rep.findings || []) out.appendChild(el("p", f.severity + ": " + f.message, f.severity === "blocker" ? "problem" : "warn"));
+  const blocked = plan.problems.length > 0 || rep.blocked || plan.changes.length === 0;
+  if (plan.changes.length === 0) out.appendChild(el("p", "Nothing changes.", "muted"));
+  plannedBase = res.base_version;
+  $("cfgApplyBtn").disabled = blocked;
+}
+
+async function doPlan(cs) {
+  try {
+    showPlan(await api("POST", base("/config/plan"), cs || changeSet()));
+  } catch (e) {
+    $("planOut").replaceChildren(el("p", e.message, "err"));
+  }
+}
+
+async function doApplyConfig() {
+  const q = $("restartNow").checked ? "?restart=now" : "";
+  await run("POST", base("/config/apply" + q), "Apply this change set to every node?", changeSet(), { "If-Match": String(plannedBase) });
+  $("cfgApplyBtn").disabled = true;
+}
+
+function searchParams() {
+  const q = $("paramSearch").value.trim().toLowerCase();
+  const ul = $("paramResults");
+  ul.replaceChildren();
+  if (!catalog || q.length < 2) return;
+  const names = Object.keys(catalog.params).filter((n) => n.includes(q) || (catalog.params[n].short_desc || "").toLowerCase().includes(q)).sort().slice(0, 40);
+  for (const n of names) {
+    const p = catalog.params[n];
+    const li = el("li", n + "  (" + p.apply + ")  " + (p.short_desc || ""));
+    if (p.managed || p.apply === "readonly") li.className = "muted";
+    li.addEventListener("click", () => { addChangeRow(n, "", "cluster"); ul.replaceChildren(); $("paramSearch").value = ""; });
+    ul.appendChild(li);
+  }
+}
+
+// ---- history ---------------------------------------------------------------
+
+async function loadHistory() {
+  const h = await api("GET", base("/history"));
+  $("history").querySelector("tbody").replaceChildren(...h.map((v) => {
+    const tr = el("tr");
+    for (const x of [v.version, v.author, v.reason, v.created_at]) tr.appendChild(el("td", x));
+    const td = el("td");
+    if (v.version !== cluster.version) {
+      td.appendChild(actionButton("Plan rollback", () => {
+        $("changes").querySelector("tbody").replaceChildren();
+        doPlan({ rollback_to: v.version }).then(() => { rollbackTo = v.version; });
+      }));
+    }
+    tr.appendChild(td);
+    return tr;
+  }));
+}
+let rollbackTo = 0;
+
+// ---- wiring ----------------------------------------------------------------
+
+async function start() {
   const h = await (await fetch("/healthz")).json();
   $("ver").textContent = "v" + h.version;
   try {
-    const rows = await api("/api/v1/clusters");
-    const tb = $("clusters").querySelector("tbody");
-    tb.replaceChildren(...rows.map((c) => {
-      const tr = document.createElement("tr");
-      for (const v of [c.name, c.version, c.updated_at]) {
-        const td = document.createElement("td");
-        td.textContent = v;
-        tr.appendChild(td);
-      }
-      return tr;
-    }));
-  } catch (e) { /* not logged in yet */ }
+    await loadClusters();
+    $("login").hidden = true;
+    $("app").hidden = false;
+  } catch (e) {
+    $("login").hidden = false;
+    $("app").hidden = true;
+    if (sessionStorage.getItem(tokenKey)) $("loginErr").textContent = e.message;
+  }
 }
 
-$("save").addEventListener("click", () => { sessionStorage.setItem(tokenKey, $("token").value); load(); });
+$("save").addEventListener("click", () => { sessionStorage.setItem(tokenKey, $("token").value); start(); });
+$("cluster").addEventListener("change", (e) => selectCluster(e.target.value));
+$("refresh").addEventListener("click", () => selectCluster(cluster.name));
+$("applyBtn").addEventListener("click", () => run("POST", base("/apply"), "Roll version " + cluster.version + " out to every node?"));
+$("rollingBtn").addEventListener("click", () => run("POST", base("/restart"), "Restart every member that has a pending restart, one at a time?"));
+$("switchBtn").addEventListener("click", () => run("POST", base("/switchover"), "Hand the primary role to the best replica?"));
+$("addChange").addEventListener("click", () => addChangeRow());
+$("planBtn").addEventListener("click", () => { rollbackTo = 0; doPlan(); });
+$("cfgApplyBtn").addEventListener("click", () => {
+  if (rollbackTo) {
+    const q = $("restartNow").checked ? "?restart=now" : "";
+    run("POST", base("/config/apply" + q), "Roll the parameters back to version " + rollbackTo + "?", { rollback_to: rollbackTo }, { "If-Match": String(plannedBase) });
+    rollbackTo = 0;
+    $("cfgApplyBtn").disabled = true;
+  } else {
+    doApplyConfig();
+  }
+});
+$("paramSearch").addEventListener("input", searchParams);
 $("tune").addEventListener("click", async () => {
   try {
-    const r = await api("/api/v1/tune?ram_mb=" + encodeURIComponent($("ram").value));
+    const r = await api("GET", "/api/v1/tune?ram_mb=" + encodeURIComponent($("ram").value));
     $("tuneOut").textContent = JSON.stringify(r, null, 2);
   } catch (e) { $("tuneOut").textContent = e.message; }
 });
-load();
+start();

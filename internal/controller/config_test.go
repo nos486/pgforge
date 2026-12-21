@@ -45,6 +45,8 @@ func (l *livePG) Reload(context.Context, string) error                     { ret
 func (l *livePG) Restart(context.Context, string, bool) error              { return nil }
 func (l *livePG) Switchover(context.Context, string, string, string) error { return nil }
 
+func (l *livePG) Reinitialize(context.Context, string) error { return nil }
+
 type liveNode struct {
 	okNode
 	pg *livePG
@@ -125,6 +127,16 @@ func TestConfigChangeSet(t *testing.T) {
 	resp, out = req(t, "GET", ts.URL+"/api/v1/clusters/main/status", nil, nil)
 	if resp.StatusCode != 200 || out["patroni"] == nil {
 		t.Fatalf("status: %d %v", resp.StatusCode, out)
+	}
+	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/members/nope/restart", nil, map[string]string{"X-PGForge-Reason": "x"}); resp.StatusCode != 404 {
+		t.Fatalf("unknown member: %d", resp.StatusCode)
+	}
+	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/members/pg-node1/restart", nil, map[string]string{"X-PGForge-Reason": "kernel update"})
+	if resp.StatusCode != 202 {
+		t.Fatalf("member restart: %d %v", resp.StatusCode, out)
+	}
+	if j := waitJob(t, ts.URL, out["job"].(string)); j["error"] != nil || j["kind"] != "restart" {
+		t.Fatalf("member restart job: %v", j)
 	}
 	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/restart?order=sideways", nil, map[string]string{"X-PGForge-Reason": "x"})
 	if resp.StatusCode != 400 {

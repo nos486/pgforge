@@ -31,6 +31,7 @@ type PatroniAPI interface {
 	Reload(ctx context.Context, base string) error
 	Restart(ctx context.Context, base string, pendingOnly bool) error
 	Switchover(ctx context.Context, base, leader, candidate string) error
+	Reinitialize(ctx context.Context, base string) error
 }
 
 // Connect builds mTLS agent clients for every server and a health prober,

@@ -1,0 +1,126 @@
+package pgconfig
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/nos486/pgforge/internal/orchestrator"
+)
+
+// Switchover hands the primary role to candidate ("" picks the best healthy
+// replica) and waits until it leads. It returns the new primary.
+func (e *Executor) Switchover(ctx context.Context, candidate string) (string, error) {
+	e.Options.defaults()
+	cl, err := e.state(ctx)
+	if err != nil {
+		return "", err
+	}
+	if cl.Pause {
+		return "", errors.New("Patroni is paused; leave maintenance mode first")
+	}
+	leader, ok := cl.Leader()
+	if !ok {
+		return "", errors.New("the cluster has no leader")
+	}
+	if candidate == "" {
+		if candidate, err = e.candidate(ctx); err != nil {
+			return "", err
+		}
+	} else {
+		m, ok := cl.Member(candidate)
+		switch {
+		case !ok:
+			return "", fmt.Errorf("%s is not a member", candidate)
+		case m.IsLeader():
+			return "", fmt.Errorf("%s is already the primary", candidate)
+		case !m.Healthy():
+			return "", fmt.Errorf("%s is %s", candidate, m.State)
+		case !canPromote(m):
+			return "", fmt.Errorf("%s is tagged nofailover", candidate)
+		}
+	}
+	ls, _ := e.server(leader.Name)
+	e.emit("switchover", candidate, orchestrator.Started, "from "+leader.Name)
+	if err := e.Patroni.Switchover(ctx, e.base(ls), leader.Name, candidate); err != nil {
+		e.emit("switchover", candidate, orchestrator.Failed, err.Error())
+		return "", err
+	}
+	if err := e.waitMember(ctx, candidate, true); err != nil {
+		e.emit("switchover", candidate, orchestrator.Failed, err.Error())
+		return "", err
+	}
+	e.emit("switchover", candidate, orchestrator.OK, "new primary")
+	if err := e.waitMember(ctx, leader.Name, false); err != nil {
+		e.emit("switchover", leader.Name, orchestrator.Failed, "old primary did not rejoin: "+err.Error())
+		return candidate, err
+	}
+	e.emit("switchover", leader.Name, orchestrator.OK, "rejoined as a replica")
+	return candidate, nil
+}
+
+// RestartMember restarts PostgreSQL on one member in place. Restarting the
+// primary is a short outage; a switchover first avoids it.
+func (e *Executor) RestartMember(ctx context.Context, name string) error {
+	e.Options.defaults()
+	cl, err := e.state(ctx)
+	if err != nil {
+		return err
+	}
+	m, ok := cl.Member(name)
+	if !ok {
+		return fmt.Errorf("%s is not a member", name)
+	}
+	s, _ := e.server(name)
+	detail := ""
+	if m.IsLeader() {
+		detail = "primary restarts in place: short outage"
+	}
+	e.emit("restart", name, orchestrator.Started, detail)
+	if err := e.Patroni.Restart(ctx, e.base(s), false); err != nil {
+		e.emit("restart", name, orchestrator.Failed, err.Error())
+		return err
+	}
+	if err := e.waitMember(ctx, name, m.IsLeader()); err != nil {
+		e.emit("restart", name, orchestrator.Failed, err.Error())
+		return err
+	}
+	e.emit("restart", name, orchestrator.OK, "back and healthy")
+	return nil
+}
+
+// Reinit wipes a replica's data directory and clones it again (from the
+// backup repository or the primary). The primary is never reinitialised.
+func (e *Executor) Reinit(ctx context.Context, name string, timeout time.Duration) error {
+	e.Options.defaults()
+	cl, err := e.state(ctx)
+	if err != nil {
+		return err
+	}
+	m, ok := cl.Member(name)
+	if !ok {
+		return fmt.Errorf("%s is not a member", name)
+	}
+	if m.IsLeader() {
+		return fmt.Errorf("%s is the primary and cannot be reinitialised; switch over first", name)
+	}
+	s, _ := e.server(name)
+	e.emit("reinit", name, orchestrator.Started, "data directory is rebuilt")
+	if err := e.Patroni.Reinitialize(ctx, e.base(s)); err != nil {
+		e.emit("reinit", name, orchestrator.Failed, err.Error())
+		return err
+	}
+	saved := e.Options.RestartTimeout
+	if timeout > 0 {
+		e.Options.RestartTimeout = timeout
+	}
+	err = e.waitMember(ctx, name, false)
+	e.Options.RestartTimeout = saved
+	if err != nil {
+		e.emit("reinit", name, orchestrator.Failed, err.Error())
+		return err
+	}
+	e.emit("reinit", name, orchestrator.OK, "streaming again")
+	return nil
+}

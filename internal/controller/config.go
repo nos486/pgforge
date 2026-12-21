@@ -312,3 +312,66 @@ func (s *Server) executor(old, cur *spec.Cluster, plan pgconfig.Plan, conn *orch
 		},
 	}
 }
+
+// memberJob runs a Patroni operation on the current version as a job.
+func (s *Server) memberJob(w http.ResponseWriter, r *http.Request, kind string, run func(ctx context.Context, ex *pgconfig.Executor) (string, error)) {
+	name := r.PathValue("name")
+	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	if reason == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		return
+	}
+	if s.Connect == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("agent connections are not configured"))
+		return
+	}
+	row, err := s.Store.GetCluster(r.Context(), name)
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	c, _, err := parseSpec(strings.NewReader(row.Spec))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if m := r.PathValue("member"); m != "" {
+		found := false
+		for _, sv := range c.With(spec.RoleDB) {
+			found = found || sv.Name == m
+		}
+		if !found {
+			writeErr(w, http.StatusNotFound, fmt.Errorf("no database server %q", m))
+			return
+		}
+	}
+	conn, secrets, err := s.connect(r.Context(), c)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.startJob(w, r, kind, name, row.Version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+		return run(ctx, s.executor(c, c, pgconfig.Plan{}, conn, secrets, emit))
+	})
+}
+
+func (s *Server) switchover(w http.ResponseWriter, r *http.Request) {
+	cand := r.URL.Query().Get("candidate")
+	s.memberJob(w, r, "switchover", func(ctx context.Context, ex *pgconfig.Executor) (string, error) {
+		return ex.Switchover(ctx, cand)
+	})
+}
+
+func (s *Server) restartMember(w http.ResponseWriter, r *http.Request) {
+	m := r.PathValue("member")
+	s.memberJob(w, r, "restart", func(ctx context.Context, ex *pgconfig.Executor) (string, error) {
+		return "", ex.RestartMember(ctx, m)
+	})
+}
+
+func (s *Server) reinitMember(w http.ResponseWriter, r *http.Request) {
+	m := r.PathValue("member")
+	s.memberJob(w, r, "reinit", func(ctx context.Context, ex *pgconfig.Executor) (string, error) {
+		return "", ex.Reinit(ctx, m, 12*time.Hour)
+	})
+}

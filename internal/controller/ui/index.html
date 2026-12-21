@@ -10,24 +10,82 @@
 <header>
   <h1>PGForge</h1>
   <span id="ver"></span>
+  <span class="spacer"></span>
+  <span id="who"></span>
 </header>
 <main>
   <section id="login">
     <label for="token">Admin token</label>
     <input id="token" type="password" autocomplete="off">
     <button id="save">Sign in</button>
+    <span id="loginErr" class="err"></span>
   </section>
-  <section>
-    <h2>Clusters</h2>
-    <table id="clusters"><thead><tr><th>Name</th><th>Config version</th><th>Updated</th></tr></thead><tbody></tbody></table>
-  </section>
-  <section>
-    <h2>RAM-based tuning suggestion</h2>
-    <input id="ram" type="number" value="65536" min="1024" step="1024"> MB
-    <button id="tune">Calculate</button>
-    <pre id="tuneOut"></pre>
-  </section>
-  <p class="note">Phase 0 skeleton. The 10-step wizard and the Configuration page arrive in phase 1.</p>
+
+  <div id="app" hidden>
+    <nav id="clusterNav">
+      <label for="cluster">Cluster</label>
+      <select id="cluster"></select>
+      <span id="clusterVer" class="muted"></span>
+      <span class="spacer"></span>
+      <label for="reason">Reason for changes</label>
+      <input id="reason" placeholder="required for every change" size="34">
+    </nav>
+
+    <section>
+      <div class="row">
+        <h2>Status</h2>
+        <span class="spacer"></span>
+        <button id="refresh">Refresh</button>
+        <button id="applyBtn" title="Roll the current version out to every node">Apply version</button>
+        <button id="rollingBtn" title="Restart members with a pending restart">Rolling restart</button>
+        <button id="switchBtn" title="Hand the primary role to the best replica">Switchover</button>
+      </div>
+      <p id="statusMsg" class="muted"></p>
+      <table id="members">
+        <thead><tr><th>Member</th><th>Role</th><th>State</th><th>Timeline</th><th>Lag</th><th>Pending restart</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>Configuration</h2>
+      <div class="row">
+        <input id="paramSearch" placeholder="Search parameters (needs the catalog)" size="30">
+        <span id="paramHint" class="muted"></span>
+      </div>
+      <ul id="paramResults" class="results"></ul>
+      <table id="changes">
+        <thead><tr><th>Scope</th><th>Parameter</th><th>New value (empty = remove)</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <div class="row">
+        <button id="addChange">Add parameter</button>
+        <span class="spacer"></span>
+        <label><input id="restartNow" type="checkbox"> Rolling restart right away if needed</label>
+        <button id="planBtn">Plan</button>
+        <button id="cfgApplyBtn" disabled>Apply change set</button>
+      </div>
+      <div id="planOut"></div>
+    </section>
+
+    <section>
+      <h2>Job</h2>
+      <p id="jobHead" class="muted">No job started from this page yet.</p>
+      <table id="events"><thead><tr><th>Time</th><th>Stage</th><th>Node</th><th>Status</th><th>Detail</th></tr></thead><tbody></tbody></table>
+    </section>
+
+    <section>
+      <h2>History</h2>
+      <table id="history"><thead><tr><th>Version</th><th>Author</th><th>Reason</th><th>Created</th><th></th></tr></thead><tbody></tbody></table>
+    </section>
+
+    <section>
+      <h2>RAM-based tuning suggestion</h2>
+      <input id="ram" type="number" value="65536" min="1024" step="1024"> MB
+      <button id="tune">Calculate</button>
+      <pre id="tuneOut"></pre>
+    </section>
+  </div>
 </main>
 <script src="app.js"></script>
 </body>

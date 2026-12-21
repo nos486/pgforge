@@ -66,6 +66,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/v1/clusters/{name}/config/apply", s.configApply)
 	api.HandleFunc("POST /api/v1/clusters/{name}/restart", s.rollingRestart)
 	api.HandleFunc("GET /api/v1/clusters/{name}/status", s.clusterStatus)
+	api.HandleFunc("POST /api/v1/clusters/{name}/switchover", s.switchover)
+	api.HandleFunc("POST /api/v1/clusters/{name}/members/{member}/restart", s.restartMember)
+	api.HandleFunc("POST /api/v1/clusters/{name}/members/{member}/reinit", s.reinitMember)
 	api.HandleFunc("GET /api/v1/catalog/{major}", s.getCatalog)
 	api.HandleFunc("POST /api/v1/catalog/{major}/check", s.checkParam)
 	api.HandleFunc("GET /api/v1/audit", s.audit)
@@ -213,7 +216,12 @@ func (s *Server) getCluster(w http.ResponseWriter, r *http.Request) {
 		writeStoreErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, row)
+	out := map[string]any{"name": row.Name, "spec": row.Spec, "version": row.Version, "updated_at": row.UpdatedAt}
+	if c, _, err := parseSpec(strings.NewReader(row.Spec)); err == nil {
+		out["pg_major"] = c.PGMajor
+		out["servers"] = c.Servers
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // putCluster stores a new desired-state version. Headers:

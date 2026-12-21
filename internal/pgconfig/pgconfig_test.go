@@ -234,6 +234,13 @@ func (s *sim) Switchover(_ context.Context, _ string, leader, cand string) error
 	return nil
 }
 
+func (s *sim) Reinitialize(_ context.Context, base string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.restarts = append(s.restarts, "reinit:"+s.name(base))
+	return nil
+}
+
 type simNode struct {
 	s    *sim
 	name string
@@ -425,4 +432,33 @@ func (p pausedSim) Cluster(ctx context.Context, base string) (*patroni.Cluster, 
 		cl.Pause = true
 	}
 	return cl, err
+}
+
+func TestSwitchoverRestartReinit(t *testing.T) {
+	old := load(t)
+	db := old.With(spec.RoleDB)
+	e, s, _ := executor(t, old, old)
+	ctx := context.Background()
+	if _, err := e.Switchover(ctx, db[2].Name); err == nil {
+		t.Fatal("switchover to an async replica should fail in this simulation")
+	}
+	got, err := e.Switchover(ctx, "")
+	if err != nil || got != db[1].Name || s.members[db[1].Name].role != "leader" {
+		t.Fatalf("auto candidate: %v %v", got, err)
+	}
+	if _, err := e.Switchover(ctx, db[1].Name); err == nil {
+		t.Fatal("switchover to the current primary accepted")
+	}
+	if err := e.Reinit(ctx, db[1].Name, 0); err == nil {
+		t.Fatal("reinit of the primary accepted")
+	}
+	if err := e.Reinit(ctx, db[2].Name, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.RestartMember(ctx, db[0].Name); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(s.restarts, ",") != "reinit:"+db[2].Name+","+db[0].Name {
+		t.Fatalf("%v", s.restarts)
+	}
 }
