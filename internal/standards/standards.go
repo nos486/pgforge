@@ -1,0 +1,312 @@
+// Package standards renders the host-level changes of the Standards step
+// (plan §5.2): sysctl, THP, limits, kernel modules, the watchdog udev rule,
+// journald, Docker daemon.json, chrony, logrotate, the managed /etc/hosts block,
+// service users with fixed UIDs and the /app tree. They are applied once during
+// bootstrap over SSH (these paths are outside the agent's /app allow-list) and
+// re-checked later for drift.
+package standards
+
+import (
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"math"
+	"sort"
+	"strings"
+
+	"github.com/nos486/pgforge/internal/render"
+	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgforge/internal/tune"
+)
+
+// HugePageSize is the x86_64 default huge page size.
+const HugePageSize = 2 << 20
+
+// Host describes one server for rendering.
+type Host struct {
+	Server  spec.Server
+	SwapMB  int  // from the Prerequisites Doctor
+	RHEL    bool // rpm family: SELinux labels, tuned, dnf-automatic
+	SELinux bool // enforcing
+}
+
+// Kernel holds computed kernel memory settings (shown in the Plan).
+type Kernel struct {
+	NrHugepages      int `json:"nr_hugepages"`
+	OvercommitMemory int `json:"overcommit_memory"`
+	OvercommitRatio  int `json:"overcommit_ratio"`
+}
+
+// ComputeKernel derives hugepages and overcommit from RAM, swap and
+// shared_buffers. overcommit_memory=2 is only for dedicated DB nodes (§5.2).
+func ComputeKernel(c *spec.Cluster, h Host, params map[string]string) Kernel {
+	k := Kernel{OvercommitMemory: 0}
+	s := h.Server
+	dedicatedDB := s.Has(spec.RoleDB) && !s.Has(spec.RoleController) && !s.Has(spec.RoleLB) && !s.Has(spec.RoleRepo)
+	if s.Has(spec.RoleDB) && params["huge_pages"] != "off" && s.RAMMB >= 32*1024 {
+		if sb, err := tune.ParseBytes(params["shared_buffers"], 8192); err == nil {
+			k.NrHugepages = int(math.Ceil(float64(sb) * 1.05 / HugePageSize))
+		}
+	}
+	if dedicatedDB && s.RAMMB > 0 {
+		k.OvercommitMemory = 2
+		ram := float64(s.RAMMB)
+		huge := float64(k.NrHugepages*HugePageSize) / (1 << 20)
+		nonHuge := ram - huge
+		// CommitLimit = swap + nonHuge × ratio: leave ~1GB (or 10%) of the
+		// non-huge memory unreserved so fork() keeps working.
+		reserve := math.Max(1024, 0.10*nonHuge)
+		ratio := int(math.Round(100 * (nonHuge - reserve) / nonHuge))
+		k.OvercommitRatio = min(95, max(50, ratio))
+	}
+	return k
+}
+
+// Files renders the host files of one server.
+func Files(c *spec.Cluster, h Host) ([]render.File, Kernel, error) {
+	params, err := render.ClusterParameters(c)
+	if err != nil {
+		return nil, Kernel{}, err
+	}
+	k := ComputeKernel(c, h, params)
+	s := h.Server
+	var out []render.File
+	add := func(path string, mode fs.FileMode, content string) {
+		out = append(out, render.File{Path: path, Mode: mode, Content: []byte(content)})
+	}
+
+	// sysctl
+	var b strings.Builder
+	b.WriteString("# Rendered by PGForge (plan §5.2). Manual edits are reported as drift.\n")
+	b.WriteString("# ---- memory ----\nvm.swappiness = 1\n")
+	if k.OvercommitMemory == 2 {
+		fmt.Fprintf(&b, "vm.overcommit_memory = 2\nvm.overcommit_ratio = %d\n", k.OvercommitRatio)
+	}
+	b.WriteString("vm.dirty_background_bytes = 67108864\nvm.dirty_bytes = 536870912\nvm.zone_reclaim_mode = 0\n")
+	fmt.Fprintf(&b, "vm.nr_hugepages = %d\nvm.max_map_count = 262144\n", k.NrHugepages)
+	b.WriteString("# ---- network ----\nnet.core.somaxconn = 4096\nnet.ipv4.tcp_max_syn_backlog = 8192\nnet.ipv4.ip_local_port_range = 10240 65000\n")
+	b.WriteString("net.ipv4.tcp_keepalive_time = 60\nnet.ipv4.tcp_keepalive_intvl = 10\nnet.ipv4.tcp_keepalive_probes = 6\nnet.ipv4.tcp_retries2 = 8\n")
+	if s.Has(spec.RoleLB) {
+		b.WriteString("net.ipv4.ip_nonlocal_bind = 1\n")
+	}
+	b.WriteString("net.ipv4.conf.all.rp_filter = 1\n# ---- files / kernel ----\nfs.file-max = 2097152\nfs.aio-max-nr = 1048576\nkernel.panic = 10\nkernel.panic_on_oops = 1\n")
+	add("/etc/sysctl.d/90-pgforge.conf", 0o644, b.String())
+
+	add("/etc/systemd/system/pgforge-thp.service", 0o644, `# Rendered by PGForge (plan §5.2): disable Transparent Huge Pages at boot.
+[Unit]
+Description=PGForge: disable Transparent Huge Pages
+DefaultDependencies=no
+After=sysinit.target local-fs.target
+Before=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'echo never > /sys/kernel/mm/transparent_hugepage/enabled; echo never > /sys/kernel/mm/transparent_hugepage/defrag'
+RemainAfterExit=yes
+
+[Install]
+WantedBy=basic.target
+`)
+
+	add("/etc/security/limits.d/90-pgforge.conf", 0o644, "# Rendered by PGForge (plan §5.2).\n*    soft    nofile    1048576\n*    hard    nofile    1048576\n*    soft    nproc     65536\n*    hard    nproc     65536\n*    soft    memlock   unlimited\n*    hard    memlock   unlimited\n*    soft    core      0\n")
+
+	mods := []string{"overlay", "br_netfilter"}
+	if s.Has(spec.RoleDB) && c.Replication.Watchdog != "off" {
+		mods = append(mods, "softdog")
+		add("/etc/udev/rules.d/90-pgforge-watchdog.rules", 0o644, "# Rendered by PGForge (plan §5.2): Patroni (uid 999) owns the watchdog.\nKERNEL==\"watchdog\", OWNER=\"999\", GROUP=\"999\", MODE=\"0660\"\n")
+	}
+	add("/etc/modules-load.d/pgforge.conf", 0o644, "# Rendered by PGForge (plan §5.2).\n"+strings.Join(mods, "\n")+"\n")
+
+	add("/etc/systemd/journald.conf.d/90-pgforge.conf", 0o644, "# Rendered by PGForge (plan §5.2).\n[Journal]\nSystemMaxUse=1G\nMaxRetentionSec=14day\n")
+
+	daemon := map[string]any{
+		"data-root":                "/app/docker/data",
+		"storage-driver":           "overlay2",
+		"exec-opts":                []string{"native.cgroupdriver=systemd"},
+		"log-driver":               "json-file",
+		"log-opts":                 map[string]string{"max-size": "50m", "max-file": "5", "compress": "true"},
+		"live-restore":             true,
+		"userland-proxy":           false,
+		"shutdown-timeout":         120,
+		"default-ulimits":          map[string]any{"nofile": map[string]any{"Name": "nofile", "Soft": 1048576, "Hard": 1048576}},
+		"bip":                      "172.31.255.1/24",
+		"default-address-pools":    []map[string]any{{"base": "172.30.0.0/16", "size": 24}},
+		"icc":                      false,
+		"max-concurrent-downloads": 3,
+	}
+	dj, _ := json.MarshalIndent(daemon, "", "  ")
+	add("/etc/docker/daemon.json", 0o644, string(dj)+"\n")
+
+	add("/etc/chrony.conf", 0o644, chrony(c, s))
+
+	add("/etc/logrotate.d/pgforge", 0o644, `# Rendered by PGForge (plan §5.2). PostgreSQL rotates its own logs.
+/app/*/logs/*.log /app/*/logs/*/*.log {
+    daily
+    rotate 7
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+    maxsize 200M
+}
+`)
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out, k, nil
+}
+
+func chrony(c *spec.Cluster, s spec.Server) string {
+	var b strings.Builder
+	b.WriteString("# Rendered by PGForge (plan §5.2): the controller is the time source; nodes peer\n# with each other and stay in sync (orphan mode) if the controller is down.\n")
+	ctrl := c.With(spec.RoleController)
+	if s.Has(spec.RoleController) {
+		b.WriteString("local stratum 8\n")
+		fmt.Fprintf(&b, "allow %s\n", c.Network.ClusterCIDR)
+	} else {
+		for _, x := range ctrl {
+			fmt.Fprintf(&b, "server %s iburst prefer\n", x.IP)
+		}
+		for _, x := range c.Servers {
+			if x.Name != s.Name && !x.Has(spec.RoleController) {
+				fmt.Fprintf(&b, "peer %s\n", x.IP)
+			}
+		}
+		fmt.Fprintf(&b, "allow %s\n", c.Network.ClusterCIDR)
+		b.WriteString("local stratum 10 orphan\n")
+	}
+	b.WriteString("makestep 1 3\nrtcsync\ndriftfile /var/lib/chrony/drift\nlogdir /var/log/chrony\n")
+	return b.String()
+}
+
+// HostsBlock is the managed /etc/hosts block (between the markers).
+func HostsBlock(c *spec.Cluster) string {
+	var b strings.Builder
+	b.WriteString("# BEGIN PGFORGE\n")
+	names := append([]spec.Server(nil), c.Servers...)
+	sort.Slice(names, func(i, j int) bool { return names[i].Name < names[j].Name })
+	for _, s := range names {
+		fmt.Fprintf(&b, "%-15s %s\n", s.IP, s.Name)
+	}
+	if c.Network.VIP != "" {
+		fmt.Fprintf(&b, "%-15s %s-vip\n", c.Network.VIP, c.Name)
+	}
+	reg := strings.SplitN(c.Images.Registry, ":", 2)[0]
+	for _, x := range c.With(spec.RoleController) {
+		fmt.Fprintf(&b, "%-15s %s\n", x.IP, reg)
+	}
+	b.WriteString("# END PGFORGE\n")
+	return b.String()
+}
+
+// dirSpec is one /app directory with its owner and mode (plan §4.1, §4.2).
+type dirSpec struct {
+	path string
+	uid  int
+	mode string
+}
+
+func appDirs(s spec.Server) []dirSpec {
+	d := []dirSpec{
+		{"/app", 0, "0755"},
+		{"/app/docker/data", 0, "0711"},
+		{"/app/pgforge-agent/config/certs", 0, "0700"},
+		{"/app/pgforge-agent/data/config-history", 0, "0700"},
+		{"/app/pgforge-agent/logs", 0, "0750"},
+	}
+	if s.Has(spec.RoleDB) {
+		d = append(d,
+			dirSpec{"/app/postgres/config/certs", 999, "0700"},
+			dirSpec{"/app/postgres/config/callbacks", 999, "0750"},
+			dirSpec{"/app/postgres/data/pgdata", 999, "0700"},
+			dirSpec{"/app/postgres/data/wal", 999, "0700"},
+			dirSpec{"/app/postgres/logs/postgresql", 999, "0750"},
+			dirSpec{"/app/postgres/logs/patroni", 999, "0750"},
+			dirSpec{"/app/pgbouncer/config/certs", 1002, "0700"},
+			dirSpec{"/app/pgbouncer/data", 1002, "0750"},
+			dirSpec{"/app/pgbouncer/logs", 1002, "0750"},
+			dirSpec{"/app/exporters/data/textfile", 65534, "0755"},
+		)
+	}
+	if s.Has(spec.RoleDB) || s.Has(spec.RoleRepo) {
+		d = append(d,
+			dirSpec{"/app/pgbackrest/config/certs", 999, "0700"},
+			dirSpec{"/app/pgbackrest/data/spool", 999, "0750"},
+			dirSpec{"/app/pgbackrest/logs", 999, "0750"},
+		)
+	}
+	if s.Has(spec.RoleRepo) {
+		d = append(d, dirSpec{"/app/pgbackrest/data/repo", 999, "0750"})
+	}
+	if s.Has(spec.RoleEtcd) {
+		d = append(d,
+			dirSpec{"/app/etcd/config/certs", 1001, "0700"},
+			dirSpec{"/app/etcd/data", 1001, "0700"},
+			dirSpec{"/app/etcd/logs", 1001, "0750"},
+		)
+	}
+	if s.Has(spec.RoleLB) {
+		d = append(d,
+			dirSpec{"/app/haproxy/config/certs", 99, "0750"},
+			dirSpec{"/app/haproxy/data", 99, "0750"},
+			dirSpec{"/app/haproxy/logs", 99, "0750"},
+			dirSpec{"/app/keepalived/config", 0, "0700"},
+			dirSpec{"/app/keepalived/data", 0, "0700"},
+			dirSpec{"/app/keepalived/logs", 0, "0750"},
+		)
+	}
+	return d
+}
+
+// ApplyScript is run as root after the files are copied. It is idempotent.
+func ApplyScript(c *spec.Cluster, h Host) string {
+	s := h.Server
+	var b strings.Builder
+	b.WriteString("#!/bin/sh\n# PGForge Standards step (plan §5.2) for " + s.Name + ". Idempotent; run as root.\nset -eu\n\n")
+
+	b.WriteString("# ---- service users with fixed UIDs (plan §4.3), no login shell ----\n")
+	users := [][3]string{{"postgres", "999", "/var/lib/postgresql"}, {"etcd", "1001", "/var/lib/etcd"}, {"pgbouncer", "1002", "/var/run/pgbouncer"}}
+	for _, u := range users {
+		fmt.Fprintf(&b, "getent group %[2]s >/dev/null || groupadd -r -g %[2]s %[1]s\n", u[0], u[1])
+		fmt.Fprintf(&b, "getent passwd %[2]s >/dev/null || useradd -r -u %[2]s -g %[2]s -d %[3]s -M -s /sbin/nologin %[1]s\n", u[0], u[1], u[2])
+	}
+
+	b.WriteString("\n# ---- /app tree (plan §4.1) ----\n")
+	for _, d := range appDirs(s) {
+		fmt.Fprintf(&b, "install -d -o %d -g %d -m %s %s\n", d.uid, d.uid, d.mode, d.path)
+	}
+
+	b.WriteString("\n# ---- /etc/hosts managed block ----\n")
+	b.WriteString("sed -i '/^# BEGIN PGFORGE$/,/^# END PGFORGE$/d' /etc/hosts\ncat >> /etc/hosts <<'HOSTS'\n" + HostsBlock(c) + "HOSTS\n")
+
+	b.WriteString("\n# ---- kernel, limits, journald, THP ----\n")
+	b.WriteString("modprobe -a $(grep -v '^#' /etc/modules-load.d/pgforge.conf)\n")
+	b.WriteString("sysctl --system >/dev/null\n")
+	b.WriteString("systemctl daemon-reload\nsystemctl enable --now pgforge-thp.service\n")
+	b.WriteString("udevadm control --reload-rules && udevadm trigger --subsystem-match=misc || true\n")
+	b.WriteString("systemctl restart systemd-journald\n")
+
+	b.WriteString("\n# ---- services that do not belong on an offline cluster node ----\n")
+	if h.RHEL {
+		b.WriteString("systemctl disable --now dnf-automatic.timer 2>/dev/null || true\n")
+		b.WriteString("command -v tuned-adm >/dev/null && systemctl enable --now tuned && tuned-adm profile throughput-performance || true\n")
+	} else {
+		b.WriteString("systemctl disable --now unattended-upgrades apt-daily.timer apt-daily-upgrade.timer 2>/dev/null || true\n")
+		b.WriteString("command -v ufw >/dev/null && ufw disable || true\n")
+		b.WriteString("systemctl disable --now systemd-timesyncd 2>/dev/null || true\n")
+	}
+	b.WriteString("systemctl enable --now irqbalance 2>/dev/null || true\n")
+	b.WriteString("systemctl enable chronyd 2>/dev/null || systemctl enable chrony\nsystemctl restart chronyd 2>/dev/null || systemctl restart chrony\n")
+
+	if h.RHEL && h.SELinux {
+		b.WriteString("\n# ---- SELinux: label /app once for containers (plan §5b.3) ----\n")
+		b.WriteString("semanage fcontext -l | grep -q '^/app(/.\\*)?' || semanage fcontext -a -t container_file_t '/app(/.*)?'\nrestorecon -R /app\n")
+	}
+
+	b.WriteString("\n# ---- Docker: daemon.json changed? restart (live-restore keeps containers up) ----\n")
+	b.WriteString("systemctl enable docker\nsystemctl restart docker\n")
+	if s.Has(spec.RoleDB) {
+		b.WriteString("\n# Hugepages take effect immediately only if memory is not fragmented; check:\ngrep -E 'HugePages_(Total|Free)' /proc/meminfo\n")
+	}
+	b.WriteString("\necho \"standards applied on " + s.Name + "\"\n")
+	return b.String()
+}

@@ -34,6 +34,7 @@ import (
 	"github.com/nos486/pgforge/internal/controller"
 	"github.com/nos486/pgforge/internal/render"
 	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgforge/internal/standards"
 	"github.com/nos486/pgforge/internal/store"
 	"github.com/nos486/pgforge/internal/tune"
 	"github.com/nos486/pgforge/internal/version"
@@ -55,6 +56,8 @@ func main() {
 		err = cmdRender(args)
 	case "tune":
 		err = cmdTune(args)
+	case "standards":
+		err = cmdStandards(args)
 	case "compat":
 		err = cmdCompat(args)
 	case "ca":
@@ -89,6 +92,8 @@ Commands:
   render -f spec.yaml -o DIR [-server NAME]
                             render the /app files of every server
   tune -ram-mb N            RAM-based PostgreSQL starting values
+  standards -f spec.yaml -o DIR [-server NAME] [-rhel] [-selinux]
+                            render the host Standards step (sysctl, THP, chrony, ...) and apply.sh
   compat check [-f compat.yaml] [-os ID -os-version V -arch A]
   ca init -dir DIR          create the internal CA
   ca issue -dir DIR -cn NAME [-ip IP,...] [-dns N,...] [-usage server|client|both] -out PREFIX
@@ -295,6 +300,44 @@ func cmdRender(args []string) error {
 			}
 			fmt.Printf("%-12s %04o %4d:%-4d %s\n", n, fl.Mode, fl.UID, fl.GID, fl.Path)
 		}
+	}
+	return nil
+}
+
+func cmdStandards(args []string) error {
+	fs := flag.NewFlagSet("standards", flag.ExitOnError)
+	f := fs.String("f", "", "cluster spec")
+	out := fs.String("o", "standards", "output directory (one subdirectory per server)")
+	only := fs.String("server", "", "render only this server")
+	rhel := fs.Bool("rhel", false, "servers are RHEL family")
+	selinux := fs.Bool("selinux", false, "SELinux is enforcing")
+	fs.Parse(args)
+	c, err := loadSpec(*f)
+	if err != nil {
+		return err
+	}
+	for _, s := range c.Servers {
+		if *only != "" && s.Name != *only {
+			continue
+		}
+		h := standards.Host{Server: s, RHEL: *rhel, SELinux: *selinux}
+		files, k, err := standards.Files(c, h)
+		if err != nil {
+			return err
+		}
+		for _, fl := range files {
+			p := filepath.Join(*out, s.Name, filepath.FromSlash(fl.Path))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				return err
+			}
+			if err := os.WriteFile(p, fl.Content, fl.Mode.Perm()); err != nil {
+				return err
+			}
+		}
+		if err := os.WriteFile(filepath.Join(*out, s.Name, "apply.sh"), []byte(standards.ApplyScript(c, h)), 0o755); err != nil {
+			return err
+		}
+		fmt.Printf("%-12s %d files + apply.sh  hugepages=%d overcommit_memory=%d ratio=%d\n", s.Name, len(files), k.NrHugepages, k.OvercommitMemory, k.OvercommitRatio)
 	}
 	return nil
 }

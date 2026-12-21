@@ -17,7 +17,8 @@ phase by phase, following its roadmap (§16). Progress per phase is tracked in
 | Config renderer (patroni.yml, haproxy.cfg, keepalived, PgBouncer, etcd, pgBackRest, nftables, compose) | `internal/render` | 4, 6.4, 9 |
 | Internal CA for mTLS | `internal/ca` | 14 |
 | Parameter catalog from `pg_settings` with type/range/unit checks | `internal/catalog`, `catalog/` | 8b.2, 8b.3 |
-| Prerequisites Doctor and `pgforge-check` | `internal/doctor`, `cmd/pgforge-check` | 5, 5b, 5c |
+| Prerequisites Doctor, per-server prereq script and `pgforge-check` | `internal/doctor`, `cmd/pgforge-check` | 5.1, 5b.5, 5c |
+| Standards step: sysctl, THP, limits, watchdog, journald, daemon.json, chrony, logrotate, /etc/hosts, users, /app tree | `internal/standards` | 4, 5.2, 5b.3 |
 | Images (postgres, etcd, haproxy, keepalived, pgbouncer, controller, agent) | `images/`, `Dockerfile` | 1b.3, 7 |
 | Signed offline bundle (ed25519 + tar.zst) | `internal/bundle` | 13 |
 | Controller: API, SQLite (WAL), immutable versions, optimistic locking, hash-chained audit, encrypted secrets | `internal/controller`, `internal/store` | 8b.6, 8b.8, 14 |
@@ -32,7 +33,8 @@ bin/pgforge validate -f examples/standard.yaml
 bin/pgforge render   -f examples/standard.yaml -o rendered   # every /app file of every server
 bin/pgforge tune -ram-mb 65536
 bin/pgforge compat check -os rhel -os-version 9.4
-bin/pgforge-check -roles db,etcd             # prerequisites of this server
+bin/pgforge-check -roles db,etcd -script prereq.sh   # prerequisites of this server
+bin/pgforge standards -f examples/standard.yaml -o standards -rhel -selinux
 
 # Controller (panel on https://localhost:8443; the admin token is printed once)
 bin/pgforge serve -listen :8443 -data ./data -compat compat.yaml -catalog catalog
