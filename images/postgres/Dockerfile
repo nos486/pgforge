@@ -9,6 +9,10 @@ ARG BASE_IMAGE=debian:trixie-slim
 FROM ${BASE_IMAGE} AS base
 
 ARG PG_MAJOR=18
+# PG_OLD_MAJOR builds the major-upgrade "bridge" image (plan §7.1, §11.23b):
+# the server and the same extensions for the old major too, with the same
+# TimescaleDB version, so pg_upgrade can run old and new binaries side by side.
+ARG PG_OLD_MAJOR=
 ARG PG_VERSION=18.7
 ARG TIMESCALEDB_VERSION=2.30
 ARG POSTGIS_MAJOR=3
@@ -72,6 +76,22 @@ RUN set -eux; \
     apt-get purge -y --auto-remove python3-dev gcc libpq-dev gnupg; \
     rm -rf /var/lib/apt/lists/* /root/.cache
 
+RUN set -eux; \
+    if [ -n "${PG_OLD_MAJOR}" ]; then \
+      apt-get update; \
+      apt-get install -y --no-install-recommends \
+        "postgresql-${PG_OLD_MAJOR}" \
+        "timescaledb-2-postgresql-${PG_OLD_MAJOR}=${TIMESCALEDB_VERSION}*" \
+        "timescaledb-2-loader-postgresql-${PG_OLD_MAJOR}=${TIMESCALEDB_VERSION}*" \
+        "postgresql-${PG_OLD_MAJOR}-postgis-${POSTGIS_MAJOR}" \
+        "postgresql-${PG_OLD_MAJOR}-postgis-${POSTGIS_MAJOR}-scripts" \
+        "postgresql-${PG_OLD_MAJOR}-pgrouting" "postgresql-${PG_OLD_MAJOR}-h3" "postgresql-${PG_OLD_MAJOR}-cron" \
+        "postgresql-${PG_OLD_MAJOR}-pgaudit" "postgresql-${PG_OLD_MAJOR}-pg-wait-sampling" "postgresql-${PG_OLD_MAJOR}-partman" \
+        "postgresql-${PG_OLD_MAJOR}-repack" "postgresql-${PG_OLD_MAJOR}-pgvector" "postgresql-${PG_OLD_MAJOR}-hypopg" \
+        "postgresql-${PG_OLD_MAJOR}-pg-qualstats" "postgresql-${PG_OLD_MAJOR}-pg-stat-kcache" "postgresql-${PG_OLD_MAJOR}-credcheck"; \
+      rm -rf /var/lib/apt/lists/*; \
+    fi
+
 # The tiger geocoder is US-only data and not shipped (plan §7.5).
 RUN rm -f /usr/share/postgresql/${PG_MAJOR}/extension/postgis_tiger_geocoder*
 
@@ -87,6 +107,7 @@ COPY --chmod=0755 smoke-test.sh /usr/local/bin/pgforge-smoke-test
 LABEL org.opencontainers.image.title="pgforge/postgres" \
       org.opencontainers.image.source="https://github.com/nos486/pgforge" \
       io.pgforge.pg-major="${PG_MAJOR}" \
+      io.pgforge.pg-old-major="${PG_OLD_MAJOR}" \
       io.pgforge.pg-version="${PG_VERSION}" \
       io.pgforge.timescaledb="${TIMESCALEDB_VERSION}" \
       io.pgforge.patroni="${PATRONI_VERSION}" \
