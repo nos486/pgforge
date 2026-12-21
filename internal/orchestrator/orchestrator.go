@@ -40,6 +40,9 @@ type Node interface {
 	ApplyDBRole(ctx context.Context, changes []agent.DBRoleChange) error
 	ResetAutoConf(ctx context.Context) error
 	Sandbox(ctx context.Context, req agent.SandboxRequest) (*agent.SandboxResult, error)
+	Facts(ctx context.Context) (agent.Facts, error)
+	RestartContainer(ctx context.Context, name string) error
+	ReloadPgBouncer(ctx context.Context) error
 }
 
 // Prober performs health-check GETs (Patroni REST API, etcd /health).
@@ -97,6 +100,12 @@ type Options struct {
 	EtcdTimeout    time.Duration
 	PrimaryTimeout time.Duration
 	ReplicaTimeout time.Duration
+	// DCSSettle is how long Patroni gets to apply a PATCH /config before it
+	// is verified (default 2 × loop_wait + 5s).
+	DCSSettle time.Duration
+	// LBCheckTimeout bounds the wait for a pg_rw server to be UP after an
+	// HAProxy reload.
+	LBCheckTimeout time.Duration
 }
 
 func (o *Options) defaults() {
@@ -115,6 +124,9 @@ func (o *Options) defaults() {
 	if o.ReplicaTimeout <= 0 {
 		o.ReplicaTimeout = 2 * time.Hour // a replica may restore a large backup
 	}
+	if o.LBCheckTimeout <= 0 {
+		o.LBCheckTimeout = 30 * time.Second
+	}
 }
 
 // Rollout applies one cluster.
@@ -126,6 +138,15 @@ type Rollout struct {
 	Options Options
 	// OnEvent, when set, receives every event as it happens.
 	OnEvent func(Event)
+	// Previous is the version before this one, if any: it decides whether a
+	// PgBouncer change needs a restart and is restored when a new HAProxy
+	// configuration leaves pg_rw without a server.
+	Previous *spec.Cluster
+	// Patroni, when set, patches the DCS settings and reloads members whose
+	// patroni.yml changed.
+	Patroni PatroniAPI
+	// HTTP, when set, reads HAProxy's stats page to verify pg_rw after a reload.
+	HTTP *http.Client
 
 	mu     sync.Mutex
 	events []Event
@@ -173,6 +194,9 @@ func (r *Rollout) run(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// A healthy etcd before the new files land means an existing cluster:
+	// changed member settings then need a rolling restart.
+	etcdWasHealthy := r.etcdHealthy(ctx)
 	changed, err := r.writeFiles(ctx, files)
 	if err != nil {
 		return "", err
@@ -187,23 +211,29 @@ func (r *Rollout) run(ctx context.Context) (string, error) {
 			return "", err
 		}
 	}
-	if err := r.etcd(ctx); err != nil {
+	if err := r.etcd(ctx, changed, etcdWasHealthy); err != nil {
 		return "", err
 	}
 	if err := r.compose(ctx, "repository", spec.RoleRepo, "pgbackrest"); err != nil {
 		return "", err
 	}
-	primary, err := r.postgres(ctx)
+	existed := r.currentPrimary(ctx) != ""
+	primary, err := r.postgres(ctx, changed)
 	if err != nil {
 		return "", err
+	}
+	if existed {
+		if err := r.dcs(ctx); err != nil {
+			return primary, err
+		}
 	}
 	if err := r.backupStanza(ctx); err != nil {
 		return primary, err
 	}
-	if err := r.compose(ctx, "pgbouncer", spec.RoleDB, "pgbouncer"); err != nil {
+	if err := r.pgbouncer(ctx, changed, existed, primary); err != nil {
 		return primary, err
 	}
-	if err := r.loadBalancers(ctx, changed); err != nil {
+	if err := r.loadBalancers(ctx, changed, existed); err != nil {
 		return primary, err
 	}
 	if err := r.monitoring(ctx); err != nil {
@@ -341,10 +371,15 @@ func (r *Rollout) compose(ctx context.Context, stage string, role spec.Role, pro
 
 // etcd starts every member at once (they wait for each other to form the
 // cluster), then waits until each reports healthy.
-func (r *Rollout) etcd(ctx context.Context) error {
+func (r *Rollout) etcd(ctx context.Context, changed map[string]map[string]bool, existing bool) error {
 	members := r.Cluster.With(spec.RoleEtcd)
 	if err := r.compose(ctx, "etcd", spec.RoleEtcd, "etcd"); err != nil {
 		return err
+	}
+	if existing {
+		if err := r.etcdRolling(ctx, changed); err != nil {
+			return err
+		}
 	}
 	return r.forEach(ctx, "etcd-health", members, func(ctx context.Context, s spec.Server) (string, error) {
 		url := fmt.Sprintf("https://%s:%d/health", s.IP, r.Cluster.Network.Ports.EtcdClient)
@@ -401,9 +436,10 @@ func BootstrapNode(c *spec.Cluster) (spec.Server, error) {
 // postgres starts Patroni. A new cluster starts on the bootstrap node alone
 // until it is primary, then the replicas join one by one. On an existing
 // cluster the replicas are updated first and the primary last.
-func (r *Rollout) postgres(ctx context.Context) (string, error) {
+func (r *Rollout) postgres(ctx context.Context, changed map[string]map[string]bool) (string, error) {
 	db := r.Cluster.With(spec.RoleDB)
 	primary := r.currentPrimary(ctx)
+	existing := primary != ""
 	var order []spec.Server
 	if primary == "" {
 		first, err := BootstrapNode(r.Cluster)
@@ -452,7 +488,18 @@ func (r *Rollout) postgres(ctx context.Context) (string, error) {
 			r.emit("postgres", s.Name, Failed, "not a healthy "+role+": "+err.Error())
 			return primary, fmt.Errorf("%s is not a healthy %s: %w", s.Name, role, err)
 		}
-		r.emit("postgres", s.Name, OK, role)
+		detail := role
+		if existing && changed[s.Name][patroniYML] {
+			if r.Patroni == nil {
+				detail += "; patroni.yml changed, reload pending"
+			} else if err := r.Patroni.Reload(ctx, r.patroniURL(s, "")); err != nil {
+				r.emit("postgres", s.Name, Failed, "patroni reload: "+err.Error())
+				return primary, fmt.Errorf("%s: patroni reload: %w", s.Name, err)
+			} else {
+				detail += "; patroni.yml reloaded"
+			}
+		}
+		r.emit("postgres", s.Name, OK, detail)
 	}
 	return primary, nil
 }
@@ -494,37 +541,6 @@ func (r *Rollout) monitoring(ctx context.Context) error {
 	return r.forEach(ctx, "monitoring", ctrl[:1], func(ctx context.Context, s spec.Server) (string, error) {
 		return "scrape jobs and alert rules reloaded", r.Nodes[s.Name].ReloadMonitoring(ctx)
 	})
-}
-
-// loadBalancers starts HAProxy and keepalived; a node whose haproxy.cfg
-// changed while HAProxy was already running gets a validated hitless reload.
-func (r *Rollout) loadBalancers(ctx context.Context, changed map[string]map[string]bool) error {
-	lbs := r.Cluster.With(spec.RoleLB)
-	if len(lbs) == 0 {
-		r.emit("load-balancers", "", Skipped, "no load balancer servers")
-		return nil
-	}
-	// One LB at a time, so the VIP always has a live holder.
-	for _, s := range lbs {
-		err := r.forEach(ctx, "load-balancers", []spec.Server{s}, func(ctx context.Context, s spec.Server) (string, error) {
-			n := r.Nodes[s.Name]
-			if err := n.ComposeUp(ctx, "haproxy", false); err != nil {
-				return "", err
-			}
-			detail := "started"
-			if changed[s.Name]["/app/haproxy/config/haproxy.cfg"] {
-				if err := n.ReloadHAProxy(ctx); err != nil {
-					return "", err
-				}
-				detail = "configuration reloaded"
-			}
-			return detail, n.ComposeUp(ctx, "keepalived", false)
-		})
-		if err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func statusOK(code int, _ []byte) bool { return code == http.StatusOK }

@@ -73,6 +73,7 @@ async function selectCluster(name) {
     try { catalog = await api("GET", "/api/v1/catalog/" + cluster.pg_major); }
     catch (e) { $("paramHint").textContent = "No catalog for PostgreSQL " + cluster.pg_major + "; values are checked by PostgreSQL only."; }
   }
+  if (typeof loadComponents === "function") loadComponents();
   await Promise.all([loadStatus(), loadHistory(), loadBackups(), loadDrift(false), loadScheduled()]);
 }
 

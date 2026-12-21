@@ -136,6 +136,7 @@ type sim struct {
 	autoReset []string
 	hashes    map[string]string // node + path -> sha256 on disk
 	autoConf  map[string]map[string]string
+	settings  map[string]any // DCS keys other than postgresql.parameters
 }
 
 func newSim(t *testing.T, c *spec.Cluster, cat *catalog.Catalog) *sim {
@@ -143,7 +144,7 @@ func newSim(t *testing.T, c *spec.Cluster, cat *catalog.Catalog) *sim {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &sim{c: c, cat: cat, dcs: base, members: map[string]*member{}}
+	s := &sim{c: c, cat: cat, dcs: base, members: map[string]*member{}, settings: render.DCSSettings(c)}
 	for i, sv := range c.With(spec.RoleDB) {
 		role := "replica"
 		if i == 0 {
@@ -187,7 +188,20 @@ func (s *sim) PatchConfig(_ context.Context, _ string, patch map[string]any) err
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.patches++
-	for k, v := range patch["postgresql"].(map[string]any)["parameters"].(map[string]any) {
+	for k, v := range patch {
+		if k != "postgresql" {
+			s.settings[k] = v
+			continue
+		}
+		for sk, sv := range v.(map[string]any) {
+			if sk != "parameters" {
+				s.settings["postgresql"].(map[string]any)[sk] = sv
+			}
+		}
+	}
+	pp, _ := patch["postgresql"].(map[string]any)
+	params, _ := pp["parameters"].(map[string]any)
+	for k, v := range params {
 		if v == nil {
 			delete(s.dcs, k)
 		} else {
@@ -559,9 +573,17 @@ func (s *sim) Config(context.Context, string) (map[string]any, error) {
 	for k, v := range s.dcs {
 		pp[k] = v
 	}
-	return map[string]any{"postgresql": map[string]any{"parameters": pp}}, nil
+	b, _ := json.Marshal(s.settings)
+	var out map[string]any
+	_ = json.Unmarshal(b, &out)
+	out["postgresql"].(map[string]any)["parameters"] = pp
+	return out, nil
 }
 
 func (simNode) Sandbox(context.Context, agent.SandboxRequest) (*agent.SandboxResult, error) {
 	return &agent.SandboxResult{OK: true, Stage: "ok", Errors: []string{}}, nil
 }
+
+func (simNode) Facts(context.Context) (agent.Facts, error)     { return agent.Facts{}, nil }
+func (simNode) RestartContainer(context.Context, string) error { return nil }
+func (simNode) ReloadPgBouncer(context.Context) error          { return nil }

@@ -105,6 +105,35 @@
     </section>
 
     <section>
+      <div class="row">
+        <h2>Components</h2>
+        <span class="spacer"></span>
+        <button id="compValidate">Validate</button>
+        <button id="compSave" title="Store the edits as a new version; Apply version rolls it out">Save as new version</button>
+      </div>
+      <p class="muted">Settings of Patroni, PgBouncer, HAProxy, etcd, pgBackRest and pg_hba. Saving stores a new version and shows what Apply version will change and how each file is rolled out.</p>
+      <div id="compForms" class="comp-grid"></div>
+      <h3>PgBouncer per-database pools</h3>
+      <table id="pgbDBs"><thead><tr><th>Database</th><th>Pool size</th><th>Pool mode</th><th>Max DB connections</th><th></th></tr></thead><tbody></tbody></table>
+      <button id="pgbAdd">Add database</button>
+      <h3>pg_hba</h3>
+      <p class="muted">Rules are checked top to bottom; the first match decides. PGForge's own rules (grey) cannot be edited.</p>
+      <table id="hbaRules"><thead><tr><th>#</th><th>Type</th><th>Database</th><th>User</th><th>Address</th><th>Method</th><th></th></tr></thead><tbody></tbody></table>
+      <button id="hbaAdd">Add rule</button>
+      <div class="row sim">
+        <strong>Test a connection</strong>
+        <input id="simDB" placeholder="database" size="12">
+        <input id="simUser" placeholder="user" size="12">
+        <input id="simAddr" placeholder="client IP or local" size="16">
+        <label><input id="simSSL" type="checkbox" checked> TLS</label>
+        <button id="simRun">Test</button>
+        <span id="simOut"></span>
+      </div>
+      <ul id="compFindings" class="findings"></ul>
+      <div id="compDiff"></div>
+    </section>
+
+    <section>
       <h2>Job</h2>
       <p id="jobHead" class="muted">No job started from this page yet.</p>
       <table id="events"><thead><tr><th>Time</th><th>Stage</th><th>Node</th><th>Status</th><th>Detail</th></tr></thead><tbody></tbody></table>
@@ -124,5 +153,6 @@
   </div>
 </main>
 <script src="app.js"></script>
+<script src="components.js"></script>
 </body>
 </html>

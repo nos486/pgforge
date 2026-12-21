@@ -31,7 +31,7 @@ Based on §16 of the plan. Each phase ships in one or more commits.
 - [x] Drift detection (§8b.1): DCS parameters, `postgresql.auto.conf`, hashes of every rendered file, `pg_db_role_setting`; checked every 5 minutes and on demand, revert or adopt per item from the panel, `ConfigDrift` alert from the controller's `/metrics`
 - [x] Maintenance windows (`maintenance.windows`, e.g. `sun 02:00-04:00`, cluster time zone): rolling restarts and the restart of a config change can wait for the next window; the controller launches them, operators can cancel them
 - [x] Sandbox validation (§8b.3): before a change set is stored, a throwaway container of the cluster's image with an empty PGDATA checks every node's parameter set with `postgres -C`, then starts with 32MB shared_buffers so preload libraries and extension settings are checked too
-- [ ] Editors for pg_hba, PgBouncer, HAProxy, pgBackRest, Patroni and etcd with safe rollout
+- [x] Editors for pg_hba (with a connection simulator and shadowed-rule warnings), PgBouncer (per-database pools), HAProxy (limits, timeouts, allowed client networks), pgBackRest compression, Patroni DCS timing and etcd; Save shows the per-file diff and rollout; Apply rolls each component out safely (etcd leader last, DCS patch checked and reverted, PgBouncer reload or restart, HAProxy with automatic revert)
 - [ ] Parameter templates, export/import
 - [ ] Users and databases, Extensions (per database), TimescaleDB page
 - [ ] Activity and locks, WAL widget, disk guard

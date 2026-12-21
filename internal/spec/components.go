@@ -1,0 +1,275 @@
+package spec
+
+import (
+	"fmt"
+	"net/netip"
+	"regexp"
+	"strings"
+)
+
+var haDuration = regexp.MustCompile(`^[0-9]+(us|ms|s|m|h|d)?$`)
+
+// validateComponents checks the component editors' settings (plan §8b.7).
+func (c *Cluster) validateComponents(add func(Severity, string, string, ...any)) {
+	p := c.Patroni
+	if p.TTL <= 0 || p.LoopWait <= 0 || p.RetryTimeout <= 0 {
+		add(Blocker, "patroni", "ttl, loop_wait and retry_timeout must be positive")
+	} else if p.LoopWait+2*p.RetryTimeout > p.TTL {
+		add(Blocker, "patroni", "loop_wait + 2 × retry_timeout (%d) must not exceed ttl (%d)", p.LoopWait+2*p.RetryTimeout, p.TTL)
+	} else if p.TTL < 20 {
+		add(Warning, "patroni", "ttl %ds is aggressive: a short etcd hiccup can demote the primary", p.TTL)
+	}
+	switch p.LogLevel {
+	case "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL":
+	default:
+		add(Blocker, "patroni", "log_level must be DEBUG, INFO, WARNING, ERROR or CRITICAL")
+	}
+	if !p.Failsafe() {
+		add(Warning, "patroni", "failsafe_mode off: losing etcd demotes the primary even when every member can still see it")
+	}
+	promotable := 0
+	for _, s := range c.With(RoleDB) {
+		if !s.NoFailover && s.FailoverPriority >= 0 {
+			promotable++
+		}
+	}
+	if promotable < 2 && c.Profile != ProfileLab && len(c.With(RoleDB)) > 1 {
+		add(Blocker, "patroni", "at least two database servers must be able to become primary (nofailover is set on the others)")
+	}
+
+	b := c.PgBouncer
+	switch b.PoolMode {
+	case "session", "transaction", "statement":
+	default:
+		add(Blocker, "pgbouncer", "pool_mode must be session, transaction or statement")
+	}
+	if b.MaxClientConn <= 0 || b.DefaultPoolSize <= 0 || b.ReservePoolSize < 0 || b.MaxPreparedStatements < 0 {
+		add(Blocker, "pgbouncer", "max_client_conn and default_pool_size must be positive")
+	}
+	if b.PoolMode == "statement" {
+		add(Warning, "pgbouncer", "pool_mode statement breaks multi-statement transactions")
+	}
+	seenDB := map[string]bool{}
+	for _, d := range b.Databases {
+		if d.Name == "" || d.Name == "*" || strings.ContainsAny(d.Name, " =;\"'") {
+			add(Blocker, "pgbouncer", "database override %q needs a plain database name", d.Name)
+		}
+		if seenDB[d.Name] {
+			add(Blocker, "pgbouncer", "database %s is listed twice", d.Name)
+		}
+		seenDB[d.Name] = true
+		switch d.PoolMode {
+		case "", "session", "transaction", "statement":
+		default:
+			add(Blocker, "pgbouncer", "%s: pool_mode must be session, transaction or statement", d.Name)
+		}
+		if d.PoolSize < 0 || d.MaxDBConnections < 0 {
+			add(Blocker, "pgbouncer", "%s: sizes must not be negative", d.Name)
+		}
+	}
+
+	h := c.HAProxy
+	for name, v := range map[string]string{"timeout_connect": h.TimeoutConnect, "timeout_client": h.TimeoutClient,
+		"timeout_server": h.TimeoutServer, "timeout_check": h.TimeoutCheck, "check_interval": h.CheckInterval} {
+		if !haDuration.MatchString(v) {
+			add(Blocker, "haproxy", "%s %q is not a HAProxy time (e.g. 4s, 30m)", name, v)
+		}
+	}
+	if h.MaxConn <= 0 || h.ListenMaxConn <= 0 || h.ListenMaxConn > h.MaxConn {
+		add(Blocker, "haproxy", "maxconn must be positive and listen_maxconn must not exceed it")
+	}
+	for _, n := range h.AllowedNetworks {
+		if _, err := netip.ParsePrefix(n); err != nil {
+			add(Blocker, "haproxy", "allowed network %q is not a CIDR", n)
+		}
+	}
+
+	e := c.Etcd
+	if e.HeartbeatInterval < 10 || e.ElectionTimeout < 5*e.HeartbeatInterval {
+		add(Blocker, "etcd", "election_timeout (%dms) must be at least 5 × heartbeat_interval (%dms), heartbeat at least 10ms", e.ElectionTimeout, e.HeartbeatInterval)
+	}
+	if e.ElectionTimeout > 50000 {
+		add(Blocker, "etcd", "election_timeout must not exceed 50000ms")
+	}
+	if e.QuotaBackendBytes < 256<<20 || e.QuotaBackendBytes > 8<<30 {
+		add(Blocker, "etcd", "quota_backend_bytes must be between 256MiB and 8GiB")
+	}
+	switch e.LogLevel {
+	case "debug", "info", "warn", "error":
+	default:
+		add(Blocker, "etcd", "log_level must be debug, info, warn or error")
+	}
+
+	switch c.Backup.CompressType {
+	case "zst", "lz4", "gz", "bz2", "none":
+	default:
+		add(Blocker, "backup", "compress_type must be zst, lz4, gz, bz2 or none")
+	}
+	if c.Backup.CompressLevel < 0 || c.Backup.CompressLevel > 19 {
+		add(Blocker, "backup", "compress_level must be between 0 and 19")
+	}
+
+	c.validateHBA(add)
+}
+
+// HBARule is one parsed pg_hba line.
+type HBARule struct {
+	Line     int    `json:"line"` // 1-based index in the effective file
+	Type     string `json:"type"`
+	Database string `json:"database"`
+	User     string `json:"user"`
+	Address  string `json:"address,omitempty"`
+	Method   string `json:"method"`
+	Text     string `json:"text"`
+	Extra    bool   `json:"extra"` // from extra_hba (editable)
+	prefix   netip.Prefix
+}
+
+// ParseHBA reads one pg_hba line in the subset PGForge accepts: no include
+// directives, no hostnames, no separate netmask column.
+func ParseHBA(line string) (HBARule, error) {
+	r := HBARule{Text: strings.TrimSpace(line)}
+	f := strings.Fields(line)
+	if len(f) < 4 {
+		return r, fmt.Errorf("too few fields")
+	}
+	r.Type, r.Database, r.User = f[0], f[1], f[2]
+	rest := f[3:]
+	switch r.Type {
+	case "local":
+	case "host", "hostssl", "hostnossl", "hostgssenc", "hostnogssenc":
+		if len(f) < 5 {
+			return r, fmt.Errorf("a %s rule needs an address", r.Type)
+		}
+		r.Address = f[3]
+		pfx, err := netip.ParsePrefix(r.Address)
+		if err != nil {
+			return r, fmt.Errorf("address %q is not a CIDR", r.Address)
+		}
+		r.prefix = pfx.Masked()
+		rest = f[4:]
+	default:
+		return r, fmt.Errorf("unknown connection type %q", r.Type)
+	}
+	r.Method = rest[0]
+	switch r.Method {
+	case "scram-sha-256", "cert", "peer", "reject", "md5", "gss", "ldap", "radius", "pam", "trust", "password", "ident", "sspi", "bsd":
+	default:
+		return r, fmt.Errorf("unknown method %q", r.Method)
+	}
+	return r, nil
+}
+
+// covers reports whether every connection that rule b matches is matched by a.
+func (a HBARule) covers(b HBARule) bool {
+	typeOK := a.Type == b.Type || (a.Type == "host" && strings.HasPrefix(b.Type, "host"))
+	listOK := func(x, y string) bool { return x == "all" || x == y }
+	addrOK := a.Type == "local" || (a.prefix.IsValid() && b.prefix.IsValid() && a.prefix.Bits() <= b.prefix.Bits() && a.prefix.Contains(b.prefix.Addr()))
+	return typeOK && listOK(a.Database, b.Database) && listOK(a.User, b.User) && addrOK
+}
+
+func (c *Cluster) validateHBA(add func(Severity, string, string, ...any)) {
+	var parsed []HBARule
+	for i, l := range c.ExtraHBA {
+		r, err := ParseHBA(l)
+		if err != nil {
+			add(Blocker, "pg_hba", "extra_hba line %d %q: %v", i+1, l, err)
+			continue
+		}
+		switch r.Method {
+		case "trust", "password":
+			add(Blocker, "pg_hba", "extra_hba line %d: method %s is not allowed", i+1, r.Method)
+		case "md5":
+			add(Warning, "pg_hba", "extra_hba line %d: md5 is deprecated; use scram-sha-256", i+1)
+		}
+		if r.prefix.IsValid() && r.prefix.Bits() == 0 {
+			add(Blocker, "pg_hba", "extra_hba line %d opens %s to every address", i+1, r.Address)
+		}
+		if r.Type == "host" || r.Type == "hostnossl" {
+			add(Warning, "pg_hba", "extra_hba line %d allows connections without TLS; use hostssl", i+1)
+		}
+		if r.Database == "replication" || r.User == "replicator" || r.User == "rewind_user" || r.User == "postgres" || r.User == "pgbouncer_auth" {
+			add(Blocker, "pg_hba", "extra_hba line %d touches a rule PGForge manages (replication, rewind, superuser, PgBouncer)", i+1)
+		}
+		for _, prev := range parsed {
+			if prev.covers(r) {
+				add(Warning, "pg_hba", "extra_hba line %d is never used: line %d already matches every connection it would", i+1, prev.Line)
+				break
+			}
+		}
+		r.Line = i + 1
+		parsed = append(parsed, r)
+	}
+}
+
+// HBA returns the effective pg_hba lines: PGForge's rules first, the
+// operator's extra rules, then the cluster network catch-all.
+func (c *Cluster) HBA() []string {
+	hba := []string{
+		"local   all             postgres                          peer",
+		"local   all             all                               scram-sha-256",
+		fmt.Sprintf("hostssl replication     replicator   %-20s scram-sha-256", c.Network.ClusterCIDR),
+		fmt.Sprintf("hostssl all             rewind_user  %-20s scram-sha-256", c.Network.ClusterCIDR),
+		"hostssl all             all          127.0.0.1/32         scram-sha-256",
+	}
+	hba = append(hba, c.ExtraHBA...)
+	return append(hba, fmt.Sprintf("hostssl all             all          %-20s scram-sha-256", c.Network.ClusterCIDR))
+}
+
+// HBARules parses the effective pg_hba lines (lines that do not parse are skipped).
+func (c *Cluster) HBARules() []HBARule {
+	var out []HBARule
+	n := len(c.ExtraHBA)
+	for i, l := range c.HBA() {
+		r, err := ParseHBA(l)
+		if err != nil {
+			continue
+		}
+		r.Line = i + 1
+		r.Extra = i >= 5 && i < 5+n
+		out = append(out, r)
+	}
+	return out
+}
+
+// HBAConnection is a connection attempt for the pg_hba simulator.
+type HBAConnection struct {
+	Database string `json:"database"`
+	User     string `json:"user"`
+	Address  string `json:"address"` // "" or "local" for a Unix socket
+	SSL      bool   `json:"ssl"`
+}
+
+// MatchHBA returns the first rule a connection matches, as PostgreSQL does
+// (no group membership or @file expansion).
+func MatchHBA(rules []HBARule, conn HBAConnection) (HBARule, bool) {
+	local := conn.Address == "" || conn.Address == "local"
+	var addr netip.Addr
+	if !local {
+		a, err := netip.ParseAddr(conn.Address)
+		if err != nil {
+			return HBARule{}, false
+		}
+		addr = a
+	}
+	for _, r := range rules {
+		if local != (r.Type == "local") {
+			continue
+		}
+		if !local {
+			if (r.Type == "hostssl" && !conn.SSL) || (r.Type == "hostnossl" && conn.SSL) || !r.prefix.Contains(addr) {
+				continue
+			}
+		}
+		dbOK := r.Database == "all" || r.Database == conn.Database ||
+			(r.Database == "sameuser" && conn.Database == conn.User) || (r.Database == "replication" && conn.Database == "replication")
+		if conn.Database == "replication" && r.Database == "all" {
+			dbOK = false // "all" does not match replication connections
+		}
+		if !dbOK || !(r.User == "all" || r.User == conn.User) {
+			continue
+		}
+		return r, true
+	}
+	return HBARule{}, false
+}

@@ -121,6 +121,7 @@ var funcs = template.FuncMap{
 	"secret": Secret,
 	"inc":    func(i int) int { return i + 1 },
 	"join":   func(s []string) string { return strings.Join(s, ", ") },
+	"joinsp": func(s []string) string { return strings.Join(s, " ") },
 	"ips": func(ss []spec.Server) string {
 		var out []string
 		for _, s := range ss {

@@ -80,6 +80,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/v1/clusters/{name}/members/{member}/reinit", s.reinitMember)
 	api.HandleFunc("GET /api/v1/clusters/{name}/scheduled", s.listScheduled)
 	api.HandleFunc("DELETE /api/v1/clusters/{name}/scheduled/{id}", s.cancelScheduled)
+	api.HandleFunc("GET /api/v1/clusters/{name}/diff", s.versionDiff)
+	api.HandleFunc("POST /api/v1/clusters/{name}/hba/simulate", s.hbaSimulate)
 	api.HandleFunc("GET /api/v1/clusters/{name}/drift", s.getDrift)
 	api.HandleFunc("POST /api/v1/clusters/{name}/drift/resolve", s.resolveDrift)
 	api.HandleFunc("GET /api/v1/catalog/{major}", s.getCatalog)
@@ -249,6 +251,7 @@ func (s *Server) getCluster(w http.ResponseWriter, r *http.Request) {
 	if c, _, err := parseSpec(strings.NewReader(row.Spec)); err == nil {
 		out["pg_major"] = c.PGMajor
 		out["servers"] = c.Servers
+		out["spec_json"] = c
 	}
 	writeJSON(w, http.StatusOK, out)
 }

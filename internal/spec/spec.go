@@ -168,6 +168,8 @@ type Backup struct {
 	// RestoreTestSchedule runs the automatic restore test on the repository host; "off" disables it.
 	RestoreTestSchedule string `yaml:"restore_test_schedule" json:"restore_test_schedule"`
 	BackupStandby       bool   `yaml:"backup_standby" json:"backup_standby"`
+	CompressType        string `yaml:"compress_type" json:"compress_type"`
+	CompressLevel       int    `yaml:"compress_level" json:"compress_level"`
 	RepoPath            string `yaml:"repo_path" json:"repo_path"`
 	CipherRequired      bool   `yaml:"cipher" json:"cipher"`
 }
@@ -213,11 +215,75 @@ type Cluster struct {
 	Images           Images            `yaml:"images" json:"images"`
 	Monitoring       Monitoring        `yaml:"monitoring" json:"monitoring"`
 	Maintenance      Maintenance       `yaml:"maintenance,omitempty" json:"maintenance,omitempty"`
+	Patroni          PatroniSettings   `yaml:"patroni" json:"patroni"`
+	PgBouncer        PgBouncerSettings `yaml:"pgbouncer" json:"pgbouncer"`
+	HAProxy          HAProxySettings   `yaml:"haproxy" json:"haproxy"`
+	Etcd             EtcdSettings      `yaml:"etcd" json:"etcd"`
 	Parameters       map[string]string `yaml:"parameters,omitempty" json:"parameters,omitempty"`
 	ExtraHBA         []string          `yaml:"extra_hba,omitempty" json:"extra_hba,omitempty"`
 	// DBRoleSettings are per-database and per-role settings (plan §8b.5),
 	// applied with ALTER DATABASE/ROLE ... SET on the primary.
 	DBRoleSettings []DBRoleSetting `yaml:"db_role_settings,omitempty" json:"db_role_settings,omitempty"`
+}
+
+// PatroniSettings are the DCS timing and failover settings (plan §8b.7,
+// changed with PATCH /config) and the local log level.
+type PatroniSettings struct {
+	TTL                 int    `yaml:"ttl" json:"ttl"`
+	LoopWait            int    `yaml:"loop_wait" json:"loop_wait"`
+	RetryTimeout        int    `yaml:"retry_timeout" json:"retry_timeout"`
+	PrimaryStartTimeout int    `yaml:"primary_start_timeout" json:"primary_start_timeout"`
+	PrimaryStopTimeout  int    `yaml:"primary_stop_timeout" json:"primary_stop_timeout"`
+	FailsafeMode        *bool  `yaml:"failsafe_mode,omitempty" json:"failsafe_mode,omitempty"`
+	MemberSlotsTTL      string `yaml:"member_slots_ttl" json:"member_slots_ttl"`
+	LogLevel            string `yaml:"log_level" json:"log_level"`
+}
+
+// Failsafe reports the effective failsafe_mode (default on).
+func (p PatroniSettings) Failsafe() bool { return p.FailsafeMode == nil || *p.FailsafeMode }
+
+// PgBouncerSettings are the pooler settings of plan §9.6.
+type PgBouncerSettings struct {
+	PoolMode              string        `yaml:"pool_mode" json:"pool_mode"`
+	MaxClientConn         int           `yaml:"max_client_conn" json:"max_client_conn"`
+	DefaultPoolSize       int           `yaml:"default_pool_size" json:"default_pool_size"`
+	ReservePoolSize       int           `yaml:"reserve_pool_size" json:"reserve_pool_size"`
+	MaxDBConnections      int           `yaml:"max_db_connections,omitempty" json:"max_db_connections,omitempty"`
+	MaxPreparedStatements int           `yaml:"max_prepared_statements" json:"max_prepared_statements"`
+	ServerLifetime        int           `yaml:"server_lifetime" json:"server_lifetime"`
+	ServerIdleTimeout     int           `yaml:"server_idle_timeout" json:"server_idle_timeout"`
+	QueryWaitTimeout      int           `yaml:"query_wait_timeout" json:"query_wait_timeout"`
+	Databases             []PgBouncerDB `yaml:"databases,omitempty" json:"databases,omitempty"`
+}
+
+// PgBouncerDB overrides the pool of one database.
+type PgBouncerDB struct {
+	Name             string `yaml:"name" json:"name"`
+	PoolSize         int    `yaml:"pool_size,omitempty" json:"pool_size,omitempty"`
+	PoolMode         string `yaml:"pool_mode,omitempty" json:"pool_mode,omitempty"`
+	MaxDBConnections int    `yaml:"max_db_connections,omitempty" json:"max_db_connections,omitempty"`
+}
+
+// HAProxySettings are the load balancer limits and timeouts (plan §9.4).
+type HAProxySettings struct {
+	MaxConn         int      `yaml:"maxconn" json:"maxconn"`
+	ListenMaxConn   int      `yaml:"listen_maxconn" json:"listen_maxconn"`
+	TimeoutConnect  string   `yaml:"timeout_connect" json:"timeout_connect"`
+	TimeoutClient   string   `yaml:"timeout_client" json:"timeout_client"`
+	TimeoutServer   string   `yaml:"timeout_server" json:"timeout_server"`
+	TimeoutCheck    string   `yaml:"timeout_check" json:"timeout_check"`
+	CheckInterval   string   `yaml:"check_interval" json:"check_interval"`
+	AllowedNetworks []string `yaml:"allowed_networks,omitempty" json:"allowed_networks,omitempty"`
+}
+
+// EtcdSettings are the DCS member settings (plan §9.7).
+type EtcdSettings struct {
+	HeartbeatInterval       int    `yaml:"heartbeat_interval" json:"heartbeat_interval"` // ms
+	ElectionTimeout         int    `yaml:"election_timeout" json:"election_timeout"`     // ms
+	QuotaBackendBytes       int64  `yaml:"quota_backend_bytes" json:"quota_backend_bytes"`
+	AutoCompactionRetention string `yaml:"auto_compaction_retention" json:"auto_compaction_retention"`
+	SnapshotCount           int    `yaml:"snapshot_count" json:"snapshot_count"`
+	LogLevel                string `yaml:"log_level" json:"log_level"`
 }
 
 // Maintenance holds the windows in which scheduled operations (a rolling
@@ -365,6 +431,58 @@ func (c *Cluster) ApplyDefaults() {
 	}
 	if c.Monitoring.ScrapeInterval == "" {
 		c.Monitoring.ScrapeInterval = "30s"
+	}
+	if b.CompressType == "" {
+		b.CompressType = "zst"
+	}
+	if b.CompressLevel == 0 {
+		b.CompressLevel = 3
+	}
+	pt := &c.Patroni
+	setInt(&pt.TTL, 30)
+	setInt(&pt.LoopWait, 10)
+	setInt(&pt.RetryTimeout, 10)
+	setInt(&pt.PrimaryStartTimeout, 300)
+	setInt(&pt.PrimaryStopTimeout, 60)
+	setStr(&pt.MemberSlotsTTL, "30min")
+	setStr(&pt.LogLevel, "INFO")
+	pb := &c.PgBouncer
+	setStr(&pb.PoolMode, "transaction")
+	setInt(&pb.MaxClientConn, 5000)
+	setInt(&pb.DefaultPoolSize, 40)
+	setInt(&pb.ReservePoolSize, 10)
+	setInt(&pb.MaxPreparedStatements, 200)
+	setInt(&pb.ServerLifetime, 3600)
+	setInt(&pb.ServerIdleTimeout, 300)
+	setInt(&pb.QueryWaitTimeout, 60)
+	h := &c.HAProxy
+	setInt(&h.MaxConn, 20000)
+	setInt(&h.ListenMaxConn, 10000)
+	setStr(&h.TimeoutConnect, "4s")
+	setStr(&h.TimeoutClient, "30m")
+	setStr(&h.TimeoutServer, "30m")
+	setStr(&h.TimeoutCheck, "5s")
+	setStr(&h.CheckInterval, "2s")
+	e := &c.Etcd
+	setInt(&e.HeartbeatInterval, 100)
+	setInt(&e.ElectionTimeout, 1000)
+	if e.QuotaBackendBytes == 0 {
+		e.QuotaBackendBytes = 2 << 30
+	}
+	setStr(&e.AutoCompactionRetention, "1h")
+	setInt(&e.SnapshotCount, 10000)
+	setStr(&e.LogLevel, "info")
+}
+
+func setInt(p *int, v int) {
+	if *p == 0 {
+		*p = v
+	}
+}
+
+func setStr(p *string, v string) {
+	if *p == "" {
+		*p = v
 	}
 }
 
@@ -626,6 +744,7 @@ func (c *Cluster) Validate() []Finding {
 	if c.Replication.Watchdog == "off" && !lab {
 		add(Warning, "watchdog", "watchdog is off: split-brain protection relies on Patroni alone")
 	}
+	c.validateComponents(add)
 	if _, err := window.ParseAll(c.Maintenance.Windows); err != nil {
 		add(Blocker, "maintenance", "%v", err)
 	}

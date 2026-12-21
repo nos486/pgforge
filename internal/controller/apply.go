@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nos486/pgforge/internal/orchestrator"
+	"github.com/nos486/pgforge/internal/patroni"
 	"github.com/nos486/pgforge/internal/spec"
 )
 
@@ -118,7 +119,20 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ro := &orchestrator.Rollout{Cluster: c, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets, Options: s.ApplyOptions}
+	ro := &orchestrator.Rollout{Cluster: c, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets, Options: s.ApplyOptions, HTTP: conn.HTTP}
+	ro.Patroni = conn.Patroni
+	if ro.Patroni == nil && conn.HTTP != nil {
+		ro.Patroni = &patroni.Client{HTTP: conn.HTTP, Username: "patroni", Password: secrets["patroni_rest"]}
+	}
+	// The version before decides PgBouncer restarts and is what a failed
+	// HAProxy reload returns to (plan §8b.7).
+	if version > 1 {
+		if pv, err := s.Store.GetVersion(r.Context(), name, version-1); err == nil {
+			if prev, _, err := parseSpec(strings.NewReader(pv.Spec)); err == nil {
+				ro.Previous = prev
+			}
+		}
+	}
 	s.startJob(w, r, "apply", name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		ro.OnEvent = emit
 		rep := ro.Run(ctx)

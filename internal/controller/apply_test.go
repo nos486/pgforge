@@ -133,3 +133,7 @@ func (okNode) ResetAutoConf(context.Context) error                           { r
 func (okNode) Sandbox(context.Context, agent.SandboxRequest) (*agent.SandboxResult, error) {
 	return &agent.SandboxResult{OK: true, Stage: "ok", Errors: []string{}}, nil
 }
+
+func (okNode) Facts(context.Context) (agent.Facts, error)     { return agent.Facts{}, nil }
+func (okNode) RestartContainer(context.Context, string) error { return nil }
+func (okNode) ReloadPgBouncer(context.Context) error          { return nil }

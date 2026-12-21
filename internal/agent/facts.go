@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bufio"
+	"net"
 	"os"
 	"runtime"
 	"strconv"
@@ -25,6 +26,9 @@ type Facts struct {
 	Watchdog   bool   `json:"watchdog"`
 	AppFreeMB  int64  `json:"app_free_mb"`
 	AgentVer   string `json:"agent_version"`
+	// Addresses are the host's IP addresses (the agent uses host networking),
+	// so the controller can tell which load balancer holds the VIP.
+	Addresses []string `json:"addresses,omitempty"`
 }
 
 // root lets tests point fact gathering at a fake filesystem.
@@ -64,6 +68,13 @@ func Gather(version string) Facts {
 	var st syscall.Statfs_t
 	if err := syscall.Statfs(rp("/app"), &st); err == nil {
 		f.AppFreeMB = int64(st.Bavail) * int64(st.Bsize) >> 20
+	}
+	if addrs, err := net.InterfaceAddrs(); err == nil {
+		for _, a := range addrs {
+			if ipn, ok := a.(*net.IPNet); ok {
+				f.Addresses = append(f.Addresses, ipn.IP.String())
+			}
+		}
 	}
 	return f
 }

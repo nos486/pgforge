@@ -2,6 +2,7 @@ package pgconfig
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -20,6 +21,9 @@ const (
 	DriftAutoConf = "auto_conf" // ALTER SYSTEM or a manual edit of postgresql.auto.conf
 	DriftFile     = "file"      // a rendered file under /app was edited
 	DriftDBRole   = "db_role"   // ALTER DATABASE/ROLE ... SET outside the panel
+	// DriftDCSSetting is a Patroni setting in the DCS (ttl, synchronous
+	// mode, pg_hba, ...) that differs from the spec.
+	DriftDCSSetting = "dcs_setting"
 )
 
 // DriftItem is one difference between the desired state and the cluster.
@@ -52,7 +56,7 @@ type DriftReport struct {
 
 // Counts returns the number of items per kind.
 func (r *DriftReport) Counts() map[string]int {
-	out := map[string]int{DriftDCS: 0, DriftAutoConf: 0, DriftFile: 0, DriftDBRole: 0}
+	out := map[string]int{DriftDCS: 0, DriftDCSSetting: 0, DriftAutoConf: 0, DriftFile: 0, DriftDBRole: 0}
 	for _, i := range r.Items {
 		out[i.Kind]++
 	}
@@ -119,12 +123,24 @@ func (e *Executor) Drift(ctx context.Context) DriftReport {
 	return r
 }
 
-// dcsDrift compares postgresql.parameters in the DCS with the desired values.
+// dcsDrift compares the DCS with the desired state: postgresql.parameters
+// and Patroni's own settings.
 func (e *Executor) dcsDrift(ctx context.Context, want map[string]string) (out nodeDriftResult) {
-	live, err := e.dcsParameters(ctx)
+	live, cfg, err := e.dcsParameters(ctx)
 	if err != nil {
 		out.errs = []string{"DCS: " + err.Error()}
 		return out
+	}
+	patch, revert := orchestrator.DCSPatch(cfg, render.DCSSettings(e.Cluster))
+	for _, k := range sortedKeys(patch) {
+		if k == "postgresql" {
+			pp, rp := patch[k].(map[string]any), revert[k].(map[string]any)
+			for _, sk := range sortedKeys(pp) {
+				out.items = append(out.items, DriftItem{Kind: DriftDCSSetting, Key: "postgresql." + sk, Desired: jsonText(pp[sk]), Actual: jsonText(rp[sk])})
+			}
+			continue
+		}
+		out.items = append(out.items, DriftItem{Kind: DriftDCSSetting, Key: k, Desired: jsonText(patch[k]), Actual: jsonText(revert[k])})
 	}
 	for _, k := range unionKeys(want, live) {
 		w, l := want[k], live[k]
@@ -212,8 +228,16 @@ func (e *Executor) nodeDrift(ctx context.Context, name string, want map[string]s
 	return out
 }
 
-// dcsParameters reads postgresql.parameters from GET /config.
-func (e *Executor) dcsParameters(ctx context.Context) (map[string]string, error) {
+func jsonText(v any) string {
+	if v == nil {
+		return ""
+	}
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+// dcsParameters reads GET /config and its postgresql.parameters.
+func (e *Executor) dcsParameters(ctx context.Context) (map[string]string, map[string]any, error) {
 	var last error
 	for _, s := range e.Cluster.With(spec.RoleDB) {
 		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -222,6 +246,9 @@ func (e *Executor) dcsParameters(ctx context.Context) (map[string]string, error)
 		if err != nil {
 			last = err
 			continue
+		}
+		if cfg == nil {
+			cfg = map[string]any{}
 		}
 		out := map[string]string{}
 		pg, _ := cfg["postgresql"].(map[string]any)
@@ -237,9 +264,9 @@ func (e *Executor) dcsParameters(ctx context.Context) (map[string]string, error)
 				out[k] = fmt.Sprint(x)
 			}
 		}
-		return out, nil
+		return out, cfg, nil
 	}
-	return nil, fmt.Errorf("no Patroni member answers: %w", last)
+	return nil, nil, fmt.Errorf("no Patroni member answers: %w", last)
 }
 
 // RevertDrift puts the selected items back to the desired state: the DCS is
@@ -254,6 +281,7 @@ func (e *Executor) RevertDrift(ctx context.Context, items []DriftItem) error {
 	}
 
 	dcs := map[string]any{}
+	settings := map[string]any{}
 	autoNodes := map[string]bool{}
 	fileNodes := map[string]map[string]bool{}
 	var dbrole []agent.DBRoleChange
@@ -264,6 +292,18 @@ func (e *Executor) RevertDrift(ctx context.Context, items []DriftItem) error {
 				dcs[it.Key] = nil
 			} else {
 				dcs[it.Key] = it.Desired
+			}
+		case DriftDCSSetting:
+			want := render.DCSSettings(e.Cluster)
+			if sk, ok := strings.CutPrefix(it.Key, "postgresql."); ok {
+				pg, _ := settings["postgresql"].(map[string]any)
+				if pg == nil {
+					pg = map[string]any{}
+					settings["postgresql"] = pg
+				}
+				pg[sk] = want["postgresql"].(map[string]any)[sk]
+			} else {
+				settings[it.Key] = want[it.Key]
 			}
 		case DriftAutoConf:
 			autoNodes[it.Node] = true
@@ -277,9 +317,18 @@ func (e *Executor) RevertDrift(ctx context.Context, items []DriftItem) error {
 		}
 	}
 
-	if len(dcs) > 0 {
-		e.emit("dcs", "", orchestrator.Started, fmt.Sprintf("restoring %d parameters", len(dcs)))
-		if err := e.patch(ctx, map[string]any{"postgresql": map[string]any{"parameters": dcs}}); err != nil {
+	if len(dcs) > 0 || len(settings) > 0 {
+		body := settings
+		if len(dcs) > 0 {
+			pg, _ := body["postgresql"].(map[string]any)
+			if pg == nil {
+				pg = map[string]any{}
+				body["postgresql"] = pg
+			}
+			pg["parameters"] = dcs
+		}
+		e.emit("dcs", "", orchestrator.Started, fmt.Sprintf("restoring %d parameters and %d settings", len(dcs), len(settings)))
+		if err := e.patch(ctx, body); err != nil {
 			fail("dcs", "", err)
 		} else {
 			e.emit("dcs", "", orchestrator.OK, "DCS matches the desired state")

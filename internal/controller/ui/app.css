@@ -38,3 +38,15 @@ textarea { width: 100%; min-height: 8rem; font-family: ui-monospace, monospace; 
 td input[type=text], td input:not([type]) { width: 100%; box-sizing: border-box; }
 main.wizard table input[type=text], main.wizard table input:not([type]) { min-width: 9rem; }
 td .dbrole input:not([type]) { margin-left: .3rem; width: 7.5rem; display: inline-block; }
+h3 { margin: 1rem 0 .3rem; font-size: 1rem; }
+.comp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: .8rem; }
+.comp-grid fieldset { border: 1px solid #dde1e6; border-radius: 4px; }
+.comp-grid legend { font-weight: 600; }
+.comp-grid label { display: grid; grid-template-columns: 1fr 9rem; gap: .5rem; align-items: center; margin: .2rem 0; font-size: .9rem; }
+.comp-grid label input, .comp-grid label select { width: 100%; box-sizing: border-box; }
+tr.managed td { color: #7a828c; background: #f7f8fa; }
+tr.hit td { background: #e6f4ea; }
+tr.hit.deny td { background: #fdecee; }
+.sim { margin-top: .6rem; }
+.diff { font-family: ui-monospace, monospace; font-size: .8rem; white-space: pre; background: #f0f2f5; padding: .5rem; overflow: auto; margin: .3rem 0; }
+.diff .add { color: #1b7f3b; } .diff .del { color: #b00020; }

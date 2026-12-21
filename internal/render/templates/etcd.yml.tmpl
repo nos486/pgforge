@@ -8,12 +8,13 @@ initial-advertise-peer-urls: https://{{ .S.IP }}:{{ .P.EtcdPeer }}
 initial-cluster: {{ range $i, $e := .Etcd }}{{ if $i }},{{ end }}{{ $e.Name }}=https://{{ $e.IP }}:{{ $.P.EtcdPeer }}{{ end }}
 initial-cluster-token: {{ .C.Scope }}-etcd
 initial-cluster-state: new
-heartbeat-interval: 100
-election-timeout: 1000
-quota-backend-bytes: 2147483648
+heartbeat-interval: {{ .C.Etcd.HeartbeatInterval }}
+election-timeout: {{ .C.Etcd.ElectionTimeout }}
+quota-backend-bytes: {{ .C.Etcd.QuotaBackendBytes }}
 auto-compaction-mode: periodic
-auto-compaction-retention: "1h"
-snapshot-count: 10000
+auto-compaction-retention: "{{ .C.Etcd.AutoCompactionRetention }}"
+snapshot-count: {{ .C.Etcd.SnapshotCount }}
+log-level: {{ .C.Etcd.LogLevel }}
 listen-metrics-urls: http://{{ .S.IP }}:{{ .P.EtcdMetrics }}
 client-transport-security:
   cert-file: /etc/etcd/certs/server.crt

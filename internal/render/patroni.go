@@ -48,6 +48,67 @@ func sortedParams(p map[string]string) omap {
 
 func hostPort(ip string, port int) string { return ip + ":" + strconv.Itoa(port) }
 
+// dcsSection is the cluster-wide Patroni configuration kept in the DCS
+// (bootstrap.dcs at initialisation, PATCH /config afterwards).
+func dcsSection(c *spec.Cluster, params map[string]string) omap {
+	syncMode := any(c.Replication.SynchronousMode == "on")
+	if c.Replication.SynchronousMode == "quorum" {
+		syncMode = "quorum"
+	}
+	p := c.Patroni
+	return omap{
+		{"ttl", p.TTL},
+		{"loop_wait", p.LoopWait},
+		{"retry_timeout", p.RetryTimeout},
+		{"maximum_lag_on_failover", c.Replication.MaxLagOnFailover},
+		{"maximum_lag_on_syncnode", -1},
+		{"primary_start_timeout", p.PrimaryStartTimeout},
+		{"primary_stop_timeout", p.PrimaryStopTimeout},
+		{"failsafe_mode", p.Failsafe()},
+		{"check_timeline", true},
+		{"synchronous_mode", syncMode},
+		{"synchronous_mode_strict", c.Replication.SynchronousStrict},
+		{"synchronous_node_count", c.Replication.SynchronousNodes},
+		{"member_slots_ttl", p.MemberSlotsTTL},
+		{"postgresql", omap{
+			{"use_pg_rewind", true},
+			{"use_slots", true},
+			{"parameters", sortedParams(params)},
+			{"pg_hba", c.HBA()},
+		}},
+	}
+}
+
+// plain converts ordered maps to map[string]any for JSON bodies.
+func plain(v any) any {
+	switch x := v.(type) {
+	case omap:
+		m := make(map[string]any, len(x))
+		for _, e := range x {
+			m[e.K] = plain(e.V)
+		}
+		return m
+	case []string:
+		out := make([]any, len(x))
+		for i, s := range x {
+			out[i] = s
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+// DCSSettings is the DCS configuration without postgresql.parameters, which
+// the parameter editor owns (plan §8b.4): Patroni timing, failover and
+// synchronous settings, and pg_hba. A component rollout PATCHes it.
+func DCSSettings(c *spec.Cluster) map[string]any {
+	m := plain(dcsSection(c, map[string]string{})).(map[string]any)
+	pg := m["postgresql"].(map[string]any)
+	delete(pg, "parameters")
+	return m
+}
+
 // Patroni renders /app/postgres/config/patroni.yml for one DB server (plan §9.1).
 func Patroni(c *spec.Cluster, s spec.Server) ([]byte, error) {
 	params, err := ClusterParameters(c)
@@ -66,42 +127,7 @@ func Patroni(c *spec.Cluster, s spec.Server) ([]byte, error) {
 		etcdHosts = append(etcdHosts, hostPort(e.IP, ports.EtcdClient))
 	}
 
-	hba := []string{
-		"local   all             postgres                          peer",
-		"local   all             all                               scram-sha-256",
-		fmt.Sprintf("hostssl replication     replicator   %-20s scram-sha-256", c.Network.ClusterCIDR),
-		fmt.Sprintf("hostssl all             rewind_user  %-20s scram-sha-256", c.Network.ClusterCIDR),
-		"hostssl all             all          127.0.0.1/32         scram-sha-256",
-	}
-	hba = append(hba, c.ExtraHBA...)
-	hba = append(hba, fmt.Sprintf("hostssl all             all          %-20s scram-sha-256", c.Network.ClusterCIDR))
-
-	syncMode := any(c.Replication.SynchronousMode == "on")
-	if c.Replication.SynchronousMode == "quorum" {
-		syncMode = "quorum"
-	}
-
-	dcs := omap{
-		{"ttl", 30},
-		{"loop_wait", 10},
-		{"retry_timeout", 10},
-		{"maximum_lag_on_failover", c.Replication.MaxLagOnFailover},
-		{"maximum_lag_on_syncnode", -1},
-		{"primary_start_timeout", 300},
-		{"primary_stop_timeout", 60},
-		{"failsafe_mode", true},
-		{"check_timeline", true},
-		{"synchronous_mode", syncMode},
-		{"synchronous_mode_strict", c.Replication.SynchronousStrict},
-		{"synchronous_node_count", c.Replication.SynchronousNodes},
-		{"member_slots_ttl", "30min"},
-		{"postgresql", omap{
-			{"use_pg_rewind", true},
-			{"use_slots", true},
-			{"parameters", sortedParams(params)},
-			{"pg_hba", hba},
-		}},
-	}
+	dcs := dcsSection(c, params)
 
 	watchdog := omap{{"mode", c.Replication.Watchdog}}
 	if c.Replication.Watchdog != "off" {
@@ -121,7 +147,7 @@ func Patroni(c *spec.Cluster, s spec.Server) ([]byte, error) {
 		{"scope", c.Scope()},
 		{"namespace", "/pgforge/"},
 		{"name", s.Name},
-		{"log", omap{{"level", "INFO"}, {"dir", "/var/log/patroni"}, {"file_size", 52428800}, {"file_num", 6}}},
+		{"log", omap{{"level", c.Patroni.LogLevel}, {"dir", "/var/log/patroni"}, {"file_size", 52428800}, {"file_num", 6}}},
 		{"restapi", omap{
 			{"listen", hostPort(s.IP, ports.PatroniAPI)},
 			{"connect_address", hostPort(s.IP, ports.PatroniAPI)},

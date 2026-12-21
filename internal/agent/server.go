@@ -174,6 +174,13 @@ func (s *Server) Handler() http.Handler {
 		}
 		s.reply(w, r, fmt.Sprintf("%d database/role settings applied", len(req.Changes)), map[string]int{"applied": len(req.Changes)}, s.Ops.ApplyDBRole(r.Context(), req))
 	})
+	mux.HandleFunc("POST /v1/containers/{name}/restart", func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("name")
+		s.reply(w, r, "container restarted: "+name, map[string]bool{"restarted": true}, s.Ops.RestartContainer(r.Context(), name))
+	})
+	mux.HandleFunc("POST /v1/pgbouncer/reload", func(w http.ResponseWriter, r *http.Request) {
+		s.reply(w, r, "pgbouncer reloaded", map[string]bool{"reloaded": true}, s.Ops.ReloadPgBouncer(r.Context()))
+	})
 	mux.HandleFunc("POST /v1/pg/sandbox", func(w http.ResponseWriter, r *http.Request) {
 		var req SandboxRequest
 		if err := decode(r, &req); err != nil {
@@ -395,4 +402,16 @@ func (c *Client) ResetAutoConf(ctx context.Context) error {
 func (c *Client) Sandbox(ctx context.Context, req SandboxRequest) (*SandboxResult, error) {
 	var out SandboxResult
 	return &out, c.do(ctx, http.MethodPost, "/v1/pg/sandbox", req, &out)
+}
+
+// RestartContainer restarts an allow-listed container on the node.
+func (c *Client) RestartContainer(ctx context.Context, name string) error {
+	var out map[string]bool
+	return c.do(ctx, http.MethodPost, "/v1/containers/"+name+"/restart", struct{}{}, &out)
+}
+
+// ReloadPgBouncer sends SIGHUP to PgBouncer on the node.
+func (c *Client) ReloadPgBouncer(ctx context.Context) error {
+	var out map[string]bool
+	return c.do(ctx, http.MethodPost, "/v1/pgbouncer/reload", struct{}{}, &out)
 }

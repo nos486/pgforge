@@ -24,7 +24,13 @@ type world struct {
 	log      []string
 	failUp   map[string]bool // "node/project"
 	noFwConf map[string]bool
-	cfgSeen  map[string]bool // node -> haproxy.cfg written before
+	disk     map[string]string // node+path -> content
+	vipOn    string            // LB that holds the VIP
+	restarts []string
+	patches  []map[string]any
+	dcs      map[string]any
+	hbaErr   bool
+	rwDown   bool
 }
 
 func newWorld(t *testing.T) *world {
@@ -33,7 +39,7 @@ func newWorld(t *testing.T) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &world{c: c, running: map[string]map[string]bool{}, failUp: map[string]bool{}, noFwConf: map[string]bool{}, cfgSeen: map[string]bool{}}
+	return &world{c: c, running: map[string]map[string]bool{}, failUp: map[string]bool{}, noFwConf: map[string]bool{}, disk: map[string]string{}}
 }
 
 func (w *world) record(s string) {
@@ -66,13 +72,10 @@ func (n fakeNode) Apply(_ context.Context, req agent.ApplyRequest) ([]agent.File
 				return nil, fmt.Errorf("secret %s missing", s)
 			}
 		}
-		ch := true
-		if f.Path == "/app/haproxy/config/haproxy.cfg" {
-			n.w.mu.Lock()
-			ch = !n.w.cfgSeen[n.name] || strings.Contains(string(f.Content), "CHANGED")
-			n.w.cfgSeen[n.name] = true
-			n.w.mu.Unlock()
-		}
+		n.w.mu.Lock()
+		ch := n.w.disk[n.name+f.Path] != string(f.Content)
+		n.w.disk[n.name+f.Path] = string(f.Content)
+		n.w.mu.Unlock()
 		out = append(out, agent.FileResult{Path: f.Path, Changed: ch})
 	}
 	n.w.record("files " + n.name)
@@ -128,7 +131,7 @@ func (w *world) Get(_ context.Context, url string) (int, []byte, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, s := range w.c.Servers {
-		if !strings.HasPrefix(url, "https://"+s.IP+":") {
+		if !strings.HasPrefix(url, "https://"+s.IP+":") && !strings.HasPrefix(url, "http://"+s.IP+":") {
 			continue
 		}
 		run := w.running[s.Name]
@@ -137,6 +140,12 @@ func (w *world) Get(_ context.Context, url string) (int, []byte, error) {
 			if run["etcd"] {
 				return 200, []byte(`{"health":"true","reason":""}`), nil
 			}
+		case strings.HasSuffix(url, ":2381/metrics"):
+			leader := 0
+			if s.Name == w.c.With(spec.RoleEtcd)[0].Name {
+				leader = 1
+			}
+			return 200, []byte(fmt.Sprintf("# TYPE etcd_server_is_leader gauge\netcd_server_is_leader %d\n", leader)), nil
 		case strings.HasSuffix(url, "/primary"):
 			if run["postgres"] && w.primary == s.Name {
 				return 200, nil, nil
@@ -347,4 +356,24 @@ func (fakeNode) ResetAutoConf(context.Context) error                           {
 
 func (fakeNode) Sandbox(context.Context, agent.SandboxRequest) (*agent.SandboxResult, error) {
 	return &agent.SandboxResult{OK: true, Stage: "ok", Errors: []string{}}, nil
+}
+
+func (n fakeNode) Facts(context.Context) (agent.Facts, error) {
+	n.w.mu.Lock()
+	defer n.w.mu.Unlock()
+	f := agent.Facts{Addresses: []string{"127.0.0.1"}}
+	if n.w.vipOn == n.name {
+		f.Addresses = append(f.Addresses, n.w.c.Network.VIP)
+	}
+	return f, nil
+}
+
+func (n fakeNode) RestartContainer(_ context.Context, name string) error {
+	n.w.record("restart " + n.name + " " + name)
+	return nil
+}
+
+func (n fakeNode) ReloadPgBouncer(context.Context) error {
+	n.w.record("pgb-reload " + n.name)
+	return nil
 }

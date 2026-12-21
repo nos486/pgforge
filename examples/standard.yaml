@@ -27,6 +27,11 @@ backup:
   retention_full: 2
   retention_diff: 7
   cipher: true
+pgbouncer:
+  databases:
+    - { name: reports, pool_size: 10, pool_mode: session }
+haproxy:
+  allowed_networks: [10.50.0.0/16, 10.20.0.0/24, 10.10.0.0/24]
 maintenance:
   windows: ["sun 02:00-04:00"]
 parameters:

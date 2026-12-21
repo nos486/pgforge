@@ -212,6 +212,8 @@ type PGSettings struct {
 	AutoConf []string `json:"auto_conf"`
 	// AutoConfValues are their values (the last line wins, as in PostgreSQL).
 	AutoConfValues map[string]string `json:"auto_conf_values,omitempty"`
+	// HBAErrors are pg_hba.conf lines PostgreSQL could not load.
+	HBAErrors []string `json:"hba_errors,omitempty"`
 	// AnyPendingRestart is true if any parameter waits for a restart.
 	AnyPendingRestart bool `json:"any_pending_restart"`
 }
@@ -234,6 +236,7 @@ func (o *Ops) PGSettings(ctx context.Context, r PGSettingsRequest) (*PGSettings,
                   AND NOT EXISTS (SELECT 1 FROM pg_settings s WHERE s.name = f.name AND s.pending_restart)),
   'auto_conf', (SELECT coalesce(json_agg(DISTINCT name), '[]') FROM pg_file_settings WHERE sourcefile LIKE '%postgresql.auto.conf' AND name IS NOT NULL),
   'auto_conf_values', (SELECT coalesce(json_object_agg(name, setting ORDER BY seqno), '{}') FROM pg_file_settings WHERE sourcefile LIKE '%postgresql.auto.conf' AND name IS NOT NULL),
+  'hba_errors', (SELECT coalesce(json_agg(line_number || ': ' || error), '[]') FROM pg_hba_file_rules WHERE error IS NOT NULL),
   'any_pending_restart', (SELECT bool_or(pending_restart) FROM pg_settings))`
 	out, err := o.psql(ctx, "postgres", q)
 	if err != nil {

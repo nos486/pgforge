@@ -106,13 +106,14 @@ func TestDriftDetectAndRevert(t *testing.T) {
 	// Outside the panel: patronictl edit-config, ALTER ROLE ... SET.
 	s.dcs["work_mem"] = "1GB"
 	s.dcs["custom.extra"] = "on"
+	s.settings["ttl"] = 99
 	s.dbrole = map[string]map[string]string{"/app": {"work_mem": "8MB"}, "reports/": {"statement_timeout": "0"}}
 	r := e.Drift(context.Background())
 	kinds := map[string][]string{}
 	for _, it := range r.Items {
 		kinds[it.Kind] = append(kinds[it.Kind], it.Key)
 	}
-	if len(kinds[DriftDCS]) != 2 || len(kinds[DriftDBRole]) != 2 || len(kinds[DriftFile]) != 1 || len(kinds[DriftAutoConf]) != 1 {
+	if len(kinds[DriftDCS]) != 2 || len(kinds[DriftDCSSetting]) != 1 || len(kinds[DriftDBRole]) != 2 || len(kinds[DriftFile]) != 1 || len(kinds[DriftAutoConf]) != 1 {
 		t.Fatalf("items %+v errors %v", r.Items, r.Errors)
 	}
 	if len(r.Errors) != 0 {
