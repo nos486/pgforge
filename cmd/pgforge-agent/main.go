@@ -87,6 +87,9 @@ func run() error {
 	}
 	srv.Guard = &agent.DiskGuard{X: agent.OSExec{}, Root: *filesRoot, Log: log}
 	srv.Backup = &agent.Backup{X: agent.OSExec{}, Root: *filesRoot, Log: log, Hold: srv.Guard.Engaged}
+	// A drill fault left behind by a crash or restart is undone first (plan §17).
+	srv.Chaos = &agent.Chaos{X: agent.OSExec{}, Root: *filesRoot, Log: log}
+	srv.Chaos.Recover(context.Background())
 	hs := &http.Server{Addr: *listen, Handler: srv.Handler(), TLSConfig: agent.TLSConfig(cert, pool), ReadHeaderTimeout: 10 * time.Second}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

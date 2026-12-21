@@ -22,6 +22,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/nos486/pgforge/internal/catalog"
+	"github.com/nos486/pgforge/internal/chaos"
 	"github.com/nos486/pgforge/internal/compat"
 	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/pgconfig"
@@ -55,10 +56,13 @@ type Server struct {
 	AuditExport *siem.Shipper
 	// Clock replaces time.Now in tests of maintenance windows.
 	Clock func() time.Time
+	// ChaosEnv replaces the live failover drill environment in tests.
+	ChaosEnv func(c *spec.Cluster) (chaos.Env, error)
 
-	jobs  jobs
-	drift driftCache
-	pitr  pitrRequests
+	jobs   jobs
+	drift  driftCache
+	pitr   pitrRequests
+	drills drillRuns
 
 	api      *http.ServeMux // the API routes, for replaying approved requests
 	authMu   sync.Mutex
@@ -128,6 +132,11 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/clusters/{name}/correlation/{job}", s.getCorrelationOne)
 	api.HandleFunc("GET /api/v1/clusters/{name}/queries", s.getQueries)
 	api.HandleFunc("POST /api/v1/clusters/{name}/queries/reset", s.resetQueries)
+	api.HandleFunc("GET /api/v1/clusters/{name}/drills", s.listDrills)
+	api.HandleFunc("POST /api/v1/clusters/{name}/drills", s.startDrill)
+	api.HandleFunc("POST /api/v1/clusters/{name}/drills/stop", s.stopDrill)
+	api.HandleFunc("GET /api/v1/clusters/{name}/drills/{id}", s.getDrill)
+	api.HandleFunc("GET /api/v1/clusters/{name}/drills/{id}/export", s.exportDrill)
 	api.HandleFunc("GET /api/v1/templates", s.listTemplates)
 	api.HandleFunc("POST /api/v1/templates/import", s.importTemplate)
 	api.HandleFunc("GET /api/v1/templates/{tname}", s.getTemplate)

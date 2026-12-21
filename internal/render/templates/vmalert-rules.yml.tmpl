@@ -218,3 +218,10 @@ groups:
         for: 15m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "The disk guard on {{ "{{ $labels.node }}" }} cannot check disks or resume the jobs it paused", runbook: "11.11", runbook_url: "{{ $rb }}/DiskGuardFailing" }
+
+  - name: {{ $c }}-chaos
+    rules:
+      - alert: ChaosFaultNotUndone
+        expr: max by (node) (pgforge_chaos_undo_failed{cluster="{{ $c }}"}) == 1 or (max by (node) (pgforge_chaos_fault_active{cluster="{{ $c }}"}) == 1 and time() - max by (node) (pgforge_chaos_fault_since_timestamp_seconds{cluster="{{ $c }}"}) > 2700)
+        labels: { severity: critical, cluster: "{{ $c }}" }
+        annotations: { summary: "A failover drill fault on {{ "{{ $labels.node }}" }} was not taken back", runbook: "17", runbook_url: "{{ $rb }}/ChaosFaultNotUndone" }

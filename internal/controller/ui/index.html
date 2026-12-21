@@ -388,6 +388,38 @@
       <div id="nodePlan"></div>
     </section>
 
+    <section id="drills">
+      <div class="row">
+        <h2>Failover drill</h2>
+        <span class="spacer"></span>
+        <button id="drillRefresh">Refresh</button>
+      </div>
+      <p id="drillMsg" class="muted"></p>
+      <div class="row">
+        <label for="drillScenario">Scenario</label>
+        <select id="drillScenario"></select>
+        <label for="drillMax">Safety limit (s)</label>
+        <input id="drillMax" type="number" min="30" max="1800" value="300">
+        <label for="drillHold">Hold (s)</label>
+        <input id="drillHold" type="number" min="0" max="1799" placeholder="default">
+      </div>
+      <div class="row" id="drillDiskRow" hidden>
+        <label for="drillDiskPath">Filesystem</label>
+        <select id="drillDiskPath"></select>
+        <label for="drillDiskRatio">Fill to (%)</label>
+        <input id="drillDiskRatio" type="number" min="50" max="97" value="92">
+      </div>
+      <div class="row">
+        <label><input id="drillWatchdog" type="checkbox"> Accept a watchdog reset of the primary's host</label>
+        <button id="drillCheck">Check</button>
+      </div>
+      <p id="drillScenarioHelp" class="muted"></p>
+      <div id="drillPlan"></div>
+      <div id="drillLive"></div>
+      <h3>Reports</h3>
+      <table id="drillReports"><thead><tr><th>Started</th><th>Scenario</th><th>By</th><th>Primary</th><th>RTO</th><th>RPO</th><th>Result</th><th></th></tr></thead><tbody></tbody></table>
+    </section>
+
     <section>
       <h2>Job</h2>
       <p id="jobHead" class="muted">No job started from this page yet.</p>
@@ -541,5 +573,6 @@
 <script src="correlate.js"></script>
 <script src="audit.js"></script>
 <script src="queries.js"></script>
+<script src="drills.js"></script>
 </body>
 </html>

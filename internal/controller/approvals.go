@@ -43,6 +43,8 @@ var fourEyesRules = map[string]fourEyesRule{
 		return true, "replace node " + r.PathValue("node") + " of " + r.PathValue("name")
 	},
 	"PUT /api/v1/clusters/{name}/etcd": always("change the etcd members of"),
+	// A failover drill on a cluster not marked chaos.non_production (chaos.go).
+	"POST /api/v1/clusters/{name}/drills": drillFourEyes,
 	"POST /api/v1/clusters/{name}/members/{member}/reinit": func(s *Server, r *http.Request, _ []byte) (bool, string) {
 		return true, "reinitialize " + r.PathValue("member") + " of " + r.PathValue("name") + " from the primary"
 	},
