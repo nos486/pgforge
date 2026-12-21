@@ -412,6 +412,30 @@
       <pre id="tuneOut"></pre>
     </section>
 
+    <section id="upgradeBox">
+      <details>
+        <summary><h2 class="inline">Major upgrade</h2> <span id="upgState" class="muted"></span></summary>
+        <p class="muted">pg_upgrade with a bridge image that holds both majors and the same TimescaleDB version. The rehearsal restores the newest backup on the repository host and upgrades that copy; it is required within 14 days before the upgrade. One replica stays stopped on the old major until Finalize, so Rollback can return to it (writes since the upgrade are lost).</p>
+        <div class="row">
+          <label for="upgTo">Target major</label><input id="upgTo" type="number" min="14" max="99" size="4">
+          <label for="upgBridge">Bridge image</label><input id="upgBridge" size="30" placeholder="pgforge/postgres:18-to-19">
+          <label for="upgImage">New image</label><input id="upgImage" size="24" placeholder="pgforge/postgres:19">
+          <label for="upgKeep">Kept replica</label><input id="upgKeep" size="12" placeholder="automatic">
+          <button id="upgPlan">Plan</button>
+        </div>
+        <ul id="upgFindings"></ul>
+        <table id="upgParams" hidden><thead><tr><th>Where</th><th>Parameter</th><th>Value</th><th>Becomes</th><th>Why</th></tr></thead><tbody></tbody></table>
+        <div class="row">
+          <button id="upgRehearse">Rehearse on a backup copy</button>
+          <button id="upgRun">Upgrade</button>
+          <span class="spacer"></span>
+          <button id="upgFinalize">Finalize</button>
+          <button id="upgRollback">Roll back to the kept replica</button>
+        </div>
+        <p id="upgMsg" class="muted"></p>
+      </details>
+    </section>
+
     <section id="approvalsBox">
       <div class="row">
         <h2>Approvals</h2>
@@ -498,6 +522,7 @@
 </main>
 <script src="app.js"></script>
 <script src="auth.js"></script>
+<script src="upgrade.js"></script>
 <script src="components.js"></script>
 <script src="templates.js"></script>
 <script src="objects.js"></script>

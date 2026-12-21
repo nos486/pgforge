@@ -174,3 +174,9 @@ func NodeParameters(s spec.Server) (map[string]string, error) {
 	}
 	return p, nil
 }
+
+// InitDBArgs are the initdb options of every PGForge cluster (patroni.yml
+// bootstrap.initdb); a major upgrade creates the new cluster with the same.
+func InitDBArgs() []string {
+	return []string{"--encoding=UTF8", "--locale-provider=icu", "--icu-locale=en-US", "--data-checksums"}
+}

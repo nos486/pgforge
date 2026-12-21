@@ -43,6 +43,7 @@ type Server struct {
 	Backup  *Backup
 	Guard   *DiskGuard
 	PITR    *PITR
+	Upgrade *Upgrade
 	// Metrics queries the local VictoriaMetrics (controller host only).
 	Metrics *correlate.Client
 	Log     *slog.Logger
@@ -248,6 +249,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	s.activityRoutes(mux)
 	s.pitrRoutes(mux)
+	s.upgradeRoutes(mux)
 	s.metricsRoutes(mux)
 	return requireController(mux)
 }

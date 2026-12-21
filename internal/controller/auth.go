@@ -83,6 +83,10 @@ var routePerms = map[string]string{
 	"POST /api/v1/clusters/{name}/nodes":                      PermConfigApply,
 	"DELETE /api/v1/clusters/{name}/nodes/{node}":             PermConfigApply,
 	"POST /api/v1/clusters/{name}/nodes/{node}/replace":       PermConfigApply,
+	"POST /api/v1/clusters/{name}/upgrade/rehearse":           PermConfigApply,
+	"POST /api/v1/clusters/{name}/upgrade":                    PermConfigApply,
+	"POST /api/v1/clusters/{name}/upgrade/finalize":           PermConfigApply,
+	"POST /api/v1/clusters/{name}/upgrade/rollback":           PermConfigApply,
 	"PUT /api/v1/clusters/{name}/etcd":                        PermConfigApply,
 
 	"GET /api/v1/me":                      permSelf,

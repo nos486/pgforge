@@ -271,18 +271,7 @@ func (r *Rollout) writeFiles(ctx context.Context, files map[string][]render.File
 	changed := map[string]map[string]bool{}
 	var mu sync.Mutex
 	err := r.forEach(ctx, "files", r.Cluster.Servers, func(ctx context.Context, s spec.Server) (string, error) {
-		req := agent.ApplyRequest{Secrets: map[string]string{}}
-		for _, f := range files[s.Name] {
-			req.Files = append(req.Files, agent.FileSpec{Path: f.Path, Mode: f.Mode, UID: f.UID, GID: f.GID, Content: f.Content})
-			for _, n := range render.SecretNames(f.Content) {
-				v, ok := r.Secrets[n]
-				if !ok {
-					return "", fmt.Errorf("secret %q is not set", n)
-				}
-				req.Secrets[n] = v
-			}
-		}
-		res, err := r.Nodes[s.Name].Apply(ctx, req)
+		res, err := applyFiles(ctx, r.Nodes[s.Name], files[s.Name], r.Secrets)
 		if err != nil {
 			return "", err
 		}
@@ -297,6 +286,43 @@ func (r *Rollout) writeFiles(ctx context.Context, files map[string][]render.File
 		mu.Unlock()
 		return fmt.Sprintf("%d files, %d changed", len(res), len(set)), nil
 	})
+	return changed, err
+}
+
+// applyFiles writes rendered files to a node with the secrets they name.
+func applyFiles(ctx context.Context, n Node, files []render.File, secrets map[string]string) ([]agent.FileResult, error) {
+	req := agent.ApplyRequest{Secrets: map[string]string{}}
+	for _, f := range files {
+		req.Files = append(req.Files, agent.FileSpec{Path: f.Path, Mode: f.Mode, UID: f.UID, GID: f.GID, Content: f.Content})
+		for _, name := range render.SecretNames(f.Content) {
+			v, ok := secrets[name]
+			if !ok {
+				return nil, fmt.Errorf("secret %q is not set", name)
+			}
+			req.Secrets[name] = v
+		}
+	}
+	return n.Apply(ctx, req)
+}
+
+// WriteServerFiles renders the cluster and writes the files of one server
+// (used by operations that move nodes one at a time, like a major upgrade).
+func WriteServerFiles(ctx context.Context, c *spec.Cluster, n Node, server string, secrets map[string]string) (int, error) {
+	files, err := render.Cluster(c)
+	if err != nil {
+		return 0, err
+	}
+	fs, ok := files[server]
+	if !ok {
+		return 0, fmt.Errorf("no files rendered for %s", server)
+	}
+	res, err := applyFiles(ctx, n, fs, secrets)
+	changed := 0
+	for _, fr := range res {
+		if fr.Changed {
+			changed++
+		}
+	}
 	return changed, err
 }
 
