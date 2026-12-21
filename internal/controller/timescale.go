@@ -1,0 +1,84 @@
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/nos486/pgforge/internal/agent"
+)
+
+// TimescaleDB page (plan §7.2, §11.20): read on the primary, where the job
+// scheduler runs.
+
+type timescaleNode interface {
+	Timescale(ctx context.Context) ([]agent.TSDatabase, error)
+	TimescaleJob(ctx context.Context, req agent.TSJobRequest) error
+}
+
+func (s *Server) timescaleOn(r *http.Request) (string, timescaleNode, error) {
+	c, _, err := s.currentSpec(r)
+	if err != nil {
+		return "", nil, err
+	}
+	name, node, _, err := s.primaryNode(r.Context(), c)
+	if err != nil {
+		return "", nil, err
+	}
+	n, ok := node.(timescaleNode)
+	if !ok {
+		return "", nil, fmt.Errorf("the agent of the primary %s cannot read TimescaleDB", name)
+	}
+	return name, n, nil
+}
+
+func (s *Server) getTimescale(w http.ResponseWriter, r *http.Request) {
+	primary, n, err := s.timescaleOn(r)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"error": err.Error(), "databases": []any{}})
+		return
+	}
+	dbs, err := n.Timescale(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"primary": primary, "error": err.Error(), "databases": []any{}})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"primary": primary, "databases": dbs})
+}
+
+// timescaleJob runs (next start now), pauses or resumes a job.
+func (s *Server) timescaleJob(w http.ResponseWriter, r *http.Request) {
+	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	id, err := strconv.Atoi(r.PathValue("id"))
+	var body struct {
+		Database string `json:"database"`
+		Action   string `json:"action"`
+	}
+	if err == nil {
+		err = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body)
+	}
+	if err != nil || reason == "" {
+		writeErr(w, http.StatusBadRequest, errors.Join(err, errors.New("a job id, {database, action} and X-PGForge-Reason are required")))
+		return
+	}
+	req := agent.TSJobRequest{Database: body.Database, JobID: id, Action: body.Action}
+	if _, err := agent.TimescaleJobSQL(req); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	primary, n, err := s.timescaleOn(r)
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	if err := n.TimescaleJob(r.Context(), req); err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, err)
+		return
+	}
+	_ = s.Store.Audit(r.Context(), actor(r), "timescaledb.job."+body.Action, r.PathValue("name"), fmt.Sprintf("job %d in %s on %s: %s", id, body.Database, primary, reason))
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "primary": primary})
+}

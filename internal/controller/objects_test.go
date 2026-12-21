@@ -165,3 +165,53 @@ func stringify(m map[string]any) string {
 	b, _ := json.Marshal(m)
 	return string(b)
 }
+
+func (n objNode) Timescale(context.Context) ([]agent.TSDatabase, error) {
+	return []agent.TSDatabase{{Database: "metrics", Version: "2.32.3", Hypertables: []agent.TSHypertable{{Schema: "public", Name: "m", Chunks: 3}},
+		Jobs: []agent.TSJob{{ID: 1000, Name: "Columnstore Policy [1000]", LastRunStatus: "Failed", LastError: "disk on fire"}}}}, nil
+}
+
+func (n objNode) TimescaleJob(_ context.Context, req agent.TSJobRequest) error {
+	n.db.mu.Lock()
+	defer n.db.mu.Unlock()
+	n.db.ops = append(n.db.ops, agent.ObjectOp{Op: "ts_" + req.Action, Name: req.Database})
+	return nil
+}
+
+func TestTimescalePage(t *testing.T) {
+	st, _ := store.Open(t.TempDir())
+	t.Cleanup(func() { st.Close() })
+	cf, _ := compat.Load("../../compat.yaml")
+	pg := &livePG{dcs: map[string]string{}}
+	db := &fakeDB{}
+	open := make(chan struct{})
+	close(open)
+	s := &Server{Store: st, Compat: cf, Token: "t0ken", Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Connect: func(c *spec.Cluster) (*orchestrator.Conn, error) {
+			nodes := map[string]orchestrator.Node{}
+			for _, sv := range c.Servers {
+				nodes[sv.Name] = objNode{liveNode{okNode{open}, pg}, db}
+			}
+			return &orchestrator.Conn{Nodes: nodes, Probe: okProbe{}, Patroni: pg}, nil
+		}}
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	base, _ := os.ReadFile("../../examples/standard.yaml")
+	req(t, "PUT", ts.URL+"/api/v1/clusters/main", base, map[string]string{"If-Match": "0", "X-PGForge-Reason": "x"})
+	resp, out := req(t, "GET", ts.URL+"/api/v1/clusters/main/timescale", nil, nil)
+	if resp.StatusCode != 200 || len(out["databases"].([]any)) != 1 {
+		t.Fatalf("%d %v", resp.StatusCode, out)
+	}
+	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/timescale/jobs/1000", []byte(`{"database":"metrics","action":"pause"}`), nil); resp.StatusCode != 400 {
+		t.Fatalf("no reason: %d", resp.StatusCode)
+	}
+	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/timescale/jobs/1000", []byte(`{"database":"metrics","action":"delete"}`), map[string]string{"X-PGForge-Reason": "x"}); resp.StatusCode != 400 {
+		t.Fatalf("bad action: %d", resp.StatusCode)
+	}
+	if resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/main/timescale/jobs/1000", []byte(`{"database":"metrics","action":"run"}`), map[string]string{"X-PGForge-Reason": "retry"}); resp.StatusCode != 200 {
+		t.Fatalf("run: %d %v", resp.StatusCode, out)
+	}
+	if len(db.ops) != 1 || db.ops[0].Op != "ts_run" {
+		t.Fatalf("%+v", db.ops)
+	}
+}

@@ -34,7 +34,8 @@ Based on §16 of the plan. Each phase ships in one or more commits.
 - [x] Editors for pg_hba (with a connection simulator and shadowed-rule warnings), PgBouncer (per-database pools), HAProxy (limits, timeouts, allowed client networks), pgBackRest compression, Patroni DCS timing and etcd; Save shows the per-file diff and rollout; Apply rolls each component out safely (etcd leader last, DCS patch checked and reverted, PgBouncer reload or restart, HAProxy with automatic revert)
 - [x] Parameter templates (save a cluster's parameters, plan a template onto any cluster of the same major), signed YAML export/import (Ed25519; changed files refused, foreign signers confirmed), `cluster.yaml` export; panel and `pgforge template` / `pgforge export`
 - [x] Users and databases (`users`, `databases` in the spec; created and aligned on the primary by Apply or Sync; generated SCRAM passwords kept encrypted, rotation shows the new one once; unmanaged objects listed, dropped only with the name typed again) and Extensions per database (create with CASCADE, `ALTER EXTENSION UPDATE` as its own step, DROP with a dependency dry run, preload check before storing)
-- [ ] TimescaleDB page
+- [x] TimescaleDB page: hypertables with chunk interval and compression ratio, background jobs with last status, late runs and last error, run now / pause / resume (audited), continuous aggregates; read on the primary
+- [ ] TimescaleDB wizards: create hypertable, compression/retention/refresh policies
 - [ ] Activity and locks, WAL widget, disk guard
 - [ ] PITR wizard
 - [ ] Add, remove and replace nodes and etcd members

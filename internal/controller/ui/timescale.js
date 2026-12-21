@@ -1,0 +1,76 @@
+"use strict";
+// TimescaleDB page (plan §7.2, §11.20): hypertables and compression, jobs
+// with their last error, continuous aggregates. Uses the helpers of app.js.
+
+function tsTable(head, rows) {
+  const t = el("table");
+  const tr = el("tr");
+  for (const h of head) tr.appendChild(el("th", h));
+  t.appendChild(el("thead")).appendChild(tr);
+  const tb = t.appendChild(el("tbody"));
+  for (const r of rows) tb.appendChild(r);
+  return t;
+}
+
+function tsRow(cells) {
+  const tr = el("tr");
+  for (const c of cells) {
+    if (c instanceof Node) { const td = el("td"); td.appendChild(c); tr.appendChild(td); } else tr.appendChild(el("td", c));
+  }
+  return tr;
+}
+
+function when(t) { return t ? new Date(t).toLocaleString() : "never"; }
+
+async function tsJob(db, job, action) {
+  try {
+    const why = reason();
+    const verb = { run: "Run job " + job.id + " now", pause: "Pause job " + job.id, resume: "Resume job " + job.id }[action];
+    if (!window.confirm(verb + " (" + job.name + ") in " + db + "?")) return;
+    await api("POST", base("/timescale/jobs/" + job.id), { database: db, action }, { "X-PGForge-Reason": why });
+    $("tsMsg").textContent = verb + ": done. The scheduler on the primary picks it up.";
+    $("tsMsg").className = "ok";
+    setTimeout(loadTimescale, 1500);
+  } catch (e) { $("tsMsg").textContent = e.message; $("tsMsg").className = "err"; }
+}
+
+async function loadTimescale() {
+  const out = $("tsOut");
+  try {
+    const r = await api("GET", base("/timescale"));
+    if (r.error) { $("tsMsg").textContent = "Unavailable: " + r.error; $("tsMsg").className = "warn"; out.replaceChildren(); return; }
+    if (r.databases.length === 0) { $("tsMsg").textContent = "No database on the primary " + r.primary + " has the timescaledb extension."; $("tsMsg").className = "muted"; out.replaceChildren(); return; }
+    let failing = 0, late = 0;
+    const now = Date.now();
+    out.replaceChildren(...r.databases.flatMap((d) => {
+      const parts = [el("h3", d.database + " (TimescaleDB " + d.version + ")")];
+      parts.push(tsTable(["Hypertable", "Chunks", "Chunk interval", "Size", "Compressed chunks", "Before -> after compression"],
+        d.hypertables.map((h) => tsRow([h.schema + "." + h.name, h.chunks, h.chunk_interval || "", bytes(h.total_bytes),
+          h.compression_enabled ? h.compressed_chunks + " of " + h.chunks : "compression off",
+          h.before_bytes ? bytes(h.before_bytes) + " -> " + bytes(h.after_bytes) + " (" + (h.before_bytes / Math.max(h.after_bytes, 1)).toFixed(1) + "x)" : ""]))));
+      parts.push(tsTable(["Job", "Hypertable", "Every", "Last run", "Next start", "Failures", "Last error", ""],
+        d.jobs.map((j) => {
+          const isLate = j.scheduled && j.next_start && new Date(j.next_start).getTime() < now - 5 * 60e3;
+          if (j.last_run_status === "Failed") failing++;
+          if (isLate) late++;
+          const st = el("span", (j.last_run_status || "not run") + (j.scheduled ? "" : ", paused"), "badge " + (j.last_run_status === "Failed" ? "missing" : j.scheduled ? "ok" : "unmanaged"));
+          const acts = el("span");
+          acts.appendChild(actionButton("Run now", () => tsJob(d.database, j, "run")));
+          acts.appendChild(actionButton(j.scheduled ? "Pause" : "Resume", () => tsJob(d.database, j, j.scheduled ? "pause" : "resume")));
+          const last = el("span"); last.append(st, " " + when(j.last_run_started_at));
+          const next = el("span", when(j.next_start) + (isLate ? " (late)" : ""), isLate ? "warn" : "");
+          return tsRow([j.id + " " + j.name, j.hypertable || "", j.schedule_interval, last, next, j.total_failures + " of " + j.total_runs, el("span", j.last_error, "err"), acts]);
+        })));
+      if (d.caggs.length) {
+        parts.push(tsTable(["Continuous aggregate", "Source hypertable", "Real-time", "Compression"],
+          d.caggs.map((c) => tsRow([c.schema + "." + c.name, c.hypertable, c.materialized_only ? "no (materialized only)" : "yes", c.compression_enabled ? "on" : "off"]))));
+      }
+      return parts;
+    }));
+    $("tsMsg").textContent = "Read on the primary " + r.primary + ", where the job scheduler runs." +
+      (failing ? " " + failing + " job(s) failed on their last run." : "") + (late ? " " + late + " job(s) are late: background workers may be exhausted (timescaledb.max_background_workers)." : "");
+    $("tsMsg").className = failing || late ? "warn" : "muted";
+  } catch (e) { $("tsMsg").textContent = e.message; $("tsMsg").className = "err"; }
+}
+
+$("tsRefresh").addEventListener("click", loadTimescale);

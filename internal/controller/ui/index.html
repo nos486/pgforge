@@ -106,6 +106,16 @@
 
     <section>
       <div class="row">
+        <h2>TimescaleDB</h2>
+        <span class="spacer"></span>
+        <button id="tsRefresh">Refresh</button>
+      </div>
+      <p id="tsMsg" class="muted"></p>
+      <div id="tsOut"></div>
+    </section>
+
+    <section>
+      <div class="row">
         <h2>Templates and export</h2>
         <span class="spacer"></span>
         <button id="exportCluster" title="Download the stored desired state (no secrets)">Export cluster.yaml</button>
@@ -202,5 +212,6 @@
 <script src="components.js"></script>
 <script src="templates.js"></script>
 <script src="objects.js"></script>
+<script src="timescale.js"></script>
 </body>
 </html>

@@ -213,6 +213,18 @@ func (s *Server) Handler() http.Handler {
 		out, err := s.Ops.ExtensionDependents(r.Context(), r.URL.Query().Get("db"), r.URL.Query().Get("name"))
 		s.reply(w, r, "", out, err)
 	})
+	mux.HandleFunc("GET /v1/pg/timescale", func(w http.ResponseWriter, r *http.Request) {
+		out, err := s.Ops.Timescale(r.Context())
+		s.reply(w, r, "", out, err)
+	})
+	mux.HandleFunc("POST /v1/pg/timescale/job", func(w http.ResponseWriter, r *http.Request) {
+		var req TSJobRequest
+		if err := decode(r, &req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		s.reply(w, r, fmt.Sprintf("timescaledb job %d: %s", req.JobID, req.Action), map[string]bool{"ok": true}, s.Ops.TimescaleJob(r.Context(), req))
+	})
 	mux.HandleFunc("POST /v1/pg/reset-auto-conf", func(w http.ResponseWriter, r *http.Request) {
 		s.reply(w, r, "postgresql.auto.conf reset", map[string]bool{"reset": true}, s.Ops.ResetAutoConf(r.Context()))
 	})
@@ -456,4 +468,16 @@ func (c *Client) ApplyObjects(ctx context.Context, ops []ObjectOp) error {
 func (c *Client) ExtensionDependents(ctx context.Context, db, name string) (*ExtensionDeps, error) {
 	var out ExtensionDeps
 	return &out, c.do(ctx, http.MethodGet, "/v1/pg/extension-deps?db="+url.QueryEscape(db)+"&name="+url.QueryEscape(name), nil, &out)
+}
+
+// Timescale reads hypertables, jobs and continuous aggregates on the node.
+func (c *Client) Timescale(ctx context.Context) ([]TSDatabase, error) {
+	var out []TSDatabase
+	return out, c.do(ctx, http.MethodGet, "/v1/pg/timescale", nil, &out)
+}
+
+// TimescaleJob runs, pauses or resumes a TimescaleDB job on the node.
+func (c *Client) TimescaleJob(ctx context.Context, req TSJobRequest) error {
+	var out map[string]bool
+	return c.do(ctx, http.MethodPost, "/v1/pg/timescale/job", req, &out)
 }

@@ -93,3 +93,43 @@ func TestObjectsLive(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestTimescaleLive needs a database "ts" with the timescaledb extension, a
+// hypertable and a policy in the container (see the local test notes).
+func TestTimescaleLive(t *testing.T) {
+	if os.Getenv("PGFORGE_IT_DOCKER") != "1" {
+		t.Skip("set PGFORGE_IT_DOCKER=1 with a container named postgres")
+	}
+	ctx := context.Background()
+	o := &Ops{X: OSExec{}}
+	if _, err := o.psql(ctx, "postgres", "SELECT 1 FROM pg_database WHERE datname = 'ts'"); err != nil {
+		t.Skip(err)
+	}
+	dbs, err := o.Timescale(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ts *TSDatabase
+	for i := range dbs {
+		if dbs[i].Database == "ts" {
+			ts = &dbs[i]
+		}
+	}
+	if ts == nil || ts.Version == "" || len(ts.Hypertables) == 0 || len(ts.Jobs) == 0 {
+		t.Fatalf("%+v", dbs)
+	}
+	var job int
+	for _, j := range ts.Jobs {
+		if j.ID >= 1000 {
+			job = j.ID
+		}
+	}
+	for _, a := range []string{"pause", "resume", "run"} {
+		if err := o.TimescaleJob(ctx, TSJobRequest{Database: "ts", JobID: job, Action: a}); err != nil {
+			t.Fatal(a, err)
+		}
+	}
+	if err := o.TimescaleJob(ctx, TSJobRequest{Database: "ts", JobID: job, Action: "drop"}); err == nil {
+		t.Fatal("unknown action accepted")
+	}
+}

@@ -29,8 +29,8 @@ type objectsNode interface {
 	ExtensionDependents(ctx context.Context, db, name string) (*agent.ExtensionDeps, error)
 }
 
-// primaryObjects finds the Patroni leader and its agent.
-func (s *Server) primaryObjects(ctx context.Context, c *spec.Cluster) (string, objectsNode, map[string]string, error) {
+// primaryNode finds the Patroni leader and its agent.
+func (s *Server) primaryNode(ctx context.Context, c *spec.Cluster) (string, orchestrator.Node, map[string]string, error) {
 	if s.Connect == nil {
 		return "", nil, nil, errors.New("agent connections are not configured")
 	}
@@ -42,7 +42,20 @@ func (s *Server) primaryObjects(ctx context.Context, c *spec.Cluster) (string, o
 	if err != nil {
 		return "", nil, nil, err
 	}
-	n, ok := conn.Nodes[name].(objectsNode)
+	n, ok := conn.Nodes[name]
+	if !ok {
+		return "", nil, nil, fmt.Errorf("no agent for the primary %s", name)
+	}
+	return name, n, secrets, nil
+}
+
+// primaryObjects is primaryNode for database, role and extension work.
+func (s *Server) primaryObjects(ctx context.Context, c *spec.Cluster) (string, objectsNode, map[string]string, error) {
+	name, node, secrets, err := s.primaryNode(ctx, c)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	n, ok := node.(objectsNode)
 	if !ok {
 		return "", nil, nil, fmt.Errorf("the agent of the primary %s cannot manage databases", name)
 	}
