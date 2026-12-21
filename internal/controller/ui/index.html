@@ -77,6 +77,16 @@
         <button id="cfgApplyBtn" disabled>Apply change set</button>
       </div>
       <div id="suggestOut"></div>
+      <details id="effBox">
+        <summary>Effective value of a parameter</summary>
+        <div class="row">
+          <input id="effName" placeholder="parameter, e.g. work_mem" size="26">
+          <input id="effDB" placeholder="database (optional)" size="16">
+          <input id="effRole" placeholder="role (optional)" size="16">
+          <button id="effBtn">Show</button>
+        </div>
+        <div id="effOut"></div>
+      </details>
       <div id="planOut"></div>
     </section>
 

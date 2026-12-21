@@ -41,3 +41,40 @@ async function loadSuggestions() {
 }
 
 $("suggestBtn").addEventListener("click", loadSuggestions);
+
+// ---- effective value (plan §8b.5) ------------------------------------------
+
+const layerNames = { "postgres-default": "PostgreSQL default", "pgforge-default": "PGForge default", cluster: "cluster",
+  node: "node override", database: "database", role: "role", "role-in-database": "role in database" };
+
+function layerText(l) {
+  let s = layerNames[l.layer] || l.layer;
+  if (l.node) s += " " + l.node;
+  if (l.role) s += " " + l.role;
+  if (l.database) s += (l.role ? " in " : " ") + l.database;
+  return s;
+}
+
+async function showEffective() {
+  const out = $("effOut");
+  const name = $("effName").value.trim();
+  if (!name) { $("effName").focus(); return; }
+  try {
+    const q = "?name=" + encodeURIComponent(name) + "&database=" + encodeURIComponent($("effDB").value.trim()) + "&role=" + encodeURIComponent($("effRole").value.trim());
+    const r = await api("GET", base("/effective" + q));
+    const t = el("table");
+    const h = el("tr");
+    for (const x of ["Node", "Value", "From"]) h.appendChild(el("th", x));
+    t.appendChild(el("thead")).appendChild(h);
+    const tb = t.appendChild(el("tbody"));
+    for (const n of r.nodes) {
+      const tr = el("tr");
+      for (const v of [n.node, n.value || "(PostgreSQL default)", layerText(n.source)]) tr.appendChild(el("td", v));
+      tb.appendChild(tr);
+    }
+    const layers = r.layers.map((l) => layerText(l) + " = " + l.value + (l.layer === "postgres-default" && r.unit ? " " + r.unit : "")).join("; ");
+    out.replaceChildren(t, el("p", "Set in: " + (layers || "nowhere (PostgreSQL default)") + ". Strongest first: role in database, role, database, node override, cluster. " + r.note + ".", "muted"));
+  } catch (e) { out.replaceChildren(el("p", e.message, "err")); }
+}
+
+$("effBtn").addEventListener("click", showEffective);
