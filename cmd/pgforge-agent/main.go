@@ -80,7 +80,8 @@ func run() error {
 			BackupPath: filepath.Join(*filesRoot, "app/pgforge-agent/data/nftables.prev"),
 		},
 	}
-	srv.Backup = &agent.Backup{X: agent.OSExec{}, Root: *filesRoot, Log: log}
+	srv.Guard = &agent.DiskGuard{X: agent.OSExec{}, Root: *filesRoot, Log: log}
+	srv.Backup = &agent.Backup{X: agent.OSExec{}, Root: *filesRoot, Log: log, Hold: srv.Guard.Engaged}
 	hs := &http.Server{Addr: *listen, Handler: srv.Handler(), TLSConfig: agent.TLSConfig(cert, pool), ReadHeaderTimeout: 10 * time.Second}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -93,6 +94,8 @@ func run() error {
 	}()
 	// The schedule exists only on the repository host; elsewhere Tick is a no-op.
 	go srv.Backup.Loop(ctx)
+	// The disk guard works without the controller (plan §11.8).
+	go srv.Guard.Loop(ctx, 30*time.Second)
 	log.Info("pgforge-agent listening", "addr", *listen, "version", version.Version)
 	if err := hs.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err

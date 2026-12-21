@@ -24,6 +24,9 @@ type Backup struct {
 	// Root is the files root ("/" in the agent container, where /app is mounted at the same path).
 	Root string
 	Log  *slog.Logger
+	// Hold, when it returns true, skips the scheduled restore test (the
+	// disk guard is engaged).
+	Hold func() bool
 
 	mu      sync.Mutex
 	running string
@@ -351,6 +354,12 @@ func (b *Backup) Tick(t time.Time) {
 		}
 	}
 	if match(j.RestoreTest) {
+		if b.Hold != nil && b.Hold() {
+			if b.Log != nil {
+				b.Log.Warn("scheduled restore test skipped: the disk guard is engaged")
+			}
+			return
+		}
 		start(KindRestoreTest)
 	}
 }

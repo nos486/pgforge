@@ -86,6 +86,10 @@ Every `/api/` route requires `Authorization: Bearer <admin token>`.
 | `GET /api/v1/clusters/{name}/timescale`, `POST .../timescale/jobs/{id}` | TimescaleDB on the primary: hypertables, compression, jobs with their last error, continuous aggregates; `{database, action: run\|pause\|resume}` for a job (reason required); `POST .../timescale/ops` runs a wizard step (`create_hypertable`, `enable_compression`, `add_compression_policy`, `add_retention_policy`, `add_refresh_policy`, `remove_*_policy`) as a job |
 | `GET /api/v1/clusters/{name}/suggestions` | Auto-tune suggestions from the live RAM of every DB server and the primary's counters (temp files, checkpoints, autovacuum, TimescaleDB workers, connections); read only |
 | `GET /api/v1/clusters/{name}/effective` | `?name=&database=&role=`: the value a session gets on each DB server and the layer it comes from |
+| `GET /api/v1/clusters/{name}/activity` | `pg_stat_activity` of one DB node (`?node=`, default the primary), the lock tree from `pg_blocking_pids` and the node's PgBouncer pools (`SHOW POOLS`) |
+| `POST /api/v1/clusters/{name}/activity/{pid}/{cancel\|terminate}?node=` | Cancel the query of, or terminate, one client session (reason required, audited with user, database and query; other backend types are refused) |
+| `GET /api/v1/clusters/{name}/wal` | Why `pg_wal` is big on one DB node: size, archive backlog and last archived WAL, archive failures, WAL kept by each replication slot, old prepared transactions, WAL disk usage, with findings and fixes |
+| `GET /api/v1/clusters/{name}/diskguard` | Disk guard state of every agent: guarded paths, engaged or not, paused jobs, problems |
 | `GET /api/v1/jobs/{id}` | Progress and result of an apply, config or restart job |
 | `GET /api/v1/catalog/{major}`, `POST .../check` | Parameter catalog and single-value validation |
 | `GET /api/v1/tune?ram_mb=N` | Tuning suggestion |

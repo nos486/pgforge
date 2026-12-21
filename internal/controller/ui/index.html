@@ -154,6 +154,28 @@
       </details>
     </section>
 
+    <section id="activity">
+      <div class="row">
+        <h2>Activity and locks</h2>
+        <label>Node <select id="actNode"></select></label>
+        <label><input id="actAll" type="checkbox"> background processes</label>
+        <label><input id="actAuto" type="checkbox"> refresh every 5s</label>
+        <span class="spacer"></span>
+        <button id="actRefresh">Refresh</button>
+      </div>
+      <p id="actSummary" class="muted"></p>
+      <p id="actMsg" class="muted"></p>
+      <div id="lockTree"></div>
+      <table id="actSessions"><thead><tr><th>PID</th><th>User@DB</th><th>Application</th><th>Client</th><th>State</th><th>Waiting on</th><th>Transaction</th><th>Query age</th><th>Query</th><th>Blocked by</th><th></th></tr></thead><tbody></tbody></table>
+      <h3>PgBouncer pools</h3>
+      <p id="poolMsg" class="muted"></p>
+      <table id="actPools"></table>
+      <div id="walBox"></div>
+      <h3>Disk guard</h3>
+      <p id="guardMsg" class="muted"></p>
+      <table id="guardNodes"><thead><tr><th>Node</th><th>State</th><th>Fullest path</th><th>Paused jobs</th><th>Problems</th></tr></thead><tbody></tbody></table>
+    </section>
+
     <section>
       <div class="row">
         <h2>Templates and export</h2>
@@ -266,5 +288,6 @@
 <script src="timescale.js"></script>
 <script src="advisor.js"></script>
 <script src="runbooks.js"></script>
+<script src="activity.js"></script>
 </body>
 </html>

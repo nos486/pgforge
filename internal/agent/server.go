@@ -40,6 +40,7 @@ type Server struct {
 	Files   *Files
 	Ops     *Ops
 	Backup  *Backup
+	Guard   *DiskGuard
 	Log     *slog.Logger
 }
 
@@ -240,6 +241,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/pg/reset-auto-conf", func(w http.ResponseWriter, r *http.Request) {
 		s.reply(w, r, "postgresql.auto.conf reset", map[string]bool{"reset": true}, s.Ops.ResetAutoConf(r.Context()))
 	})
+	s.activityRoutes(mux)
 	return requireController(mux)
 }
 

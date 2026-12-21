@@ -38,7 +38,7 @@ Based on §16 of the plan. Each phase ships in one or more commits.
 - [x] Users and databases (`users`, `databases` in the spec; created and aligned on the primary by Apply or Sync; generated SCRAM passwords kept encrypted, rotation shows the new one once; unmanaged objects listed, dropped only with the name typed again) and Extensions per database (create with CASCADE, `ALTER EXTENSION UPDATE` as its own step, DROP with a dependency dry run, preload check before storing)
 - [x] TimescaleDB page: hypertables with chunk interval and compression ratio, background jobs with last status, late runs and last error, run now / pause / resume (audited), continuous aggregates; read on the primary
 - [x] TimescaleDB wizard: turn a table into a hypertable (with migrate_data), enable compression (segment by, order by), add or remove compression, retention and continuous-aggregate refresh policies; runs on the primary as an audited job
-- [ ] Activity and locks, WAL widget, disk guard
+- [x] Activity and locks (live `pg_stat_activity`, lock tree, audited Cancel/Terminate, PgBouncer pools), WAL widget (size, archive backlog and failures, slot retention, findings), agent disk guard (at 90% space or inodes pauses `nonessential:` pg_cron jobs, TimescaleDB compression/reorder policies and the restore test, resumes below 85%, never deletes files; `DiskGuardEngaged`/`DiskGuardFailing` alerts)
 - [ ] PITR wizard
 - [ ] Add, remove and replace nodes and etcd members
 - [x] Runbooks for every §12 alert

@@ -77,6 +77,7 @@ async function selectCluster(name) {
   if (typeof loadTemplates === "function") loadTemplates();
   if (typeof loadObjects === "function") loadObjects();
   if (typeof loadTimescale === "function") loadTimescale();
+  if (typeof loadActivity === "function") loadActivity();
   await Promise.all([loadStatus(), loadHistory(), loadBackups(), loadDrift(false), loadScheduled()]);
 }
 

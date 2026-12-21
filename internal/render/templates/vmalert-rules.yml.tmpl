@@ -206,3 +206,15 @@ groups:
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "No successful restore test of {{ $c }} in 14 days", runbook: "11.17", runbook_url: "{{ $rb }}/RestoreTestStale" }
 {{- end }}
+
+  - name: {{ $c }}-diskguard
+    rules:
+      - alert: DiskGuardEngaged
+        expr: max by (node) (pgforge_diskguard_engaged{cluster="{{ $c }}"}) == 1
+        labels: { severity: critical, cluster: "{{ $c }}" }
+        annotations: { summary: "The disk guard on {{ "{{ $labels.node }}" }} paused non-essential jobs: a data filesystem is over 90% full", runbook: "11.11", runbook_url: "{{ $rb }}/DiskGuardEngaged" }
+      - alert: DiskGuardFailing
+        expr: max by (node) (pgforge_diskguard_check_errors{cluster="{{ $c }}"}) > 0 or time() - max by (node) (pgforge_diskguard_checked_timestamp_seconds{cluster="{{ $c }}"}) > 600
+        for: 15m
+        labels: { severity: warning, cluster: "{{ $c }}" }
+        annotations: { summary: "The disk guard on {{ "{{ $labels.node }}" }} cannot check disks or resume the jobs it paused", runbook: "11.11", runbook_url: "{{ $rb }}/DiskGuardFailing" }

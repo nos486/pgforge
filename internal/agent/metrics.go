@@ -52,6 +52,10 @@ func (s *Server) WriteMetrics(w io.Writer, root string, now time.Time) {
 		fmt.Fprintf(w, "# HELP pgforge_backup_running 1 while a pgBackRest operation runs.\n# TYPE pgforge_backup_running gauge\npgforge_backup_running %d\n", running)
 	}
 
+	if s.Guard != nil {
+		s.Guard.WriteMetrics(w)
+	}
+
 	fmt.Fprint(w, "# HELP pgforge_cert_expiry_timestamp_seconds NotAfter of each certificate file.\n# TYPE pgforge_cert_expiry_timestamp_seconds gauge\n")
 	var files []string
 	for _, pat := range []string{"app/*/config/certs/*.crt", "app/*/config/certs/*.pem"} {

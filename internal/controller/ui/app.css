@@ -68,3 +68,11 @@ tr.hit.deny td { background: #fdecee; }
 .badge.sev-critical { background: #b00020; color: #fff; }
 .badge.sev-warning { background: #ffe8b3; }
 .badge.sev-info { background: #dbe9f7; }
+tr.blocked td { background: #fdecee; }
+tr.blocker td { background: #fff4d6; }
+#actSessions td.query code { display: block; max-width: 28rem; white-space: pre-wrap; word-break: break-word; font-size: .82rem; }
+#actSessions td button { margin: 0 .2rem .2rem 0; }
+.locktree, .locktree ul { list-style: none; padding-left: 1.2rem; margin: .2rem 0; }
+.locktree li { margin: .2rem 0; font-size: .9rem; }
+.locktree code { font-size: .82rem; background: #f0f2f5; padding: 0 .2rem; }
+.lockroot { font-weight: 600; color: #b00020; }
