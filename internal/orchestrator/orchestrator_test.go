@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -217,6 +218,10 @@ func TestRolloutOrder(t *testing.T) {
 		}
 		before("up "+s.Name+" postgres", "up "+db[0].Name+" pgbouncer")
 	}
+	repo := w.c.With(spec.RoleRepo)[0].Name
+	before("up "+db[len(db)-1].Name+" postgres", "backup "+repo+" stanza-create")
+	before("backup "+repo+" stanza-create", "backup "+repo+" check")
+	before("backup "+repo+" check", "up "+db[0].Name+" pgbouncer")
 	before("up "+db[len(db)-1].Name+" pgbouncer", "up "+lbs[0].Name+" haproxy")
 	before("up "+lbs[0].Name+" keepalived", "up "+lbs[1].Name+" haproxy")
 	if w.index("reload "+lbs[0].Name) < 0 {
@@ -315,4 +320,17 @@ func TestImages(t *testing.T) {
 			t.Errorf("%s: %v", s.Name, imgs)
 		}
 	}
+}
+
+func (n fakeNode) BackupRun(_ context.Context, r agent.BackupRequest) (*agent.BackupRun, error) {
+	n.w.record("backup " + n.name + " " + r.Kind)
+	return &agent.BackupRun{Kind: r.Kind, OK: true}, nil
+}
+
+func (fakeNode) BackupStatus(context.Context) (*agent.BackupState, error) {
+	return &agent.BackupState{Last: map[string]*agent.BackupRun{}}, nil
+}
+
+func (fakeNode) BackupInfo(context.Context) (json.RawMessage, error) {
+	return json.RawMessage(`[]`), nil
 }

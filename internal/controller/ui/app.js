@@ -73,7 +73,7 @@ async function selectCluster(name) {
     try { catalog = await api("GET", "/api/v1/catalog/" + cluster.pg_major); }
     catch (e) { $("paramHint").textContent = "No catalog for PostgreSQL " + cluster.pg_major + "; values are checked by PostgreSQL only."; }
   }
-  await Promise.all([loadStatus(), loadHistory()]);
+  await Promise.all([loadStatus(), loadHistory(), loadBackups()]);
 }
 
 function base(path) { return "/api/v1/clusters/" + encodeURIComponent(cluster.name) + path; }
@@ -256,6 +256,59 @@ function searchParams() {
     li.addEventListener("click", () => { addChangeRow(n, "", "cluster"); ul.replaceChildren(); $("paramSearch").value = ""; });
     ul.appendChild(li);
   }
+}
+
+// ---- backups ---------------------------------------------------------------
+
+function bytes(n) {
+  if (n === undefined || n === null) return "";
+  const u = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return n.toFixed(i ? 1 : 0) + " " + u[i];
+}
+
+async function loadBackups() {
+  const runs = $("backupRuns").querySelector("tbody");
+  const sets = $("backupSets").querySelector("tbody");
+  runs.replaceChildren();
+  sets.replaceChildren();
+  try {
+    const b = await api("GET", base("/backups"));
+    $("repoName").textContent = "repository: " + b.repository;
+    const st = b.status;
+    $("backupMsg").textContent = st.running ? "Running now: " + st.running : (b.info_error ? "pgbackrest info: " + b.info_error : "");
+    $("backupMsg").className = b.info_error ? "warn" : "muted";
+    for (const k of ["full", "diff", "incr", "check", "restore-test", "stanza-create"]) {
+      const last = st.last[k];
+      const next = st.next && st.next[k];
+      if (!last && !next) continue;
+      const tr = el("tr");
+      tr.appendChild(el("td", k));
+      tr.appendChild(el("td", last ? new Date(last.started).toLocaleString() + " (" + last.trigger + ")" : ""));
+      const res = el("td", last ? (last.ok ? "ok" : "failed: " + last.error) : "", last ? (last.ok ? "ok" : "err") : "");
+      if (last && last.output) res.title = last.output;
+      tr.appendChild(res);
+      tr.appendChild(el("td", next ? new Date(next).toLocaleString() : ""));
+      runs.appendChild(tr);
+    }
+    for (const stanza of b.info || []) {
+      for (const bk of (stanza.backup || []).slice().reverse()) {
+        const tr = el("tr");
+        const ts = bk.timestamp || {};
+        const info = bk.info || {};
+        for (const v of [bk.label, bk.type, ts.start ? new Date(ts.start * 1000).toLocaleString() : "", ts.stop ? new Date(ts.stop * 1000).toLocaleString() : "", bytes(info.size), bytes(info.repository && info.repository.delta)]) tr.appendChild(el("td", v));
+        sets.appendChild(tr);
+      }
+    }
+  } catch (e) {
+    $("backupMsg").textContent = "Backups unavailable: " + e.message;
+    $("backupMsg").className = "err";
+  }
+}
+
+for (const btn of document.querySelectorAll("[data-backup]")) {
+  btn.addEventListener("click", () => run("POST", base("/backups?kind=" + btn.dataset.backup), "Start " + btn.dataset.backup + " on the repository host?"));
 }
 
 // ---- history ---------------------------------------------------------------

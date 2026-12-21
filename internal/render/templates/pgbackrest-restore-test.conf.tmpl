@@ -1,0 +1,16 @@
+; Rendered by PGForge: local-only configuration for the automatic restore
+; test on the repository host. The restore runs in a throwaway container
+; into /restore and never touches the cluster.
+[global]
+repo1-path={{ .C.Backup.RepoPath }}
+{{- if .C.Backup.CipherRequired }}
+repo1-cipher-type=aes-256-cbc
+repo1-cipher-pass={{ secret "pgbackrest_cipher" }}
+{{- end }}
+process-max={{ .C.Backup.ProcessMax }}
+log-level-console=warn
+log-level-file=info
+log-path=/var/log/pgbackrest
+
+[{{ .C.Backup.Stanza }}]
+pg1-path=/restore/pgdata

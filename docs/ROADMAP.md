@@ -21,7 +21,7 @@ Based on §16 of the plan. Each phase ships in one or more commits.
 - [x] Patroni `post_bootstrap`: `pgbouncer_auth`, `pgforge.user_lookup()` (auth_query), `pgforge_monitor`, `pg_cron`
 - [x] Parameter editor: change sets (cluster-wide and per-node), diff with apply mode and standby-safe restart order, `PATCH /config`, per-node confirmation from `pg_settings`, automatic revert when PostgreSQL rejects a value or the canary does not come back, rolling restart (async replica canary, sync standby, switchover, old primary), rollback to any version, `pgforge config` / `pgforge restart`. Sandbox validation and the UI page follow
 - [x] Status dashboard (live Patroni view, pending restarts), switchover (best or chosen candidate), member restart, reinit of replicas, parameter editor page, job progress and version history with rollback in the panel
-- [ ] pgBackRest: stanza-create, schedules on the agent, restore to a new node
+- [x] pgBackRest: stanza-create and `pgbackrest check` during Apply, full/diff/incr schedules run by the repository host's agent (cluster time zone, state kept on disk), on-demand runs and `pgbackrest info` in the panel, weekly automatic restore test (restore into a throwaway container on the repository host, recovery, promotion, sanity query). New replicas restore from the repository through Patroni's `create_replica_methods`. Point-in-time restore into a separate cluster follows in phase 2
 - [ ] Exporters + VictoriaMetrics + critical alerts
 - [ ] 10-step wizard in the UI
 

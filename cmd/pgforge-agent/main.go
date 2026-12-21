@@ -19,6 +19,8 @@ import (
 	"syscall"
 	"time"
 
+	_ "time/tzdata" // backup schedules run in the cluster's time zone
+
 	"github.com/nos486/pgforge/internal/agent"
 	"github.com/nos486/pgforge/internal/version"
 )
@@ -78,6 +80,7 @@ func run() error {
 			BackupPath: filepath.Join(*filesRoot, "app/pgforge-agent/data/nftables.prev"),
 		},
 	}
+	srv.Backup = &agent.Backup{X: agent.OSExec{}, Root: *filesRoot, Log: log}
 	hs := &http.Server{Addr: *listen, Handler: srv.Handler(), TLSConfig: agent.TLSConfig(cert, pool), ReadHeaderTimeout: 10 * time.Second}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -88,6 +91,8 @@ func run() error {
 		defer cancel()
 		_ = hs.Shutdown(sctx)
 	}()
+	// The schedule exists only on the repository host; elsewhere Tick is a no-op.
+	go srv.Backup.Loop(ctx)
 	log.Info("pgforge-agent listening", "addr", *listen, "version", version.Version)
 	if err := hs.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err

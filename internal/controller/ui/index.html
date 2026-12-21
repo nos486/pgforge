@@ -69,6 +69,22 @@
     </section>
 
     <section>
+      <div class="row">
+        <h2>Backups</h2>
+        <span id="repoName" class="muted"></span>
+        <span class="spacer"></span>
+        <button data-backup="full">Full backup</button>
+        <button data-backup="diff">Diff</button>
+        <button data-backup="incr">Incr</button>
+        <button data-backup="check">Check archiving</button>
+        <button data-backup="restore-test">Restore test</button>
+      </div>
+      <p id="backupMsg" class="muted"></p>
+      <table id="backupRuns"><thead><tr><th>Operation</th><th>Last run</th><th>Result</th><th>Next scheduled</th></tr></thead><tbody></tbody></table>
+      <table id="backupSets"><thead><tr><th>Backup</th><th>Type</th><th>Started</th><th>Finished</th><th>Size</th><th>In repository</th></tr></thead><tbody></tbody></table>
+    </section>
+
+    <section>
       <h2>Job</h2>
       <p id="jobHead" class="muted">No job started from this page yet.</p>
       <table id="events"><thead><tr><th>Time</th><th>Stage</th><th>Node</th><th>Status</th><th>Detail</th></tr></thead><tbody></tbody></table>

@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http/httptest"
@@ -109,3 +110,13 @@ func TestApplyJob(t *testing.T) {
 		t.Fatalf("audit: %+v", log)
 	}
 }
+
+func (okNode) BackupRun(_ context.Context, r agent.BackupRequest) (*agent.BackupRun, error) {
+	return &agent.BackupRun{Kind: r.Kind, OK: true}, nil
+}
+
+func (okNode) BackupStatus(context.Context) (*agent.BackupState, error) {
+	return &agent.BackupState{Last: map[string]*agent.BackupRun{}}, nil
+}
+
+func (okNode) BackupInfo(context.Context) (json.RawMessage, error) { return json.RawMessage(`[]`), nil }

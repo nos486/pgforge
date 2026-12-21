@@ -66,6 +66,7 @@ Every `/api/` route requires `Authorization: Bearer <admin token>`.
 | `GET /api/v1/clusters/{name}/status` | Live Patroni view: roles, state, lag, pending restarts |
 | `POST /api/v1/clusters/{name}/switchover` | Switchover to `?candidate=` or the best healthy replica (the synchronous standby first) |
 | `POST /api/v1/clusters/{name}/members/{member}/restart`, `.../reinit` | Restart one member in place; rebuild a replica |
+| `GET /api/v1/clusters/{name}/backups`, `POST .../backups?kind=` | Backup schedule state and `pgbackrest info`; start full, diff, incr, check or restore-test |
 | `GET /api/v1/jobs/{id}` | Progress and result of an apply, config or restart job |
 | `GET /api/v1/catalog/{major}`, `POST .../check` | Parameter catalog and single-value validation |
 | `GET /api/v1/tune?ram_mb=N` | Tuning suggestion |

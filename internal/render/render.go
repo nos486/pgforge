@@ -221,8 +221,15 @@ func Server(c *spec.Cluster, s spec.Server) ([]File, error) {
 	if s.Has(spec.RoleRepo) {
 		items = append(items,
 			item{"/app/pgbackrest/docker-compose.yml", "pgbackrest-repo-compose.yml.tmpl", 0o640, 0},
-			item{"/app/pgbackrest/config/pgbackrest.conf", "pgbackrest-repo.conf.tmpl", 0o640, UIDPostgres},
+			// Holds the repository cipher passphrase after secret substitution.
+			item{"/app/pgbackrest/config/pgbackrest.conf", "pgbackrest-repo.conf.tmpl", 0o600, UIDPostgres},
+			item{"/app/pgbackrest/config/restore-test.conf", "pgbackrest-restore-test.conf.tmpl", 0o600, UIDPostgres},
 		)
+		job, err := BackupJob(c)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, File{Path: BackupJobPath, Mode: 0o600, UID: 0, GID: 0, Content: job})
 	}
 	items = append(items,
 		item{"/app/pgforge-agent/config/nftables.nft", "nftables.nft.tmpl", 0o600, 0},

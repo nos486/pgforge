@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -45,6 +46,8 @@ type Server struct {
 	Connect       Connector
 	ApplyOptions  orchestrator.Options
 	ConfigOptions pgconfig.Options
+	// BackupPoll is how often a backup job polls the repository host.
+	BackupPoll time.Duration
 
 	jobs jobs
 }
@@ -67,6 +70,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/v1/clusters/{name}/restart", s.rollingRestart)
 	api.HandleFunc("GET /api/v1/clusters/{name}/status", s.clusterStatus)
 	api.HandleFunc("POST /api/v1/clusters/{name}/switchover", s.switchover)
+	api.HandleFunc("GET /api/v1/clusters/{name}/backups", s.backupStatus)
+	api.HandleFunc("POST /api/v1/clusters/{name}/backups", s.backupRun)
 	api.HandleFunc("POST /api/v1/clusters/{name}/members/{member}/restart", s.restartMember)
 	api.HandleFunc("POST /api/v1/clusters/{name}/members/{member}/reinit", s.reinitMember)
 	api.HandleFunc("GET /api/v1/catalog/{major}", s.getCatalog)

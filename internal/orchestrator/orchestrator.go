@@ -31,6 +31,9 @@ type Node interface {
 	ApplyFirewall(ctx context.Context, confirmSeconds int) error
 	ConfirmFirewall(ctx context.Context) error
 	PGSettings(ctx context.Context, names []string) (*agent.PGSettings, error)
+	BackupRun(ctx context.Context, req agent.BackupRequest) (*agent.BackupRun, error)
+	BackupStatus(ctx context.Context) (*agent.BackupState, error)
+	BackupInfo(ctx context.Context) (json.RawMessage, error)
 }
 
 // Prober performs health-check GETs (Patroni REST API, etcd /health).
@@ -187,6 +190,9 @@ func (r *Rollout) run(ctx context.Context) (string, error) {
 	primary, err := r.postgres(ctx)
 	if err != nil {
 		return "", err
+	}
+	if err := r.backupStanza(ctx); err != nil {
+		return primary, err
 	}
 	if err := r.compose(ctx, "pgbouncer", spec.RoleDB, "pgbouncer"); err != nil {
 		return primary, err
@@ -437,6 +443,28 @@ func (r *Rollout) postgres(ctx context.Context) (string, error) {
 		r.emit("postgres", s.Name, OK, role)
 	}
 	return primary, nil
+}
+
+// backupStanza creates the pgBackRest stanza (idempotent) and runs
+// `pgbackrest check`, which proves WAL archiving works end to end.
+func (r *Rollout) backupStanza(ctx context.Context) error {
+	repos := r.Cluster.With(spec.RoleRepo)
+	if len(repos) == 0 {
+		r.emit("backup", "", Skipped, "no backup repository in this cluster")
+		return nil
+	}
+	return r.forEach(ctx, "backup", repos[:1], func(ctx context.Context, s spec.Server) (string, error) {
+		for _, kind := range []string{agent.KindStanzaCreate, agent.KindCheck} {
+			run, err := r.Nodes[s.Name].BackupRun(ctx, agent.BackupRequest{Kind: kind, Wait: true})
+			if err != nil {
+				return "", fmt.Errorf("%s: %w", kind, err)
+			}
+			if !run.OK {
+				return "", fmt.Errorf("%s: %s", kind, run.Error)
+			}
+		}
+		return "stanza " + r.Cluster.Backup.Stanza + " ready, WAL archiving checked", nil
+	})
 }
 
 // loadBalancers starts HAProxy and keepalived; a node whose haproxy.cfg

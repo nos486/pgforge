@@ -2,6 +2,7 @@ package pgconfig
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -461,4 +462,16 @@ func TestSwitchoverRestartReinit(t *testing.T) {
 	if strings.Join(s.restarts, ",") != "reinit:"+db[2].Name+","+db[0].Name {
 		t.Fatalf("%v", s.restarts)
 	}
+}
+
+func (simNode) BackupRun(_ context.Context, r agent.BackupRequest) (*agent.BackupRun, error) {
+	return &agent.BackupRun{Kind: r.Kind, OK: true}, nil
+}
+
+func (simNode) BackupStatus(context.Context) (*agent.BackupState, error) {
+	return &agent.BackupState{Last: map[string]*agent.BackupRun{}}, nil
+}
+
+func (simNode) BackupInfo(context.Context) (json.RawMessage, error) {
+	return json.RawMessage(`[]`), nil
 }

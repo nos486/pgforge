@@ -38,6 +38,7 @@ type Server struct {
 	Version string
 	Files   *Files
 	Ops     *Ops
+	Backup  *Backup
 	Log     *slog.Logger
 }
 
@@ -116,6 +117,26 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("POST /v1/firewall/confirm", func(w http.ResponseWriter, r *http.Request) {
 		s.reply(w, r, "firewall confirmed", map[string]bool{"confirmed": s.Ops.ConfirmFirewall()}, nil)
+	})
+	mux.HandleFunc("POST /v1/backup/run", func(w http.ResponseWriter, r *http.Request) {
+		var req BackupRequest
+		if err := decode(r, &req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		run, err := s.Backup.Start(r.Context(), req, "controller")
+		if errors.Is(err, ErrBusy) {
+			writeErr(w, http.StatusConflict, err)
+			return
+		}
+		s.reply(w, r, "backup operation "+req.Kind, run, err)
+	})
+	mux.HandleFunc("GET /v1/backup/status", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, s.Backup.Status(time.Now()))
+	})
+	mux.HandleFunc("GET /v1/backup/info", func(w http.ResponseWriter, r *http.Request) {
+		out, err := s.Backup.Info(r.Context())
+		s.reply(w, r, "", out, err)
 	})
 	mux.HandleFunc("POST /v1/pg/settings", func(w http.ResponseWriter, r *http.Request) {
 		var req PGSettingsRequest
@@ -287,4 +308,22 @@ func (c *Client) ConfirmFirewall(ctx context.Context) error {
 func (c *Client) PGSettings(ctx context.Context, names []string) (*PGSettings, error) {
 	var out PGSettings
 	return &out, c.do(ctx, http.MethodPost, "/v1/pg/settings", PGSettingsRequest{Names: names}, &out)
+}
+
+// BackupRun starts a pgBackRest operation on the repository host.
+func (c *Client) BackupRun(ctx context.Context, req BackupRequest) (*BackupRun, error) {
+	var out BackupRun
+	return &out, c.do(ctx, http.MethodPost, "/v1/backup/run", req, &out)
+}
+
+// BackupStatus reports the last runs and the schedule.
+func (c *Client) BackupStatus(ctx context.Context) (*BackupState, error) {
+	var out BackupState
+	return &out, c.do(ctx, http.MethodGet, "/v1/backup/status", nil, &out)
+}
+
+// BackupInfo returns `pgbackrest info --output=json`.
+func (c *Client) BackupInfo(ctx context.Context) (json.RawMessage, error) {
+	var out json.RawMessage
+	return out, c.do(ctx, http.MethodGet, "/v1/backup/info", nil, &out)
 }

@@ -5,6 +5,7 @@ package spec
 
 import (
 	"fmt"
+	"github.com/nos486/pgforge/internal/cron"
 	"net/netip"
 	"os"
 	"sort"
@@ -154,16 +155,20 @@ type Replication struct {
 
 // Backup is the pgBackRest policy (wizard step 7).
 type Backup struct {
-	Stanza         string `yaml:"stanza" json:"stanza"`
-	RetentionFull  int    `yaml:"retention_full" json:"retention_full"`
-	RetentionDiff  int    `yaml:"retention_diff" json:"retention_diff"`
-	ProcessMax     int    `yaml:"process_max" json:"process_max"`
-	PushQueueMax   string `yaml:"archive_push_queue_max" json:"archive_push_queue_max"`
-	FullSchedule   string `yaml:"full_schedule" json:"full_schedule"`
-	DiffSchedule   string `yaml:"diff_schedule" json:"diff_schedule"`
-	BackupStandby  bool   `yaml:"backup_standby" json:"backup_standby"`
-	RepoPath       string `yaml:"repo_path" json:"repo_path"`
-	CipherRequired bool   `yaml:"cipher" json:"cipher"`
+	Stanza        string `yaml:"stanza" json:"stanza"`
+	RetentionFull int    `yaml:"retention_full" json:"retention_full"`
+	RetentionDiff int    `yaml:"retention_diff" json:"retention_diff"`
+	ProcessMax    int    `yaml:"process_max" json:"process_max"`
+	PushQueueMax  string `yaml:"archive_push_queue_max" json:"archive_push_queue_max"`
+	FullSchedule  string `yaml:"full_schedule" json:"full_schedule"`
+	DiffSchedule  string `yaml:"diff_schedule" json:"diff_schedule"`
+	// IncrSchedule is optional (hourly incremental backups, plan §8 step 7).
+	IncrSchedule string `yaml:"incr_schedule,omitempty" json:"incr_schedule,omitempty"`
+	// RestoreTestSchedule runs the automatic restore test on the repository host; "off" disables it.
+	RestoreTestSchedule string `yaml:"restore_test_schedule" json:"restore_test_schedule"`
+	BackupStandby       bool   `yaml:"backup_standby" json:"backup_standby"`
+	RepoPath            string `yaml:"repo_path" json:"repo_path"`
+	CipherRequired      bool   `yaml:"cipher" json:"cipher"`
 }
 
 // Images pins the container image references (by digest after bundle build).
@@ -276,6 +281,9 @@ func (c *Cluster) ApplyDefaults() {
 	}
 	if b.RepoPath == "" {
 		b.RepoPath = "/var/lib/pgbackrest/repo"
+	}
+	if b.RestoreTestSchedule == "" {
+		b.RestoreTestSchedule = "0 4 * * 3"
 	}
 	im := &c.Images
 	if im.Registry == "" {
@@ -498,6 +506,16 @@ func (c *Cluster) Validate() []Finding {
 		}
 		if s.Has(RoleEtcd) {
 			add(Warning, "controller.quorum", "controller %q is an etcd member: it shares the DCS quorum", s.Name)
+		}
+	}
+	for _, sch := range [][2]string{{"full_schedule", c.Backup.FullSchedule}, {"diff_schedule", c.Backup.DiffSchedule},
+		{"incr_schedule", c.Backup.IncrSchedule}, {"restore_test_schedule", c.Backup.RestoreTestSchedule}} {
+		name, expr := sch[0], sch[1]
+		if expr == "" || expr == "off" {
+			continue
+		}
+		if _, err := cron.Parse(expr); err != nil {
+			add(Blocker, "backup."+name, "%v", err)
 		}
 	}
 	if len(repo) == 0 && !lab {
