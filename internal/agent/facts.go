@@ -30,6 +30,9 @@ type Facts struct {
 // root lets tests point fact gathering at a fake filesystem.
 var root = "/"
 
+// SetHostRoot points fact gathering at the host filesystem (e.g. "/host" in the agent container).
+func SetHostRoot(r string) { root = r }
+
 func rp(p string) string { return strings.TrimSuffix(root, "/") + p }
 
 // Gather collects host facts. Missing sources leave fields empty.

@@ -222,7 +222,10 @@ func Server(c *spec.Cluster, s spec.Server) ([]File, error) {
 			item{"/app/pgbackrest/config/pgbackrest.conf", "pgbackrest-repo.conf.tmpl", 0o640, UIDPostgres},
 		)
 	}
-	items = append(items, item{"/app/pgforge-agent/config/nftables.nft", "nftables.nft.tmpl", 0o600, 0})
+	items = append(items,
+		item{"/app/pgforge-agent/config/nftables.nft", "nftables.nft.tmpl", 0o600, 0},
+		item{"/app/pgforge-agent/docker-compose.yml", "agent-compose.yml.tmpl", 0o640, 0},
+	)
 
 	for _, it := range items {
 		if err := add(it.path, it.tmpl, it.mode, it.uid); err != nil {

@@ -58,6 +58,8 @@ func main() {
 		err = cmdTune(args)
 	case "standards":
 		err = cmdStandards(args)
+	case "bootstrap":
+		err = cmdBootstrap(args)
 	case "compat":
 		err = cmdCompat(args)
 	case "ca":
@@ -94,6 +96,8 @@ Commands:
   tune -ram-mb N            RAM-based PostgreSQL starting values
   standards -f spec.yaml -o DIR [-server NAME] [-rhel] [-selinux]
                             render the host Standards step (sysctl, THP, chrony, ...) and apply.sh
+  bootstrap -f spec.yaml -ssh-key KEY [-ssh-user U] [-server NAME] [-force]
+                            over SSH: prerequisites, Standards step, certificates, agent
   compat check [-f compat.yaml] [-os ID -os-version V -arch A]
   ca init -dir DIR          create the internal CA
   ca issue -dir DIR -cn NAME [-ip IP,...] [-dns N,...] [-usage server|client|both] -out PREFIX

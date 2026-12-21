@@ -19,6 +19,8 @@ phase by phase, following its roadmap (§16). Progress per phase is tracked in
 | Parameter catalog from `pg_settings` with type/range/unit checks | `internal/catalog`, `catalog/` | 8b.2, 8b.3 |
 | Prerequisites Doctor, per-server prereq script and `pgforge-check` | `internal/doctor`, `cmd/pgforge-check` | 5.1, 5b.5, 5c |
 | Standards step: sysctl, THP, limits, watchdog, journald, daemon.json, chrony, logrotate, /etc/hosts, users, /app tree | `internal/standards` | 4, 5.2, 5b.3 |
+| Per-server certificate set (agent, Patroni REST/ctl, etcd client/peer, PgBouncer, pgBackRest, HAProxy, registry) | `internal/pki` | 14 |
+| SSH bootstrap: doctor over SSH, Standards step, certificates, agent start, mTLS check; pinned host keys | `internal/sshx`, `internal/bootstrap` | 1b.3, 5c, 15 |
 | Images (postgres, etcd, haproxy, keepalived, pgbouncer, controller, agent) | `images/`, `Dockerfile` | 1b.3, 7 |
 | Signed offline bundle (ed25519 + tar.zst) | `internal/bundle` | 13 |
 | Controller: API, SQLite (WAL), immutable versions, optimistic locking, hash-chained audit, encrypted secrets | `internal/controller`, `internal/store` | 8b.6, 8b.8, 14 |
@@ -35,6 +37,7 @@ bin/pgforge tune -ram-mb 65536
 bin/pgforge compat check -os rhel -os-version 9.4
 bin/pgforge-check -roles db,etcd -script prereq.sh   # prerequisites of this server
 bin/pgforge standards -f examples/standard.yaml -o standards -rhel -selinux
+bin/pgforge bootstrap -f cluster.yaml -ssh-key ~/.ssh/id_ed25519 -ssh-user pgforge   # all servers
 
 # Controller (panel on https://localhost:8443; the admin token is printed once)
 bin/pgforge serve -listen :8443 -data ./data -compat compat.yaml -catalog catalog

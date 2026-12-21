@@ -28,6 +28,8 @@ type Host struct {
 	SwapMB  int  // from the Prerequisites Doctor
 	RHEL    bool // rpm family: SELinux labels, tuned, dnf-automatic
 	SELinux bool // enforcing
+	// CAPEM is the internal CA; when set, Docker trusts the local registry with it.
+	CAPEM []byte
 }
 
 // Kernel holds computed kernel memory settings (shown in the Plan).
@@ -138,6 +140,10 @@ WantedBy=basic.target
 	add("/etc/docker/daemon.json", 0o644, string(dj)+"\n")
 
 	add("/etc/chrony.conf", 0o644, chrony(c, s))
+	if len(h.CAPEM) > 0 {
+		// Trust the controller registry without insecure-registries (plan §5.2, §13b.1).
+		add("/etc/docker/certs.d/"+c.Images.Registry+"/ca.crt", 0o644, string(h.CAPEM))
+	}
 
 	add("/etc/logrotate.d/pgforge", 0o644, `# Rendered by PGForge (plan §5.2). PostgreSQL rotates its own logs.
 /app/*/logs/*.log /app/*/logs/*/*.log {

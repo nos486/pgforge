@@ -1,0 +1,142 @@
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"time"
+
+	"github.com/nos486/pgforge"
+	"github.com/nos486/pgforge/internal/agent"
+	"github.com/nos486/pgforge/internal/bootstrap"
+	"github.com/nos486/pgforge/internal/ca"
+	"github.com/nos486/pgforge/internal/compat"
+	"github.com/nos486/pgforge/internal/pki"
+	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgforge/internal/sshx"
+)
+
+// cmdBootstrap prepares servers over SSH: doctor, Standards step, certificates,
+// agent (plan §5, §5c, §1b.3). Host key fingerprints are pinned in
+// <ca-dir>/hostkeys.json on first contact.
+func cmdBootstrap(args []string) error {
+	fs := flag.NewFlagSet("bootstrap", flag.ExitOnError)
+	f := fs.String("f", "", "cluster spec")
+	only := fs.String("server", "", "bootstrap only this server (default: all)")
+	user := fs.String("ssh-user", "root", "SSH user (non-root users need passwordless sudo)")
+	key := fs.String("ssh-key", "", "SSH private key")
+	port := fs.Int("ssh-port", 22, "SSH port")
+	caDir := fs.String("ca", "ca", "internal CA directory (created if missing)")
+	force := fs.Bool("force", false, "continue past failed required prerequisites")
+	pull := fs.Bool("pull", true, "pull the agent image from the registry")
+	skipStd := fs.Bool("skip-standards", false, "do not touch host settings")
+	asJSON := fs.Bool("json", false, "print results as JSON")
+	fs.Parse(args)
+
+	c, err := loadSpec(*f)
+	if err != nil {
+		return err
+	}
+	if fs := c.Validate(); spec.Blocked(fs) {
+		return errors.New("spec has blockers; run pgforge validate")
+	}
+	if *key == "" {
+		return errors.New("-ssh-key is required")
+	}
+	signer, err := sshx.LoadKey(*key)
+	if err != nil {
+		return err
+	}
+	root, err := ca.Load(*caDir)
+	if err != nil {
+		if root, err = ca.New("PGForge Internal CA"); err != nil {
+			return err
+		}
+		if err := root.Save(*caDir); err != nil {
+			return err
+		}
+		fmt.Fprintln(os.Stderr, "created internal CA in", *caDir)
+	}
+	cf, err := compat.Parse(pgforge.CompatYAML)
+	if err != nil {
+		return err
+	}
+	ctl, err := pki.Controller(root)
+	if err != nil {
+		return err
+	}
+	ctlCert, err := tls.X509KeyPair(ctl.CertPEM, ctl.KeyPEM)
+	if err != nil {
+		return err
+	}
+	pins := map[string]string{}
+	pinFile := filepath.Join(*caDir, "hostkeys.json")
+	if b, err := os.ReadFile(pinFile); err == nil {
+		_ = json.Unmarshal(b, &pins)
+	}
+
+	ctx := context.Background()
+	var results []*bootstrap.Result
+	var failed []string
+	for _, s := range c.Servers {
+		if *only != "" && s.Name != *only {
+			continue
+		}
+		fmt.Fprintf(os.Stderr, "==> %s (%s)\n", s.Name, s.IP)
+		cl, err := sshx.Dial(ctx, sshx.Config{Addr: net.JoinHostPort(s.IP, strconv.Itoa(*port)), User: *user, Signer: signer, HostKey: pins[s.Name]})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "    ssh: %v\n", err)
+			failed = append(failed, s.Name)
+			continue
+		}
+		if pins[s.Name] == "" {
+			pins[s.Name] = cl.HostKey
+			fmt.Fprintf(os.Stderr, "    recorded host key %s\n", cl.HostKey)
+		}
+		res, err := bootstrap.Run(ctx, bootstrap.Options{
+			Cluster: c, Server: s, CA: root, Compat: cf, Remote: cl,
+			Force: *force, PullImage: *pull, SkipStandards: *skipStd,
+			Probe: func(ctx context.Context, s spec.Server) (string, error) {
+				ac := agent.NewClient(fmt.Sprintf("https://%s:%d", s.IP, c.Network.Ports.Agent), ctlCert, root.Pool())
+				fc, err := ac.Facts(ctx)
+				if err != nil {
+					return "", err
+				}
+				return fmt.Sprintf("agent %s on %s %s", fc.AgentVer, fc.OSID, fc.OSVersion), nil
+			},
+			Progress: func(st bootstrap.Step) {
+				fmt.Fprintf(os.Stderr, "    %-14s %-7s %s (%s)\n", st.Name, st.Status, st.Detail, st.Duration)
+			},
+		})
+		cl.Close()
+		results = append(results, res)
+		if err != nil {
+			failed = append(failed, s.Name)
+			if errors.Is(err, bootstrap.ErrNotReady) && res != nil {
+				for _, ch := range res.Report.Checks {
+					if ch.Required && ch.Status == "fail" {
+						fmt.Fprintf(os.Stderr, "      FAIL %s: %s\n", ch.Title, ch.Detail)
+					}
+				}
+			}
+		}
+	}
+	if b, err := json.MarshalIndent(pins, "", "  "); err == nil {
+		_ = os.WriteFile(pinFile, b, 0o600)
+	}
+	if *asJSON {
+		_ = json.NewEncoder(os.Stdout).Encode(results)
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("bootstrap failed on: %v", failed)
+	}
+	fmt.Fprintf(os.Stderr, "bootstrap finished at %s\n", time.Now().Format(time.Kitchen))
+	return nil
+}

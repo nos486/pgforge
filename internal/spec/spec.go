@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/nos486/pgforge/internal/version"
 )
 
 // Role is a function a server performs in the cluster.
@@ -63,6 +65,43 @@ func (s Server) Has(r Role) bool {
 		}
 	}
 	return false
+}
+
+// PortsOn returns the ports server s listens on (plan §6.2), for the
+// Prerequisites Doctor's "ports are free" check.
+func (c *Cluster) PortsOn(s Server) []int {
+	p := c.Network.Ports
+	seen := map[int]bool{}
+	var out []int
+	add := func(ports ...int) {
+		for _, x := range ports {
+			if x > 0 && !seen[x] {
+				seen[x] = true
+				out = append(out, x)
+			}
+		}
+	}
+	add(p.Agent)
+	if s.Has(RoleDB) {
+		add(p.Postgres, p.PgBouncer, p.PatroniAPI, p.PgBackRest)
+	}
+	if s.Has(RoleEtcd) {
+		add(p.EtcdClient, p.EtcdPeer, p.EtcdMetrics)
+	}
+	if s.Has(RoleLB) {
+		add(p.HAStats)
+		if !s.Has(RoleDB) { // on colocated nodes HAProxy binds only the VIP address
+			add(p.RW, p.RO)
+		}
+	}
+	if s.Has(RoleRepo) {
+		add(p.PgBackRest)
+	}
+	if s.Has(RoleController) {
+		add(p.Registry)
+	}
+	sort.Ints(out)
+	return out
 }
 
 // Ports are the configurable port numbers of plan §6.2.
@@ -135,6 +174,7 @@ type Images struct {
 	HAProxy    string `yaml:"haproxy" json:"haproxy"`
 	Keepalived string `yaml:"keepalived" json:"keepalived"`
 	PgBouncer  string `yaml:"pgbouncer" json:"pgbouncer"`
+	Agent      string `yaml:"agent" json:"agent"`
 }
 
 // Cluster is the full desired state of one PGForge-managed cluster.
@@ -255,6 +295,9 @@ func (c *Cluster) ApplyDefaults() {
 	}
 	if im.PgBouncer == "" {
 		im.PgBouncer = "pgforge/pgbouncer:1.26"
+	}
+	if im.Agent == "" {
+		im.Agent = "pgforge/pgforge-agent:" + version.Version
 	}
 }
 

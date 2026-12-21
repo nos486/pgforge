@@ -1,0 +1,229 @@
+// Package bootstrap prepares a server over SSH so the controller can manage it
+// through the agent afterwards (plan §1b.3, §5, §5c): run the Prerequisites
+// Doctor, apply the Standards step, install certificates, start the agent and
+// verify it answers over mTLS. Every step is idempotent, so a failed bootstrap
+// is simply run again.
+package bootstrap
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/nos486/pgforge/internal/ca"
+	"github.com/nos486/pgforge/internal/compat"
+	"github.com/nos486/pgforge/internal/doctor"
+	"github.com/nos486/pgforge/internal/pki"
+	"github.com/nos486/pgforge/internal/render"
+	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgforge/internal/sshx"
+	"github.com/nos486/pgforge/internal/standards"
+)
+
+// StepStatus of one bootstrap step.
+type StepStatus string
+
+const (
+	Done    StepStatus = "done"
+	Failed  StepStatus = "failed"
+	Skipped StepStatus = "skipped"
+)
+
+// Step is reported as the bootstrap progresses.
+type Step struct {
+	Name     string        `json:"name"`
+	Status   StepStatus    `json:"status"`
+	Detail   string        `json:"detail,omitempty"`
+	Duration time.Duration `json:"duration"`
+}
+
+// AgentProbe verifies the agent answers over mTLS (agent.Client.Facts in production).
+type AgentProbe func(ctx context.Context, s spec.Server) (string, error)
+
+// Options for one server.
+type Options struct {
+	Cluster *spec.Cluster
+	Server  spec.Server
+	CA      *ca.CA
+	Compat  *compat.File
+	Remote  sshx.Remote
+	// Force continues past failed required doctor checks (recorded in audit).
+	Force bool
+	// SkipStandards leaves host settings alone (re-bootstrap of the agent only).
+	SkipStandards bool
+	// PullImage pulls the agent image from the registry; when false the image
+	// must already be loaded (docker load from the bundle).
+	PullImage bool
+	Probe     AgentProbe
+	// Progress is called after each step.
+	Progress func(Step)
+	// Now is the controller clock for the skew check.
+	Now func() time.Time
+}
+
+// Result of a bootstrap.
+type Result struct {
+	Server string        `json:"server"`
+	Report doctor.Report `json:"report"`
+	Kernel any           `json:"kernel,omitempty"`
+	Steps  []Step        `json:"steps"`
+	OK     bool          `json:"ok"`
+}
+
+// ErrNotReady is returned when required prerequisites fail and Force is off.
+var ErrNotReady = errors.New("bootstrap: server is not ready; fix the failed prerequisites or rerun with force")
+
+// Run bootstraps one server.
+func Run(ctx context.Context, o Options) (*Result, error) {
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	res := &Result{Server: o.Server.Name}
+	step := func(name string, f func() (string, error)) error {
+		start := time.Now()
+		detail, err := f()
+		st := Step{Name: name, Status: Done, Detail: detail, Duration: time.Since(start).Round(time.Millisecond)}
+		if err != nil {
+			st.Status, st.Detail = Failed, err.Error()
+		}
+		res.Steps = append(res.Steps, st)
+		if o.Progress != nil {
+			o.Progress(st)
+		}
+		return err
+	}
+	c, s, r := o.Cluster, o.Server, o.Remote
+
+	// 1. Prerequisites Doctor over SSH.
+	if err := step("prerequisites", func() (string, error) {
+		res.Report = doctor.Run(ctx, sshx.Host{R: r, Ctx: ctx}, doctor.Options{
+			Roles: s.Roles, Compat: o.Compat, PGMaj: c.PGMajor, Ports: c.PortsOn(s),
+			ReferenceTime: o.Now(), Production: c.Profile == spec.ProfileProduction,
+		})
+		var failed []string
+		for _, ch := range res.Report.Checks {
+			if ch.Required && ch.Status == doctor.Fail {
+				failed = append(failed, ch.ID)
+			}
+		}
+		if len(failed) == 0 {
+			return "all required checks passed", nil
+		}
+		msg := "failed: " + strings.Join(failed, ", ")
+		if o.Force {
+			return msg + " (forced)", nil
+		}
+		return "", fmt.Errorf("%w (%s)", ErrNotReady, msg)
+	}); err != nil {
+		return res, err
+	}
+	rhel := res.Report.OS.Family == "rpm"
+	selinux := false
+	for _, ch := range res.Report.Checks {
+		if ch.ID == "sec.selinux" && strings.HasPrefix(ch.Detail, "enforcing") {
+			selinux = true
+		}
+	}
+
+	// 2. Standards step (§5.2).
+	if o.SkipStandards {
+		res.Steps = append(res.Steps, Step{Name: "standards", Status: Skipped})
+	} else if err := step("standards", func() (string, error) {
+		h := standards.Host{Server: s, RHEL: rhel, SELinux: selinux, CAPEM: o.CA.PEM}
+		files, k, err := standards.Files(c, h)
+		if err != nil {
+			return "", err
+		}
+		res.Kernel = k
+		for _, f := range files {
+			if err := sshx.Upload(ctx, r, f.Path, f.Content, f.Mode, f.UID, f.GID); err != nil {
+				return "", fmt.Errorf("%s: %w", f.Path, err)
+			}
+		}
+		script := standards.ApplyScript(c, h)
+		if err := sshx.Upload(ctx, r, "/app/pgforge-agent/data/standards.sh", []byte(script), 0o700, 0, 0); err != nil {
+			return "", err
+		}
+		if _, err := r.Run(ctx, "sh /app/pgforge-agent/data/standards.sh", nil); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("%d files, hugepages=%d, overcommit_memory=%d", len(files), k.NrHugepages, k.OvercommitMemory), nil
+	}); err != nil {
+		return res, err
+	}
+
+	// 3. Certificates (§14).
+	if err := step("certificates", func() (string, error) {
+		files, err := pki.Server(o.CA, c, s)
+		if err != nil {
+			return "", err
+		}
+		for _, f := range files {
+			if err := sshx.Upload(ctx, r, f.Path, f.Content, f.Mode, f.UID, f.GID); err != nil {
+				return "", fmt.Errorf("%s: %w", f.Path, err)
+			}
+		}
+		return fmt.Sprintf("%d files", len(files)), nil
+	}); err != nil {
+		return res, err
+	}
+
+	// 4. Agent.
+	if err := step("agent", func() (string, error) {
+		files, err := render.Server(c, s)
+		if err != nil {
+			return "", err
+		}
+		for _, f := range files {
+			if f.Path == "/app/pgforge-agent/docker-compose.yml" {
+				if err := sshx.Upload(ctx, r, f.Path, f.Content, f.Mode, f.UID, f.GID); err != nil {
+					return "", err
+				}
+			}
+		}
+		cmd := "cd /app/pgforge-agent && "
+		if o.PullImage {
+			cmd += "docker compose pull --quiet && "
+		}
+		cmd += "docker compose up -d --remove-orphans"
+		if _, err := r.Run(ctx, cmd, nil); err != nil {
+			return "", err
+		}
+		return "pgforge-agent started", nil
+	}); err != nil {
+		return res, err
+	}
+
+	// 5. Verify mTLS reachability from the controller.
+	if o.Probe != nil {
+		if err := step("agent-verify", func() (string, error) {
+			var last error
+			for i := 0; i < 10; i++ {
+				v, err := o.Probe(ctx, s)
+				if err == nil {
+					return v, nil
+				}
+				last = err
+				select {
+				case <-ctx.Done():
+					return "", ctx.Err()
+				case <-time.After(time.Duration(i+1) * 500 * time.Millisecond):
+				}
+			}
+			return "", fmt.Errorf("agent not reachable over mTLS: %w", last)
+		}); err != nil {
+			return res, err
+		}
+	}
+	res.OK = true
+	return res, nil
+}
+
+// MarshalReport is a helper for storing the result.
+func (r *Result) MarshalReport() string {
+	b, _ := json.Marshal(r)
+	return string(b)
+}

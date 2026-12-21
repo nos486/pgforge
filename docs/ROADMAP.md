@@ -16,7 +16,7 @@ Based on §16 of the plan. Each phase ships in one or more commits.
 ## Phase 1 — MVP (in progress)
 
 - [x] Prerequisites Doctor and Standards step (§5, §5b, §5c) and the standalone `pgforge-check` (firewalld zone mode, fio fsync test and pairwise network matrix follow with the agent rollout)
-- [ ] Per-node certificates, SSH bootstrap, agent installation
+- [x] Per-node certificates, SSH bootstrap (pinned host keys), agent installation and mTLS verification
 - [ ] Apply: etcd → Patroni/PG → PgBouncer → HAProxy/keepalived; firewall with 60-second rollback and exposure report
 - [ ] Parameter editor: `PATCH /config`, node convergence check, pending_restart and simple rolling restart, rollback
 - [ ] Status dashboard, switchover/restart/reinit

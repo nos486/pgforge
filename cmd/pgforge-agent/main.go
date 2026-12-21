@@ -48,6 +48,7 @@ func run() error {
 	flag.Parse()
 
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	agent.SetHostRoot(*hostRoot)
 	caPEM, err := os.ReadFile(*certDir + "/ca.crt")
 	if err != nil {
 		return err

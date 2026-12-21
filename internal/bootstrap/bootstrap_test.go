@@ -1,0 +1,103 @@
+package bootstrap
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/nos486/pgforge/internal/ca"
+	"github.com/nos486/pgforge/internal/compat"
+	"github.com/nos486/pgforge/internal/spec"
+)
+
+// fakeRemote answers reads for a few files and records uploads and commands.
+type fakeRemote struct {
+	mu      sync.Mutex
+	files   map[string]string
+	uploads map[string]string
+	cmds    []string
+}
+
+func (f *fakeRemote) Run(_ context.Context, cmd string, stdin []byte) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.cmds = append(f.cmds, cmd)
+	switch {
+	case strings.HasPrefix(cmd, "cat -- "):
+		p := strings.Trim(strings.TrimPrefix(cmd, "cat -- "), "'")
+		if s, ok := f.files[p]; ok {
+			return s, nil
+		}
+		return "", errors.New("missing")
+	case strings.Contains(cmd, "&& cat > "):
+		// sshx.Upload: "mkdir -p 'dir' && umask 077 && cat > 'tmp' ... mv -f 'tmp' 'path'"
+		path := cmd[strings.LastIndex(cmd, " '")+2 : len(cmd)-1]
+		f.uploads[path] = string(stdin)
+		return "", nil
+	case strings.HasPrefix(cmd, "sh /app/pgforge-agent/data/standards.sh"), strings.HasPrefix(cmd, "cd /app/pgforge-agent"):
+		return "", nil
+	}
+	return "", errors.New("not available in fake")
+}
+func (f *fakeRemote) Close() error { return nil }
+
+func setup(t *testing.T) (Options, *fakeRemote) {
+	root, _ := ca.New("t")
+	c, err := spec.Load("../../examples/standard.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cf, _ := compat.Load("../../compat.yaml")
+	s, _ := c.Server("pg-node1")
+	fr := &fakeRemote{files: map[string]string{
+		"/etc/os-release":            "ID=\"rhel\"\nVERSION_ID=\"9.4\"\nPRETTY_NAME=\"RHEL 9.4\"\n",
+		"/etc/hostname":              "pg-node1\n",
+		"/proc/sys/kernel/osrelease": "5.14.0-427.el9.x86_64",
+		"/sys/fs/selinux/enforce":    "1",
+	}, uploads: map[string]string{}}
+	return Options{Cluster: c, Server: s, CA: root, Compat: cf, Remote: fr}, fr
+}
+
+func TestNotReadyStops(t *testing.T) {
+	o, fr := setup(t)
+	res, err := Run(context.Background(), o)
+	if !errors.Is(err, ErrNotReady) || res.OK {
+		t.Fatalf("expected not ready, got %v", err)
+	}
+	if len(fr.uploads) != 0 {
+		t.Fatal("nothing may be written when prerequisites fail")
+	}
+}
+
+func TestForcedBootstrap(t *testing.T) {
+	o, fr := setup(t)
+	o.Force = true
+	probed := false
+	o.Probe = func(context.Context, spec.Server) (string, error) { probed = true; return "agent 0.1.0", nil }
+	var steps []string
+	o.Progress = func(s Step) { steps = append(steps, s.Name+":"+string(s.Status)) }
+	res, err := Run(context.Background(), o)
+	if err != nil || !res.OK || !probed {
+		t.Fatalf("bootstrap: %v %+v", err, res.Steps)
+	}
+	if got := strings.Join(steps, " "); got != "prerequisites:done standards:done certificates:done agent:done agent-verify:done" {
+		t.Fatalf("steps %s", got)
+	}
+	for _, p := range []string{
+		"/etc/sysctl.d/90-pgforge.conf", "/etc/docker/daemon.json", "/etc/docker/certs.d/registry.pgforge.local:5000/ca.crt",
+		"/app/pgforge-agent/data/standards.sh", "/app/postgres/config/certs/server.key",
+		"/app/pgforge-agent/config/certs/agent.crt", "/app/pgforge-agent/docker-compose.yml",
+	} {
+		if _, ok := fr.uploads[p]; !ok {
+			t.Errorf("not uploaded: %s", p)
+		}
+	}
+	if !strings.Contains(fr.uploads["/app/pgforge-agent/data/standards.sh"], "semanage fcontext") {
+		t.Error("RHEL + SELinux enforcing must label /app")
+	}
+	if !strings.Contains(fr.uploads["/app/pgforge-agent/docker-compose.yml"], `"10.10.0.11:9443"`) {
+		t.Error("agent must bind the node IP")
+	}
+}

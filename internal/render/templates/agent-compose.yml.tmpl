@@ -1,0 +1,20 @@
+# Rendered by PGForge (plan §1b.3): host network and PID namespace, /app from
+# the host and the Docker socket. Only the controller's client certificate is accepted.
+name: pgforge-agent
+services:
+  pgforge-agent:
+    image: {{ .Image .C.Images.Agent }}
+    container_name: pgforge-agent
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+    command: ["-listen", "{{ .S.IP }}:{{ .P.Agent }}", "-host-root", "/host", "-certs", "/host/app/pgforge-agent/config/certs"]
+    volumes:
+      - /app:/host/app
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /etc/os-release:/host/etc/os-release:ro
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "3", compress: "true" }
