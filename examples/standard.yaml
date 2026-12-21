@@ -52,3 +52,6 @@ parameters:
 #   - { name: app, connection_limit: 100, member_of: [readers] }
 # databases:
 #   - { name: app, owner: app, extensions: [postgis, vector, pg_trgm] }
+# Optional central logs (Loki on the controller, Alloy on every server):
+# monitoring:
+#   loki: { enabled: true, retention_days: 14, ingestion_rate_mb: 4 }
