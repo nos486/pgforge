@@ -1,0 +1,3 @@
+# Rendered by PGForge: one file of scrape jobs per cluster in scrape.d/.
+scrape_config_files:
+  - /config/scrape.d/*.yml

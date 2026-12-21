@@ -1,0 +1,37 @@
+# Rendered by PGForge (plan §8 step 9). Critical alerts repeat every hour,
+# the rest every 4 hours; NodeDown silences the alerts of the same node.
+global:
+  resolve_timeout: 5m
+{{- if .C.Monitoring.SMTPSmarthost }}
+  smtp_smarthost: "{{ .C.Monitoring.SMTPSmarthost }}"
+  smtp_from: "{{ .C.Monitoring.SMTPFrom }}"
+  smtp_require_tls: false
+{{- end }}
+route:
+  receiver: default
+  group_by: [cluster, alertname, node]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers: ['severity="critical"']
+      receiver: default
+      repeat_interval: 1h
+inhibit_rules:
+  - source_matchers: ['alertname="NodeDown"']
+    target_matchers: ['alertname!="NodeDown"']
+    equal: [cluster, node]
+receivers:
+  - name: default
+{{- if .C.Monitoring.WebhookURL }}
+    webhook_configs:
+      - url: "{{ .C.Monitoring.WebhookURL }}"
+        send_resolved: true
+{{- end }}
+{{- if .C.Monitoring.EmailTo }}
+    email_configs:
+{{- range .C.Monitoring.EmailTo }}
+      - to: "{{ . }}"
+        send_resolved: true
+{{- end }}
+{{- end }}

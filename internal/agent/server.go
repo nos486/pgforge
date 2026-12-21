@@ -138,6 +138,18 @@ func (s *Server) Handler() http.Handler {
 		out, err := s.Backup.Info(r.Context())
 		s.reply(w, r, "", out, err)
 	})
+	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+		root := "/"
+		if s.Files != nil {
+			root = s.Files.Root
+		}
+		s.WriteMetrics(w, root, time.Now())
+	})
+	mux.HandleFunc("POST /v1/monitoring/reload", func(w http.ResponseWriter, r *http.Request) {
+		done, err := s.Ops.ReloadMonitoring(r.Context())
+		s.reply(w, r, "monitoring reloaded", map[string][]string{"reloaded": done}, err)
+	})
 	mux.HandleFunc("POST /v1/pg/settings", func(w http.ResponseWriter, r *http.Request) {
 		var req PGSettingsRequest
 		if err := decode(r, &req); err != nil {
@@ -326,4 +338,10 @@ func (c *Client) BackupStatus(ctx context.Context) (*BackupState, error) {
 func (c *Client) BackupInfo(ctx context.Context) (json.RawMessage, error) {
 	var out json.RawMessage
 	return out, c.do(ctx, http.MethodGet, "/v1/backup/info", nil, &out)
+}
+
+// ReloadMonitoring reloads VictoriaMetrics, vmalert and Alertmanager on the controller host.
+func (c *Client) ReloadMonitoring(ctx context.Context) error {
+	var out map[string][]string
+	return c.do(ctx, http.MethodPost, "/v1/monitoring/reload", struct{}{}, &out)
 }

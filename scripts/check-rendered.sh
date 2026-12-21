@@ -69,4 +69,41 @@ if docker info >/dev/null 2>&1 && { docker image inspect haproxy:3.2 >/dev/null 
   done
 else skip "haproxy:3.2 image not available"; fi
 
+# Alert rules, Alertmanager, scrape jobs and exporter TLS config (promtool/amtool:
+#   GOBIN=/somewhere go install github.com/prometheus/prometheus/cmd/promtool@latest
+#   GOBIN=/somewhere go install github.com/prometheus/alertmanager/cmd/amtool@latest).
+PROMTOOL=${PROMTOOL:-$(command -v promtool || true)}
+AMTOOL=${AMTOOL:-$(command -v amtool || true)}
+if [ -n "$PROMTOOL" ] && command -v python3 >/dev/null 2>&1 && command -v openssl >/dev/null 2>&1; then
+  t=$(mktemp -d)
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=t -keyout "$t/k" -out "$t/c" -days 1 >/dev/null 2>&1
+  for f in "$R"/*/app/vmalert/config/rules/*.yml; do
+    [ -f "$f" ] || continue
+    if "$PROMTOOL" check rules "$f" >/dev/null 2>&1; then ok "rules $f"; else bad "rules $f"; "$PROMTOOL" check rules "$f" || true; fi
+  done
+  for f in "$R"/*/app/victoriametrics/config/scrape.d/*.yml; do
+    [ -f "$f" ] || continue
+    python3 - "$f" "$t" <<'PY'
+import sys, yaml
+jobs = yaml.safe_load(open(sys.argv[1]))
+for j in jobs:
+    if "tls_config" in j:
+        j["tls_config"] = {"ca_file": sys.argv[2] + "/c", "cert_file": sys.argv[2] + "/c", "key_file": sys.argv[2] + "/k"}
+yaml.safe_dump({"scrape_configs": jobs}, open(sys.argv[2] + "/prom.yml", "w"))
+PY
+    if "$PROMTOOL" check config --syntax-only "$t/prom.yml" >/dev/null 2>&1; then ok "scrape $f"; else bad "scrape $f"; "$PROMTOOL" check config --syntax-only "$t/prom.yml" || true; fi
+  done
+  for f in "$R"/*/app/exporters/config/web.yml; do
+    sed -e "s|/etc/exporter/certs/exporter.crt|$t/c|; s|/etc/exporter/certs/exporter.key|$t/k|; s|/etc/exporter/certs/ca.crt|$t/c|" "$f" > "$t/web.yml"
+    if "$PROMTOOL" check web-config "$t/web.yml" >/dev/null 2>&1; then ok "web-config $f"; else bad "web-config $f"; fi
+  done
+  rm -rf "$t"
+else skip "promtool not available (rules, scrape jobs, exporter TLS)"; fi
+if [ -n "$AMTOOL" ]; then
+  for f in "$R"/*/app/alertmanager/config/alertmanager.yml; do
+    [ -f "$f" ] || continue
+    if "$AMTOOL" check-config "$f" >/dev/null 2>&1; then ok "alertmanager $f"; else bad "alertmanager $f"; "$AMTOOL" check-config "$f" || true; fi
+  done
+else skip "amtool not available"; fi
+
 exit $fail

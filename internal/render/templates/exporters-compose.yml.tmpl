@@ -1,0 +1,68 @@
+# Rendered by PGForge (plan §6.2, §12): metrics exporters. Each listens on the
+# node's internal IP only, with TLS and a required client certificate
+# (only the controller's VictoriaMetrics scrapes them; nftables agrees).
+name: exporters
+services:
+  node-exporter:
+    image: {{ .Image .C.Images.NodeExporter }}
+    container_name: node-exporter
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+    user: "65534:65534"
+    command:
+      - --path.rootfs=/host
+      - --web.listen-address={{ .S.IP }}:9100
+      - --web.config.file=/etc/exporter/web.yml
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run|var/lib/docker/.+)($|/)
+    volumes:
+      - /:/host:ro,rslave
+      - ./config:/etc/exporter:ro
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3", compress: "true" }
+{{- if .S.Has "db" }}
+
+  postgres-exporter:
+    image: {{ .Image .C.Images.PostgresExporter }}
+    container_name: postgres-exporter
+    restart: unless-stopped
+    network_mode: host
+    user: "65534:65534"
+    command:
+      - --web.listen-address={{ .S.IP }}:9187
+      - --web.config.file=/etc/exporter/web.yml
+      - --collector.database_wraparound
+      - --collector.stat_wal_receiver
+    environment:
+      DATA_SOURCE_URI: "{{ .S.IP }}:{{ .P.Postgres }}/postgres?sslmode=require"
+      DATA_SOURCE_USER: pgforge_monitor
+      DATA_SOURCE_PASS: ${MONITOR_PASSWORD}
+    volumes:
+      - ./config:/etc/exporter:ro
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3", compress: "true" }
+
+  pgbouncer-exporter:
+    image: {{ .Image .C.Images.PgBouncerExporter }}
+    container_name: pgbouncer-exporter
+    restart: unless-stopped
+    network_mode: host
+    user: "65534:65534"
+    command:
+      - --web.listen-address={{ .S.IP }}:9127
+      - --web.config.file=/etc/exporter/web.yml
+      - --pgBouncer.connectionString=postgres://pgforge_monitor:${MONITOR_PASSWORD}@{{ .S.IP }}:{{ .P.PgBouncer }}/pgbouncer?sslmode=require
+    volumes:
+      - ./config:/etc/exporter:ro
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3", compress: "true" }
+{{- end }}

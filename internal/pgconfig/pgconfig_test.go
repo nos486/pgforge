@@ -475,3 +475,5 @@ func (simNode) BackupStatus(context.Context) (*agent.BackupState, error) {
 func (simNode) BackupInfo(context.Context) (json.RawMessage, error) {
 	return json.RawMessage(`[]`), nil
 }
+
+func (simNode) ReloadMonitoring(context.Context) error { return nil }

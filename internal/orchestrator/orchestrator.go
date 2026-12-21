@@ -34,6 +34,7 @@ type Node interface {
 	BackupRun(ctx context.Context, req agent.BackupRequest) (*agent.BackupRun, error)
 	BackupStatus(ctx context.Context) (*agent.BackupState, error)
 	BackupInfo(ctx context.Context) (json.RawMessage, error)
+	ReloadMonitoring(ctx context.Context) error
 }
 
 // Prober performs health-check GETs (Patroni REST API, etcd /health).
@@ -200,6 +201,9 @@ func (r *Rollout) run(ctx context.Context) (string, error) {
 	if err := r.loadBalancers(ctx, changed); err != nil {
 		return primary, err
 	}
+	if err := r.monitoring(ctx); err != nil {
+		return primary, err
+	}
 	r.emit("done", "", OK, "cluster is up; primary is "+primary)
 	return primary, nil
 }
@@ -280,9 +284,12 @@ func (r *Rollout) firewall(ctx context.Context) error {
 func Images(c *spec.Cluster, s spec.Server) []string {
 	set := map[string]bool{}
 	add := func(ref string) { set[c.Images.Registry+"/"+ref] = true }
+	add(c.Images.NodeExporter)
 	if s.Has(spec.RoleDB) {
 		add(c.Images.Postgres)
 		add(c.Images.PgBouncer)
+		add(c.Images.PostgresExporter)
+		add(c.Images.PgBouncerExporter)
 	}
 	if s.Has(spec.RoleEtcd) {
 		add(c.Images.Etcd)
@@ -464,6 +471,23 @@ func (r *Rollout) backupStanza(ctx context.Context) error {
 			}
 		}
 		return "stanza " + r.Cluster.Backup.Stanza + " ready, WAL archiving checked", nil
+	})
+}
+
+// monitoring starts the exporters everywhere and makes the controller's
+// VictoriaMetrics, vmalert and Alertmanager pick up the rendered configuration.
+func (r *Rollout) monitoring(ctx context.Context) error {
+	if err := r.forEach(ctx, "exporters", r.Cluster.Servers, func(ctx context.Context, s spec.Server) (string, error) {
+		return "", r.Nodes[s.Name].ComposeUp(ctx, "exporters", false)
+	}); err != nil {
+		return err
+	}
+	ctrl := r.Cluster.With(spec.RoleController)
+	if len(ctrl) == 0 {
+		return nil
+	}
+	return r.forEach(ctx, "monitoring", ctrl[:1], func(ctx context.Context, s spec.Server) (string, error) {
+		return "scrape jobs and alert rules reloaded", r.Nodes[s.Name].ReloadMonitoring(ctx)
 	})
 }
 

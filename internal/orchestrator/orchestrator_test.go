@@ -224,6 +224,7 @@ func TestRolloutOrder(t *testing.T) {
 	before("backup "+repo+" check", "up "+db[0].Name+" pgbouncer")
 	before("up "+db[len(db)-1].Name+" pgbouncer", "up "+lbs[0].Name+" haproxy")
 	before("up "+lbs[0].Name+" keepalived", "up "+lbs[1].Name+" haproxy")
+	before("up "+lbs[1].Name+" keepalived", "up "+db[0].Name+" exporters")
 	if w.index("reload "+lbs[0].Name) < 0 {
 		t.Error("first rollout writes haproxy.cfg, so HAProxy should be reloaded")
 	}
@@ -334,3 +335,5 @@ func (fakeNode) BackupStatus(context.Context) (*agent.BackupState, error) {
 func (fakeNode) BackupInfo(context.Context) (json.RawMessage, error) {
 	return json.RawMessage(`[]`), nil
 }
+
+func (fakeNode) ReloadMonitoring(context.Context) error { return nil }

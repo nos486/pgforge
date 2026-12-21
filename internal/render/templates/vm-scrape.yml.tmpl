@@ -1,0 +1,68 @@
+# Rendered by PGForge for cluster {{ .C.Name }}: VictoriaMetrics scrape jobs
+# (included through scrape_config_files). Every target needs the controller's
+# client certificate except etcd's plain metrics listener on the internal IP.
+{{- $tls := "  tls_config:\n    ca_file: /config/certs/ca.crt\n    cert_file: /config/certs/scrape.crt\n    key_file: /config/certs/scrape.key" }}
+{{- $c := .C }}
+- job_name: {{ .C.Name }}-node
+  scrape_interval: {{ .C.Monitoring.ScrapeInterval }}
+  scheme: https
+{{ $tls }}
+  static_configs:
+{{- range .C.Servers }}
+    - targets: ["{{ .IP }}:9100"]
+      labels: { cluster: "{{ $c.Name }}", node: "{{ .Name }}", job: "node" }
+{{- end }}
+- job_name: {{ .C.Name }}-agent
+  scrape_interval: 60s
+  scheme: https
+{{ $tls }}
+  static_configs:
+{{- range .C.Servers }}
+    - targets: ["{{ .IP }}:{{ $c.Network.Ports.Agent }}"]
+      labels: { cluster: "{{ $c.Name }}", node: "{{ .Name }}", job: "agent" }
+{{- end }}
+- job_name: {{ .C.Name }}-postgres
+  scrape_interval: {{ .C.Monitoring.ScrapeInterval }}
+  scheme: https
+{{ $tls }}
+  static_configs:
+{{- range .DB }}
+    - targets: ["{{ .IP }}:9187"]
+      labels: { cluster: "{{ $c.Name }}", node: "{{ .Name }}", job: "postgres" }
+{{- end }}
+- job_name: {{ .C.Name }}-pgbouncer
+  scrape_interval: {{ .C.Monitoring.ScrapeInterval }}
+  scheme: https
+{{ $tls }}
+  static_configs:
+{{- range .DB }}
+    - targets: ["{{ .IP }}:9127"]
+      labels: { cluster: "{{ $c.Name }}", node: "{{ .Name }}", job: "pgbouncer" }
+{{- end }}
+- job_name: {{ .C.Name }}-patroni
+  scrape_interval: {{ .C.Monitoring.ScrapeInterval }}
+  scheme: https
+{{ $tls }}
+  static_configs:
+{{- range .DB }}
+    - targets: ["{{ .IP }}:{{ $c.Network.Ports.PatroniAPI }}"]
+      labels: { cluster: "{{ $c.Name }}", node: "{{ .Name }}", job: "patroni" }
+{{- end }}
+- job_name: {{ .C.Name }}-etcd
+  scrape_interval: {{ .C.Monitoring.ScrapeInterval }}
+  static_configs:
+{{- range .Etcd }}
+    - targets: ["{{ .IP }}:{{ $c.Network.Ports.EtcdMetrics }}"]
+      labels: { cluster: "{{ $c.Name }}", node: "{{ .Name }}", job: "etcd" }
+{{- end }}
+{{- if .LB }}
+- job_name: {{ .C.Name }}-haproxy
+  scrape_interval: {{ .C.Monitoring.ScrapeInterval }}
+  scheme: https
+{{ $tls }}
+  static_configs:
+{{- range .LB }}
+    - targets: ["{{ .IP }}:{{ $c.Network.Ports.HAStats }}"]
+      labels: { cluster: "{{ $c.Name }}", node: "{{ .Name }}", job: "haproxy" }
+{{- end }}
+{{- end }}

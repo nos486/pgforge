@@ -3,6 +3,10 @@ COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 LDFLAGS := -s -w -X github.com/nos486/pgforge/internal/version.Version=$(VERSION) -X github.com/nos486/pgforge/internal/version.Commit=$(COMMIT)
 PG_MAJOR ?= 18
 PG_IMAGE ?= pgforge/postgres:$(PG_MAJOR)
+# Keep in step with the spec defaults (internal/spec).
+NODE_EXPORTER ?= v1.13.1
+PG_EXPORTER   ?= v0.21.1
+PGB_EXPORTER  ?= v0.12.1
 
 .PHONY: all build test lint render-example check check-rendered smoke images image-postgres catalog bundle clean
 
@@ -41,6 +45,11 @@ images: image-postgres
 	docker build -t pgforge/haproxy:3.2 images/haproxy
 	docker build -t pgforge/keepalived:2.3 images/keepalived
 	docker build -t pgforge/pgbouncer:1.26 images/pgbouncer
+	# Exporters are mirrored from upstream under the pgforge/ names the spec defaults to.
+	for p in "quay.io/prometheus/node-exporter:$(NODE_EXPORTER) pgforge/node-exporter:$(NODE_EXPORTER)" \
+	         "quay.io/prometheuscommunity/postgres-exporter:$(PG_EXPORTER) pgforge/postgres-exporter:$(PG_EXPORTER)" \
+	         "quay.io/prometheuscommunity/pgbouncer-exporter:$(PGB_EXPORTER) pgforge/pgbouncer-exporter:$(PGB_EXPORTER)"; do \
+	  set -- $$p; docker pull -q $$1 && docker tag $$1 $$2; done
 	docker build --target controller -t pgforge/pgforge:$(VERSION) --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) .
 	docker build --target agent -t pgforge/pgforge-agent:$(VERSION) --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) .
 
@@ -51,7 +60,7 @@ catalog: build
 bundle: build
 	bin/pgforge bundle build -key pgforge-signing.key -pg $(PG_MAJOR) \
 	  -bin bin/pgforge,bin/pgforge-agent -include deploy,docs,examples \
-	  -images $(PG_IMAGE),pgforge/etcd:3.6,pgforge/haproxy:3.2,pgforge/keepalived:2.3,pgforge/pgbouncer:1.26,pgforge/pgforge:$(VERSION),pgforge/pgforge-agent:$(VERSION)
+	  -images $(PG_IMAGE),pgforge/etcd:3.6,pgforge/haproxy:3.2,pgforge/keepalived:2.3,pgforge/pgbouncer:1.26,pgforge/node-exporter:$(NODE_EXPORTER),pgforge/postgres-exporter:$(PG_EXPORTER),pgforge/pgbouncer-exporter:$(PGB_EXPORTER),pgforge/pgforge:$(VERSION),pgforge/pgforge-agent:$(VERSION)
 
 clean:
 	rm -rf bin rendered

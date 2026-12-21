@@ -180,6 +180,21 @@ type Images struct {
 	Keepalived string `yaml:"keepalived" json:"keepalived"`
 	PgBouncer  string `yaml:"pgbouncer" json:"pgbouncer"`
 	Agent      string `yaml:"agent" json:"agent"`
+	// Exporters (plan §6.2: 9100/9187/9127), mirrored into the registry.
+	NodeExporter      string `yaml:"node_exporter" json:"node_exporter"`
+	PostgresExporter  string `yaml:"postgres_exporter" json:"postgres_exporter"`
+	PgBouncerExporter string `yaml:"pgbouncer_exporter" json:"pgbouncer_exporter"`
+}
+
+// Monitoring configures metrics and alert delivery (plan §8 step 9).
+type Monitoring struct {
+	ScrapeInterval string `yaml:"scrape_interval" json:"scrape_interval"`
+	// WebhookURL receives every alert (Alertmanager webhook format).
+	WebhookURL string `yaml:"webhook_url,omitempty" json:"webhook_url,omitempty"`
+	// Email delivery through an internal SMTP relay.
+	SMTPSmarthost string   `yaml:"smtp_smarthost,omitempty" json:"smtp_smarthost,omitempty"`
+	SMTPFrom      string   `yaml:"smtp_from,omitempty" json:"smtp_from,omitempty"`
+	EmailTo       []string `yaml:"email_to,omitempty" json:"email_to,omitempty"`
 }
 
 // Cluster is the full desired state of one PGForge-managed cluster.
@@ -195,6 +210,7 @@ type Cluster struct {
 	Replication      Replication       `yaml:"replication" json:"replication"`
 	Backup           Backup            `yaml:"backup" json:"backup"`
 	Images           Images            `yaml:"images" json:"images"`
+	Monitoring       Monitoring        `yaml:"monitoring" json:"monitoring"`
 	Parameters       map[string]string `yaml:"parameters,omitempty" json:"parameters,omitempty"`
 	ExtraHBA         []string          `yaml:"extra_hba,omitempty" json:"extra_hba,omitempty"`
 }
@@ -306,6 +322,18 @@ func (c *Cluster) ApplyDefaults() {
 	}
 	if im.Agent == "" {
 		im.Agent = "pgforge/pgforge-agent:" + version.Version
+	}
+	if im.NodeExporter == "" {
+		im.NodeExporter = "pgforge/node-exporter:v1.13.1"
+	}
+	if im.PostgresExporter == "" {
+		im.PostgresExporter = "pgforge/postgres-exporter:v0.21.1"
+	}
+	if im.PgBouncerExporter == "" {
+		im.PgBouncerExporter = "pgforge/pgbouncer-exporter:v0.12.1"
+	}
+	if c.Monitoring.ScrapeInterval == "" {
+		c.Monitoring.ScrapeInterval = "30s"
 	}
 }
 

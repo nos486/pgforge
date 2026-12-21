@@ -45,10 +45,13 @@ services:
     container_name: victoriametrics
     restart: unless-stopped
     user: "1004:1004"
-    command: ["-storageDataPath=/storage", "-retentionPeriod=90d", "-httpListenAddr=127.0.0.1:8428"]
+    # Scrape jobs per cluster are rendered into /app/victoriametrics/config/scrape.d by Apply.
+    command: ["-storageDataPath=/storage", "-retentionPeriod=90d", "-httpListenAddr=127.0.0.1:8428",
+              "-promscrape.config=/config/scrape.yml", "-promscrape.configCheckInterval=30s"]
     network_mode: host
     volumes:
       - /app/victoriametrics/data:/storage
+      - /app/victoriametrics/config:/config:ro
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
 
@@ -60,7 +63,7 @@ services:
     network_mode: host
     command: ["-rule=/rules/*.yml", "-datasource.url=http://127.0.0.1:8428",
               "-remoteWrite.url=http://127.0.0.1:8428", "-notifier.url=http://127.0.0.1:9093",
-              "-httpListenAddr=127.0.0.1:8880"]
+              "-httpListenAddr=127.0.0.1:8880", "-configCheckInterval=1m"]
     volumes:
       - /app/vmalert/config/rules:/rules:ro
     cap_drop: [ALL]

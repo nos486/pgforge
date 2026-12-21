@@ -42,6 +42,10 @@ const (
 	UIDEtcd      = 1001
 	UIDPgBouncer = 1002
 	UIDHAProxy   = 99
+	// UIDNobody runs the exporters.
+	UIDNobody          = 65534
+	UIDVictoriaMetrics = 1004
+	UIDAlertmanager    = 1005
 )
 
 // Secret returns the placeholder the agent replaces with a secret value.
@@ -230,6 +234,21 @@ func Server(c *spec.Cluster, s spec.Server) ([]File, error) {
 			return nil, err
 		}
 		files = append(files, File{Path: BackupJobPath, Mode: 0o600, UID: 0, GID: 0, Content: job})
+	}
+	if s.Has(spec.RoleController) {
+		items = append(items,
+			item{"/app/victoriametrics/config/scrape.yml", "vm-scrape-main.yml", 0o640, UIDVictoriaMetrics},
+			item{"/app/victoriametrics/config/scrape.d/" + c.Name + ".yml", "vm-scrape.yml.tmpl", 0o640, UIDVictoriaMetrics},
+			item{"/app/vmalert/config/rules/" + c.Name + ".yml", "vmalert-rules.yml.tmpl", 0o640, UIDVictoriaMetrics},
+			item{"/app/alertmanager/config/alertmanager.yml", "alertmanager.yml.tmpl", 0o640, UIDAlertmanager},
+		)
+	}
+	items = append(items,
+		item{"/app/exporters/docker-compose.yml", "exporters-compose.yml.tmpl", 0o640, 0},
+		item{"/app/exporters/config/web.yml", "exporter-web.yml", 0o644, 0},
+	)
+	if s.Has(spec.RoleDB) {
+		items = append(items, item{"/app/exporters/.env", "exporters-env.tmpl", 0o600, 0})
 	}
 	items = append(items,
 		item{"/app/pgforge-agent/config/nftables.nft", "nftables.nft.tmpl", 0o600, 0},

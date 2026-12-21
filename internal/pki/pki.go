@@ -71,6 +71,12 @@ func Server(root *ca.CA, c *spec.Cluster, s spec.Server) ([]render.File, error) 
 			i.put("/app/pgforge-agent/config/certs/ca.crt", 0, 0o644, root.PEM)
 			return i.pair("/app/pgforge-agent/config/certs", "agent", 0, host(s, ca.Server))
 		},
+		func() error {
+			// Exporters: TLS server certificate; scrapes need the controller's client certificate.
+			d := "/app/exporters/config/certs"
+			i.put(d+"/ca.crt", render.UIDNobody, 0o644, root.PEM)
+			return i.pair(d, "exporter", render.UIDNobody, host(s, ca.Server))
+		},
 	}
 	if s.Has(spec.RoleDB) {
 		d := "/app/postgres/config/certs"
@@ -136,6 +142,11 @@ func Server(root *ca.CA, c *spec.Cluster, s spec.Server) ([]render.File, error) 
 			}
 		}
 		steps = append(steps, func() error {
+			// VictoriaMetrics scrapes with a controller client certificate.
+			d := "/app/victoriametrics/config/certs"
+			i.put(d+"/ca.crt", render.UIDVictoriaMetrics, 0o644, root.PEM)
+			return i.pair(d, "scrape", render.UIDVictoriaMetrics, ca.Request{CommonName: CNController, Usage: ca.Client})
+		}, func() error {
 			i.put("/app/registry/config/certs/ca.crt", 1003, 0o644, root.PEM)
 			return i.pair("/app/registry/config/certs", "registry", 1003, ca.Request{CommonName: host, DNSNames: []string{host}, IPs: []string{s.IP}, Usage: ca.Server})
 		})
