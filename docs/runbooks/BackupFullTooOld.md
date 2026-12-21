@@ -2,7 +2,7 @@
 
 > No successful full backup in the last 8 days.
 
-**Severity:** critical · **Fires when:** the newest successful full backup is older than 8 days, or none exists, for 1h · **Plan:** §11.17
+**Severity:** critical · **Fires when:** the newest successful full backup on a repository (`repo` label) is older than 8 days, or none exists, for 1h · **Plan:** §11.17
 
 ## What it means
 
@@ -19,12 +19,14 @@ go away. If no full backup exists at all, the cluster cannot be restored.
 1. Panel **Backups**: last runs, results, errors and the next scheduled run.
 2. On the repository host:
    ```sh
-   docker exec pgbackrest pgbackrest --stanza=<stanza> info
+   docker exec pgbackrest pgbackrest --stanza=<stanza> --repo=<1|2> info
    ls -t /app/pgbackrest/logs/ | head
    tail -100 /app/pgbackrest/logs/<stanza>-backup.log
    ```
 3. Common causes:
-   - repository disk full;
+   - repository disk full ([RepoDiskUsage](RepoDiskUsage.md));
+   - repo2 only: MinIO down, the S3 store unreachable, expired or wrong credentials, the bucket
+     removed (`Run repo2-init` from the panel re-creates an empty bucket; run a full backup next);
    - a stale lock from an interrupted run;
    - the backup standby unreachable;
    - archiving broken ([PgArchiveFailing](PgArchiveFailing.md));

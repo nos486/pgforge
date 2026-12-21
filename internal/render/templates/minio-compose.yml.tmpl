@@ -1,0 +1,23 @@
+# Rendered by PGForge (plan §2, §4.1): MinIO, the S3 store of the second
+# pgBackRest repository (backup.repo2.type minio). TLS with a certificate
+# from the internal CA, bound to this server's cluster address only. The
+# data directory should be a mount of its own.
+name: minio
+services:
+  minio:
+    image: {{ .Image .C.Images.MinIO }}
+    container_name: minio
+    restart: unless-stopped
+    network_mode: host
+    init: true
+    user: "1006:1006"
+    command: ["server", "/data", "--address", "{{ .S.IP }}:{{ .MinIOPort }}", "--certs-dir", "/certs"]
+    env_file: .env
+    volumes:
+      - ./config/certs:/certs:ro
+      - ./data:/data
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: { max-size: "50m", max-file: "5", compress: "true" }

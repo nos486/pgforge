@@ -92,6 +92,7 @@ var minimums = map[spec.Role]minimum{
 	spec.RoleEtcd:       {2, 4 * 1024},
 	spec.RoleLB:         {2, 2 * 1024},
 	spec.RoleRepo:       {4, 8 * 1024},
+	spec.RoleMinIO:      {2, 4 * 1024},
 	spec.RoleController: {4, 8 * 1024},
 }
 

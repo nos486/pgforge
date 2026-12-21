@@ -42,7 +42,7 @@ func (m MembershipChange) Empty() bool {
 
 // managedRoles may only change by adding or removing the node; etcd
 // membership is the one role that changes in place.
-var managedRoles = []spec.Role{spec.RoleDB, spec.RoleLB, spec.RoleRepo, spec.RoleController}
+var managedRoles = []spec.Role{spec.RoleDB, spec.RoleLB, spec.RoleRepo, spec.RoleController, spec.RoleMinIO}
 
 // DiffMembership compares two versions. replace names servers rebuilt on a
 // new machine (same name and roles, possibly a new IP).
@@ -492,8 +492,8 @@ func (m *Membership) preflight(ctx context.Context, ch MembershipChange) error {
 	}
 	for _, n := range append(append([]string{}, ch.Remove...), ch.Replace...) {
 		s, _ := m.Before.Server(n)
-		if s.Has(spec.RoleRepo) || s.Has(spec.RoleController) {
-			return fail(n, "%s runs the backup repository or the controller; moving those is not part of node membership changes", n)
+		if s.Has(spec.RoleRepo) || s.Has(spec.RoleController) || s.Has(spec.RoleMinIO) {
+			return fail(n, "%s runs a backup repository or the controller; moving those is not part of node membership changes", n)
 		}
 	}
 	etcdChanges := len(ch.EtcdAdd)+len(ch.EtcdRemove) > 0

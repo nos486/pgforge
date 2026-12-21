@@ -98,6 +98,7 @@ type data struct {
 	LB       []spec.Server
 	Peers    []spec.Server
 	Repo     spec.Server
+	MinIO    spec.Server
 	Ctrl     spec.Server
 	Priority int
 }
@@ -110,6 +111,9 @@ func (d data) NodeSets() []string {
 	}
 	if d.Repo.IP != "" {
 		out = append(out, "repo_nodes")
+	}
+	if d.MinIO.IP != "" && d.MinIO.IP != d.Repo.IP {
+		out = append(out, "minio_nodes")
 	}
 	return out
 }
@@ -166,6 +170,9 @@ func newData(c *spec.Cluster, s spec.Server) data {
 	if r := c.With(spec.RoleController); len(r) > 0 {
 		d.Ctrl = r[0]
 	}
+	if r := c.With(spec.RoleMinIO); len(r) > 0 {
+		d.MinIO = r[0]
+	}
 	return d
 }
 
@@ -200,7 +207,8 @@ func Server(c *spec.Cluster, s spec.Server) ([]File, error) {
 			item{"/app/postgres/config/callbacks/on_role_change.sh", "on_role_change.sh", 0o750, UIDPostgres},
 			// Holds role passwords after secret substitution, so owner-only.
 			item{"/app/postgres/config/callbacks/post_bootstrap.sh", "post_bootstrap.sh", 0o700, UIDPostgres},
-			item{"/app/pgbackrest/config/pgbackrest.conf", "pgbackrest-db.conf.tmpl", 0o640, UIDPostgres},
+			// Holds the S3 keys and cipher passphrase of repo2 when it is configured.
+			item{"/app/pgbackrest/config/pgbackrest.conf", "pgbackrest-db.conf.tmpl", 0o600, UIDPostgres},
 			item{"/app/pgbouncer/docker-compose.yml", "pgbouncer-compose.yml.tmpl", 0o640, 0},
 			item{"/app/pgbouncer/.env", "env.tmpl", 0o600, 0},
 			item{"/app/pgbouncer/config/pgbouncer.ini", "pgbouncer.ini.tmpl", 0o600, UIDPgBouncer},
@@ -275,6 +283,11 @@ func Server(c *spec.Cluster, s spec.Server) ([]File, error) {
 			return nil, err
 		}
 	}
+	rf, err := repo2Files(d)
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, rf...)
 	lf, err := lokiFiles(d)
 	if err != nil {
 		return nil, err

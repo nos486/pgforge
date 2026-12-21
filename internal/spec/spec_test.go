@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -139,5 +140,70 @@ func TestLokiSettings(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("Loki without a controller accepted")
+	}
+}
+
+func TestRepo2Settings(t *testing.T) {
+	c := load(t)
+	c.Backup.Repo2 = Repo2{Type: Repo2MinIO}
+	c.ApplyDefaults()
+	if fs := c.Validate(); !has(fs, "backup.repo2", Blocker) {
+		t.Fatalf("minio without a minio server accepted: %v", fs)
+	}
+	c.Servers = append(c.Servers, Server{Name: "minio", IP: "10.10.0.7", Roles: []Role{RoleMinIO}})
+	if fs := c.Validate(); Blocked(fs) {
+		t.Fatalf("%v", fs)
+	}
+	r := c.Backup.Repo2
+	if r.Bucket != "pgbackrest" || r.URIStyle != "path" || r.Path != "/pgf-main" || r.RetentionFull != c.Backup.RetentionFull || c.Images.MinIO == "" {
+		t.Fatalf("defaults: %+v %q", r, c.Images.MinIO)
+	}
+	if ep := c.Repo2Endpoint(); ep != "10.10.0.7:9000" {
+		t.Fatal(ep)
+	}
+	if got := c.PortsOn(c.Servers[len(c.Servers)-1]); !slices.Contains(got, MinIOPort) {
+		t.Fatalf("ports %v", got)
+	}
+
+	// MinIO on the repository host works, with a warning.
+	c2 := load(t)
+	for i := range c2.Servers {
+		if c2.Servers[i].Name == "repo" {
+			c2.Servers[i].Roles = append(c2.Servers[i].Roles, RoleMinIO)
+		}
+	}
+	c2.Backup.Repo2 = Repo2{Type: Repo2MinIO}
+	c2.ApplyDefaults()
+	if fs := c2.Validate(); Blocked(fs) || !has(fs, "backup.repo2", Warning) {
+		t.Fatalf("%v", fs)
+	}
+
+	// External S3.
+	c3 := load(t)
+	c3.Backup.Repo2 = Repo2{Type: Repo2S3, Endpoint: "https://s3.example"}
+	c3.ApplyDefaults()
+	if fs := c3.Validate(); !has(fs, "backup.repo2", Blocker) {
+		t.Fatal("endpoint with a scheme accepted")
+	}
+	c3.Backup.Repo2.Endpoint = "s3.example.internal:9443"
+	if fs := c3.Validate(); Blocked(fs) {
+		t.Fatalf("%v", fs)
+	}
+	if c3.Backup.Repo2.URIStyle != "host" || len(c3.OperatorSecrets()) != 2 || c3.Repo2Endpoint() != "s3.example.internal:9443" {
+		t.Fatalf("%+v", c3.Backup.Repo2)
+	}
+	for _, bad := range []Repo2{{Type: "ftp"}, {Type: Repo2S3, Endpoint: "s3", Bucket: "Bad_Bucket"}, {Type: Repo2S3, Endpoint: "s3", Path: "../x"}} {
+		c4 := load(t)
+		c4.Backup.Repo2 = bad
+		c4.ApplyDefaults()
+		if fs := c4.Validate(); !has(fs, "backup.repo2", Blocker) {
+			t.Errorf("%+v accepted", bad)
+		}
+	}
+	// A minio server without repo2 is a mistake.
+	c5 := load(t)
+	c5.Servers = append(c5.Servers, Server{Name: "minio", IP: "10.10.0.7", Roles: []Role{RoleMinIO}})
+	if fs := c5.Validate(); !has(fs, "backup.repo2", Blocker) {
+		t.Fatal("stray minio role accepted")
 	}
 }

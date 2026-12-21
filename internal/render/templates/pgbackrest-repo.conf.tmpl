@@ -7,6 +7,7 @@ repo1-retention-diff={{ .C.Backup.RetentionDiff }}
 repo1-cipher-type=aes-256-cbc
 repo1-cipher-pass={{ secret "pgbackrest_cipher" }}
 {{- end }}
+{{- template "pgbackrest-repo2" . }}
 compress-type={{ .C.Backup.CompressType }}
 compress-level={{ .C.Backup.CompressLevel }}
 process-max={{ .C.Backup.ProcessMax }}

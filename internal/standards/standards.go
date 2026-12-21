@@ -250,6 +250,13 @@ func appDirs(s spec.Server) []dirSpec {
 	if s.Has(spec.RoleRepo) {
 		d = append(d, dirSpec{"/app/pgbackrest/data/repo", 999, "0750"})
 	}
+	if s.Has(spec.RoleMinIO) {
+		// MinIO (backup repo2): data should be a mount of its own.
+		d = append(d,
+			dirSpec{"/app/minio/config/certs", 1006, "0700"},
+			dirSpec{"/app/minio/data", 1006, "0750"},
+		)
+	}
 	if s.Has(spec.RoleEtcd) {
 		d = append(d,
 			dirSpec{"/app/etcd/config/certs", 1001, "0700"},

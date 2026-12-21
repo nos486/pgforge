@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -40,7 +41,7 @@ func (s *Server) backupNode(r *http.Request) (*spec.Cluster, *spec.Server, orche
 
 // backupStatus combines the agent's schedule state with `pgbackrest info`.
 func (s *Server) backupStatus(w http.ResponseWriter, r *http.Request) {
-	_, repo, node, _, err := s.backupNode(r)
+	c, repo, node, _, err := s.backupNode(r)
 	if err != nil {
 		writeStoreErr(w, err)
 		return
@@ -51,6 +52,9 @@ func (s *Server) backupStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := map[string]any{"repository": repo.Name, "status": st}
+	if r2 := s.repo2Summary(r.Context(), c); r2 != nil {
+		out["repo2"] = r2
+	}
 	if info, err := node.BackupInfo(r.Context()); err == nil {
 		out["info"] = json.RawMessage(info)
 	} else {
@@ -63,9 +67,18 @@ func (s *Server) backupStatus(w http.ResponseWriter, r *http.Request) {
 func (s *Server) backupRun(w http.ResponseWriter, r *http.Request) {
 	kind := r.URL.Query().Get("kind")
 	switch kind {
-	case agent.KindFull, agent.KindDiff, agent.KindIncr, agent.KindCheck, agent.KindRestoreTest, agent.KindStanzaCreate:
+	case agent.KindFull, agent.KindDiff, agent.KindIncr, agent.KindCheck, agent.KindRestoreTest, agent.KindStanzaCreate, agent.KindRepo2Init:
 	default:
-		writeErr(w, http.StatusBadRequest, fmt.Errorf("kind must be full, diff, incr, check, stanza-create or restore-test"))
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("kind must be full, diff, incr, check, stanza-create, restore-test or repo2-init"))
+		return
+	}
+	repo := 0
+	switch q := r.URL.Query().Get("repo"); q {
+	case "", "all":
+	case "1", "2":
+		repo = int(q[0] - '0')
+	default:
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("repo must be 1, 2 or all"))
 		return
 	}
 	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
@@ -73,16 +86,109 @@ func (s *Server) backupRun(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
 		return
 	}
-	c, repo, node, version, err := s.backupNode(r)
+	c, host, node, version, err := s.backupNode(r)
 	if err != nil {
 		writeStoreErr(w, err)
+		return
+	}
+	if repo == 2 && !c.Backup.Repo2.Enabled() {
+		writeErr(w, http.StatusBadRequest, agent.ErrNoRepo2)
+		return
+	}
+	if repo != 0 && kind != agent.KindFull && kind != agent.KindDiff && kind != agent.KindIncr {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("only full, diff and incr backups run on one repository"))
 		return
 	}
 	poll := s.BackupPoll
 	if poll <= 0 {
 		poll = 5 * time.Second
 	}
+	if repo != 0 {
+		reason += repoLabel(repo)
+	}
 	s.startJob(w, r, "backup", c.Name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
-		return "", runBackupAndWait(ctx, node, repo.Name, kind, poll, emit)
+		return "", runBackupAndWait(ctx, node, host.Name, kind, repo, poll, emit)
 	})
+}
+
+type repo2Credentials struct {
+	Key    string `json:"key"`
+	Secret string `json:"secret"`
+}
+
+// putRepo2Credentials stores the access key of an external S3 store
+// (backup.repo2.type s3). PGForge never generates them; the next Apply
+// writes them into pgbackrest.conf. MinIO's keys are generated instead.
+func (s *Server) putRepo2Credentials(w http.ResponseWriter, r *http.Request) {
+	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	if reason == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		return
+	}
+	row, err := s.Store.GetCluster(r.Context(), r.PathValue("name"))
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	c, _, err := parseSpec(strings.NewReader(row.Spec))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if c.Backup.Repo2.Type != spec.Repo2S3 {
+		writeErr(w, http.StatusBadRequest, errors.New("credentials are set only for backup.repo2.type s3; MinIO's keys are generated"))
+		return
+	}
+	var body repo2Credentials
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<14)).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if !validS3Credential(body.Key, 3, 128) || !validS3Credential(body.Secret, 8, 256) {
+		writeErr(w, http.StatusBadRequest, errors.New("key (3-128) and secret (8-256) are printable characters without spaces"))
+		return
+	}
+	for name, v := range map[string]string{spec.SecretRepo2Key: body.Key, spec.SecretRepo2KeySecret: body.Secret} {
+		if err := s.Store.PutSecret(r.Context(), c.Name, name, v); err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+	}
+	_ = s.Store.Audit(r.Context(), actor(r), "backup.repo2-credentials", c.Name, "S3 access key of repo2 set (key "+maskKey(body.Key)+"): "+reason)
+	writeJSON(w, http.StatusOK, map[string]any{"set": true, "next": "apply the cluster to write them into pgbackrest.conf"})
+}
+
+func validS3Credential(v string, min, max int) bool {
+	if len(v) < min || len(v) > max {
+		return false
+	}
+	for _, r := range v {
+		if r <= ' ' || r > '~' {
+			return false
+		}
+	}
+	return true
+}
+
+// maskKey shows the first four characters of an access key id for the audit trail.
+func maskKey(k string) string {
+	if len(k) <= 4 {
+		return "****"
+	}
+	return k[:4] + "****"
+}
+
+// repo2Summary is what the panel shows about the second repository.
+func (s *Server) repo2Summary(ctx context.Context, c *spec.Cluster) map[string]any {
+	r := c.Backup.Repo2
+	if !r.Enabled() {
+		return nil
+	}
+	out := map[string]any{"type": r.Type, "endpoint": c.Repo2Endpoint(), "bucket": r.Bucket, "path": r.Path,
+		"retention_full": r.RetentionFull, "retention_diff": r.RetentionDiff}
+	if r.Type == spec.Repo2S3 {
+		have, err := s.Store.Secrets(ctx, c.Name)
+		out["credentials_set"] = err == nil && have[spec.SecretRepo2Key] != "" && have[spec.SecretRepo2KeySecret] != ""
+	}
+	return out
 }

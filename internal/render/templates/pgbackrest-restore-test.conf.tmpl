@@ -7,6 +7,7 @@ repo1-path={{ .C.Backup.RepoPath }}
 repo1-cipher-type=aes-256-cbc
 repo1-cipher-pass={{ secret "pgbackrest_cipher" }}
 {{- end }}
+{{- template "pgbackrest-repo2" . }}
 process-max={{ .C.Backup.ProcessMax }}
 log-level-console=warn
 log-level-file=info

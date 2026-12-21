@@ -106,6 +106,9 @@ func (c *Cluster) PortsOn(s Server) []int {
 	if s.Has(RoleController) {
 		add(p.Registry)
 	}
+	if s.Has(RoleMinIO) {
+		add(MinIOPort)
+	}
 	sort.Ints(out)
 	return out
 }
@@ -180,6 +183,8 @@ type Backup struct {
 	CompressLevel       int    `yaml:"compress_level" json:"compress_level"`
 	RepoPath            string `yaml:"repo_path" json:"repo_path"`
 	CipherRequired      bool   `yaml:"cipher" json:"cipher"`
+	// Repo2 is the optional second repository (MinIO or external S3).
+	Repo2 Repo2 `yaml:"repo2,omitempty" json:"repo2,omitzero"`
 }
 
 // Images pins the container image references (by digest after bundle build).
@@ -199,6 +204,8 @@ type Images struct {
 	// the Alloy shipper on every server.
 	Loki  string `yaml:"loki,omitempty" json:"loki,omitempty"`
 	Alloy string `yaml:"alloy,omitempty" json:"alloy,omitempty"`
+	// MinIO for backup.repo2.type minio.
+	MinIO string `yaml:"minio,omitempty" json:"minio,omitempty"`
 }
 
 // Monitoring configures metrics and alert delivery (plan §8 step 9).
@@ -471,6 +478,7 @@ func (c *Cluster) ApplyDefaults() {
 		c.Monitoring.ScrapeInterval = "30s"
 	}
 	c.lokiDefaults()
+	c.repo2Defaults()
 	if b.CompressType == "" {
 		b.CompressType = "zst"
 	}
@@ -816,7 +824,8 @@ func (c *Cluster) Validate() []Finding {
 			}
 		}
 	}
-	return append(fs, c.validateLoki()...)
+	fs = append(fs, c.validateLoki()...)
+	return append(fs, c.validateRepo2()...)
 }
 
 // validIdent accepts an empty name or a PostgreSQL identifier that can be

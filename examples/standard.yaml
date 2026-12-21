@@ -55,3 +55,6 @@ parameters:
 # Optional central logs (Loki on the controller, Alloy on every server):
 # monitoring:
 #   loki: { enabled: true, retention_days: 14, ingestion_rate_mb: 4 }
+# Optional second backup repository on MinIO (add a server with roles: [minio]) or external S3:
+# backup:
+#   repo2: { type: minio, retention_full: 4 }

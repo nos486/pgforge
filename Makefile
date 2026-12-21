@@ -10,6 +10,8 @@ PGB_EXPORTER  ?= v0.12.1
 # Optional central logs (monitoring.loki).
 LOKI          ?= 3.7.0
 ALLOY         ?= v1.22.0
+# Optional second backup repository (backup.repo2.type minio).
+MINIO         ?= RELEASE.2025-10-15T17-29-55Z
 
 .PHONY: all build test lint render-example check check-rendered smoke images image-postgres catalog bundle clean
 
@@ -48,6 +50,7 @@ images: image-postgres
 	docker build -t pgforge/haproxy:3.2 images/haproxy
 	docker build -t pgforge/keepalived:2.3 images/keepalived
 	docker build -t pgforge/pgbouncer:1.26 images/pgbouncer
+	docker build -t pgforge/minio:$(MINIO) --build-arg MINIO_RELEASE=$(MINIO) images/minio
 	# Exporters are mirrored from upstream under the pgforge/ names the spec defaults to.
 	for p in "quay.io/prometheus/node-exporter:$(NODE_EXPORTER) pgforge/node-exporter:$(NODE_EXPORTER)" \
 	         "quay.io/prometheuscommunity/postgres-exporter:$(PG_EXPORTER) pgforge/postgres-exporter:$(PG_EXPORTER)" \
@@ -65,7 +68,7 @@ catalog: build
 bundle: build
 	bin/pgforge bundle build -key pgforge-signing.key -pg $(PG_MAJOR) \
 	  -bin bin/pgforge,bin/pgforge-agent -include deploy,docs,examples \
-	  -images $(PG_IMAGE),pgforge/etcd:3.6,pgforge/haproxy:3.2,pgforge/keepalived:2.3,pgforge/pgbouncer:1.26,pgforge/node-exporter:$(NODE_EXPORTER),pgforge/postgres-exporter:$(PG_EXPORTER),pgforge/pgbouncer-exporter:$(PGB_EXPORTER),pgforge/loki:$(LOKI),pgforge/alloy:$(ALLOY),pgforge/pgforge:$(VERSION),pgforge/pgforge-agent:$(VERSION)
+	  -images $(PG_IMAGE),pgforge/etcd:3.6,pgforge/haproxy:3.2,pgforge/keepalived:2.3,pgforge/pgbouncer:1.26,pgforge/node-exporter:$(NODE_EXPORTER),pgforge/postgres-exporter:$(PG_EXPORTER),pgforge/pgbouncer-exporter:$(PGB_EXPORTER),pgforge/loki:$(LOKI),pgforge/alloy:$(ALLOY),pgforge/minio:$(MINIO),pgforge/pgforge:$(VERSION),pgforge/pgforge-agent:$(VERSION)
 
 clean:
 	rm -rf bin rendered

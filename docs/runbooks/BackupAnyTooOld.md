@@ -2,7 +2,7 @@
 
 > No successful backup of any type in the last 26 hours.
 
-**Severity:** critical · **Fires when:** the newest successful full, diff or incr backup is older than 26 hours, for 30m · **Plan:** §11.17
+**Severity:** critical · **Fires when:** the newest successful full, diff or incr backup on a repository (`repo` label) is older than 26 hours, for 30m · **Plan:** §11.17
 
 ## What it means
 

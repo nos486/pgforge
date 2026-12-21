@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -42,6 +43,8 @@ const (
 	KindStanzaCreate = "stanza-create"
 	KindCheck        = "check"
 	KindRestoreTest  = "restore-test"
+	// KindRepo2Init creates repo2's bucket when it does not exist yet.
+	KindRepo2Init = "repo2-init"
 )
 
 const (
@@ -65,6 +68,9 @@ type BackupRun struct {
 type BackupState struct {
 	Running string                `json:"running,omitempty"`
 	Last    map[string]*BackupRun `json:"last"`
+	// Repo2 holds the last backup runs on the second repository; Last
+	// holds repo1's (and the operations that are not per repository).
+	Repo2 map[string]*BackupRun `json:"repo2,omitempty"`
 	// Next is the next scheduled time per kind, in the cluster's time zone.
 	Next map[string]time.Time `json:"next,omitempty"`
 }
@@ -75,7 +81,13 @@ type BackupRequest struct {
 	// Wait runs synchronously (stanza-create, check); otherwise the run
 	// continues in the background and /v1/backup/status reports it.
 	Wait bool `json:"wait,omitempty"`
+	// Repo limits a backup to one repository (1 or 2); 0 backs up to every
+	// configured repository, repo1 first.
+	Repo int `json:"repo,omitempty"`
 }
+
+// ErrNoRepo2 means the request names repo2 but none is configured.
+var ErrNoRepo2 = errors.New("this cluster has no second repository (backup.repo2)")
 
 // ErrBusy means another pgBackRest operation is running.
 var ErrBusy = errors.New("another backup operation is running")
@@ -109,6 +121,9 @@ func (b *Backup) loadState() {
 			b.state.Last = map[string]*BackupRun{}
 		}
 	}
+	if b.state.Repo2 == nil {
+		b.state.Repo2 = map[string]*BackupRun{}
+	}
 	b.state.Running = ""
 }
 
@@ -131,6 +146,13 @@ func (b *Backup) Status(now time.Time) BackupState {
 	for k, v := range b.state.Last {
 		c := *v
 		st.Last[k] = &c
+	}
+	for k, v := range b.state.Repo2 {
+		if st.Repo2 == nil {
+			st.Repo2 = map[string]*BackupRun{}
+		}
+		c := *v
+		st.Repo2[k] = &c
 	}
 	if j, err := b.job(); err == nil {
 		loc := location(j.Timezone)
@@ -163,14 +185,21 @@ func scheduleOf(j *render.BackupJobSpec) map[string]string {
 	return m
 }
 
-// Start runs an operation; with Wait it blocks until done.
+// Start runs an operation; with Wait it blocks until done. A backup with a
+// second repository runs on repo1 and then on repo2 (each repository keeps
+// its own result, and repo2 runs even when repo1 failed); the returned run
+// is the first repository's.
 func (b *Backup) Start(ctx context.Context, r BackupRequest, trigger string) (*BackupRun, error) {
 	switch r.Kind {
-	case KindFull, KindDiff, KindIncr, KindStanzaCreate, KindCheck, KindRestoreTest:
+	case KindFull, KindDiff, KindIncr, KindStanzaCreate, KindCheck, KindRestoreTest, KindRepo2Init:
 	default:
 		return nil, fmt.Errorf("unknown backup operation %q", r.Kind)
 	}
 	j, err := b.job()
+	if err != nil {
+		return nil, err
+	}
+	repos, err := backupRepos(j, r)
 	if err != nil {
 		return nil, err
 	}
@@ -181,31 +210,80 @@ func (b *Backup) Start(ctx context.Context, r BackupRequest, trigger string) (*B
 		return nil, fmt.Errorf("%w: %s", ErrBusy, b.running)
 	}
 	b.running = r.Kind
-	run := &BackupRun{Kind: r.Kind, Trigger: trigger, Started: time.Now().UTC()}
+	now := time.Now().UTC()
+	runs := make([]*BackupRun, len(repos))
+	for i := range repos {
+		runs[i] = &BackupRun{Kind: r.Kind, Trigger: trigger, Started: now}
+	}
+	first := *runs[0]
 	b.mu.Unlock()
 
 	exec := func(ctx context.Context) *BackupRun {
-		out, err := b.do(ctx, j, r.Kind)
-		now := time.Now().UTC()
-		run.Finished, run.OK, run.Output = &now, err == nil, tail(out, 4096)
-		if err != nil {
-			run.Error = err.Error()
+		for i, repo := range repos {
+			run := runs[i]
+			if i > 0 {
+				run.Started = time.Now().UTC()
+			}
+			out, err := b.do(ctx, j, r.Kind, repo)
+			fin := time.Now().UTC()
+			b.mu.Lock()
+			run.Finished, run.OK, run.Output = &fin, err == nil, tail(out, 4096)
+			if err != nil {
+				run.Error = err.Error()
+			}
+			if repo == 2 && r.Kind != KindRepo2Init {
+				b.state.Repo2[r.Kind] = run
+			} else {
+				b.state.Last[r.Kind] = run
+			}
+			if i == len(repos)-1 {
+				b.running = ""
+			}
+			b.saveState()
+			b.mu.Unlock()
+			if b.Log != nil {
+				b.Log.Info("backup operation finished", "kind", r.Kind, "repo", max(repo, 1), "trigger", trigger, "ok", run.OK, "err", run.Error)
+			}
 		}
 		b.mu.Lock()
-		b.running = ""
-		b.state.Last[r.Kind] = run
-		b.saveState()
-		b.mu.Unlock()
-		if b.Log != nil {
-			b.Log.Info("backup operation finished", "kind", r.Kind, "trigger", trigger, "ok", run.OK, "err", run.Error)
-		}
-		return run
+		defer b.mu.Unlock()
+		c := *runs[0]
+		return &c
 	}
 	if r.Wait {
 		return exec(ctx), nil
 	}
 	go exec(context.Background())
-	return run, nil
+	return &first, nil
+}
+
+// backupRepos lists the repositories an operation runs on, in order. 0
+// means "not per repository" (stanza-create and check cover every
+// repository; the restore test reads repo1).
+func backupRepos(j *render.BackupJobSpec, r BackupRequest) ([]int, error) {
+	if r.Repo < 0 || r.Repo > 2 {
+		return nil, fmt.Errorf("repo must be 1 or 2, not %d", r.Repo)
+	}
+	if (r.Repo == 2 || r.Kind == KindRepo2Init) && j.Repo2 == "" {
+		return nil, ErrNoRepo2
+	}
+	switch r.Kind {
+	case KindFull, KindDiff, KindIncr:
+	case KindRepo2Init:
+		return []int{2}, nil
+	default:
+		if r.Repo != 0 {
+			return nil, fmt.Errorf("%s is not run per repository", r.Kind)
+		}
+		return []int{0}, nil
+	}
+	switch {
+	case j.Repo2 == "":
+		return []int{0}, nil
+	case r.Repo != 0:
+		return []int{r.Repo}, nil
+	}
+	return []int{1, 2}, nil
 }
 
 func tail(s string, n int) string {
@@ -215,10 +293,13 @@ func tail(s string, n int) string {
 	return "..." + s[len(s)-n:]
 }
 
-func (b *Backup) do(ctx context.Context, j *render.BackupJobSpec, kind string) (string, error) {
+func (b *Backup) do(ctx context.Context, j *render.BackupJobSpec, kind string, repo int) (string, error) {
 	pgbr := func(args ...string) (string, error) {
-		full := append([]string{"exec", "pgbackrest", "pgbackrest", "--stanza=" + j.Stanza}, args...)
-		return b.X.Exec(ctx, "docker", full...)
+		full := []string{"exec", "pgbackrest", "pgbackrest", "--stanza=" + j.Stanza}
+		if repo > 0 {
+			full = append(full, "--repo="+strconv.Itoa(repo))
+		}
+		return b.X.Exec(ctx, "docker", append(full, args...)...)
 	}
 	switch kind {
 	case KindStanzaCreate:
@@ -229,17 +310,26 @@ func (b *Backup) do(ctx context.Context, j *render.BackupJobSpec, kind string) (
 		return pgbr("--type="+kind, "backup")
 	case KindRestoreTest:
 		return b.restoreTest(ctx, j)
+	case KindRepo2Init:
+		return b.repo2Init(ctx)
 	}
 	return "", fmt.Errorf("unknown operation %q", kind)
 }
 
-// Info returns `pgbackrest info --output=json`.
-func (b *Backup) Info(ctx context.Context) (json.RawMessage, error) {
+// Info returns `pgbackrest info --output=json` of every repository.
+func (b *Backup) Info(ctx context.Context) (json.RawMessage, error) { return b.InfoRepo(ctx, 0) }
+
+// InfoRepo returns `pgbackrest info --output=json` of one repository (0: all).
+func (b *Backup) InfoRepo(ctx context.Context, repo int) (json.RawMessage, error) {
 	j, err := b.job()
 	if err != nil {
 		return nil, err
 	}
-	out, err := b.X.Exec(ctx, "docker", "exec", "pgbackrest", "pgbackrest", "--stanza="+j.Stanza, "--output=json", "info")
+	args := []string{"exec", "pgbackrest", "pgbackrest", "--stanza=" + j.Stanza, "--output=json"}
+	if repo > 0 {
+		args = append(args, "--repo="+strconv.Itoa(repo))
+	}
+	out, err := b.X.Exec(ctx, "docker", append(args, "info")...)
 	if err != nil {
 		return nil, err
 	}
@@ -278,9 +368,14 @@ func (b *Backup) restoreTest(ctx context.Context, j *render.BackupJobSpec) (stri
 		"-v", "/app/pgbackrest/data/repo:" + j.RepoPath + ":ro",
 		"-v", restoreDir + ":/restore",
 	}
+	repo := []string{}
+	if j.Repo2 != "" {
+		repo = []string{"--repo=1"} // no network here: the local repository only
+	}
 	started := time.Now()
 	args := append([]string{"run", "--rm", "--network", "none", "--user", "999:999"}, mounts...)
-	args = append(args, j.Image, "pgbackrest", "--stanza="+j.Stanza, "--link-map=pg_wal=/restore/wal", "--log-level-console=info", "restore")
+	args = append(args, j.Image, "pgbackrest", "--stanza="+j.Stanza)
+	args = append(append(args, repo...), "--link-map=pg_wal=/restore/wal", "--log-level-console=info", "restore")
 	out, err := b.X.Exec(ctx, "docker", args...)
 	step("restore: %s", strings.TrimSpace(tail(out, 1500)))
 	if err != nil {

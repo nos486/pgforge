@@ -25,11 +25,12 @@ var rolePorts = map[spec.Role][]int{
 	spec.RoleEtcd:       {2379, 2380, 2381},
 	spec.RoleLB:         {5432, 5433, 7000},
 	spec.RoleRepo:       {8432},
+	spec.RoleMinIO:      {9000},
 	spec.RoleController: {443, 5000},
 }
 
 func main() {
-	roles := flag.String("roles", "db,etcd", "comma-separated roles of this server: db, etcd, lb, repo, controller")
+	roles := flag.String("roles", "db,etcd", "comma-separated roles of this server: db, etcd, lb, repo, minio, controller")
 	ports := flag.String("ports", "", "comma-separated ports that must be free (default: from the roles)")
 	asJSON := flag.Bool("json", false, "print the report as JSON")
 	script := flag.String("script", "", "write the prerequisites script to this file (e.g. prereq-$(hostname).sh)")

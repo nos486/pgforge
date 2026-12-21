@@ -24,6 +24,10 @@ type BackupJobSpec struct {
 	Image    string `json:"image"`
 	PGBin    string `json:"pg_bin"`
 	RepoPath string `json:"repo_path"`
+	// Repo2 is the type of the second repository ("" when there is none):
+	// scheduled backups then run on repo1 and then on repo2, and the agent
+	// creates repo2's bucket. Its options are in pgbackrest.conf.
+	Repo2 string `json:"repo2,omitempty"`
 }
 
 // BackupJob renders BackupJobPath.
@@ -40,6 +44,7 @@ func BackupJob(c *spec.Cluster) ([]byte, error) {
 		RestoreTest: off(c.Backup.RestoreTestSchedule),
 		Image:       c.Images.Registry + "/" + c.Images.Postgres, RepoPath: c.Backup.RepoPath,
 		PGBin: fmt.Sprintf("/usr/lib/postgresql/%d/bin", c.PGMajor),
+		Repo2: c.Backup.Repo2.Type,
 	}
 	b, err := json.MarshalIndent(j, "", "  ")
 	return append(b, '\n'), err

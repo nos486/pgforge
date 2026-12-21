@@ -174,6 +174,19 @@ func (s *Server) pitrStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// pitrRepo resolves the repository of a target: repo2 must be configured,
+// and with two repositories an unset repo means repo1, so the pre-check and
+// the restore read the same one.
+func pitrRepo(c *spec.Cluster, t *agent.PITRTarget) error {
+	switch {
+	case t.Repo == 2 && !c.Backup.Repo2.Enabled():
+		return agent.ErrNoRepo2
+	case t.Repo == 0 && c.Backup.Repo2.Enabled():
+		t.Repo = 1
+	}
+	return nil
+}
+
 // pitrCheck runs the pre-checks for a target (read-only).
 func (s *Server) pitrCheck(w http.ResponseWriter, r *http.Request) {
 	var t agent.PITRTarget
@@ -188,6 +201,10 @@ func (s *Server) pitrCheck(w http.ResponseWriter, r *http.Request) {
 	pc, code, err := s.pitrContext(r)
 	if err != nil {
 		writeErr(w, code, err)
+		return
+	}
+	if err := pitrRepo(pc.c, &t); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	res, err := pc.repoAg.PITRCheck(r.Context(), t)
@@ -221,6 +238,10 @@ func (s *Server) pitrSide(w http.ResponseWriter, r *http.Request) {
 	pc, code, err := s.pitrContext(r)
 	if err != nil {
 		writeErr(w, code, err)
+		return
+	}
+	if err := pitrRepo(pc.c, &body.Target); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	chk, err := pc.repoAg.PITRCheck(r.Context(), body.Target)
@@ -323,6 +344,10 @@ func (s *Server) pitrInPlaceRequest(w http.ResponseWriter, r *http.Request) {
 	pc, code, err := s.pitrContext(r)
 	if err != nil {
 		writeErr(w, code, err)
+		return
+	}
+	if err := pitrRepo(pc.c, &body.Target); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	if body.Confirm != pc.c.Name {
@@ -534,7 +559,7 @@ func (s *Server) inPlaceJob(pc *pitrCtx, req *PITRRequest) jobFunc {
 
 		// 7. full backup on the new timeline
 		if repoNode, ok := pc.conn.Nodes[pc.repo.Name]; ok {
-			if err := runBackupAndWait(ctx, repoNode, pc.repo.Name, agent.KindFull, poll, emit); err != nil {
+			if err := runBackupAndWait(ctx, repoNode, pc.repo.Name, agent.KindFull, 0, poll, emit); err != nil {
 				return fail("backup", pc.repo.Name, err, req.Node+" runs as the primary; the other nodes are stopped until a full backup exists")
 			}
 		}
@@ -605,11 +630,12 @@ func waitState(ctx context.Context, ex *pgconfig.Executor, poll, limit time.Dura
 }
 
 // runBackupAndWait starts a backup on the repository host and follows it.
-func runBackupAndWait(ctx context.Context, node orchestrator.Node, repo, kind string, poll time.Duration, emit func(orchestrator.Event)) error {
-	emit(orchestrator.Event{Stage: "backup", Node: repo, Status: orchestrator.Started, Detail: kind})
-	run, err := node.BackupRun(ctx, agent.BackupRequest{Kind: kind})
+// repo is 0 for every configured repository, or 1 or 2.
+func runBackupAndWait(ctx context.Context, node orchestrator.Node, host, kind string, repo int, poll time.Duration, emit func(orchestrator.Event)) error {
+	emit(orchestrator.Event{Stage: "backup", Node: host, Status: orchestrator.Started, Detail: kind + repoLabel(repo)})
+	run, err := node.BackupRun(ctx, agent.BackupRequest{Kind: kind, Repo: repo})
 	if err != nil {
-		emit(orchestrator.Event{Stage: "backup", Node: repo, Status: orchestrator.Failed, Detail: err.Error()})
+		emit(orchestrator.Event{Stage: "backup", Node: host, Status: orchestrator.Failed, Detail: err.Error()})
 		return err
 	}
 	for {
@@ -622,17 +648,48 @@ func runBackupAndWait(ctx context.Context, node orchestrator.Node, repo, kind st
 		if err != nil {
 			continue // the repository host may be busy; keep waiting
 		}
-		last := st.Last[kind]
-		if st.Running == kind || last == nil || last.Started.Before(run.Started) {
+		if st.Running == kind {
 			continue
 		}
-		if !last.OK {
-			emit(orchestrator.Event{Stage: "backup", Node: repo, Status: orchestrator.Failed, Detail: last.Error})
-			return fmt.Errorf("%s failed: %s", kind, last.Error)
+		// The runs of this request: repo1's (or the only one) and repo2's.
+		type result struct {
+			name string
+			run  *agent.BackupRun
 		}
-		emit(orchestrator.Event{Stage: "backup", Node: repo, Status: orchestrator.OK, Detail: strings.TrimSpace(last.Output)})
+		var results []result
+		if repo != 2 {
+			results = append(results, result{"", st.Last[kind]})
+		}
+		if repo == 2 || (repo == 0 && st.Repo2[kind] != nil && !st.Repo2[kind].Started.Before(run.Started)) {
+			results = append(results, result{" on repo2", st.Repo2[kind]})
+		}
+		if len(results) == 0 || results[0].run == nil || results[0].run.Started.Before(run.Started) {
+			continue
+		}
+		var failed []string
+		for _, r := range results {
+			if r.run == nil || r.run.Started.Before(run.Started) {
+				continue
+			}
+			if !r.run.OK {
+				failed = append(failed, kind+r.name+": "+r.run.Error)
+				emit(orchestrator.Event{Stage: "backup", Node: host, Status: orchestrator.Failed, Detail: kind + r.name + ": " + r.run.Error})
+				continue
+			}
+			emit(orchestrator.Event{Stage: "backup", Node: host, Status: orchestrator.OK, Detail: strings.TrimSpace(r.run.Output)})
+		}
+		if len(failed) > 0 {
+			return fmt.Errorf("%s failed: %s", kind, strings.Join(failed, "; "))
+		}
 		return nil
 	}
+}
+
+func repoLabel(repo int) string {
+	if repo == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" on repo%d", repo)
 }
 
 // dcsDeletePrefix removes every key under prefix through the etcd v3 JSON
