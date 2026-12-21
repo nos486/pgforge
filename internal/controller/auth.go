@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nos486/pgforge/internal/ctlha"
 	"github.com/nos486/pgforge/internal/store"
 	"github.com/nos486/pgforge/internal/totp"
 )
@@ -111,6 +112,12 @@ var routePerms = map[string]string{
 	"POST /api/v1/settings/ldap/test":      PermAdmin,
 	"GET /api/v1/controller/backups":       PermAdmin,
 	"POST /api/v1/controller/backups":      PermAdmin,
+
+	"GET /api/v1/controller/ha":                  PermAdmin,
+	"POST /api/v1/controller/standbys":           PermAdmin,
+	"DELETE /api/v1/controller/standbys/{sname}": PermAdmin,
+	"POST /api/v1/controller/replica":            PermReplicate,
+	"POST /api/v1/controller/demote":             PermReplicate,
 }
 
 // Session lifetimes.
@@ -186,6 +193,9 @@ func (s *Server) authenticate(r *http.Request) (*Principal, error) {
 		}
 		return &Principal{User: "admin", Role: "admin", Kind: "bootstrap", Perms: Roles["admin"]}, nil
 	}
+	if strings.HasPrefix(tok, ctlha.TokenPrefix) {
+		return s.standbyPrincipal(r.Context(), tok)
+	}
 	se, err := s.Store.LookupSession(r.Context(), tok, SessionIdle)
 	if err != nil {
 		return nil, errors.New("unauthorized")
@@ -217,6 +227,9 @@ func (s *Server) auth(api *http.ServeMux) http.Handler {
 		}
 		r = r.WithContext(withPrincipal(r.Context(), p))
 		setPathValues(r, pattern)
+		if s.refuseWhenFenced(w, r, pattern) {
+			return
+		}
 		if s.holdForApproval(w, r, p, pattern) {
 			return
 		}
