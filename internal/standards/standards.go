@@ -27,7 +27,7 @@ type Host struct {
 	Server  spec.Server
 	SwapMB  int  // from the Prerequisites Doctor
 	RHEL    bool // rpm family: SELinux labels, tuned, dnf-automatic
-	SELinux bool // enforcing
+	SELinux bool // enforcing: label /app, load the PGForge module, Docker selinux-enabled
 	// CAPEM is the internal CA; when set, Docker trusts the local registry with it.
 	CAPEM []byte
 }
@@ -135,6 +135,13 @@ WantedBy=basic.target
 		"default-address-pools":    []map[string]any{{"base": "172.30.0.0/16", "size": 24}},
 		"icc":                      false,
 		"max-concurrent-downloads": 3,
+	}
+	if h.labels() {
+		// Docker labels containers (container_t) only with this on (plan §5b.3).
+		daemon["selinux-enabled"] = true
+		if m := selinuxModule(c, s); m != "" {
+			add(SELinuxModulePath, 0o644, m)
+		}
 	}
 	dj, _ := json.MarshalIndent(daemon, "", "  ")
 	add("/etc/docker/daemon.json", 0o644, string(dj)+"\n")
@@ -303,10 +310,10 @@ func ApplyScript(c *spec.Cluster, h Host) string {
 	b.WriteString("systemctl enable --now irqbalance 2>/dev/null || true\n")
 	b.WriteString("systemctl enable chronyd 2>/dev/null || systemctl enable chrony\nsystemctl restart chronyd 2>/dev/null || systemctl restart chrony\n")
 
-	if h.RHEL && h.SELinux {
-		b.WriteString("\n# ---- SELinux: label /app once for containers (plan §5b.3) ----\n")
-		b.WriteString("semanage fcontext -l | grep -q '^/app(/.\\*)?' || semanage fcontext -a -t container_file_t '/app(/.*)?'\nrestorecon -R /app\n")
+	if h.labels() {
+		b.WriteString(selinuxScript(c, h))
 	}
+	b.WriteString(firewalldScript(c))
 
 	b.WriteString("\n# ---- Docker: daemon.json changed? restart (live-restore keeps containers up) ----\n")
 	b.WriteString("systemctl enable docker\nsystemctl restart docker\n")
