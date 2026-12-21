@@ -45,6 +45,12 @@ var fourEyesRules = map[string]fourEyesRule{
 	"PUT /api/v1/clusters/{name}/etcd": always("change the etcd members of"),
 	// A failover drill on a cluster not marked chaos.non_production (chaos.go).
 	"POST /api/v1/clusters/{name}/drills": drillFourEyes,
+	"POST /api/v1/clusters/{name}/upgrade": func(s *Server, r *http.Request, body []byte) (bool, string) {
+		var b upgradeBody
+		_ = json.Unmarshal(body, &b)
+		return true, fmt.Sprintf("upgrade %s to PostgreSQL %d", r.PathValue("name"), b.To)
+	},
+	"POST /api/v1/clusters/{name}/upgrade/rollback": always("roll back the major upgrade of (writes since the upgrade are lost)"),
 	"POST /api/v1/clusters/{name}/members/{member}/reinit": func(s *Server, r *http.Request, _ []byte) (bool, string) {
 		return true, "reinitialize " + r.PathValue("member") + " of " + r.PathValue("name") + " from the primary"
 	},

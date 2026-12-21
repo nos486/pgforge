@@ -44,7 +44,8 @@ type Server struct {
 	Guard   *DiskGuard
 	PITR    *PITR
 	// Chaos injects and undoes failover drill faults (chaos.go).
-	Chaos *Chaos
+	Chaos   *Chaos
+	Upgrade *Upgrade
 	// Metrics queries the local VictoriaMetrics (controller host only).
 	Metrics *correlate.Client
 	Log     *slog.Logger
@@ -250,6 +251,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	s.activityRoutes(mux)
 	s.pitrRoutes(mux)
+	s.upgradeRoutes(mux)
 	s.metricsRoutes(mux)
 	s.queryRoutes(mux)
 	s.chaosRoutes(mux)
