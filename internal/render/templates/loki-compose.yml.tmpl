@@ -1,0 +1,27 @@
+# Rendered by PGForge (plan §4.2, §11.10): optional Loki on the controller
+# (monitoring.loki.enabled). Data stays in the loki-data volume under the
+# Docker data root.
+name: loki
+services:
+  loki:
+    image: {{ .Image .C.Images.Loki }}
+    container_name: loki
+    restart: unless-stopped
+    network_mode: host
+    user: "10001:10001"
+    command: ["-config.file=/etc/loki/loki.yml"]
+    labels:
+      # Changes when loki.yml changes, so Apply recreates the container.
+      io.pgforge.config-sha256: "{{ .ConfigSHA }}"
+    read_only: true
+    volumes:
+      - ./config:/etc/loki:ro
+      - loki-data:/loki
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3", compress: "true" }
+
+volumes:
+  loki-data:

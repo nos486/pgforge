@@ -250,6 +250,7 @@ func (s *Server) Handler() http.Handler {
 	s.pitrRoutes(mux)
 	s.metricsRoutes(mux)
 	s.rotateRoutes(mux)
+	s.queryRoutes(mux)
 	return requireController(mux)
 }
 

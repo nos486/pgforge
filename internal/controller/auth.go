@@ -62,6 +62,7 @@ var routePerms = map[string]string{
 	"POST /api/v1/clusters/{name}/backups":                  PermOps,
 	"DELETE /api/v1/clusters/{name}/scheduled/{id}":         PermOps,
 	"POST /api/v1/clusters/{name}/activity/{pid}/{action}":  PermOps,
+	"POST /api/v1/clusters/{name}/queries/reset":            PermOps,
 	"POST /api/v1/clusters/{name}/timescale/jobs/{id}":      PermOps,
 	"POST /api/v1/clusters/{name}/restore-points":           PermOps,
 	"POST /api/v1/clusters/{name}/pitr/side":                PermOps,

@@ -1,0 +1,55 @@
+# Rendered by PGForge (plan §8 step 9, §11.10): optional central logs.
+# Single-binary Loki on the controller with local storage. Only the cluster's
+# servers can reach it (nftables), and every push needs a client certificate
+# from the internal CA.
+auth_enabled: false
+
+server:
+  http_listen_address: {{ .S.IP }}
+  http_listen_port: {{ .LokiPort }}
+  grpc_listen_address: 127.0.0.1
+  grpc_listen_port: 9096
+  log_level: warn
+  http_tls_config:
+    cert_file: /etc/loki/certs/server.crt
+    key_file: /etc/loki/certs/server.key
+    client_auth_type: RequireAndVerifyClientCert
+    client_ca_file: /etc/loki/certs/ca.crt
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /loki
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+
+schema_config:
+  configs:
+    - from: "2024-01-01"
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+compactor:
+  working_directory: /loki/compactor
+  retention_enabled: true
+  delete_request_store: filesystem
+
+limits_config:
+  retention_period: {{ .RetentionHours }}h
+  ingestion_rate_mb: {{ .C.Monitoring.Loki.IngestionRateMB }}
+  ingestion_burst_size_mb: {{ .BurstMB }}
+  reject_old_samples: true
+  reject_old_samples_max_age: 168h
+  max_query_lookback: {{ .RetentionHours }}h
+
+analytics:
+  reporting_enabled: false

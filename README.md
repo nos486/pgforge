@@ -121,6 +121,8 @@ Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer 
 | `POST /api/v1/clusters/{name}/activity/{pid}/{cancel\|terminate}?node=` | Cancel the query of, or terminate, one client session (reason required, audited with user, database and query; other backend types are refused) |
 | `GET /api/v1/clusters/{name}/wal` | Why `pg_wal` is big on one DB node: size, archive backlog and last archived WAL, archive failures, WAL kept by each replication slot, old prepared transactions, WAL disk usage, with findings and fixes |
 | `GET /api/v1/clusters/{name}/diskguard` | Disk guard state of every agent: guarded paths, engaged or not, paused jobs, problems |
+| `GET /api/v1/clusters/{name}/queries` | Query insights on one DB node (`?node=`, default the primary): top `pg_stat_statements` entries filtered by `database` and `role`, ranked by `order=total\|mean\|calls\|io\|temp\|rows`, `limit` (default 50, at most 500); with totals, evictions, `stats_reset` and the `pg_wait_sampling` profile (wait events and samples per statement) when the extension is created |
+| `POST /api/v1/clusters/{name}/queries/reset?node=` | `{database?, role?, queryid?, wait_sampling?}`: reset the statistics of everything, a database, a role or one statement (a `queryid` needs its database and role) on that node, optionally with the wait profile; unknown names are refused, never widened to a full reset (reason required, audited) |
 | `GET /api/v1/clusters/{name}/nodes` | Membership view: every server with its agent, Patroni member and etcd member (learner or voting, healthy), plus etcd members the spec does not know |
 | `POST /api/v1/clusters/{name}/nodes` | `{"server": {...}, "nofailover_until_synced"?, "max_lag_bytes"?}`: add a bootstrapped node (pre-flight, files and firewalls everywhere, pgBackRest replica, lag wait, HAProxy reload, exporters). Every membership call takes `?dry_run=1` for the plan and validation, otherwise stores a new version and returns a job (reason required) |
 | `DELETE /api/v1/clusters/{name}/nodes/{node}` | Remove a node: out of HAProxy, switchover if it leads, Patroni stopped, etcd member removed, files and firewalls updated, services stopped (`?wipe=1` also removes PostgreSQL data). An unreachable node is removed without stopping it |
@@ -155,6 +157,22 @@ bin/pgforge serve ... \
 - The position of the last shipped entry (id and hash) is kept per destination in the controller database. A restart resumes from it; a new destination receives the whole log. Over TCP a batch only counts as shipped once the receiver's TCP stack acknowledged every byte and the connection is still open; otherwise it is sent again. Delivery is at least once: deduplicate on `id`.
 - Every record carries `id`, `hash` and `prev_hash`, so the chain can be checked on the SIEM side. An entry that does not follow the previous one shipped is still sent, marked `chain="broken"`, and logged as an error.
 - `/metrics` exposes `pgforge_audit_export_lag_entries`, `pgforge_audit_export_failures`, `pgforge_audit_export_last_shipped_timestamp_seconds` and `pgforge_audit_export_chain_broken_entry` per sink.
+
+### Central logs with Loki (optional)
+
+Off by default. With
+
+```yaml
+monitoring:
+  loki: { enabled: true, retention_days: 14, ingestion_rate_mb: 4 }
+```
+
+Apply renders and starts:
+
+- On the controller server, `/app/loki` (`loki` compose project): single-binary Loki with local storage in the `loki-data` volume, listening on the controller's IP, port 3100, with TLS and a required client certificate. Retention runs in the compactor; `ingestion_rate_mb` caps a log storm before it fills the disk. nftables opens 3100 to the cluster's servers only.
+- On every server, `/app/alloy` (`alloy` compose project): Grafana Alloy tails the role's `/app/*/logs` directories and the containers' json-file logs (read-only mounts, `DAC_READ_SEARCH` only) and pushes to Loki with a `log-shipper` client certificate. Labels: `cluster`, `host`, `component` (the `/app` directory, or `docker` with `container_id`), `filename`, and `level` for PostgreSQL.
+
+Each compose file carries a hash of its configuration, so a configuration change recreates the container. Turning Loki off again stops rendering the files but leaves the containers running until they are removed by hand. Query Loki with any client that presents a certificate from the internal CA (for example Grafana).
 
 ## Development and testing
 
