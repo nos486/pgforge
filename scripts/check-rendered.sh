@@ -1,0 +1,63 @@
+#!/bin/sh
+# Heavy local checks of rendered configs with the real tools (run before pushing):
+#   nft -c, docker compose config, patroni --validate-config, haproxy -c.
+# Each check is skipped with a notice when its tool is not installed.
+# Usage: scripts/check-rendered.sh [rendered-dir]   (default: rendered, from `make render-example`)
+set -eu
+R=${1:-rendered}
+[ -d "$R" ] || { echo "no $R directory; run make render-example first" >&2; exit 1; }
+fail=0
+ok()   { printf 'ok    %s\n' "$*"; }
+bad()  { printf 'FAIL  %s\n' "$*"; fail=1; }
+skip() { printf 'skip  %s\n' "$*"; }
+
+SUDO=""; [ "$(id -u)" -eq 0 ] || SUDO=sudo
+
+if command -v nft >/dev/null 2>&1; then
+  for f in "$R"/*/app/pgforge-agent/config/nftables.nft; do
+    if $SUDO nft -c -f "$f" >/dev/null 2>&1; then ok "nft $f"; else bad "nft $f"; $SUDO nft -c -f "$f" || true; fi
+  done
+else skip "nft not installed"; fi
+
+if docker info >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+  docker volume inspect pg_run >/dev/null 2>&1 || docker volume create pg_run >/dev/null
+  for c in "$R"/*/app/*/docker-compose.yml; do
+    if (cd "$(dirname "$c")" && docker compose config -q); then ok "compose $c"; else bad "compose $c"; fi
+  done
+else skip "docker daemon or compose not available"; fi
+
+PATRONI=${PATRONI:-}
+if [ -z "$PATRONI" ]; then
+  if command -v patroni >/dev/null 2>&1; then PATRONI=patroni
+  elif command -v python3 >/dev/null 2>&1; then
+    V=${PGFORGE_VENV:-$HOME/.cache/pgforge/patroni-venv}
+    [ -x "$V/bin/patroni" ] || { python3 -m venv "$V" && "$V/bin/pip" install -q "patroni[etcd3]==4.1.*" psycopg2-binary; }
+    PATRONI="$V/bin/patroni"
+  fi
+fi
+if [ -n "$PATRONI" ]; then
+  tmp=$(mktemp)
+  for f in "$R"/*/app/postgres/config/patroni.yml; do
+    [ -e "$f" ] || continue
+    # Closed local port: the etcd reachability probe fails at once instead of timing out.
+    sed 's/[0-9.]*:2379/127.0.0.1:1/g' "$f" > "$tmp"
+    out=$("$PATRONI" --validate-config "$tmp" 2>&1 || true)
+    rest=$(printf '%s\n' "$out" | grep -v -e 'is not reachable' -e 'bin_dir' -e '^$' || true)
+    if [ -z "$rest" ]; then ok "patroni $f"; else bad "patroni $f"; printf '%s\n' "$rest"; fi
+  done
+  rm -f "$tmp"
+else skip "patroni / python3 not available"; fi
+
+if docker info >/dev/null 2>&1 && { docker image inspect haproxy:3.2 >/dev/null 2>&1 || docker pull -q haproxy:3.2 >/dev/null 2>&1; }; then
+  for d in "$R"/*/app/haproxy/config; do
+    [ -d "$d" ] || continue
+    t=$(mktemp -d); cp -r "$d"/. "$t"/; mkdir -p "$t/certs"
+    openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=t -keyout "$t/k" -out "$t/c" -days 1 >/dev/null 2>&1
+    cp "$t/c" "$t/certs/ca.crt"; cat "$t/c" "$t/k" > "$t/certs/haproxy-client.pem"; cp "$t/certs/haproxy-client.pem" "$t/certs/haproxy-server.pem"
+    chmod -R a+rX "$t"
+    if docker run --rm -v "$t:/usr/local/etc/haproxy:ro" haproxy:3.2 haproxy -c -f /usr/local/etc/haproxy/haproxy.cfg >/dev/null 2>&1; then ok "haproxy $d"; else bad "haproxy $d"; fi
+    rm -rf "$t"
+  done
+else skip "haproxy:3.2 image not available"; fi
+
+exit $fail

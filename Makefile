@@ -4,7 +4,7 @@ LDFLAGS := -s -w -X github.com/nos486/pgforge/internal/version.Version=$(VERSION
 PG_MAJOR ?= 18
 PG_IMAGE ?= pgforge/postgres:$(PG_MAJOR)
 
-.PHONY: all build test lint render-example images image-postgres catalog bundle clean
+.PHONY: all build test lint render-example check check-rendered smoke images image-postgres catalog bundle clean
 
 all: lint test build
 
@@ -20,6 +20,18 @@ lint:
 
 render-example: build
 	rm -rf rendered && bin/pgforge render -f examples/standard.yaml -o rendered
+
+# Full local verification before pushing (heavier than GitHub CI).
+check: lint
+	go test -race ./...
+	$(MAKE) check-rendered
+
+check-rendered: render-example
+	scripts/check-rendered.sh rendered
+
+# Build the postgres image and run the extension smoke test locally.
+smoke: image-postgres
+	docker run --rm --network none $(PG_IMAGE) pgforge-smoke-test
 
 image-postgres:
 	docker build -t $(PG_IMAGE) --build-arg PG_MAJOR=$(PG_MAJOR) images/postgres

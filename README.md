@@ -55,10 +55,18 @@ bin/pgforge bundle verify -pub pgforge-signing.pub pgforge-bundle-*.tar.zst
 | `GET /api/v1/tune?ram_mb=N` | پیشنهاد تیونینگ |
 | `GET /api/v1/audit` | audit log با بررسی زنجیرهٔ hash |
 
-## توسعه
+## توسعه و تست
+
+تست‌ها دو لایه‌اند تا CI گیت‌هاب سبک و سریع بماند:
+
+| کجا | چه چیزی | زمان |
+| --- | --- | --- |
+| **GitHub CI** (هر push و PR، `ci.yml`) | فقط Go: `gofmt`، `go vet`، تست‌های واحد، build، رندر کلاستر نمونه. بدون Docker و بدون نصب پکیج | حدود ۱ تا ۲ دقیقه |
+| **محلی** (`make check`) | همهٔ موارد بالا با `-race` + بررسی خروجی رندر با ابزار واقعی: `nft -c`، `docker compose config`، `patroni --validate-config`، `haproxy -c`. هر ابزاری که نصب نباشد رد می‌شود و اعلام می‌شود | چند دقیقه |
+| **محلی** (`make smoke`) | build ایمیج postgres و smoke test اکستنشن‌ها (TimescaleDB، PostGIS روی hypertable، pg_cron، ...) | طولانی |
+| **GitHub، فقط دستی یا با تگ `v*`** (`images.yml`) | همان build ایمیج و smoke test و تولید کاتالوگ، با cache لایه‌ها | طولانی، فقط هنگام انتشار |
 
 ```sh
-make lint test
+make check      # پیش از هر push
+make smoke      # وقتی Dockerfile ایمیج postgres عوض شد
 ```
-
-CI روی هر PR: تست‌های Go، رندر کلاستر نمونه و بررسی خروجی با ابزار واقعی (`nft -c`، `docker compose config`، `patroni --validate-config`، `haproxy -c`)، ساخت ایمیج postgres، smoke test اکستنشن‌ها و تولید کاتالوگ پارامترها.

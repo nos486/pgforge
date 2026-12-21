@@ -1,3 +1,6 @@
+# Light CI on every push and PR: Go only (lint, unit tests, build, render the
+# example cluster). No Docker images, no package installs. Heavy checks run
+# locally (`make check`) or in the manual/tagged images workflow.
 name: ci
 on:
   push:
@@ -7,74 +10,22 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   go:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: gofmt and vet
-        run: make lint
-      - name: tests
-        run: make test
-      - name: build
-        run: make build
-
-  rendered-configs:
-    # Renders the example cluster and checks the output with the real tools.
-    runs-on: ubuntu-24.04
-    needs: go
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - run: make render-example
-      - name: nftables syntax (nft -c)
-        run: |
-          sudo apt-get update && sudo apt-get install -y nftables
-          for f in rendered/*/app/pgforge-agent/config/nftables.nft; do sudo nft -c -f "$f"; echo "ok $f"; done
-      - name: docker compose config
-        run: |
-          for d in rendered/*/app/*/; do
-            if [ -f "$d/docker-compose.yml" ]; then
-              (cd "$d" && docker volume create pg_run >/dev/null && docker compose config -q) && echo "ok $d"
-            fi
-          done
-      - name: patroni --validate-config
-        run: |
-          python3 -m venv /tmp/pv && /tmp/pv/bin/pip install -q "patroni[etcd3]==4.1.*" psycopg2-binary
-          for f in rendered/pg-node*/app/postgres/config/patroni.yml; do
-            # Only environment-specific errors are allowed (no etcd, no PG binaries on the runner).
-            out=$(/tmp/pv/bin/patroni --validate-config "$f" 2>&1 || true)
-            echo "$out" | grep -v -e 'is not reachable' -e 'bin_dir' -e '^$' && { echo "invalid $f"; exit 1; } || echo "ok $f"
-          done
-      - name: haproxy -c
-        run: |
-          d=rendered/lb-a/app/haproxy/config
-          mkdir -p $d/certs && openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=t -keyout /tmp/k -out /tmp/c -days 1
-          cp /tmp/c $d/certs/ca.crt && cat /tmp/c /tmp/k > $d/certs/haproxy-client.pem && cp $d/certs/haproxy-client.pem $d/certs/haproxy-server.pem
-          # VIP/IPs do not exist on the runner; -c only checks syntax and files.
-          docker run --rm -v "$PWD/$d:/usr/local/etc/haproxy:ro" haproxy:3.2 haproxy -c -f /usr/local/etc/haproxy/haproxy.cfg
-
-  postgres-image:
-    # Builds pgforge/postgres and regenerates the parameter catalog from pg_settings (plan §8b.2).
-    runs-on: ubuntu-24.04
-    needs: go
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: build image
-        run: make image-postgres
-      - name: extension smoke test
-        run: docker run --rm --network none pgforge/postgres:18 pgforge-smoke-test
-      - name: generate catalog
-        run: make catalog
-      - uses: actions/upload-artifact@v4
-        with:
-          name: catalog-pg18
-          path: catalog/pg18.json
+          cache: true
+      - run: make lint
+      - run: go test ./...
+      - run: make build
+      - name: render example cluster
+        run: bin/pgforge validate -f examples/standard.yaml && bin/pgforge render -f examples/standard.yaml -o rendered >/dev/null
