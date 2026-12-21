@@ -519,6 +519,18 @@
         <h3>Bootstrap token</h3>
         <p class="muted">The token from the controller's start-up is a break-glass admin. Once named admin users exist, turn it off; the controller host can turn it back on.</p>
         <label><input id="bootstrapOff" type="checkbox"> Bootstrap token disabled</label>
+        <h3>Controller standby</h3>
+        <p class="muted">A warm standby controller pulls an encrypted archive of this controller's state every 5 minutes and mirrors the registry. Promotion runs on the standby host (<code>pgforge controller promote</code>) with a checklist; it demotes this controller first when it can reach it, so nothing is lost.</p>
+        <p id="haRole"></p>
+        <table id="haStandbys"><thead><tr><th>Standby</th><th>Key</th><th>Last pull</th><th>From</th><th>Archive</th><th>Registry mirror</th><th>State</th><th></th></tr></thead><tbody></tbody></table>
+        <details>
+          <summary>Register a standby</summary>
+          <p class="muted">Paste the standby's <code>standby-registration.json</code> from <code>pgforge controller standby init</code>. It holds no secret. A second person approves when four-eyes is on.</p>
+          <textarea id="haReg" rows="5" cols="70" placeholder='{"name": "ctl2", "public_key": "...", "token_sha256": "..."}'></textarea>
+          <div class="row"><button id="haAdd">Register standby</button></div>
+        </details>
+        <p id="haAgents" class="muted"></p>
+        <p id="haMsg" class="muted"></p>
         <h3>All sessions</h3>
         <table id="allSessions"><thead><tr><th>User</th><th>Kind</th><th>Name</th><th>Created</th><th>Last used</th><th></th></tr></thead><tbody></tbody></table>
         <p id="adminMsg" class="muted"></p>
@@ -540,5 +552,6 @@
 <script src="correlate.js"></script>
 <script src="audit.js"></script>
 <script src="queries.js"></script>
+<script src="ctlstandby.js"></script>
 </body>
 </html>

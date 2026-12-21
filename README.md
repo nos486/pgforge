@@ -104,7 +104,7 @@ Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer 
 | `POST /api/v1/clusters/{name}/restore-points` | `{name}`: `pg_create_restore_point` on the primary and a WAL switch |
 | `GET /api/v1/clusters/{name}/drift` | Last drift report (`?refresh=1` checks now): DCS edits, `ALTER SYSTEM`, edited files, `ALTER DATABASE/ROLE ... SET` outside the panel |
 | `POST /api/v1/clusters/{name}/drift/resolve` | `{"action": "revert"\|"adopt", "ids": [...]}`: put items back, or store their live values as a new version (`If-Match` for adopt) |
-| `GET /metrics` | Controller metrics: drift counts per cluster for the `ConfigDrift` alert, and the newest applied version, when it finished and how many series got worse in its before/after report (`pgforge_config_applied_version`, `pgforge_config_applied_timestamp_seconds`, `pgforge_config_change_regressions`); no names or values |
+| `GET /metrics` | Controller metrics: drift counts per cluster for the `ConfigDrift` alert, and the newest applied version, when it finished and how many series got worse in its before/after report (`pgforge_config_applied_version`, `pgforge_config_applied_timestamp_seconds`, `pgforge_config_change_regressions`), the controller role and epoch and the last pull of every standby controller (`pgforge_controller_role`, `pgforge_controller_epoch`, `pgforge_controller_standby_last_sync_timestamp_seconds`); no names or values |
 | `GET /runbooks/`, `/runbooks/{alert}`, `/runbooks/{alert}.md`, `/runbooks/index.json` | Alert runbooks from `docs/runbooks` (viewer page, Markdown source, list); public, linked by the `runbook_url` of every vmalert rule |
 | `GET /api/v1/clusters/{name}/export` | The stored desired state as `cluster.yaml` (`?version=N`); secrets are not included. Import it with `PUT /api/v1/clusters/{name}` |
 | `GET /api/v1/templates`, `GET\|PUT\|DELETE /api/v1/templates/{t}` | Parameter templates: a named parameter set for one PostgreSQL major. `PUT` takes `{pg_major, description, parameters}` or `{from_cluster}` with `If-Match` (0 = new) and a reason; managed parameters are refused and values are checked against the catalog |
@@ -135,6 +135,11 @@ Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer 
 | `GET /api/v1/tune?ram_mb=N` | Tuning suggestion |
 | `GET /api/v1/controller/backups` | Controller backup schedule, recovery key fingerprint, last run with its copies on the nodes, local archives, and the desired-state copy of every cluster on its nodes |
 | `POST /api/v1/controller/backups` | Write an encrypted controller backup now (reason required, audited) and copy it to the repository host and a second node of every cluster |
+| `GET /api/v1/controller/ha` | Role (active / fenced) and epoch of this controller, the registered standby controllers with their last pull and registry mirror state, and the epoch every agent follows (admin) |
+| `POST /api/v1/controller/standbys` | Register a standby controller from its `standby-registration.json` (name, public key, token hash; no secret); reason required, four-eyes |
+| `DELETE /api/v1/controller/standbys/{name}` | Remove a standby controller; its replication token stops working (reason required) |
+| `POST /api/v1/controller/replica` | Standby replication token only: an archive of the whole controller state encrypted to that standby's key |
+| `POST /api/v1/controller/demote` | Standby replication token only: fence this controller in favour of a higher epoch (used by `pgforge controller promote`) |
 | `GET /api/v1/audit` | Audit log, newest first, filtered by `actor`, `action` (exact, or a prefix ending in `*`), `target`, `q` (detail substring), `since`/`until` (RFC 3339 or `YYYY-MM-DD`, UTC), paged with `before`/`limit` (`next_before` in the reply); with the whole hash chain verified (`verification`: ok, entries checked, newest hash, first broken entry), the actor and action lists and the SIEM export state. `&format=jsonl` downloads the matching entries |
 | `GET /api/v1/audit/export` | SIEM export per sink: last shipped entry, entries behind, last success, consecutive failures and last error, first entry shipped as `chain=broken` |
 
