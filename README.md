@@ -77,7 +77,7 @@ Every `/api/` route requires `Authorization: Bearer <admin token>`.
 | `POST /api/v1/clusters/{name}/restore-points` | `{name}`: `pg_create_restore_point` on the primary and a WAL switch |
 | `GET /api/v1/clusters/{name}/drift` | Last drift report (`?refresh=1` checks now): DCS edits, `ALTER SYSTEM`, edited files, `ALTER DATABASE/ROLE ... SET` outside the panel |
 | `POST /api/v1/clusters/{name}/drift/resolve` | `{"action": "revert"\|"adopt", "ids": [...]}`: put items back, or store their live values as a new version (`If-Match` for adopt) |
-| `GET /metrics` | Controller metrics (drift counts per cluster) for the `ConfigDrift` alert; no names or values |
+| `GET /metrics` | Controller metrics: drift counts per cluster for the `ConfigDrift` alert, and the newest applied version, when it finished and how many series got worse in its before/after report (`pgforge_config_applied_version`, `pgforge_config_applied_timestamp_seconds`, `pgforge_config_change_regressions`); no names or values |
 | `GET /runbooks/`, `/runbooks/{alert}`, `/runbooks/{alert}.md`, `/runbooks/index.json` | Alert runbooks from `docs/runbooks` (viewer page, Markdown source, list); public, linked by the `runbook_url` of every vmalert rule |
 | `GET /api/v1/clusters/{name}/export` | The stored desired state as `cluster.yaml` (`?version=N`); secrets are not included. Import it with `PUT /api/v1/clusters/{name}` |
 | `GET /api/v1/templates`, `GET\|PUT\|DELETE /api/v1/templates/{t}` | Parameter templates: a named parameter set for one PostgreSQL major. `PUT` takes `{pg_major, description, parameters}` or `{from_cluster}` with `If-Match` (0 = new) and a reason; managed parameters are refused and values are checked against the catalog |
@@ -99,6 +99,8 @@ Every `/api/` route requires `Authorization: Bearer <admin token>`.
 | `DELETE /api/v1/clusters/{name}/nodes/{node}` | Remove a node: out of HAProxy, switchover if it leads, Patroni stopped, etcd member removed, files and firewalls updated, services stopped (`?wipe=1` also removes PostgreSQL data). An unreachable node is removed without stopping it |
 | `POST /api/v1/clusters/{name}/nodes/{node}/replace` | `{"ip"?}`: rebuild a failed node with the same name and roles on a new machine (its etcd member is removed and joins again as a learner) |
 | `PUT /api/v1/clusters/{name}/etcd` | `{"members": [...]}`: the etcd member set (3 or 5); members are added first (learner, then promoted) and removed last, one at a time, and Patroni's etcd host list is reloaded after each step |
+| `GET /api/v1/clusters/{name}/metrics` | Panel charts from VictoriaMetrics (read through the controller host's agent): `?series=latency,tps,lag,temp_files,temp_bytes,checkpoints_req,checkpoints_timed` (default all), `from`/`to` (unix seconds or RFC 3339, default the last 6 hours), `step`; with the rollouts in range as annotations |
+| `GET /api/v1/clusters/{name}/correlation`, `GET .../correlation/{job}` | Configuration rollouts (apply, config, restart) with who, why, result and the before/after report written 30 minutes after each one (mean of 30 minutes before vs minutes 5-30 after; worse/better past 20% and a minimum step) |
 | `GET /api/v1/jobs/{id}` | Progress and result of an apply, config or restart job |
 | `GET /api/v1/catalog/{major}`, `POST .../check` | Parameter catalog and single-value validation |
 | `GET /api/v1/tune?ram_mb=N` | Tuning suggestion |

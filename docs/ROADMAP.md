@@ -48,6 +48,8 @@ Based on §16 of the plan. Each phase ships in one or more commits.
 
 As listed in the plan's §16 table.
 
+- [x] Config-change correlation with metrics (§8b.6): every apply, config change set (rollbacks included) and rolling restart is recorded as an annotation on the panel's metric charts and in the controller's `/metrics`; 30 minutes after it finished, a before/after report compares mean query time, TPS, replication lag, temp files and bytes, and checkpoints (regressions are audited and exported as `pgforge_config_change_regressions`); VictoriaMetrics is read through the controller host's agent by fixed series name
+
 ## Deviations from the plan text
 
 | Item | Plan text | Implementation | Reason |

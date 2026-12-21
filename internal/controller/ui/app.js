@@ -80,6 +80,7 @@ async function selectCluster(name) {
   if (typeof loadActivity === "function") loadActivity();
   if (typeof loadPITR === "function") loadPITR();
   if (typeof loadNodes === "function") loadNodes();
+  if (typeof loadCorrelation === "function") loadCorrelation();
   await Promise.all([loadStatus(), loadHistory(), loadBackups(), loadDrift(false), loadScheduled()]);
 }
 

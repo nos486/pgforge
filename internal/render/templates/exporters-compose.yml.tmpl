@@ -36,6 +36,7 @@ services:
       - --web.config.file=/etc/exporter/web.yml
       - --collector.database_wraparound
       - --collector.stat_wal_receiver
+      - --collector.stat_checkpointer
     environment:
       DATA_SOURCE_URI: "{{ .S.IP }}:{{ .P.Postgres }}/postgres?sslmode=require"
       DATA_SOURCE_USER: pgforge_monitor

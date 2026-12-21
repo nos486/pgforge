@@ -82,3 +82,12 @@ tr.blocker td { background: #fff4d6; }
 .pitr-tl .bk { position: absolute; top: .3rem; width: 3px; height: 1.6rem; background: #1d3557; }
 .pitr-tl .bk-diff, .pitr-tl .bk-incr { background: #5b7fa8; height: 1.2rem; top: .5rem; }
 .pitr-tl .tgt { position: absolute; top: 0; width: 2px; height: 2.2rem; background: #b00020; }
+.corr-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: .8rem; }
+.corr-chart { margin: 0; border: 1px solid #eef0f3; border-radius: 4px; padding: .4rem .5rem .2rem; }
+.corr-chart figcaption { font-size: .85rem; display: flex; gap: .3rem; align-items: baseline; }
+.corr-chart .corr-read { margin-left: auto; font-size: .8rem; color: #1d232b; font-variant-numeric: tabular-nums; }
+.corr-chart svg { display: block; }
+.corr-detail table { width: auto; min-width: 60%; }
+.badge.v-worse { background: #fdecee; color: #b00020; }
+.badge.v-better { background: #e6f4ea; color: #1b7f3b; }
+.badge.v-info, .badge.v-unchanged, .badge.v-no_data { background: #e8ecf1; }

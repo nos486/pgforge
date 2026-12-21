@@ -176,6 +176,21 @@
       <table id="guardNodes"><thead><tr><th>Node</th><th>State</th><th>Fullest path</th><th>Paused jobs</th><th>Problems</th></tr></thead><tbody></tbody></table>
     </section>
 
+    <section id="correlation">
+      <div class="row">
+        <h2>Changes and metrics</h2>
+        <label>Range <select id="corrRange"><option value="1">1 hour</option><option value="6" selected>6 hours</option><option value="24">24 hours</option><option value="168">7 days</option></select></label>
+        <button id="corrZoom" hidden>Back to range</button>
+        <span class="spacer"></span>
+        <button id="corrRefresh">Refresh</button>
+      </div>
+      <p id="corrMsg" class="muted"></p>
+      <div id="corrCharts" class="corr-grid"></div>
+      <h3>Rollouts and before/after reports</h3>
+      <p id="corrHint" class="muted"></p>
+      <table id="corrApplies"><thead><tr><th>Version</th><th>Kind</th><th>Finished</th><th>By</th><th>Reason</th><th>Effect</th><th></th></tr></thead><tbody></tbody></table>
+    </section>
+
     <section>
       <div class="row">
         <h2>Templates and export</h2>
@@ -364,5 +379,6 @@
 <script src="activity.js"></script>
 <script src="pitr.js"></script>
 <script src="nodes.js"></script>
+<script src="correlate.js"></script>
 </body>
 </html>

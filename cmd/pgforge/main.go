@@ -207,6 +207,7 @@ func cmdServe(args []string) error {
 	defer stop()
 	go srv.DriftLoop(ctx, *driftEvery)
 	go srv.SchedulerLoop(ctx, 30*time.Second)
+	go srv.CorrelateLoop(ctx, time.Minute)
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

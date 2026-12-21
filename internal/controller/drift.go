@@ -255,6 +255,7 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	for _, rep := range reps {
 		fmt.Fprintf(w, "pgforge_config_drift_checked_timestamp_seconds{cluster=%q} %d\n", rep.Cluster, rep.CheckedAt.Unix())
 	}
+	s.writeCorrelationMetrics(r.Context(), w)
 }
 
 func sortedKinds(m map[string]int) []string {

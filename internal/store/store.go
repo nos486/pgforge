@@ -84,6 +84,23 @@ CREATE TABLE IF NOT EXISTS scheduled_ops (
   detail     TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS applies (
+  job         TEXT PRIMARY KEY,
+  cluster     TEXT NOT NULL,
+  version     INTEGER NOT NULL,
+  kind        TEXT NOT NULL,
+  actor       TEXT NOT NULL,
+  reason      TEXT NOT NULL,
+  started     INTEGER NOT NULL,
+  finished    INTEGER NOT NULL,
+  ok          INTEGER NOT NULL,
+  error       TEXT NOT NULL DEFAULT '',
+  status      TEXT NOT NULL,
+  report      TEXT NOT NULL DEFAULT '',
+  detail      TEXT NOT NULL DEFAULT '',
+  reported_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS applies_cluster ON applies(cluster, started);
 CREATE TABLE IF NOT EXISTS agents (
   node       TEXT PRIMARY KEY,
   cluster    TEXT NOT NULL,
