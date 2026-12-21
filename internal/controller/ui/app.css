@@ -23,3 +23,17 @@ input, select { padding: .3rem; }
 .results li { padding: .25rem .4rem; border-bottom: 1px solid #f0f0f0; cursor: pointer; }
 .results li:hover { background: #f3f6fa; }
 pre:empty { display: none; }
+.hdr-link { color: #fff; }
+main.wizard { max-width: 1250px; }
+.steps { display: flex; flex-wrap: wrap; gap: .3rem; list-style: none; padding: 0; margin: 0 0 1rem; }
+.steps li { padding: .3rem .6rem; border-radius: 4px; background: #e8ecf1; cursor: pointer; font-size: .9rem; }
+.steps li.on { background: #1d3557; color: #fff; }
+.steps li.bad { box-shadow: inset 0 -3px 0 #b00020; }
+.wiz-body { display: grid; grid-template-columns: 1fr 340px; gap: 1rem; align-items: start; }
+.grid { display: grid; grid-template-columns: max-content 1fr; gap: .45rem .8rem; align-items: center; }
+.grid .hint { grid-column: 2; margin-top: -.3rem; }
+.findings { padding-left: 1.1rem; margin: 0; }
+.findings li { margin-bottom: .35rem; font-size: .9rem; }
+textarea { width: 100%; min-height: 8rem; font-family: ui-monospace, monospace; }
+td input[type=text], td input:not([type]) { width: 100%; box-sizing: border-box; }
+main.wizard table input[type=text], main.wizard table input:not([type]) { min-width: 9rem; }

@@ -56,6 +56,7 @@ Every `/api/` route requires `Authorization: Bearer <admin token>`.
 | Route | Purpose |
 | --- | --- |
 | `POST /api/v1/validate` | Check a spec (YAML/JSON): topology rules, parameters, memory bar |
+| `POST /api/v1/preview` | Wizard review: validation, spec with defaults, YAML, rendered files per node, DCS patch and ports, without storing anything |
 | `PUT /api/v1/clusters/{name}` | Store a new desired-state version; `If-Match: <base version>` and `X-PGForge-Reason` are required |
 | `GET /api/v1/clusters/{name}/plan` | Plan: rendered files per node (hash, owner, mode, required secrets) and the `PATCH /config` body |
 | `GET /api/v1/clusters/{name}/history` | Version history |

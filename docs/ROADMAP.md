@@ -13,7 +13,7 @@ Based on §16 of the plan. Each phase ships in one or more commits.
 - [x] Config template/render engine
 - [ ] Integration test on a real 3-node cluster (needs VMs)
 
-## Phase 1 — MVP (in progress)
+## Phase 1 — MVP (done)
 
 - [x] Prerequisites Doctor and Standards step (§5, §5b, §5c) and the standalone `pgforge-check` (firewalld zone mode, fio fsync test and pairwise network matrix follow with the agent rollout)
 - [x] Per-node certificates, SSH bootstrap (pinned host keys), agent installation and mTLS verification
@@ -23,7 +23,7 @@ Based on §16 of the plan. Each phase ships in one or more commits.
 - [x] Status dashboard (live Patroni view, pending restarts), switchover (best or chosen candidate), member restart, reinit of replicas, parameter editor page, job progress and version history with rollback in the panel
 - [x] pgBackRest: stanza-create and `pgbackrest check` during Apply, full/diff/incr schedules run by the repository host's agent (cluster time zone, state kept on disk), on-demand runs and `pgbackrest info` in the panel, weekly automatic restore test (restore into a throwaway container on the repository host, recovery, promotion, sanity query). New replicas restore from the repository through Patroni's `create_replica_methods`. Point-in-time restore into a separate cluster follows in phase 2
 - [x] Exporters (node, postgres, pgbouncer; TLS with a required client certificate), Patroni/etcd/HAProxy metrics, agent metrics (backups, certificate expiry), per-cluster VictoriaMetrics scrape jobs, 35 critical alerts of §12 for vmalert, Alertmanager routing (webhook and email, NodeDown inhibition), started and reloaded by Apply; checked locally with promtool and amtool
-- [ ] 10-step wizard in the UI
+- [x] 10-step wizard in the UI (live checks via `POST /api/v1/preview`, YAML import/export, save as version 1)
 
 ## Phases 2-4
 

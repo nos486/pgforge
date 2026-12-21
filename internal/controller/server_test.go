@@ -108,3 +108,47 @@ func TestClusterLifecycle(t *testing.T) {
 		t.Fatalf("audit: %v", audit)
 	}
 }
+
+func TestPreview(t *testing.T) {
+	ts := newServer(t)
+	spec, _ := os.ReadFile("../../examples/standard.yaml")
+	resp, out := req(t, "POST", ts.URL+"/api/v1/preview", spec, nil)
+	if resp.StatusCode != 200 {
+		t.Fatalf("preview: %d %v", resp.StatusCode, out)
+	}
+	if out["render_error"] != nil {
+		t.Fatalf("render error: %v", out["render_error"])
+	}
+	if rep := out["report"].(map[string]any); rep["blocked"] != false {
+		t.Fatalf("report: %v", rep)
+	}
+	if len(out["nodes"].(map[string]any)) != 7 || len(out["ports"].(map[string]any)) != 7 {
+		t.Fatalf("nodes/ports: %v %v", out["nodes"], out["ports"])
+	}
+	if !strings.Contains(out["yaml"].(string), "servers:") {
+		t.Fatal("yaml missing")
+	}
+	// Nothing is stored by a preview.
+	r, _ := http.NewRequest("GET", ts.URL+"/api/v1/clusters", nil)
+	r.Header.Set("Authorization", "Bearer t0ken")
+	lr, err := http.DefaultClient.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list []any
+	_ = json.NewDecoder(lr.Body).Decode(&list)
+	lr.Body.Close()
+	if len(list) != 0 {
+		t.Fatalf("preview stored a cluster: %v", list)
+	}
+	// A blocked spec still previews, with findings.
+	bad := bytes.Replace(spec, []byte("[10.50.0.0/16]"), []byte("[0.0.0.0/0]"), 1)
+	resp, out = req(t, "POST", ts.URL+"/api/v1/preview", bad, nil)
+	if resp.StatusCode != 200 || out["report"].(map[string]any)["blocked"] != true {
+		t.Fatalf("blocked preview: %d %v", resp.StatusCode, out["report"])
+	}
+	resp, _ = req(t, "POST", ts.URL+"/api/v1/preview", []byte("not: [yaml"), nil)
+	if resp.StatusCode != 400 {
+		t.Fatalf("bad yaml: %d", resp.StatusCode)
+	}
+}

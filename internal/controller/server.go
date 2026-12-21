@@ -57,6 +57,7 @@ func (s *Server) Handler() http.Handler {
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/v1/compat", s.getCompat)
 	api.HandleFunc("POST /api/v1/validate", s.validate)
+	api.HandleFunc("POST /api/v1/preview", s.preview)
 	api.HandleFunc("GET /api/v1/tune", s.tune)
 	api.HandleFunc("GET /api/v1/clusters", s.listClusters)
 	api.HandleFunc("GET /api/v1/clusters/{name}", s.getCluster)
@@ -310,12 +311,24 @@ func (s *Server) plan(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	files, err := render.Cluster(c)
+	nodes, err := planFiles(c, r.URL.Query().Get("content") == "1")
 	if err != nil {
 		writeErr(w, http.StatusUnprocessableEntity, err)
 		return
 	}
-	withContent := r.URL.Query().Get("content") == "1"
+	dyn, _ := render.DynamicConfig(c)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"cluster": c.Name, "version": row.Version, "report": s.report(c),
+		"nodes": nodes, "dcs_patch": dyn,
+	})
+}
+
+// planFiles lists the rendered files per server (content without secrets on request).
+func planFiles(c *spec.Cluster, withContent bool) (map[string][]PlanFile, error) {
+	files, err := render.Cluster(c)
+	if err != nil {
+		return nil, err
+	}
 	nodes := map[string][]PlanFile{}
 	for node, fl := range files {
 		for _, f := range fl {
@@ -326,11 +339,31 @@ func (s *Server) plan(w http.ResponseWriter, r *http.Request) {
 			nodes[node] = append(nodes[node], pf)
 		}
 	}
-	dyn, _ := render.DynamicConfig(c)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"cluster": c.Name, "version": row.Version, "report": s.report(c),
-		"nodes": nodes, "dcs_patch": dyn,
-	})
+	return nodes, nil
+}
+
+// preview is the wizard's review step (plan §8 step 10): validation, the
+// spec with defaults, its YAML, and every rendered file, without storing anything.
+func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
+	c, text, err := parseSpec(r.Body)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	out := map[string]any{"report": s.report(c), "spec": c, "yaml": text}
+	if nodes, err := planFiles(c, r.URL.Query().Get("content") == "1"); err == nil {
+		out["nodes"] = nodes
+		dyn, _ := render.DynamicConfig(c)
+		out["dcs_patch"] = dyn
+	} else {
+		out["render_error"] = err.Error()
+	}
+	ports := map[string][]int{}
+	for _, sv := range c.Servers {
+		ports[sv.Name] = c.PortsOn(sv)
+	}
+	out["ports"] = ports
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) getCatalog(w http.ResponseWriter, r *http.Request) {

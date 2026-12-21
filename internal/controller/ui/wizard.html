@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PGForge: new cluster</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <h1>PGForge</h1>
+  <span>New cluster</span>
+  <span class="spacer"></span>
+  <a href="./" class="hdr-link">Dashboard</a>
+</header>
+<main class="wizard">
+  <p id="needLogin" class="err" hidden>Sign in on the <a href="./">dashboard</a> first.</p>
+  <ol id="steps" class="steps"></ol>
+  <div class="wiz-body">
+    <section id="stepView"></section>
+    <aside>
+      <section>
+        <h2>Checks</h2>
+        <p id="checkState" class="muted">Not checked yet.</p>
+        <ul id="findings" class="findings"></ul>
+      </section>
+    </aside>
+  </div>
+  <div class="row">
+    <button id="prev">Back</button>
+    <span class="spacer"></span>
+    <button id="reset" title="Start again from the example layout">Start over</button>
+    <button id="next">Next</button>
+  </div>
+</main>
+<script src="wizard.js"></script>
+</body>
+</html>
