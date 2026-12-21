@@ -23,6 +23,7 @@ import (
 	"github.com/nos486/pgforge/internal/catalog"
 	"github.com/nos486/pgforge/internal/compat"
 	"github.com/nos486/pgforge/internal/orchestrator"
+	"github.com/nos486/pgforge/internal/pgconfig"
 	"github.com/nos486/pgforge/internal/render"
 	"github.com/nos486/pgforge/internal/spec"
 	"github.com/nos486/pgforge/internal/store"
@@ -41,8 +42,9 @@ type Server struct {
 	Version  string
 	Log      *slog.Logger
 	// Connect opens agent connections for Apply; nil disables Apply.
-	Connect      Connector
-	ApplyOptions orchestrator.Options
+	Connect       Connector
+	ApplyOptions  orchestrator.Options
+	ConfigOptions pgconfig.Options
 
 	jobs jobs
 }
@@ -60,6 +62,10 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/clusters/{name}/plan", s.plan)
 	api.HandleFunc("POST /api/v1/clusters/{name}/apply", s.apply)
 	api.HandleFunc("GET /api/v1/jobs/{id}", s.getJob)
+	api.HandleFunc("POST /api/v1/clusters/{name}/config/plan", s.configPlan)
+	api.HandleFunc("POST /api/v1/clusters/{name}/config/apply", s.configApply)
+	api.HandleFunc("POST /api/v1/clusters/{name}/restart", s.rollingRestart)
+	api.HandleFunc("GET /api/v1/clusters/{name}/status", s.clusterStatus)
 	api.HandleFunc("GET /api/v1/catalog/{major}", s.getCatalog)
 	api.HandleFunc("POST /api/v1/catalog/{major}/check", s.checkParam)
 	api.HandleFunc("GET /api/v1/audit", s.audit)

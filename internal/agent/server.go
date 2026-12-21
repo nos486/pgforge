@@ -117,6 +117,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/firewall/confirm", func(w http.ResponseWriter, r *http.Request) {
 		s.reply(w, r, "firewall confirmed", map[string]bool{"confirmed": s.Ops.ConfirmFirewall()}, nil)
 	})
+	mux.HandleFunc("POST /v1/pg/settings", func(w http.ResponseWriter, r *http.Request) {
+		var req PGSettingsRequest
+		if err := decode(r, &req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		out, err := s.Ops.PGSettings(r.Context(), req)
+		s.reply(w, r, "", out, err)
+	})
 	return requireController(mux)
 }
 
@@ -272,4 +281,10 @@ func (c *Client) ConfirmFirewall(ctx context.Context) error {
 		return errors.New("firewall: nothing to confirm (rollback already ran?)")
 	}
 	return nil
+}
+
+// PGSettings reads effective PostgreSQL settings on the node.
+func (c *Client) PGSettings(ctx context.Context, names []string) (*PGSettings, error) {
+	var out PGSettings
+	return &out, c.do(ctx, http.MethodPost, "/v1/pg/settings", PGSettingsRequest{Names: names}, &out)
 }

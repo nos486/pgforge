@@ -59,6 +59,12 @@ Every `/api/` route requires `Authorization: Bearer <admin token>`.
 | `PUT /api/v1/clusters/{name}` | Store a new desired-state version; `If-Match: <base version>` and `X-PGForge-Reason` are required |
 | `GET /api/v1/clusters/{name}/plan` | Plan: rendered files per node (hash, owner, mode, required secrets) and the `PATCH /config` body |
 | `GET /api/v1/clusters/{name}/history` | Version history |
+| `POST /api/v1/clusters/{name}/apply` | Roll a stored version out through the agents (`?version=N`, reason required); returns a job |
+| `POST /api/v1/clusters/{name}/config/plan` | Parameter change set → diff, apply mode (reload/restart), restart order, problems and warnings |
+| `POST /api/v1/clusters/{name}/config/apply` | Store and apply a change set: `PATCH /config`, per-node confirmation, automatic revert of rejected values; `?restart=now` adds the rolling restart |
+| `POST /api/v1/clusters/{name}/restart` | Rolling restart of members with a pending restart (`?all=1`, `?order=primary-first`) |
+| `GET /api/v1/clusters/{name}/status` | Live Patroni view: roles, state, lag, pending restarts |
+| `GET /api/v1/jobs/{id}` | Progress and result of an apply, config or restart job |
 | `GET /api/v1/catalog/{major}`, `POST .../check` | Parameter catalog and single-value validation |
 | `GET /api/v1/tune?ram_mb=N` | Tuning suggestion |
 | `GET /api/v1/audit` | Audit log with hash-chain verification |

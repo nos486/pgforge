@@ -19,7 +19,7 @@ Based on §16 of the plan. Each phase ships in one or more commits.
 - [x] Per-node certificates, SSH bootstrap (pinned host keys), agent installation and mTLS verification
 - [x] Apply: files → firewall (60-second rollback, confirmed over a new connection) → image pre-pull → etcd → backup repository → Patroni/PG (bootstrap node first; on an existing cluster replicas first, primary last) → PgBouncer → HAProxy/keepalived one LB at a time; `POST /api/v1/clusters/{name}/apply` jobs and `pgforge apply`. Exposure report follows with the dashboard
 - [x] Patroni `post_bootstrap`: `pgbouncer_auth`, `pgforge.user_lookup()` (auth_query), `pgforge_monitor`, `pg_cron`
-- [ ] Parameter editor: `PATCH /config`, node convergence check, pending_restart and simple rolling restart, rollback
+- [x] Parameter editor: change sets (cluster-wide and per-node), diff with apply mode and standby-safe restart order, `PATCH /config`, per-node confirmation from `pg_settings`, automatic revert when PostgreSQL rejects a value or the canary does not come back, rolling restart (async replica canary, sync standby, switchover, old primary), rollback to any version, `pgforge config` / `pgforge restart`. Sandbox validation and the UI page follow
 - [ ] Status dashboard, switchover/restart/reinit
 - [ ] pgBackRest: stanza-create, schedules on the agent, restore to a new node
 - [ ] Exporters + VictoriaMetrics + critical alerts

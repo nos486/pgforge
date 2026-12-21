@@ -30,6 +30,7 @@ type Node interface {
 	ReloadHAProxy(ctx context.Context) error
 	ApplyFirewall(ctx context.Context, confirmSeconds int) error
 	ConfirmFirewall(ctx context.Context) error
+	PGSettings(ctx context.Context, names []string) (*agent.PGSettings, error)
 }
 
 // Prober performs health-check GETs (Patroni REST API, etcd /health).

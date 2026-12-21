@@ -118,6 +118,10 @@ func (n fakeNode) ConfirmFirewall(context.Context) error {
 	return nil
 }
 
+func (n fakeNode) PGSettings(context.Context, []string) (*agent.PGSettings, error) {
+	return &agent.PGSettings{}, nil
+}
+
 // Get answers like etcd /health and the Patroni REST API.
 func (w *world) Get(_ context.Context, url string) (int, []byte, error) {
 	w.mu.Lock()

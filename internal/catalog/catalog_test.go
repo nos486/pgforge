@@ -68,3 +68,30 @@ func TestCheck(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalize(t *testing.T) {
+	c := build(t)
+	cases := []struct{ name, desired, setting string }{
+		{"work_mem", "64MB", "65536"},
+		{"work_mem", "65536kB", "65536"},
+		{"shared_buffers", "16GB", "2097152"},
+		{"statement_timeout", "30s", "30000"},
+		{"statement_timeout", "1min", "60000"},
+		{"jit", "false", "off"},
+		{"wal_level", "Logical", "logical"},
+		{"random_page_cost", "1.10", "1.1"},
+		{"unknown_ext.list", "a, b ,c", "a,b,c"},
+	}
+	for _, tc := range cases {
+		if a, b := c.Normalize(tc.name, tc.desired), c.Normalize(tc.name, tc.setting); a != b {
+			t.Errorf("%s: %q -> %q, setting %q -> %q", tc.name, tc.desired, a, tc.setting, b)
+		}
+	}
+	if c.Normalize("work_mem", "64MB") == c.Normalize("work_mem", "32MB") {
+		t.Error("different values compare equal")
+	}
+	var none *Catalog
+	if none.Normalize("x", " A, B ") != "a,b" {
+		t.Error("nil catalog fallback")
+	}
+}

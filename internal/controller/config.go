@@ -1,0 +1,314 @@
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/nos486/pgforge/internal/orchestrator"
+	"github.com/nos486/pgforge/internal/patroni"
+	"github.com/nos486/pgforge/internal/pgconfig"
+	"github.com/nos486/pgforge/internal/spec"
+)
+
+// ChangeSet is a parameter edit (plan §8b.4 step 1). A null value removes
+// the setting. RollbackTo copies the parameters and overrides of an earlier
+// version instead (§8b.6: a rollback is a new change set).
+type ChangeSet struct {
+	Parameters map[string]*string            `json:"parameters,omitempty"`
+	Overrides  map[string]map[string]*string `json:"overrides,omitempty"`
+	RollbackTo int                           `json:"rollback_to,omitempty"`
+}
+
+// configTarget loads the current version and builds the desired state.
+func (s *Server) configTarget(ctx context.Context, name string, cs ChangeSet) (old, cur *spec.Cluster, version int, err error) {
+	row, err := s.Store.GetCluster(ctx, name)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	old, _, err = parseSpec(strings.NewReader(row.Spec))
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	cur, _, err = parseSpec(strings.NewReader(row.Spec)) // deep copy
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	if cs.RollbackTo > 0 {
+		v, err := s.Store.GetVersion(ctx, name, cs.RollbackTo)
+		if err != nil {
+			return nil, nil, 0, err
+		}
+		prev, _, err := parseSpec(strings.NewReader(v.Spec))
+		if err != nil {
+			return nil, nil, 0, err
+		}
+		cur.Parameters = prev.Parameters
+		byName := map[string]spec.Server{}
+		for _, sv := range prev.Servers {
+			byName[sv.Name] = sv
+		}
+		for i := range cur.Servers {
+			cur.Servers[i].Overrides = byName[cur.Servers[i].Name].Overrides
+		}
+		return old, cur, row.Version, nil
+	}
+	if cur.Parameters == nil {
+		cur.Parameters = map[string]string{}
+	}
+	for k, v := range cs.Parameters {
+		if v == nil {
+			delete(cur.Parameters, k)
+		} else {
+			cur.Parameters[k] = *v
+		}
+	}
+	for node, kv := range cs.Overrides {
+		found := false
+		for i := range cur.Servers {
+			if cur.Servers[i].Name != node {
+				continue
+			}
+			found = true
+			if cur.Servers[i].Overrides == nil {
+				cur.Servers[i].Overrides = map[string]string{}
+			}
+			for k, v := range kv {
+				if v == nil {
+					delete(cur.Servers[i].Overrides, k)
+				} else {
+					cur.Servers[i].Overrides[k] = *v
+				}
+			}
+			if len(cur.Servers[i].Overrides) == 0 {
+				cur.Servers[i].Overrides = nil
+			}
+		}
+		if !found {
+			return nil, nil, 0, fmt.Errorf("no server %q", node)
+		}
+	}
+	return old, cur, row.Version, nil
+}
+
+func decodeChangeSet(r *http.Request) (ChangeSet, error) {
+	var cs ChangeSet
+	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<20))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&cs); err != nil {
+		return cs, fmt.Errorf("change set: %w", err)
+	}
+	return cs, nil
+}
+
+// configPlan shows what a change set would do, without changing anything.
+func (s *Server) configPlan(w http.ResponseWriter, r *http.Request) {
+	cs, err := decodeChangeSet(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	old, cur, version, err := s.configTarget(r.Context(), r.PathValue("name"), cs)
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	plan := pgconfig.Diff(old, cur, s.Catalogs[cur.PGMajor])
+	writeJSON(w, http.StatusOK, map[string]any{"base_version": version, "plan": plan, "report": s.report(cur)})
+}
+
+// configApply stores the change set as a new version and applies it:
+// If-Match base version and a reason are required; restart=now also runs
+// the rolling restart when a parameter needs one.
+func (s *Server) configApply(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	if reason == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		return
+	}
+	base, err := strconv.Atoi(strings.Trim(r.Header.Get("If-Match"), `"`))
+	if err != nil {
+		writeErr(w, http.StatusPreconditionRequired, errors.New("If-Match with the base version is required"))
+		return
+	}
+	restartNow := r.URL.Query().Get("restart") == "now"
+	if s.Connect == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("agent connections are not configured"))
+		return
+	}
+	cs, err := decodeChangeSet(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	old, cur, version, err := s.configTarget(r.Context(), name, cs)
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	if version != base {
+		writeErr(w, http.StatusConflict, fmt.Errorf("base version %d is stale; the current version is %d", base, version))
+		return
+	}
+	cat := s.Catalogs[cur.PGMajor]
+	plan := pgconfig.Diff(old, cur, cat)
+	if len(plan.Changes) == 0 {
+		writeErr(w, http.StatusBadRequest, errors.New("the change set changes nothing"))
+		return
+	}
+	rep := s.report(cur)
+	if plan.Blocked() || rep.Blocked {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"plan": plan, "report": rep})
+		return
+	}
+	conn, secrets, err := s.connect(r.Context(), cur)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	// Plan §8b.8: with Patroni/DCS unreachable nothing is stored or changed.
+	pctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	_, err = s.executor(old, cur, plan, conn, secrets, nil).State(pctx)
+	cancel()
+	if err != nil {
+		writeErr(w, http.StatusServiceUnavailable, fmt.Errorf("nothing was changed: %w", err))
+		return
+	}
+	text, err := yaml.Marshal(cur)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	newVersion, err := s.Store.PutCluster(r.Context(), name, string(text), base, actor(r), reason)
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	who := actor(r)
+	s.startJob(w, r, "config", name, newVersion, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+		ex := s.executor(old, cur, plan, conn, secrets, emit)
+		err := ex.Apply(ctx)
+		if err == nil && plan.Restart && restartNow {
+			err = ex.RollingRestart(ctx, pgconfig.RestartRequest{Order: plan.Order, OnCanaryFail: ex.Revert})
+		} else if err == nil && plan.Restart {
+			emit(orchestrator.Event{Stage: "restart", Status: orchestrator.Skipped, Detail: "a restart is pending; run a rolling restart to finish this change"})
+		}
+		if errors.Is(err, pgconfig.ErrReverted) {
+			// The DCS holds the old values again; record that as a version too.
+			prevText, _ := yaml.Marshal(old)
+			if v, perr := s.Store.PutCluster(context.Background(), name, string(prevText), newVersion, who, "automatic revert of version "+strconv.Itoa(newVersion)+": "+err.Error()); perr == nil {
+				emit(orchestrator.Event{Stage: "revert", Status: orchestrator.OK, Detail: fmt.Sprintf("stored as version %d", v)})
+			}
+		}
+		return "", err
+	})
+}
+
+// rollingRestart restarts members with a pending restart (all=1: every member).
+func (s *Server) rollingRestart(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	if reason == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		return
+	}
+	if s.Connect == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("agent connections are not configured"))
+		return
+	}
+	row, err := s.Store.GetCluster(r.Context(), name)
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	c, _, err := parseSpec(strings.NewReader(row.Spec))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	order := r.URL.Query().Get("order")
+	if order != "" && order != pgconfig.ReplicasFirst && order != pgconfig.PrimaryFirst {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("order must be %s or %s", pgconfig.ReplicasFirst, pgconfig.PrimaryFirst))
+		return
+	}
+	all := r.URL.Query().Get("all") == "1"
+	conn, secrets, err := s.connect(r.Context(), c)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.startJob(w, r, "restart", name, row.Version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+		ex := s.executor(c, c, pgconfig.Plan{}, conn, secrets, emit)
+		return "", ex.RollingRestart(ctx, pgconfig.RestartRequest{Order: order, All: all})
+	})
+}
+
+// clusterStatus is the live Patroni view of the cluster.
+func (s *Server) clusterStatus(w http.ResponseWriter, r *http.Request) {
+	row, err := s.Store.GetCluster(r.Context(), r.PathValue("name"))
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	c, _, err := parseSpec(strings.NewReader(row.Spec))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if s.Connect == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("agent connections are not configured"))
+		return
+	}
+	conn, secrets, err := s.connect(r.Context(), c)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	ex := s.executor(c, c, pgconfig.Plan{}, conn, secrets, nil)
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	st, err := ex.State(ctx)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err)
+		return
+	}
+	sort.Slice(st.Members, func(i, j int) bool { return st.Members[i].Name < st.Members[j].Name })
+	writeJSON(w, http.StatusOK, map[string]any{"cluster": c.Name, "version": row.Version, "patroni": st})
+}
+
+func (s *Server) connect(ctx context.Context, c *spec.Cluster) (*orchestrator.Conn, map[string]string, error) {
+	secrets, err := s.Store.Secrets(ctx, c.Name)
+	if err != nil {
+		return nil, nil, err
+	}
+	conn, err := s.Connect(c)
+	if err != nil {
+		return nil, nil, err
+	}
+	return conn, secrets, nil
+}
+
+func (s *Server) executor(old, cur *spec.Cluster, plan pgconfig.Plan, conn *orchestrator.Conn, secrets map[string]string, emit func(orchestrator.Event)) *pgconfig.Executor {
+	var api pgconfig.PatroniAPI = conn.Patroni
+	if api == nil {
+		api = &patroni.Client{HTTP: conn.HTTP, Username: "patroni", Password: secrets["patroni_rest"]}
+	}
+	return &pgconfig.Executor{
+		Previous: old, Cluster: cur, Plan: plan, Catalog: s.Catalogs[cur.PGMajor],
+		Nodes: conn.Nodes, Patroni: api, Secrets: secrets, Options: s.ConfigOptions,
+		Emit: func(stage, node string, st orchestrator.Status, detail string) {
+			if emit != nil {
+				emit(orchestrator.Event{Stage: stage, Node: node, Status: st, Detail: detail})
+			}
+		},
+	}
+}

@@ -28,6 +28,10 @@ func (okNode) ReloadHAProxy(context.Context) error           { return nil }
 func (okNode) ApplyFirewall(context.Context, int) error      { return nil }
 func (okNode) ConfirmFirewall(context.Context) error         { return nil }
 
+func (okNode) PGSettings(context.Context, []string) (*agent.PGSettings, error) {
+	return &agent.PGSettings{}, nil
+}
+
 type okProbe struct{}
 
 func (okProbe) Get(context.Context, string) (int, []byte, error) {
@@ -47,12 +51,12 @@ func TestApplyJob(t *testing.T) {
 	gate := make(chan struct{})
 	s := &Server{Store: st, Compat: cf, Token: "t0ken", Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		ApplyOptions: orchestrator.Options{PollInterval: time.Millisecond},
-		Connect: func(c *spec.Cluster) (map[string]orchestrator.Node, orchestrator.Prober, error) {
+		Connect: func(c *spec.Cluster) (*orchestrator.Conn, error) {
 			nodes := map[string]orchestrator.Node{}
 			for _, sv := range c.Servers {
 				nodes[sv.Name] = okNode{gate}
 			}
-			return nodes, okProbe{}, nil
+			return &orchestrator.Conn{Nodes: nodes, Probe: okProbe{}}, nil
 		}}
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)

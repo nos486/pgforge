@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -187,4 +188,58 @@ func (o *Ops) restoreFirewall(ctx context.Context) error {
 	}
 	_, err := o.X.ExecInput(ctx, []byte(script), "nft", "-f", "-")
 	return err
+}
+
+// PGSettingsRequest asks for the effective value of parameters on this node.
+type PGSettingsRequest struct {
+	Names []string `json:"names"`
+}
+
+// PGSetting is one row of pg_settings.
+type PGSetting struct {
+	Setting        string `json:"setting"`
+	PendingRestart bool   `json:"pending_restart"`
+}
+
+// PGSettings is what the node's PostgreSQL reports (plan §8b.1: the agent
+// confirms the effective value, file errors and ALTER SYSTEM drift).
+type PGSettings struct {
+	Settings map[string]PGSetting `json:"settings"`
+	// FileErrors are pg_file_settings rows with an error that is not just a
+	// valid value waiting for a restart: an invalid value that reload ignored.
+	FileErrors []string `json:"file_errors"`
+	// AutoConf are parameters set in postgresql.auto.conf (ALTER SYSTEM): drift.
+	AutoConf []string `json:"auto_conf"`
+	// AnyPendingRestart is true if any parameter waits for a restart.
+	AnyPendingRestart bool `json:"any_pending_restart"`
+}
+
+var guc = regexp.MustCompile(`^[a-z_][a-z0-9_.]*$`)
+
+// PGSettings queries the local PostgreSQL through the postgres container
+// (peer authentication on the Unix socket, read-only query).
+func (o *Ops) PGSettings(ctx context.Context, r PGSettingsRequest) (*PGSettings, error) {
+	for _, n := range r.Names {
+		if !guc.MatchString(n) {
+			return nil, fmt.Errorf("invalid parameter name %q", n)
+		}
+	}
+	q := `SELECT json_build_object(
+  'settings', (SELECT coalesce(json_object_agg(name, json_build_object('setting', setting, 'pending_restart', pending_restart)), '{}')
+               FROM pg_settings WHERE name = ANY(string_to_array('` + strings.Join(r.Names, ",") + `', ','))),
+  'file_errors', (SELECT coalesce(json_agg(coalesce(f.name, f.sourcefile) || ' = ' || coalesce(f.setting, '') || ': ' || f.error), '[]')
+                  FROM pg_file_settings f WHERE f.error IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM pg_settings s WHERE s.name = f.name AND s.pending_restart)),
+  'auto_conf', (SELECT coalesce(json_agg(name), '[]') FROM pg_file_settings WHERE sourcefile LIKE '%postgresql.auto.conf' AND name IS NOT NULL),
+  'any_pending_restart', (SELECT bool_or(pending_restart) FROM pg_settings))`
+	out, err := o.X.Exec(ctx, "docker", "exec", "-u", "postgres", "postgres",
+		"psql", "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-h", "/var/run/postgresql", "-d", "postgres", "-c", q)
+	if err != nil {
+		return nil, err
+	}
+	var s PGSettings
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &s); err != nil {
+		return nil, fmt.Errorf("unexpected psql output: %w", err)
+	}
+	return &s, nil
 }

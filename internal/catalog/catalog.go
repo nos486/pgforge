@@ -271,3 +271,49 @@ func memBase(u string) (float64, bool) {
 	m, ok := memMult[u[i:]]
 	return m * mult, ok
 }
+
+// Normalize turns a value into a canonical form so a desired value can be
+// compared with pg_settings.setting: numbers in the parameter's base unit,
+// booleans as on/off, enums lower case, lists without spaces after commas.
+// Unknown parameters fall back to a trimmed, lower-cased string.
+func (c *Catalog) Normalize(name, value string) string {
+	v := strings.TrimSpace(strings.Trim(strings.TrimSpace(value), `'"`))
+	var p Param
+	ok := false
+	if c != nil {
+		p, ok = c.Params[name]
+	}
+	if !ok {
+		return normalizeList(strings.ToLower(v))
+	}
+	switch p.VarType {
+	case "bool":
+		switch strings.ToLower(v) {
+		case "on", "true", "yes", "1":
+			return "on"
+		case "off", "false", "no", "0":
+			return "off"
+		}
+	case "enum":
+		return strings.ToLower(v)
+	case "integer", "real":
+		if n, err := toBaseUnits(v, p.Unit, false); err == nil {
+			if p.VarType == "integer" {
+				return strconv.FormatInt(int64(math.Round(n)), 10)
+			}
+			return strconv.FormatFloat(n, 'g', -1, 64)
+		}
+	}
+	return normalizeList(v)
+}
+
+func normalizeList(v string) string {
+	if !strings.Contains(v, ",") {
+		return v
+	}
+	parts := strings.Split(v, ",")
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	return strings.Join(parts, ",")
+}

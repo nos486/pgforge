@@ -18,11 +18,12 @@ import (
 
 // Connector opens agent connections for a cluster. The serve command wires
 // it to the internal CA; tests use fakes.
-type Connector func(c *spec.Cluster) (map[string]orchestrator.Node, orchestrator.Prober, error)
+type Connector func(c *spec.Cluster) (*orchestrator.Conn, error)
 
 // Job is one running or finished rollout.
 type Job struct {
 	ID       string               `json:"id"`
+	Kind     string               `json:"kind"` // apply | config | restart
 	Cluster  string               `json:"cluster"`
 	Version  int                  `json:"version"`
 	Actor    string               `json:"actor"`
@@ -105,47 +106,69 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	nodes, probe, err := s.Connect(c)
+	conn, err := s.Connect(c)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
 
+	ro := &orchestrator.Rollout{Cluster: c, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets, Options: s.ApplyOptions}
+	s.startJob(w, r, "apply", name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+		ro.OnEvent = emit
+		rep := ro.Run(ctx)
+		if rep.Error != "" {
+			return rep.Primary, errors.New(rep.Error)
+		}
+		return rep.Primary, nil
+	})
+}
+
+// jobFunc runs in the background; emit appends to the job's event log.
+type jobFunc func(ctx context.Context, emit func(orchestrator.Event)) (primary string, err error)
+
+// startJob registers a job (one per cluster at a time), audits its start and
+// end, runs it in the background and answers 202 with its id.
+func (s *Server) startJob(w http.ResponseWriter, r *http.Request, kind, name string, version int, reason string, run jobFunc) {
 	s.jobs.mu.Lock()
 	if s.jobs.byID == nil {
 		s.jobs.byID, s.jobs.active = map[string]*Job{}, map[string]string{}
 	}
 	if id, busy := s.jobs.active[name]; busy {
 		s.jobs.mu.Unlock()
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "a rollout is already running", "job": id})
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "another operation is already running on this cluster", "job": id})
 		return
 	}
-	job := &Job{ID: newID(), Cluster: name, Version: version, Actor: actor(r), Reason: reason, Started: time.Now().UTC(), Running: true, Events: []orchestrator.Event{}}
+	job := &Job{ID: newID(), Kind: kind, Cluster: name, Version: version, Actor: actor(r), Reason: reason, Started: time.Now().UTC(), Running: true, Events: []orchestrator.Event{}}
 	s.jobs.byID[job.ID] = job
 	s.jobs.active[name] = job.ID
 	s.jobs.mu.Unlock()
 
-	_ = s.Store.Audit(r.Context(), job.Actor, "apply.start", name, fmt.Sprintf("version %d, job %s: %s", version, job.ID, reason))
-	ro := &orchestrator.Rollout{Cluster: c, Nodes: nodes, Probe: probe, Secrets: secrets, Options: s.ApplyOptions,
-		OnEvent: func(e orchestrator.Event) {
-			s.jobs.mu.Lock()
-			job.Events = append(job.Events, e)
-			s.jobs.mu.Unlock()
-		}}
-	go func() {
-		rep := ro.Run(context.Background())
-		result := "ok"
-		if rep.Error != "" {
-			result = "failed: " + rep.Error
+	_ = s.Store.Audit(r.Context(), job.Actor, kind+".start", name, fmt.Sprintf("version %d, job %s: %s", version, job.ID, reason))
+	emit := func(e orchestrator.Event) {
+		if e.Time.IsZero() {
+			e.Time = time.Now().UTC()
 		}
-		_ = s.Store.Audit(context.Background(), job.Actor, "apply.finish", name, fmt.Sprintf("job %s: %s", job.ID, result))
+		s.jobs.mu.Lock()
+		job.Events = append(job.Events, e)
+		s.jobs.mu.Unlock()
+	}
+	go func() {
+		primary, err := run(context.Background(), emit)
+		result := "ok"
+		if err != nil {
+			result = "failed: " + err.Error()
+		}
+		_ = s.Store.Audit(context.Background(), job.Actor, kind+".finish", name, fmt.Sprintf("job %s: %s", job.ID, result))
 		now := time.Now().UTC()
 		s.jobs.mu.Lock()
-		job.Running, job.Finished, job.Primary, job.Error = false, &now, rep.Primary, rep.Error
+		job.Running, job.Finished, job.Primary = false, &now, primary
+		if err != nil {
+			job.Error = err.Error()
+		}
 		delete(s.jobs.active, name)
 		s.jobs.mu.Unlock()
 		if s.Log != nil {
-			s.Log.Info("rollout finished", "cluster", name, "job", job.ID, "result", result)
+			s.Log.Info("job finished", "kind", kind, "cluster", name, "job", job.ID, "result", result)
 		}
 	}()
 	w.Header().Set("Location", "/api/v1/jobs/"+job.ID)

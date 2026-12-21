@@ -1,0 +1,214 @@
+package pgconfig
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"time"
+
+	"github.com/nos486/pgforge/internal/orchestrator"
+	"github.com/nos486/pgforge/internal/patroni"
+)
+
+// RestartRequest selects what the rolling restart does.
+type RestartRequest struct {
+	Order string // ReplicasFirst (default) or PrimaryFirst
+	// All restarts every member, not only those with pending_restart.
+	All bool
+	// OnCanaryFail runs when the first restarted member does not come back
+	// (plan §8b.8: revert the DCS so Patroni starts it with the old values).
+	OnCanaryFail func(ctx context.Context, why string) error
+}
+
+func needsRestart(m patroni.Member, all bool) bool { return all || m.PendingRestart }
+
+// canPromote reports whether Patroni may make the member leader.
+func canPromote(m patroni.Member) bool {
+	if v, ok := m.Tags["nofailover"].(bool); ok && v {
+		return false
+	}
+	if v, ok := m.Tags["failover_priority"].(float64); ok && v <= 0 {
+		return false
+	}
+	return true
+}
+
+// RollingRestart restarts members one at a time (plan §8b.4 step 5):
+// replicas first (async before sync, the first is the canary), then a
+// switchover to a restarted replica and finally the old primary. With
+// PrimaryFirst the primary restarts in place first (short outage).
+func (e *Executor) RollingRestart(ctx context.Context, r RestartRequest) error {
+	e.Options.defaults()
+	cl, err := e.state(ctx)
+	if err != nil {
+		return err
+	}
+	if cl.Pause {
+		return errors.New("Patroni is paused; leave maintenance mode before a rolling restart")
+	}
+	leader, ok := cl.Leader()
+	if !ok {
+		return errors.New("the cluster has no leader")
+	}
+	for _, m := range cl.Members {
+		if !m.Healthy() {
+			return fmt.Errorf("%s is %s; every member must be healthy before a rolling restart", m.Name, m.State)
+		}
+	}
+	var replicas []patroni.Member
+	for _, m := range cl.Members {
+		if !m.IsLeader() {
+			replicas = append(replicas, m)
+		}
+	}
+	// Async replicas first: the canary should not be a synchronous standby.
+	rank := func(m patroni.Member) int {
+		if m.Role == "replica" {
+			return 0
+		}
+		return 1
+	}
+	sort.SliceStable(replicas, func(i, j int) bool { return rank(replicas[i]) < rank(replicas[j]) })
+
+	first := true
+	restart := func(m patroni.Member, wantLeader bool) error {
+		if !needsRestart(m, r.All) {
+			e.emit("restart", m.Name, orchestrator.Skipped, "no restart pending")
+			return nil
+		}
+		canary := first
+		first = false
+		s, ok := e.server(m.Name)
+		if !ok {
+			return fmt.Errorf("member %s is not in the cluster spec", m.Name)
+		}
+		label := "restarting"
+		if canary {
+			label = "restarting (canary)"
+		}
+		e.emit("restart", m.Name, orchestrator.Started, label)
+		if err := e.Patroni.Restart(ctx, e.base(s), !r.All); err != nil {
+			e.emit("restart", m.Name, orchestrator.Failed, err.Error())
+			return err
+		}
+		if err := e.waitMember(ctx, m.Name, wantLeader); err != nil {
+			e.emit("restart", m.Name, orchestrator.Failed, err.Error())
+			if canary && r.OnCanaryFail != nil {
+				return r.OnCanaryFail(ctx, fmt.Sprintf("%s did not come back after the restart: %v", m.Name, err))
+			}
+			return fmt.Errorf("stopped: %s did not come back (%w); the other members were not touched", m.Name, err)
+		}
+		e.emit("restart", m.Name, orchestrator.OK, "back and healthy")
+		return nil
+	}
+
+	if r.Order == PrimaryFirst {
+		if err := restart(leader, true); err != nil {
+			return err
+		}
+		for _, m := range replicas {
+			if err := restart(m, false); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	for _, m := range replicas {
+		if err := restart(m, false); err != nil {
+			return err
+		}
+	}
+	if !needsRestart(leader, r.All) {
+		e.emit("restart", leader.Name, orchestrator.Skipped, "no restart pending on the primary")
+		return nil
+	}
+	cand, err := e.candidate(ctx)
+	if err != nil {
+		return err
+	}
+	ls, _ := e.server(leader.Name)
+	e.emit("switchover", cand, orchestrator.Started, "from "+leader.Name)
+	if err := e.Patroni.Switchover(ctx, e.base(ls), leader.Name, cand); err != nil {
+		e.emit("switchover", cand, orchestrator.Failed, err.Error())
+		return err
+	}
+	if err := e.waitMember(ctx, cand, true); err != nil {
+		e.emit("switchover", cand, orchestrator.Failed, err.Error())
+		return err
+	}
+	e.emit("switchover", cand, orchestrator.OK, "new primary")
+	// The old primary rejoined as a replica; re-read its pending flag.
+	cl, err = e.state(ctx)
+	if err != nil {
+		return err
+	}
+	old, ok := cl.Member(leader.Name)
+	if !ok {
+		return fmt.Errorf("%s left the cluster after the switchover", leader.Name)
+	}
+	return restart(old, false)
+}
+
+// candidate picks the switchover target: a healthy replica without a
+// pending restart that may be promoted, preferring a synchronous standby
+// (Patroni refuses others in synchronous mode).
+func (e *Executor) candidate(ctx context.Context) (string, error) {
+	cl, err := e.state(ctx)
+	if err != nil {
+		return "", err
+	}
+	best, bestRank := "", -1
+	for _, m := range cl.Members {
+		if m.IsLeader() || !m.Healthy() || m.PendingRestart || !canPromote(m) {
+			continue
+		}
+		rank := 1
+		if m.Role == "sync_standby" || m.Role == "quorum_standby" {
+			rank = 2
+		}
+		if rank > bestRank {
+			best, bestRank = m.Name, rank
+		}
+	}
+	if best == "" {
+		return "", errors.New("no restarted replica can take over; the primary was not restarted")
+	}
+	return best, nil
+}
+
+// waitMember waits until the member runs without a pending restart, in the
+// wanted role, with a known lag.
+func (e *Executor) waitMember(ctx context.Context, name string, leader bool) error {
+	ctx, cancel := context.WithTimeout(ctx, e.Options.RestartTimeout)
+	defer cancel()
+	last := "no answer"
+	for {
+		if cl, err := e.state(ctx); err == nil {
+			if m, ok := cl.Member(name); ok {
+				switch {
+				case !m.Healthy():
+					last = "state " + m.State
+				case m.PendingRestart:
+					last = "still pending restart"
+				case m.IsLeader() != leader:
+					last = "role " + m.Role
+				case !leader && m.LagBytes() < 0:
+					last = "replication lag unknown"
+				default:
+					return nil
+				}
+			} else {
+				last = "not a member"
+			}
+		} else {
+			last = err.Error()
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("timed out after %s (%s)", e.Options.RestartTimeout, last)
+		case <-time.After(e.Options.PollInterval):
+		}
+	}
+}
