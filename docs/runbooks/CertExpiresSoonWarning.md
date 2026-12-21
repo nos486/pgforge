@@ -1,0 +1,21 @@
+# CertExpiresSoonWarning
+
+> A certificate on a node expires within 30 days.
+
+**Severity:** warning · **Fires when:** a certificate file under `/app/*/config/certs/` expires in less than 30 days · **Plan:** §11.16
+
+## What it means
+
+A certificate has less than a month left. It is the early warning for
+[CertExpiresSoon](CertExpiresSoon.md).
+
+## Impact
+
+None yet.
+
+## Diagnose and fix
+
+Follow [CertExpiresSoon](CertExpiresSoon.md). There is time to renew one node at a time in a quiet hour.
+
+If the file is the intermediate or root CA, plan a CA rotation with overlap: distribute a bundle
+with both CAs, issue new leaves, then retire the old CA.

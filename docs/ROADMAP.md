@@ -39,7 +39,7 @@ Based on §16 of the plan. Each phase ships in one or more commits.
 - [ ] Activity and locks, WAL widget, disk guard
 - [ ] PITR wizard
 - [ ] Add, remove and replace nodes and etcd members
-- [ ] Runbooks for every §12 alert
+- [x] Runbooks for every §12 alert
 - [ ] Rolling minor update from a bundle
 
 ## Phases 3-4

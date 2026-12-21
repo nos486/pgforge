@@ -109,6 +109,7 @@ func (s *Server) Handler() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "version": s.Version})
 	})
 	root.HandleFunc("GET /metrics", s.metrics)
+	root.HandleFunc("GET /runbooks/", s.runbooks)
 	root.Handle("/api/", s.auth(api))
 	sub, _ := fs.Sub(uiFS, "ui")
 	root.Handle("/", http.FileServerFS(sub))

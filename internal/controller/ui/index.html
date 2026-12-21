@@ -229,6 +229,17 @@
     </section>
 
     <section>
+      <div class="row">
+        <h2>Alerts and runbooks</h2>
+        <span class="spacer"></span>
+        <input id="runbookFilter" placeholder="Filter alerts" size="24">
+        <a href="/runbooks/" target="_blank" rel="noopener">How to use the runbooks</a>
+      </div>
+      <p id="runbookMsg" class="muted"></p>
+      <table id="runbookList"><thead><tr><th>Alert</th><th>Severity</th><th>What it means</th></tr></thead><tbody></tbody></table>
+    </section>
+
+    <section>
       <h2>RAM-based tuning suggestion</h2>
       <input id="ram" type="number" value="65536" min="1024" step="1024"> MB
       <button id="tune">Calculate</button>
@@ -241,5 +252,6 @@
 <script src="templates.js"></script>
 <script src="objects.js"></script>
 <script src="timescale.js"></script>
+<script src="runbooks.js"></script>
 </body>
 </html>

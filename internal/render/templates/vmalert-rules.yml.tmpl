@@ -1,5 +1,8 @@
 # Rendered by PGForge for cluster {{ .C.Name }}: the critical alerts of plan §12.
+# runbook_url points at docs/runbooks/<alert>.md on the controller panel; runbook is the plan section.
 {{- $c := .C.Name }}
+{{- /* Runbooks are served by the controller panel (docs/runbooks). */}}
+{{- $rb := printf "https://%s/runbooks" .Ctrl.IP }}
 groups:
   - name: {{ $c }}-patroni
     rules:
@@ -7,42 +10,42 @@ groups:
         expr: sum(patroni_primary{cluster="{{ $c }}"}) < 1 or absent(patroni_primary{cluster="{{ $c }}"})
         for: 30s
         labels: { severity: critical, cluster: "{{ $c }}" }
-        annotations: { summary: "No PostgreSQL primary in {{ $c }}", runbook: "11.3" }
+        annotations: { summary: "No PostgreSQL primary in {{ $c }}", runbook: "11.3", runbook_url: "{{ $rb }}/PatroniNoLeader" }
       - alert: PatroniMemberDown
         expr: up{cluster="{{ $c }}",job="patroni"} == 0 or patroni_postgres_running{cluster="{{ $c }}"} == 0
         for: 1m
         labels: { severity: warning, cluster: "{{ $c }}" }
-        annotations: { summary: "Patroni member {{ "{{ $labels.node }}" }} is down", runbook: "11.4" }
+        annotations: { summary: "Patroni member {{ "{{ $labels.node }}" }} is down", runbook: "11.4", runbook_url: "{{ $rb }}/PatroniMemberDown" }
       - alert: PatroniMembersDown
         expr: count((up{cluster="{{ $c }}",job="patroni"} == 0) or (patroni_postgres_running{cluster="{{ $c }}"} == 0)) >= 2
         for: 1m
         labels: { severity: critical, cluster: "{{ $c }}" }
-        annotations: { summary: "Two or more Patroni members are down in {{ $c }}", runbook: "11.4" }
+        annotations: { summary: "Two or more Patroni members are down in {{ $c }}", runbook: "11.4", runbook_url: "{{ $rb }}/PatroniMembersDown" }
       - alert: PatroniDcsUnreachable
         expr: time() - patroni_dcs_last_seen{cluster="{{ $c }}"} > 30
         for: 30s
         labels: { severity: critical, cluster: "{{ $c }}" }
-        annotations: { summary: "{{ "{{ $labels.node }}" }} has not reached etcd for over 30s", runbook: "11.12" }
+        annotations: { summary: "{{ "{{ $labels.node }}" }} has not reached etcd for over 30s", runbook: "11.12", runbook_url: "{{ $rb }}/PatroniDcsUnreachable" }
       - alert: PatroniFailoverOccurred
         expr: changes(max(patroni_postgres_timeline{cluster="{{ $c }}"})[10m:]) > 0
         labels: { severity: warning, cluster: "{{ $c }}" }
-        annotations: { summary: "Timeline changed in {{ $c }}: a failover or switchover happened" }
+        annotations: { summary: "Timeline changed in {{ $c }}: a failover or switchover happened", runbook_url: "{{ $rb }}/PatroniFailoverOccurred" }
       - alert: PatroniPausedTooLong
         expr: max(patroni_is_paused{cluster="{{ $c }}"}) == 1
         for: 1h
         labels: { severity: warning, cluster: "{{ $c }}" }
-        annotations: { summary: "Patroni has been paused for over an hour in {{ $c }}", runbook: "11.24" }
+        annotations: { summary: "Patroni has been paused for over an hour in {{ $c }}", runbook: "11.24", runbook_url: "{{ $rb }}/PatroniPausedTooLong" }
       - alert: PatroniPendingRestart
         expr: patroni_pending_restart{cluster="{{ $c }}"} == 1
         for: 24h
         labels: { severity: info, cluster: "{{ $c }}" }
-        annotations: { summary: "{{ "{{ $labels.node }}" }} has waited over a day for a restart" }
+        annotations: { summary: "{{ "{{ $labels.node }}" }} has waited over a day for a restart", runbook_url: "{{ $rb }}/PatroniPendingRestart" }
 {{- if ne .C.Replication.SynchronousMode "off" }}
       - alert: PgSyncDegraded
         expr: sum(patroni_sync_standby{cluster="{{ $c }}"}) < 1 or absent(patroni_sync_standby{cluster="{{ $c }}"})
         for: 1m
         labels: { severity: critical, cluster: "{{ $c }}" }
-        annotations: { summary: "No synchronous standby in {{ $c }}", runbook: "11.2" }
+        annotations: { summary: "No synchronous standby in {{ $c }}", runbook: "11.2", runbook_url: "{{ $rb }}/PgSyncDegraded" }
 {{- end }}
 
   - name: {{ $c }}-postgres
@@ -51,46 +54,46 @@ groups:
         expr: pg_up{cluster="{{ $c }}"} == 0 or up{cluster="{{ $c }}",job="postgres"} == 0
         for: 30s
         labels: { severity: critical, cluster: "{{ $c }}" }
-        annotations: { summary: "PostgreSQL on {{ "{{ $labels.node }}" }} is not reachable", runbook: "11.4" }
+        annotations: { summary: "PostgreSQL on {{ "{{ $labels.node }}" }} is not reachable", runbook: "11.4", runbook_url: "{{ $rb }}/PgDown" }
       - alert: PgReplicationLagSeconds
         expr: pg_replication_lag_seconds{cluster="{{ $c }}"} > 30
         for: 5m
         labels: { severity: warning, cluster: "{{ $c }}" }
-        annotations: { summary: "Replica {{ "{{ $labels.node }}" }} is {{ "{{ $value | humanizeDuration }}" }} behind", runbook: "11.1" }
+        annotations: { summary: "Replica {{ "{{ $labels.node }}" }} is {{ "{{ $value | humanizeDuration }}" }} behind", runbook: "11.1", runbook_url: "{{ $rb }}/PgReplicationLagSeconds" }
       - alert: PgReplicationLagSecondsCritical
         expr: pg_replication_lag_seconds{cluster="{{ $c }}"} > 300
         for: 5m
         labels: { severity: critical, cluster: "{{ $c }}" }
-        annotations: { summary: "Replica {{ "{{ $labels.node }}" }} is over 5 minutes behind", runbook: "11.1" }
+        annotations: { summary: "Replica {{ "{{ $labels.node }}" }} is over 5 minutes behind", runbook: "11.1", runbook_url: "{{ $rb }}/PgReplicationLagSecondsCritical" }
       - alert: PgArchiveFailing
         expr: increase(pg_stat_archiver_failed_count{cluster="{{ $c }}"}[5m]) > 0
         for: 5m
         labels: { severity: critical, cluster: "{{ $c }}" }
-        annotations: { summary: "WAL archiving fails on {{ "{{ $labels.node }}" }}", runbook: "11.9" }
+        annotations: { summary: "WAL archiving fails on {{ "{{ $labels.node }}" }}", runbook: "11.9", runbook_url: "{{ $rb }}/PgArchiveFailing" }
       - alert: PgConnectionsUsage
         expr: sum by (node) (pg_stat_activity_count{cluster="{{ $c }}"}) / on (node) max by (node) (pg_settings_max_connections{cluster="{{ $c }}"}) > 0.8
         for: 5m
         labels: { severity: warning, cluster: "{{ $c }}" }
-        annotations: { summary: "{{ "{{ $labels.node }}" }} uses over 80% of max_connections", runbook: "11.21" }
+        annotations: { summary: "{{ "{{ $labels.node }}" }} uses over 80% of max_connections", runbook: "11.21", runbook_url: "{{ $rb }}/PgConnectionsUsage" }
       - alert: PgConnectionsUsageCritical
         expr: sum by (node) (pg_stat_activity_count{cluster="{{ $c }}"}) / on (node) max by (node) (pg_settings_max_connections{cluster="{{ $c }}"}) > 0.95
         for: 2m
         labels: { severity: critical, cluster: "{{ $c }}" }
-        annotations: { summary: "{{ "{{ $labels.node }}" }} uses over 95% of max_connections", runbook: "11.21" }
+        annotations: { summary: "{{ "{{ $labels.node }}" }} uses over 95% of max_connections", runbook: "11.21", runbook_url: "{{ $rb }}/PgConnectionsUsageCritical" }
       - alert: PgXidAge
         expr: max by (node, datname) (pg_database_wraparound_age_datfrozenxid_seconds{cluster="{{ $c }}"}) > 1000000000
         for: 10m
         labels: { severity: critical, cluster: "{{ $c }}" }
-        annotations: { summary: "Database {{ "{{ $labels.datname }}" }} is over 1 billion transactions from wraparound", runbook: "11.19" }
+        annotations: { summary: "Database {{ "{{ $labels.datname }}" }} is over 1 billion transactions from wraparound", runbook: "11.19", runbook_url: "{{ $rb }}/PgXidAge" }
       - alert: PgChecksumFailures
         expr: increase(pg_stat_database_checksum_failures{cluster="{{ $c }}"}[10m]) > 0
         labels: { severity: critical, cluster: "{{ $c }}" }
-        annotations: { summary: "Data checksum failures on {{ "{{ $labels.node }}" }}", runbook: "11.23" }
+        annotations: { summary: "Data checksum failures on {{ "{{ $labels.node }}" }}", runbook: "11.23", runbook_url: "{{ $rb }}/PgChecksumFailures" }
       - alert: PgbouncerMaxWait
         expr: pgbouncer_pools_client_maxwait_seconds{cluster="{{ $c }}"} > 5
         for: 1m
         labels: { severity: critical, cluster: "{{ $c }}" }
-        annotations: { summary: "Clients wait over 5s for a PgBouncer connection on {{ "{{ $labels.node }}" }}", runbook: "11.21" }
+        annotations: { summary: "Clients wait over 5s for a PgBouncer connection on {{ "{{ $labels.node }}" }}", runbook: "11.21", runbook_url: "{{ $rb }}/PgbouncerMaxWait" }
 
   - name: {{ $c }}-etcd
     rules:
@@ -98,17 +101,17 @@ groups:
         expr: etcd_server_has_leader{cluster="{{ $c }}"} == 0
         for: 15s
         labels: { severity: critical, cluster: "{{ $c }}" }
-        annotations: { summary: "etcd member {{ "{{ $labels.node }}" }} has no leader", runbook: "11.12" }
+        annotations: { summary: "etcd member {{ "{{ $labels.node }}" }} has no leader", runbook: "11.12", runbook_url: "{{ $rb }}/EtcdNoLeader" }
       - alert: EtcdMemberDown
         expr: up{cluster="{{ $c }}",job="etcd"} == 0
         for: 1m
         labels: { severity: warning, cluster: "{{ $c }}" }
-        annotations: { summary: "etcd member {{ "{{ $labels.node }}" }} is down", runbook: "11.12" }
+        annotations: { summary: "etcd member {{ "{{ $labels.node }}" }} is down", runbook: "11.12", runbook_url: "{{ $rb }}/EtcdMemberDown" }
       - alert: EtcdDbSize
         expr: etcd_mvcc_db_total_size_in_bytes{cluster="{{ $c }}"} / etcd_server_quota_backend_bytes{cluster="{{ $c }}"} > 0.9
         for: 5m
         labels: { severity: critical, cluster: "{{ $c }}" }
-        annotations: { summary: "etcd database on {{ "{{ $labels.node }}" }} is over 90% of its quota", runbook: "11.12" }
+        annotations: { summary: "etcd database on {{ "{{ $labels.node }}" }} is over 90% of its quota", runbook: "11.12", runbook_url: "{{ $rb }}/EtcdDbSize" }
 {{- if .LB }}
 
   - name: {{ $c }}-haproxy
@@ -117,17 +120,17 @@ groups:
         expr: haproxy_backend_active_servers{cluster="{{ $c }}",proxy="pg_rw"} == 0
         for: 10s
         labels: { severity: critical, cluster: "{{ $c }}" }
-        annotations: { summary: "HAProxy on {{ "{{ $labels.node }}" }} has no primary for pg_rw", runbook: "11.13" }
+        annotations: { summary: "HAProxy on {{ "{{ $labels.node }}" }} has no primary for pg_rw", runbook: "11.13", runbook_url: "{{ $rb }}/HaproxyBackendNoServer" }
       - alert: HaproxyDown
         expr: up{cluster="{{ $c }}",job="haproxy"} == 0
         for: 30s
         labels: { severity: warning, cluster: "{{ $c }}" }
-        annotations: { summary: "HAProxy on {{ "{{ $labels.node }}" }} is down", runbook: "11.13" }
+        annotations: { summary: "HAProxy on {{ "{{ $labels.node }}" }} is down", runbook: "11.13", runbook_url: "{{ $rb }}/HaproxyDown" }
       - alert: HaproxyAllDown
         expr: sum(up{cluster="{{ $c }}",job="haproxy"}) == 0
         for: 30s
         labels: { severity: critical, cluster: "{{ $c }}" }
-        annotations: { summary: "Every HAProxy of {{ $c }} is down", runbook: "11.13" }
+        annotations: { summary: "Every HAProxy of {{ $c }} is down", runbook: "11.13", runbook_url: "{{ $rb }}/HaproxyAllDown" }
 {{- end }}
 
   - name: {{ $c }}-nodes
@@ -136,49 +139,49 @@ groups:
         expr: (up{cluster="{{ $c }}",job="node"} == 0) and on (node) (up{cluster="{{ $c }}",job="agent"} == 0)
         for: 1m
         labels: { severity: critical, cluster: "{{ $c }}" }
-        annotations: { summary: "{{ "{{ $labels.node }}" }} is unreachable (exporter and agent)", runbook: "11.5" }
+        annotations: { summary: "{{ "{{ $labels.node }}" }} is unreachable (exporter and agent)", runbook: "11.5", runbook_url: "{{ $rb }}/NodeDown" }
       - alert: NodeDiskUsage
         expr: 1 - node_filesystem_avail_bytes{cluster="{{ $c }}",fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes{cluster="{{ $c }}",fstype!~"tmpfs|overlay|squashfs"} > 0.85
         for: 5m
         labels: { severity: warning, cluster: "{{ $c }}" }
-        annotations: { summary: "{{ "{{ $labels.mountpoint }}" }} on {{ "{{ $labels.node }}" }} is over 85% full", runbook: "11.11" }
+        annotations: { summary: "{{ "{{ $labels.mountpoint }}" }} on {{ "{{ $labels.node }}" }} is over 85% full", runbook: "11.11", runbook_url: "{{ $rb }}/NodeDiskUsage" }
       - alert: NodeDiskUsageCritical
         expr: 1 - node_filesystem_avail_bytes{cluster="{{ $c }}",fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes{cluster="{{ $c }}",fstype!~"tmpfs|overlay|squashfs"} > 0.92
         for: 2m
         labels: { severity: critical, cluster: "{{ $c }}" }
-        annotations: { summary: "{{ "{{ $labels.mountpoint }}" }} on {{ "{{ $labels.node }}" }} is over 92% full", runbook: "11.11" }
+        annotations: { summary: "{{ "{{ $labels.mountpoint }}" }} on {{ "{{ $labels.node }}" }} is over 92% full", runbook: "11.11", runbook_url: "{{ $rb }}/NodeDiskUsageCritical" }
       - alert: NodeDiskWillFill
         expr: predict_linear(node_filesystem_avail_bytes{cluster="{{ $c }}",fstype!~"tmpfs|overlay|squashfs"}[6h], 4 * 3600) < 0
         for: 15m
         labels: { severity: critical, cluster: "{{ $c }}" }
-        annotations: { summary: "{{ "{{ $labels.mountpoint }}" }} on {{ "{{ $labels.node }}" }} fills within 4 hours", runbook: "11.11" }
+        annotations: { summary: "{{ "{{ $labels.mountpoint }}" }} on {{ "{{ $labels.node }}" }} fills within 4 hours", runbook: "11.11", runbook_url: "{{ $rb }}/NodeDiskWillFill" }
       - alert: NodeOomKill
         expr: increase(node_vmstat_oom_kill{cluster="{{ $c }}"}[10m]) > 0
         labels: { severity: critical, cluster: "{{ $c }}" }
-        annotations: { summary: "The kernel killed a process for memory on {{ "{{ $labels.node }}" }}", runbook: "11.6" }
+        annotations: { summary: "The kernel killed a process for memory on {{ "{{ $labels.node }}" }}", runbook: "11.6", runbook_url: "{{ $rb }}/NodeOomKill" }
       - alert: NodeClockSkew
         expr: abs(node_timex_offset_seconds{cluster="{{ $c }}"}) > 0.5
         for: 5m
         labels: { severity: critical, cluster: "{{ $c }}" }
-        annotations: { summary: "Clock on {{ "{{ $labels.node }}" }} is off by over 500ms", runbook: "11.14" }
+        annotations: { summary: "Clock on {{ "{{ $labels.node }}" }} is off by over 500ms", runbook: "11.14", runbook_url: "{{ $rb }}/NodeClockSkew" }
       - alert: CertExpiresSoon
         expr: (min by (node, path) (pgforge_cert_expiry_timestamp_seconds{cluster="{{ $c }}"}) - time()) < 7 * 86400
         labels: { severity: critical, cluster: "{{ $c }}" }
-        annotations: { summary: "{{ "{{ $labels.path }}" }} on {{ "{{ $labels.node }}" }} expires within 7 days", runbook: "11.16" }
+        annotations: { summary: "{{ "{{ $labels.path }}" }} on {{ "{{ $labels.node }}" }} expires within 7 days", runbook: "11.16", runbook_url: "{{ $rb }}/CertExpiresSoon" }
       - alert: CertExpiresSoonWarning
         expr: (min by (node, path) (pgforge_cert_expiry_timestamp_seconds{cluster="{{ $c }}"}) - time()) < 30 * 86400
         labels: { severity: warning, cluster: "{{ $c }}" }
-        annotations: { summary: "{{ "{{ $labels.path }}" }} on {{ "{{ $labels.node }}" }} expires within 30 days", runbook: "11.16" }
+        annotations: { summary: "{{ "{{ $labels.path }}" }} on {{ "{{ $labels.node }}" }} expires within 30 days", runbook: "11.16", runbook_url: "{{ $rb }}/CertExpiresSoonWarning" }
       - alert: ConfigDrift
         expr: sum by (kind) (pgforge_config_drift_items{cluster="{{ $c }}"}) > 0
         for: 10m
         labels: { severity: warning, cluster: "{{ $c }}" }
-        annotations: { summary: "{{ "{{ $value }}" }} {{ "{{ $labels.kind }}" }} setting(s) in {{ $c }} differ from the desired state: revert or adopt them in the panel", runbook: "8b.1" }
+        annotations: { summary: "{{ "{{ $value }}" }} {{ "{{ $labels.kind }}" }} setting(s) in {{ $c }} differ from the desired state: revert or adopt them in the panel", runbook: "8b.1", runbook_url: "{{ $rb }}/ConfigDrift" }
       - alert: DriftCheckFailing
         expr: pgforge_config_drift_check_errors{cluster="{{ $c }}"} > 0 or time() - pgforge_config_drift_checked_timestamp_seconds{cluster="{{ $c }}"} > 1800
         for: 30m
         labels: { severity: warning, cluster: "{{ $c }}" }
-        annotations: { summary: "The drift check of {{ $c }} cannot read every node, or has not run for 30 minutes" }
+        annotations: { summary: "The drift check of {{ $c }} cannot read every node, or has not run for 30 minutes", runbook_url: "{{ $rb }}/DriftCheckFailing" }
 {{- if .Repo.IP }}
 
   - name: {{ $c }}-backup
@@ -187,19 +190,19 @@ groups:
         expr: time() - max(pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind="full"}) > 8 * 86400 or absent(pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind="full"})
         for: 1h
         labels: { severity: critical, cluster: "{{ $c }}" }
-        annotations: { summary: "No successful full backup of {{ $c }} in 8 days", runbook: "11.17" }
+        annotations: { summary: "No successful full backup of {{ $c }} in 8 days", runbook: "11.17", runbook_url: "{{ $rb }}/BackupFullTooOld" }
       - alert: BackupAnyTooOld
         expr: time() - max(pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind=~"full|diff|incr"}) > 26 * 3600
         for: 30m
         labels: { severity: critical, cluster: "{{ $c }}" }
-        annotations: { summary: "No successful backup of {{ $c }} in 26 hours", runbook: "11.17" }
+        annotations: { summary: "No successful backup of {{ $c }} in 26 hours", runbook: "11.17", runbook_url: "{{ $rb }}/BackupAnyTooOld" }
       - alert: BackupFailed
         expr: pgforge_backup_last_run_ok{cluster="{{ $c }}",kind=~"full|diff|incr"} == 0
         labels: { severity: warning, cluster: "{{ $c }}" }
-        annotations: { summary: "The last {{ "{{ $labels.kind }}" }} backup of {{ $c }} failed", runbook: "11.17" }
+        annotations: { summary: "The last {{ "{{ $labels.kind }}" }} backup of {{ $c }} failed", runbook: "11.17", runbook_url: "{{ $rb }}/BackupFailed" }
       - alert: RestoreTestStale
         expr: time() - max(pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind="restore-test"}) > 14 * 86400
         for: 1h
         labels: { severity: warning, cluster: "{{ $c }}" }
-        annotations: { summary: "No successful restore test of {{ $c }} in 14 days", runbook: "11.17" }
+        annotations: { summary: "No successful restore test of {{ $c }} in 14 days", runbook: "11.17", runbook_url: "{{ $rb }}/RestoreTestStale" }
 {{- end }}
