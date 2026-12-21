@@ -46,6 +46,8 @@ func rolloutAction(path string, prev, cur []byte) string {
 		return "read by the next pgBackRest command; Apply runs pgbackrest check"
 	case strings.HasSuffix(path, "nftables.nft"):
 		return "nftables load with a 60-second rollback unless the controller still gets in"
+	case strings.HasSuffix(path, "/firewalld.xml"):
+		return "firewalld policy pgforge and reload, with a 60-second rollback unless the controller still gets in"
 	case strings.HasSuffix(path, "docker-compose.yml") || strings.HasSuffix(path, "/.env"):
 		return "container recreated by docker compose"
 	case strings.HasPrefix(path, "/app/victoriametrics/") || strings.HasPrefix(path, "/app/vmalert/") || strings.HasPrefix(path, "/app/alertmanager/"):

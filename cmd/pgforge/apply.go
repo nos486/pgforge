@@ -19,6 +19,9 @@ import (
 	"github.com/nos486/pgforge/internal/controller"
 )
 
+// errHeld means the controller holds the request for a second approver.
+var errHeld = errors.New("sent for approval")
+
 // apiClient talks to a running controller.
 type apiClient struct {
 	server, token, caFile *string
@@ -85,6 +88,19 @@ func (a *apiClient) call(method, path string, hdr map[string]string, in, out any
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode == http.StatusAccepted {
+		var held struct {
+			Required bool `json:"approval_required"`
+			Approval struct {
+				ID      string `json:"id"`
+				Summary string `json:"summary"`
+			} `json:"approval"`
+		}
+		if json.Unmarshal(b, &held) == nil && held.Required {
+			return fmt.Errorf("%w: %s (request %s); a second person approves it in the panel under Approvals",
+				errHeld, held.Approval.Summary, held.Approval.ID)
+		}
+	}
 	if resp.StatusCode >= 300 {
 		return fmt.Errorf("%s %s: HTTP %d: %s", method, path, resp.StatusCode, bytes.TrimSpace(b))
 	}

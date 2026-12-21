@@ -10,6 +10,9 @@ services:
     network_mode: host
     pid: host
     cap_add: [NET_ADMIN]
+    # The agent drives Docker and the host firewall, so it is not confined by
+    # SELinux (spc_t); every other container keeps container_t (plan §5b.3).
+    security_opt: ["label=disable"]
     command: ["-listen", "{{ .S.IP }}:{{ .P.Agent }}", "-host-root", "/host", "-certs", "/app/pgforge-agent/config/certs"]
     volumes:
       - /app:/app
@@ -17,6 +20,12 @@ services:
       - /etc/os-release:/host/etc/os-release:ro
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
+{{- if eq .C.Network.FirewallBackend "firewalld" }}
+      # firewalld backend (plan §5b.4): the agent owns only policies/pgforge.xml
+      # and reloads firewalld over the system bus.
+      - /etc/firewalld/policies:/host/etc/firewalld/policies
+      - /run/dbus/system_bus_socket:/run/dbus/system_bus_socket
+{{- end }}
     logging:
       driver: json-file
       options: { max-size: "20m", max-file: "3", compress: "true" }

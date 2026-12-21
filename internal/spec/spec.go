@@ -144,6 +144,10 @@ type Network struct {
 	AdminNets      []string `yaml:"admin_nets" json:"admin_nets"`
 	EnableRWDirect bool     `yaml:"enable_rw_direct" json:"enable_rw_direct"`
 	Ports          Ports    `yaml:"ports" json:"ports"`
+	// Firewall is the host firewall backend: "nftables" (default, the inet
+	// pgforge table) or "firewalld" (a pgforge policy next to the
+	// organization's zones, plan §5b.4).
+	Firewall string `yaml:"firewall,omitempty" json:"firewall,omitempty"`
 }
 
 // Replication is the replication / failover policy (wizard step 6).
@@ -602,6 +606,12 @@ func (c *Cluster) Validate() []Finding {
 		if len(s.Roles) == 0 {
 			add(Blocker, "server.roles", "server %q has no roles", s.Name)
 		}
+	}
+
+	switch c.Network.Firewall {
+	case "", FirewallNftables, FirewallFirewalld:
+	default:
+		add(Blocker, "network.firewall", "network.firewall must be %q or %q, got %q", FirewallNftables, FirewallFirewalld, c.Network.Firewall)
 	}
 
 	db, etcd, lb := c.With(RoleDB), c.With(RoleEtcd), c.With(RoleLB)

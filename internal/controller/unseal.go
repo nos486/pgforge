@@ -20,7 +20,7 @@ import (
 type UnsealGate struct {
 	Dir  string
 	Log  *slog.Logger
-	Open func(*store.Store) http.Handler
+	Open func(*store.Store) (http.Handler, error)
 	// FailDelay slows down wrong guesses (default 1s).
 	FailDelay time.Duration
 
@@ -102,7 +102,12 @@ func (g *UnsealGate) unseal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = st.Audit(r.Context(), "unseal", "controller.unseal", "controller", "unsealed from "+r.RemoteAddr)
-	h := g.Open(st)
+	h, err := g.Open(st)
+	if err != nil {
+		st.Close()
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
 	g.hmu.Lock()
 	g.handler = h
 	g.hmu.Unlock()

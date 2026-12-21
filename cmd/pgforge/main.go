@@ -73,6 +73,8 @@ func main() {
 		err = cmdNode(args)
 	case "etcd":
 		err = cmdEtcd(args)
+	case "admin":
+		err = cmdAdmin(args)
 	case "template":
 		err = cmdTemplate(args)
 	case "export":
@@ -132,6 +134,10 @@ Commands:
                             add, remove or rebuild a node (plan §11.25)
   etcd set -cluster NAME -members a,b,c[,d,e] -reason TEXT [-dry-run]
                             etcd membership, one member at a time (plan §11.12)
+  admin users|user|bootstrap-token -data DIR
+                            on the controller host: list users; create or change a
+                            user (-name N -role R [-disable] [-reset-totp]; password
+                            from stdin or PGFORGE_PASSWORD); bootstrap-token on|off
   template list
   template save NAME -cluster C -reason TEXT [-description D] [-replace VERSION]
   template export NAME [-o FILE]          signed YAML
@@ -167,6 +173,8 @@ func cmdServe(args []string) error {
 	tlsKey := fs.String("tls-key", "", "TLS key")
 	driftEvery := fs.Duration("drift-interval", 5*time.Minute, "how often every cluster is checked for configuration drift (0 disables)")
 	unsealFile := fs.String("unseal-passphrase-file", "", "passphrase of sealed keys (default $PGFORGE_UNSEAL_PASSPHRASE; without either, a sealed controller waits for an unseal in the panel)")
+	var ae auditExportFlags
+	ae.register(fs)
 	fs.Parse(args)
 
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -202,22 +210,29 @@ func cmdServe(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	build := func(st *store.Store) http.Handler {
+	build := func(st *store.Store) (http.Handler, error) {
 		srv := &controller.Server{Store: st, Compat: cf, Catalogs: cats, Token: token, Version: version.Version, Log: log, CA: root,
 			Connect: func(c *spec.Cluster) (*orchestrator.Conn, error) {
 				return orchestrator.Connect(c, root)
 			}}
+		var err error
+		if srv.AuditExport, err = ae.shipper(st, log); err != nil {
+			return nil, err
+		}
 		go srv.DriftLoop(ctx, *driftEvery)
 		go srv.SchedulerLoop(ctx, 30*time.Second)
 		go srv.CorrelateLoop(ctx, time.Minute)
-		return srv.Handler()
+		go srv.AuditExport.Run(ctx)
+		return srv.Handler(), nil
 	}
 	var handler http.Handler
 	st, err := openStore(*dataDir, *unsealFile)
 	switch {
 	case err == nil:
 		defer st.Close()
-		handler = build(st)
+		if handler, err = build(st); err != nil {
+			return err
+		}
 	case errors.Is(err, store.ErrSealed):
 		log.Warn("the master key is sealed: enter the passphrase in the panel or POST /api/v1/unseal")
 		handler = &controller.UnsealGate{Dir: *dataDir, Log: log, Open: build}

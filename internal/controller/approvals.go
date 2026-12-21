@@ -1,0 +1,385 @@
+package controller
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/nos486/pgforge/internal/catalog"
+	"github.com/nos486/pgforge/internal/pgconfig"
+	"github.com/nos486/pgforge/internal/store"
+)
+
+// Four-eyes (plan §14): destructive operations wait for a second user with
+// the approve permission. The request is stored as it was sent; on approval
+// it runs in the requester's name, so the audit log shows both people.
+//
+// Four-eyes is active once at least two enabled users can approve; with
+// fewer there is no second person and requests run directly (the audit log
+// says so). PITR in-place restore has its own approval flow (pitr.go).
+
+// fourEyesRule decides whether a request needs approval and summarizes it.
+type fourEyesRule func(s *Server, r *http.Request, body []byte) (need bool, summary string)
+
+func always(summary string) fourEyesRule {
+	return func(s *Server, r *http.Request, _ []byte) (bool, string) {
+		return true, summary + " " + r.PathValue("name")
+	}
+}
+
+// fourEyesRules lists the routes that may need a second approver. Other
+// features add their destructive routes here.
+var fourEyesRules = map[string]fourEyesRule{
+	"DELETE /api/v1/clusters/{name}/nodes/{node}": func(s *Server, r *http.Request, _ []byte) (bool, string) {
+		return true, "remove node " + r.PathValue("node") + " from " + r.PathValue("name")
+	},
+	"POST /api/v1/clusters/{name}/nodes/{node}/replace": func(s *Server, r *http.Request, _ []byte) (bool, string) {
+		return true, "replace node " + r.PathValue("node") + " of " + r.PathValue("name")
+	},
+	"PUT /api/v1/clusters/{name}/etcd": always("change the etcd members of"),
+	"POST /api/v1/clusters/{name}/secrets/{secret}/rotate": func(s *Server, r *http.Request, _ []byte) (bool, string) {
+		if r.PathValue("secret") == "all" {
+			return true, "rotate every managed secret of " + r.PathValue("name")
+		}
+		return false, ""
+	},
+	"POST /api/v1/clusters/{name}/certs/reissue": func(s *Server, r *http.Request, body []byte) (bool, string) {
+		var req ReissueRequest
+		if json.Unmarshal(body, &req) == nil && req.All {
+			return true, "re-issue every certificate of " + r.PathValue("name")
+		}
+		return false, ""
+	},
+	"POST /api/v1/clusters/{name}/members/{member}/reinit": func(s *Server, r *http.Request, _ []byte) (bool, string) {
+		return true, "reinitialize " + r.PathValue("member") + " of " + r.PathValue("name") + " from the primary"
+	},
+	"POST /api/v1/clusters/{name}/objects/drop": func(s *Server, r *http.Request, body []byte) (bool, string) {
+		var req struct {
+			Kind, Name, Database string
+			Cascade              bool
+		}
+		_ = json.Unmarshal(body, &req)
+		if req.Kind == "database" || req.Cascade {
+			what := "drop " + req.Kind + " " + req.Name
+			if req.Cascade {
+				what += " with CASCADE"
+			}
+			return true, what + " on " + r.PathValue("name")
+		}
+		return false, ""
+	},
+	"POST /api/v1/clusters/{name}/config/apply": func(s *Server, r *http.Request, body []byte) (bool, string) {
+		var cs ChangeSet
+		if json.Unmarshal(body, &cs) != nil {
+			return false, ""
+		}
+		old, cur, _, err := s.configTarget(r.Context(), r.PathValue("name"), cs)
+		if err != nil {
+			return false, ""
+		}
+		return dangerous(pgconfig.Diff(old, cur, s.Catalogs[cur.PGMajor]), r.PathValue("name"))
+	},
+	"POST /api/v1/clusters/{name}/apply": func(s *Server, r *http.Request, _ []byte) (bool, string) {
+		name := r.PathValue("name")
+		row, err := s.Store.GetCluster(r.Context(), name)
+		if err != nil {
+			return false, ""
+		}
+		v := row.Version
+		if q := r.URL.Query().Get("version"); q != "" {
+			if v, err = strconv.Atoi(q); err != nil {
+				return false, ""
+			}
+		}
+		if v <= 1 {
+			return false, ""
+		}
+		cv, err1 := s.Store.GetVersion(r.Context(), name, v)
+		pv, err2 := s.Store.GetVersion(r.Context(), name, v-1)
+		if err1 != nil || err2 != nil {
+			return false, ""
+		}
+		cur, _, err1 := parseSpec(strings.NewReader(cv.Spec))
+		prev, _, err2 := parseSpec(strings.NewReader(pv.Spec))
+		if err1 != nil || err2 != nil {
+			return false, ""
+		}
+		return dangerous(pgconfig.Diff(prev, cur, s.Catalogs[cur.PGMajor]), name)
+	},
+}
+
+// dangerous reports four-eyes settings in a configuration plan.
+func dangerous(p pgconfig.Plan, cluster string) (bool, string) {
+	var names []string
+	for _, c := range p.Changes {
+		if c.Danger == catalog.DangerFourEyes {
+			names = append(names, c.Name+" = "+c.After)
+		}
+	}
+	if len(names) == 0 {
+		return false, ""
+	}
+	return true, "dangerous settings on " + cluster + ": " + strings.Join(names, ", ")
+}
+
+type approvedKey struct{}
+
+// fourEyesActive reports whether a second approver exists.
+func (s *Server) fourEyesActive(ctx context.Context) bool {
+	users, err := s.Store.Users(ctx)
+	if err != nil {
+		return false
+	}
+	n := 0
+	for _, u := range users {
+		if !u.Disabled && (&Principal{Perms: Roles[u.Role]}).Can(PermApprove) {
+			n++
+		}
+	}
+	return n >= 2
+}
+
+// keptHeaders are replayed with an approved request.
+var keptHeaders = []string{"Content-Type", "If-Match", "X-PGForge-Reason"}
+
+// holdForApproval stores a request that needs a second person and answers
+// 202. It returns false when the request may run now.
+func (s *Server) holdForApproval(w http.ResponseWriter, r *http.Request, p *Principal, pattern string) bool {
+	rule, ok := fourEyesRules[pattern]
+	if !ok || r.Context().Value(approvedKey{}) != nil || r.URL.Query().Get("dry_run") == "1" {
+		return false
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20+1))
+	if err != nil || len(body) > 1<<20 {
+		writeErr(w, http.StatusRequestEntityTooLarge, errors.New("request body too large"))
+		return true
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	need, summary := rule(s, r, body)
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	if !need {
+		return false
+	}
+	if !s.fourEyesActive(r.Context()) {
+		_ = s.Store.Audit(r.Context(), actor(r), "approval.skipped", r.Method+" "+r.URL.Path,
+			"four-eyes inactive (fewer than two approvers): "+summary)
+		return false
+	}
+	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	if reason == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		return true
+	}
+	h := map[string]string{}
+	for _, k := range keptHeaders {
+		if v := r.Header.Get(k); v != "" {
+			h[k] = v
+		}
+	}
+	h[kindKey] = p.Kind
+	path := r.URL.Path
+	if r.URL.RawQuery != "" {
+		path += "?" + r.URL.RawQuery
+	}
+	a, err := s.Store.CreateApproval(r.Context(), store.Approval{Requester: actor(r), Method: r.Method, Path: path,
+		Body: body, Headers: h, Reason: reason, Summary: summary})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return true
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"approval_required": true, "approval": a,
+		"message": "a second person with the approve permission must approve this request"})
+	return true
+}
+
+func (s *Server) listApprovals(w http.ResponseWriter, r *http.Request) {
+	l, err := s.Store.Approvals(r.Context(), r.URL.Query().Get("status"), 0)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, l)
+}
+
+func (s *Server) getApproval(w http.ResponseWriter, r *http.Request) {
+	a, err := s.Store.GetApproval(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	out := map[string]any{"approval": a}
+	if json.Valid(a.Body) {
+		out["body"] = json.RawMessage(a.Body)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func decisionErr(w http.ResponseWriter, err error) {
+	if errors.Is(err, store.ErrConflict) {
+		writeErr(w, http.StatusConflict, errors.New("the request was already decided, canceled or expired"))
+		return
+	}
+	writeStoreErr(w, err)
+}
+
+// cancelApproval: the requester (or an admin) withdraws a pending request.
+func (s *Server) cancelApproval(w http.ResponseWriter, r *http.Request) {
+	p := principalOf(r)
+	a, err := s.Store.GetApproval(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	if a.Requester != actor(r) && !p.Can(PermAdmin) {
+		writeErr(w, http.StatusForbidden, errors.New("only the requester or an admin can cancel"))
+		return
+	}
+	if err := s.Store.DecideApproval(r.Context(), a.ID, store.ApprovalCanceled, actor(r), ""); err != nil {
+		decisionErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func decodeNote(r *http.Request) string {
+	var req struct{ Note string }
+	_ = json.NewDecoder(io.LimitReader(r.Body, 1<<12)).Decode(&req)
+	return strings.TrimSpace(req.Note)
+}
+
+// secondPerson checks that the approver is a real user other than the
+// requester.
+func secondPerson(r *http.Request, a *store.Approval) error {
+	p := principalOf(r)
+	if p.Kind == "bootstrap" {
+		return errors.New("the bootstrap token cannot approve; sign in as a user")
+	}
+	if p.User == a.Requester {
+		return errors.New("you cannot approve your own request")
+	}
+	return nil
+}
+
+func (s *Server) reject(w http.ResponseWriter, r *http.Request) {
+	a, err := s.Store.GetApproval(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	if err := secondPerson(r, a); err != nil {
+		writeErr(w, http.StatusForbidden, err)
+		return
+	}
+	if err := s.Store.DecideApproval(r.Context(), a.ID, store.ApprovalRejected, actor(r), decodeNote(r)); err != nil {
+		decisionErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// approve runs the held request in the requester's name and returns what it
+// returned. The requester must still exist and still hold the permission.
+func (s *Server) approve(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	a, err := s.Store.GetApproval(ctx, r.PathValue("id"))
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	if err := secondPerson(r, a); err != nil {
+		writeErr(w, http.StatusForbidden, err)
+		return
+	}
+	req, err := http.NewRequestWithContext(ctx, a.Method, a.Path, bytes.NewReader(a.Body))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	for k, v := range a.Headers {
+		if k != kindKey {
+			req.Header.Set(k, v)
+		}
+	}
+	req.Header.Set("X-PGForge-Approved-By", actor(r))
+	requester, err := s.principalFor(ctx, a.Requester, a.Headers[kindKey])
+	if requester != nil && requester.Kind == "bootstrap" {
+		req.Header.Set("X-PGForge-Actor", a.Requester)
+	}
+	if err != nil {
+		writeErr(w, http.StatusConflict, fmt.Errorf("the requester %s can no longer run this: %w", a.Requester, err))
+		return
+	}
+	_, pattern := s.api.Handler(req)
+	if perm := permFor(req.Method, pattern); !requester.Can(perm) {
+		writeErr(w, http.StatusConflict, fmt.Errorf("the requester %s no longer has the %s permission", a.Requester, perm))
+		return
+	}
+	if err := s.Store.DecideApproval(ctx, a.ID, store.ApprovalApproved, actor(r), decodeNote(r)); err != nil {
+		decisionErr(w, err)
+		return
+	}
+	ctx = context.WithValue(withPrincipal(ctx, requester), approvedKey{}, a.ID)
+	rec := &recorder{header: http.Header{}, code: http.StatusOK}
+	s.api.ServeHTTP(rec, req.WithContext(ctx))
+	res := strconv.Itoa(rec.code) + " " + strings.TrimSpace(truncate(rec.body.String(), 2000))
+	_ = s.Store.SetApprovalResult(ctx, a.ID, res)
+	for k, v := range rec.header {
+		w.Header()[k] = v
+	}
+	w.WriteHeader(rec.code)
+	_, _ = w.Write(rec.body.Bytes())
+}
+
+// kindKey keeps the requester's principal kind with a held request; it is
+// not replayed as a header.
+const kindKey = "~kind"
+
+// principalFor rebuilds the principal of a held request's requester.
+func (s *Server) principalFor(ctx context.Context, name, kind string) (*Principal, error) {
+	if kind == "bootstrap" {
+		if !s.bootstrapAllowed(ctx) {
+			return nil, errors.New("the bootstrap token is disabled")
+		}
+		return &Principal{User: "admin", Role: "admin", Kind: "bootstrap", Perms: Roles["admin"]}, nil
+	}
+	u, err := s.Store.GetUser(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if u.Disabled {
+		return nil, errors.New("the account is disabled")
+	}
+	return &Principal{User: u.Name, Role: u.Role, Kind: "approved", Perms: Roles[u.Role]}, nil
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "..."
+}
+
+// recorder captures the response of a replayed request.
+type recorder struct {
+	header http.Header
+	code   int
+	body   bytes.Buffer
+	wrote  bool
+}
+
+func (r *recorder) Header() http.Header { return r.header }
+func (r *recorder) Write(b []byte) (int, error) {
+	r.wrote = true
+	return r.body.Write(b)
+}
+func (r *recorder) WriteHeader(code int) {
+	if !r.wrote {
+		r.code, r.wrote = code, true
+	}
+}

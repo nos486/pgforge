@@ -239,10 +239,10 @@ func TestUnsealGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	opened := 0
-	g := &UnsealGate{Dir: dir, FailDelay: time.Millisecond, Open: func(st *store.Store) http.Handler {
+	g := &UnsealGate{Dir: dir, FailDelay: time.Millisecond, Open: func(st *store.Store) (http.Handler, error) {
 		opened++
 		t.Cleanup(func() { st.Close() })
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("panel")) })
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("panel")) }), nil
 	}}
 	ts := httptest.NewServer(g)
 	t.Cleanup(ts.Close)
