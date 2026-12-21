@@ -74,6 +74,7 @@ async function selectCluster(name) {
     catch (e) { $("paramHint").textContent = "No catalog for PostgreSQL " + cluster.pg_major + "; values are checked by PostgreSQL only."; }
   }
   if (typeof loadComponents === "function") loadComponents();
+  if (typeof loadTemplates === "function") loadTemplates();
   await Promise.all([loadStatus(), loadHistory(), loadBackups(), loadDrift(false), loadScheduled()]);
 }
 
@@ -219,6 +220,7 @@ function changeSet() {
   }
   if (Object.keys(cs.overrides).length === 0) delete cs.overrides;
   if (cs.db_role.length === 0) delete cs.db_role;
+  if ($("cfgTemplate").value) cs.template = $("cfgTemplate").value;
   return cs;
 }
 

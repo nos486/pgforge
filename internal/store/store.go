@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -25,6 +26,7 @@ import (
 type Store struct {
 	db  *sql.DB
 	aes cipher.AEAD
+	sig ed25519.PrivateKey
 }
 
 const schema = `
@@ -59,6 +61,15 @@ CREATE TABLE IF NOT EXISTS secrets (
   nonce      BLOB NOT NULL,
   value      BLOB NOT NULL,
   PRIMARY KEY (cluster, name)
+);
+CREATE TABLE IF NOT EXISTS templates (
+  name        TEXT PRIMARY KEY,
+  pg_major    INTEGER NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  parameters  TEXT NOT NULL,
+  version     INTEGER NOT NULL,
+  author      TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS scheduled_ops (
   id         TEXT PRIMARY KEY,
@@ -110,7 +121,12 @@ func Open(dir string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("store: schema: %w", err)
 	}
-	return &Store{db: db, aes: gcm}, nil
+	sig, err := loadOrCreateKey(filepath.Join(dir, "signing.key"))
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &Store{db: db, aes: gcm, sig: ed25519.NewKeyFromSeed(sig)}, nil
 }
 
 func loadOrCreateKey(p string) ([]byte, error) {
@@ -118,7 +134,7 @@ func loadOrCreateKey(p string) ([]byte, error) {
 	if err == nil {
 		k, err := hex.DecodeString(string(b))
 		if err != nil || len(k) != 32 {
-			return nil, errors.New("store: invalid master key")
+			return nil, errors.New("store: invalid key in " + filepath.Base(p))
 		}
 		return k, nil
 	}

@@ -63,6 +63,8 @@
       </table>
       <div class="row">
         <button id="addChange">Add parameter</button>
+        <label>Template
+          <select id="cfgTemplate" title="Merge a stored parameter template into the change set; rows above win"><option value="">none</option></select></label>
         <span class="spacer"></span>
         <label>If a restart is needed
           <select id="restartMode">
@@ -74,6 +76,24 @@
         <button id="cfgApplyBtn" disabled>Apply change set</button>
       </div>
       <div id="planOut"></div>
+    </section>
+
+    <section>
+      <div class="row">
+        <h2>Templates and export</h2>
+        <span class="spacer"></span>
+        <button id="exportCluster" title="Download the stored desired state (no secrets)">Export cluster.yaml</button>
+      </div>
+      <p class="muted">A template is a named parameter set for one PostgreSQL major. Pick it under Configuration to plan it onto this cluster. Exports are signed by this controller; an import checks the signature.</p>
+      <table id="templates"><thead><tr><th>Template</th><th>PostgreSQL</th><th>Description</th><th>Parameters</th><th>Updated</th><th></th></tr></thead><tbody></tbody></table>
+      <div class="row">
+        <input id="tplName" placeholder="template name, e.g. timeseries-64g" size="30">
+        <input id="tplDesc" placeholder="description" size="30">
+        <button id="tplSave">Save this cluster's parameters as template</button>
+        <span class="spacer"></span>
+        <label class="filebtn">Import template file <input id="tplImport" type="file" accept=".yaml,.yml"></label>
+      </div>
+      <p id="tplMsg" class="muted"></p>
     </section>
 
     <section>
@@ -154,5 +174,6 @@
 </main>
 <script src="app.js"></script>
 <script src="components.js"></script>
+<script src="templates.js"></script>
 </body>
 </html>

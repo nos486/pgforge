@@ -67,6 +67,10 @@ func main() {
 		err = cmdConfig(args)
 	case "restart":
 		err = cmdRestart(args)
+	case "template":
+		err = cmdTemplate(args)
+	case "export":
+		err = cmdExport(args)
 	case "compat":
 		err = cmdCompat(args)
 	case "ca":
@@ -110,6 +114,15 @@ Commands:
   config plan|set -cluster NAME [-node SERVER] [-reason TEXT] [-restart-now] name=value ...
                             change PostgreSQL parameters (empty value = remove)
   config rollback -cluster NAME -to VERSION -reason TEXT
+  config plan|set -cluster NAME -template T [name=value ...]
+                            plan or apply a stored parameter template
+  template list
+  template save NAME -cluster C -reason TEXT [-description D] [-replace VERSION]
+  template export NAME [-o FILE]          signed YAML
+  template import FILE -reason TEXT [-name N] [-allow-foreign] [-replace VERSION]
+  template delete NAME -reason TEXT
+  export -cluster NAME [-version N] [-o FILE]
+                            the stored desired state as cluster.yaml (no secrets)
   restart -cluster NAME -reason TEXT [-all] [-primary-first]
                             rolling restart of members with a pending restart
                             (apply, config and restart talk to the controller:

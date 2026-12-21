@@ -56,7 +56,10 @@ func (a *apiClient) call(method, path string, hdr map[string]string, in, out any
 		a.hc = &http.Client{Transport: &http.Transport{TLSClientConfig: tc}, Timeout: 60 * time.Second}
 	}
 	var body io.Reader
-	if in != nil {
+	rawIn, isRaw := in.([]byte)
+	if isRaw {
+		body = bytes.NewReader(rawIn)
+	} else if in != nil {
 		b, err := json.Marshal(in)
 		if err != nil {
 			return err
@@ -68,7 +71,9 @@ func (a *apiClient) call(method, path string, hdr map[string]string, in, out any
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+*a.token)
-	if in != nil {
+	if isRaw {
+		req.Header.Set("Content-Type", "application/yaml")
+	} else if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	for k, v := range hdr {
@@ -84,6 +89,10 @@ func (a *apiClient) call(method, path string, hdr map[string]string, in, out any
 		return fmt.Errorf("%s %s: HTTP %d: %s", method, path, resp.StatusCode, bytes.TrimSpace(b))
 	}
 	if out == nil {
+		return nil
+	}
+	if p, ok := out.(*[]byte); ok {
+		*p = b
 		return nil
 	}
 	return json.Unmarshal(b, out)
@@ -169,6 +178,7 @@ func cmdConfig(args []string) error {
 	reason := fs.String("reason", "", "why (required for set and rollback)")
 	restart := fs.Bool("restart-now", false, "run the rolling restart right away if a parameter needs one")
 	to := fs.Int("to", 0, "rollback: version whose parameters to restore")
+	template := fs.String("template", "", "merge this stored parameter template (name=value arguments win)")
 	positional := parseInterleaved(fs, args[1:])
 	if *cluster == "" {
 		return errors.New("-cluster is required")
@@ -194,8 +204,14 @@ func cmdConfig(args []string) error {
 				kv[k] = &v
 			}
 		}
-		if len(kv) == 0 {
-			return errors.New("give at least one name=value")
+		if len(kv) == 0 && *template == "" {
+			return errors.New("give at least one name=value or -template NAME")
+		}
+		if *template != "" {
+			if *node != "" {
+				return errors.New("-template sets cluster-wide values; it cannot be combined with -node")
+			}
+			cs.Template = *template
 		}
 		if *node != "" {
 			cs.Overrides = map[string]map[string]*string{*node: kv}

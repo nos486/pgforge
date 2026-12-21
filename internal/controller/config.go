@@ -27,6 +27,9 @@ type ChangeSet struct {
 	Overrides  map[string]map[string]*string `json:"overrides,omitempty"`
 	DBRole     []DBRoleEdit                  `json:"db_role,omitempty"`
 	RollbackTo int                           `json:"rollback_to,omitempty"`
+	// Template merges a stored parameter template into Parameters; values
+	// given in Parameters win.
+	Template string `json:"template,omitempty"`
 }
 
 // DBRoleEdit changes the settings of one database, role, or role in a
@@ -112,6 +115,20 @@ func (s *Server) configTarget(ctx context.Context, name string, cs ChangeSet) (o
 	}
 	if cur.Parameters == nil {
 		cur.Parameters = map[string]string{}
+	}
+	if cs.Template != "" {
+		t, err := s.Store.GetTemplate(ctx, cs.Template)
+		if err != nil {
+			return nil, nil, 0, fmt.Errorf("template %s: %w", cs.Template, err)
+		}
+		if t.PGMajor != cur.PGMajor {
+			return nil, nil, 0, fmt.Errorf("template %s is for PostgreSQL %d, the cluster runs %d", t.Name, t.PGMajor, cur.PGMajor)
+		}
+		for k, v := range t.Parameters {
+			if _, set := cs.Parameters[k]; !set {
+				cur.Parameters[k] = v
+			}
+		}
 	}
 	for k, v := range cs.Parameters {
 		if v == nil {
