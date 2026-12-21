@@ -224,6 +224,30 @@ type Cluster struct {
 	// DBRoleSettings are per-database and per-role settings (plan §8b.5),
 	// applied with ALTER DATABASE/ROLE ... SET on the primary.
 	DBRoleSettings []DBRoleSetting `yaml:"db_role_settings,omitempty" json:"db_role_settings,omitempty"`
+	// Users and Databases are the application roles and databases. PGForge
+	// creates them and keeps their attributes; removing one from the list
+	// does not drop it (dropping is a separate, confirmed operation).
+	Users     []User     `yaml:"users,omitempty" json:"users,omitempty"`
+	Databases []Database `yaml:"databases,omitempty" json:"databases,omitempty"`
+}
+
+// User is an application role. A login role gets a generated password,
+// kept encrypted by the controller (secret user_<name>).
+type User struct {
+	Name            string   `yaml:"name" json:"name"`
+	NoLogin         bool     `yaml:"nologin,omitempty" json:"nologin,omitempty"` // a group role
+	ConnectionLimit int      `yaml:"connection_limit,omitempty" json:"connection_limit,omitempty"`
+	CreateDB        bool     `yaml:"createdb,omitempty" json:"createdb,omitempty"`
+	CreateRole      bool     `yaml:"createrole,omitempty" json:"createrole,omitempty"`
+	MemberOf        []string `yaml:"member_of,omitempty" json:"member_of,omitempty"`
+}
+
+// Database is an application database with the extensions it needs.
+type Database struct {
+	Name            string   `yaml:"name" json:"name"`
+	Owner           string   `yaml:"owner,omitempty" json:"owner,omitempty"`
+	ConnectionLimit int      `yaml:"connection_limit,omitempty" json:"connection_limit,omitempty"`
+	Extensions      []string `yaml:"extensions,omitempty" json:"extensions,omitempty"`
 }
 
 // PatroniSettings are the DCS timing and failover settings (plan §8b.7,
@@ -745,6 +769,7 @@ func (c *Cluster) Validate() []Finding {
 		add(Warning, "watchdog", "watchdog is off: split-brain protection relies on Patroni alone")
 	}
 	c.validateComponents(add)
+	c.validateObjects(add)
 	if _, err := window.ParseAll(c.Maintenance.Windows); err != nil {
 		add(Blocker, "maintenance", "%v", err)
 	}

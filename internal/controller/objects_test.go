@@ -1,0 +1,167 @@
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http/httptest"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/nos486/pgforge/internal/agent"
+	"github.com/nos486/pgforge/internal/compat"
+	"github.com/nos486/pgforge/internal/orchestrator"
+	"github.com/nos486/pgforge/internal/pgconfig"
+	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgforge/internal/store"
+)
+
+// fakeDB applies object operations to an in-memory catalog.
+type fakeDB struct {
+	mu  sync.Mutex
+	obj agent.PGObjects
+	ops []agent.ObjectOp
+}
+
+type objNode struct {
+	liveNode
+	db *fakeDB
+}
+
+func (n objNode) Objects(context.Context) (*agent.PGObjects, error) {
+	n.db.mu.Lock()
+	defer n.db.mu.Unlock()
+	cp := n.db.obj
+	return &cp, nil
+}
+
+func (n objNode) ApplyObjects(_ context.Context, ops []agent.ObjectOp) error {
+	n.db.mu.Lock()
+	defer n.db.mu.Unlock()
+	for _, op := range ops {
+		if _, _, err := agent.ObjectSQL(op); err != nil {
+			return err
+		}
+		n.db.ops = append(n.db.ops, op)
+		o := &n.db.obj
+		switch op.Op {
+		case "create_role":
+			o.Roles = append(o.Roles, agent.PGRole{Name: op.Name, Login: *op.Login, ConnLimit: *op.ConnLimit})
+		case "grant_role":
+			for i := range o.Roles {
+				if o.Roles[i].Name == op.Name {
+					o.Roles[i].MemberOf = append(o.Roles[i].MemberOf, op.Role)
+				}
+			}
+		case "create_database":
+			o.Databases = append(o.Databases, agent.PGDatabase{Name: op.Name, Owner: op.Owner, ConnLimit: *op.ConnLimit})
+		case "create_extension":
+			for i := range o.Databases {
+				if o.Databases[i].Name == op.Database {
+					o.Databases[i].Extensions = append(o.Databases[i].Extensions, agent.PGExtension{Name: op.Name, Version: "1.0", DefaultVersion: "1.0"})
+				}
+			}
+		case "drop_role":
+			o.Roles = slices.DeleteFunc(o.Roles, func(r agent.PGRole) bool { return r.Name == op.Name })
+		}
+	}
+	return nil
+}
+
+func (n objNode) ExtensionDependents(context.Context, string, string) (*agent.ExtensionDeps, error) {
+	return &agent.ExtensionDeps{Objects: []string{"table kv"}, Extensions: []string{}}, nil
+}
+
+func TestObjectsSync(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	cf, _ := compat.Load("../../compat.yaml")
+	pg := &livePG{dcs: map[string]string{}}
+	db := &fakeDB{obj: agent.PGObjects{Roles: []agent.PGRole{{Name: "postgres", Superuser: true, Login: true, ConnLimit: -1}, {Name: "legacy", Login: true, ConnLimit: -1}}}}
+	open := make(chan struct{})
+	close(open)
+	s := &Server{Store: st, Compat: cf, Token: "t0ken", Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		ConfigOptions: pgconfig.Options{PollInterval: time.Millisecond, ConvergeTimeout: time.Second},
+		Connect: func(c *spec.Cluster) (*orchestrator.Conn, error) {
+			nodes := map[string]orchestrator.Node{}
+			for _, sv := range c.Servers {
+				nodes[sv.Name] = objNode{liveNode{okNode{open}, pg}, db}
+			}
+			return &orchestrator.Conn{Nodes: nodes, Probe: okProbe{}, Patroni: pg}, nil
+		}}
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	base, _ := os.ReadFile("../../examples/standard.yaml")
+	why := func(v string) map[string]string { return map[string]string{"If-Match": v, "X-PGForge-Reason": "users"} }
+
+	bad := string(base) + "databases:\n  - {name: app, extensions: [pg_qualstats]}\n"
+	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", []byte(bad), why("0")); resp.StatusCode != 422 || !strings.Contains(stringify(out), "shared_preload_libraries") {
+		t.Fatalf("preload check: %d %v", resp.StatusCode, out)
+	}
+	good := string(base) + "users:\n  - {name: readers, nologin: true}\n  - {name: app, connection_limit: 40, member_of: [readers]}\ndatabases:\n  - {name: app, owner: app, extensions: [vector]}\n"
+	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", []byte(good), why("0")); resp.StatusCode != 200 {
+		t.Fatalf("put: %d %v", resp.StatusCode, out)
+	}
+	resp, out := req(t, "GET", ts.URL+"/api/v1/clusters/main/objects", nil, nil)
+	if resp.StatusCode != 200 || len(out["ops"].([]any)) != 5 || out["primary"] != "pg-node1" {
+		t.Fatalf("objects: %d %v", resp.StatusCode, out)
+	}
+	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/objects/sync", nil, map[string]string{"X-PGForge-Reason": "create app"})
+	if resp.StatusCode != 202 {
+		t.Fatalf("sync: %d %v", resp.StatusCode, out)
+	}
+	if j := waitJob(t, ts.URL, out["job"].(string)); j["error"] != nil {
+		t.Fatalf("job: %v", j)
+	}
+	if len(db.ops) != 5 || db.ops[1].Op != "create_role" || db.ops[1].Name != "app" || !strings.HasPrefix(db.ops[1].Password, "SCRAM-SHA-256$") || db.ops[0].Password != "" {
+		t.Fatalf("ops: %+v", db.ops)
+	}
+	secrets, _ := st.Secrets(context.Background(), "main")
+	if secrets["user_app"] == "" || secrets["user_readers"] != "" {
+		t.Fatalf("secrets: %v", secrets)
+	}
+	_, out = req(t, "GET", ts.URL+"/api/v1/clusters/main/objects", nil, nil)
+	if len(out["ops"].([]any)) != 0 {
+		t.Fatalf("still pending: %v", out["ops"])
+	}
+	// Password rotation returns the new password once and stores it.
+	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/users/app/password", nil, map[string]string{"X-PGForge-Reason": "rotate"})
+	secrets2, _ := st.Secrets(context.Background(), "main")
+	if resp.StatusCode != 200 || out["password"] == "" || out["password"] != secrets2["user_app"] || secrets2["user_app"] == secrets["user_app"] {
+		t.Fatalf("rotate: %d %v", resp.StatusCode, out)
+	}
+	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/users/readers/password", nil, map[string]string{"X-PGForge-Reason": "x"}); resp.StatusCode != 404 {
+		t.Fatalf("nologin rotate: %d", resp.StatusCode)
+	}
+	// Drops: managed objects are refused, unmanaged ones need the name typed again.
+	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/objects/drop", []byte(`{"kind":"user","name":"app","confirm":"app"}`), map[string]string{"X-PGForge-Reason": "x"}); resp.StatusCode != 409 {
+		t.Fatalf("managed drop: %d", resp.StatusCode)
+	}
+	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/objects/drop", []byte(`{"kind":"user","name":"legacy"}`), map[string]string{"X-PGForge-Reason": "x"}); resp.StatusCode != 400 {
+		t.Fatalf("unconfirmed drop: %d", resp.StatusCode)
+	}
+	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/objects/drop", []byte(`{"kind":"user","name":"legacy","confirm":"legacy"}`), map[string]string{"X-PGForge-Reason": "cleanup"})
+	if resp.StatusCode != 202 {
+		t.Fatalf("drop: %d %v", resp.StatusCode, out)
+	}
+	waitJob(t, ts.URL, out["job"].(string))
+	if slices.ContainsFunc(db.obj.Roles, func(r agent.PGRole) bool { return r.Name == "legacy" }) {
+		t.Fatal("legacy not dropped")
+	}
+	if resp, out := req(t, "GET", ts.URL+"/api/v1/clusters/main/extensions/deps?database=app&name=vector", nil, nil); resp.StatusCode != 200 || out["objects"] == nil {
+		t.Fatalf("deps: %d %v", resp.StatusCode, out)
+	}
+}
+
+func stringify(m map[string]any) string {
+	b, _ := json.Marshal(m)
+	return string(b)
+}

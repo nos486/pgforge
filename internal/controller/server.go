@@ -85,6 +85,12 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/clusters/{name}/drift", s.getDrift)
 	api.HandleFunc("POST /api/v1/clusters/{name}/drift/resolve", s.resolveDrift)
 	api.HandleFunc("GET /api/v1/clusters/{name}/export", s.exportCluster)
+	api.HandleFunc("GET /api/v1/clusters/{name}/objects", s.getObjects)
+	api.HandleFunc("POST /api/v1/clusters/{name}/objects/sync", s.objectsSync)
+	api.HandleFunc("POST /api/v1/clusters/{name}/objects/drop", s.objectsDrop)
+	api.HandleFunc("GET /api/v1/clusters/{name}/extensions/deps", s.extensionDeps)
+	api.HandleFunc("POST /api/v1/clusters/{name}/extensions/update", s.extensionUpdate)
+	api.HandleFunc("POST /api/v1/clusters/{name}/users/{user}/password", s.rotatePassword)
 	api.HandleFunc("GET /api/v1/templates", s.listTemplates)
 	api.HandleFunc("POST /api/v1/templates/import", s.importTemplate)
 	api.HandleFunc("GET /api/v1/templates/{tname}", s.getTemplate)
@@ -173,6 +179,10 @@ func (s *Server) report(c *spec.Cluster) ValidationReport {
 	if err != nil {
 		rep.Findings = append(rep.Findings, spec.Finding{Severity: spec.Blocker, Rule: "parameters", Message: err.Error()})
 	} else {
+		for lib, dbs := range c.PreloadNeeded(params["shared_preload_libraries"]) {
+			rep.Findings = append(rep.Findings, spec.Finding{Severity: spec.Blocker, Rule: "extensions",
+				Message: fmt.Sprintf("%s (databases %s) needs %s in shared_preload_libraries: add it under Configuration first (rolling restart)", lib, strings.Join(dbs, ", "), lib)})
+		}
 		if cat := s.Catalogs[c.PGMajor]; cat != nil {
 			for k, v := range c.Parameters {
 				if err := cat.Check(k, v); err != nil {

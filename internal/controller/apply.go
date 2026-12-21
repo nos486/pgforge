@@ -139,7 +139,7 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 		if rep.Error != "" {
 			return rep.Primary, errors.New(rep.Error)
 		}
-		return rep.Primary, nil
+		return rep.Primary, s.syncObjects(ctx, c, emit)
 	})
 }
 

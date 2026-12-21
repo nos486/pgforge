@@ -77,6 +77,11 @@ Every `/api/` route requires `Authorization: Bearer <admin token>`.
 | `GET /api/v1/clusters/{name}/export` | The stored desired state as `cluster.yaml` (`?version=N`); secrets are not included. Import it with `PUT /api/v1/clusters/{name}` |
 | `GET /api/v1/templates`, `GET\|PUT\|DELETE /api/v1/templates/{t}` | Parameter templates: a named parameter set for one PostgreSQL major. `PUT` takes `{pg_major, description, parameters}` or `{from_cluster}` with `If-Match` (0 = new) and a reason; managed parameters are refused and values are checked against the catalog |
 | `GET /api/v1/templates/{t}/export`, `POST /api/v1/templates/import` | Export as YAML signed with the controller's Ed25519 key (`signing.key` in the data directory). Import refuses a changed file; an unsigned file or one signed by another controller needs `?allow_foreign=1`; `?name=` renames. A change set with `"template": "t"` plans the template onto a cluster (its own parameters win) |
+| `GET /api/v1/clusters/{name}/objects` | Declared users, databases and extensions compared with the primary: missing, differs, unmanaged, update available, and the pending operations |
+| `POST /api/v1/clusters/{name}/objects/sync` | Create and align the declared objects on the primary (Apply does this after the rollout); new login users get a generated password |
+| `POST /api/v1/clusters/{name}/objects/drop` | `{kind: user\|database\|extension, name, database?, cascade?, confirm}`: drop an object that is not in the spec; `confirm` repeats the name |
+| `GET /api/v1/clusters/{name}/extensions/deps`, `POST .../extensions/update` | DROP EXTENSION dry run (`?database=&name=`); `ALTER EXTENSION ... UPDATE` once every node runs the new image |
+| `POST /api/v1/clusters/{name}/users/{user}/password` | Set a new generated password for a declared login user and return it once |
 | `GET /api/v1/jobs/{id}` | Progress and result of an apply, config or restart job |
 | `GET /api/v1/catalog/{major}`, `POST .../check` | Parameter catalog and single-value validation |
 | `GET /api/v1/tune?ram_mb=N` | Tuning suggestion |

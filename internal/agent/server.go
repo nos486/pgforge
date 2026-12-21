@@ -14,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/nos486/pgforge/internal/render"
@@ -188,6 +189,28 @@ func (s *Server) Handler() http.Handler {
 			return
 		}
 		out, err := s.Ops.Sandbox(r.Context(), req)
+		s.reply(w, r, "", out, err)
+	})
+	mux.HandleFunc("GET /v1/pg/objects", func(w http.ResponseWriter, r *http.Request) {
+		out, err := s.Ops.Objects(r.Context())
+		s.reply(w, r, "", out, err)
+	})
+	mux.HandleFunc("POST /v1/pg/objects", func(w http.ResponseWriter, r *http.Request) {
+		var req ObjectsRequest
+		if err := decode(r, &req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		res, err := s.Ops.ApplyObjects(r.Context(), req)
+		if err != nil {
+			s.Log.Warn("operation failed", "path", r.URL.Path, "err", err)
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": err.Error(), "results": res})
+			return
+		}
+		s.reply(w, r, fmt.Sprintf("%d database/role/extension operations applied", len(res)), map[string]any{"results": res}, nil)
+	})
+	mux.HandleFunc("GET /v1/pg/extension-deps", func(w http.ResponseWriter, r *http.Request) {
+		out, err := s.Ops.ExtensionDependents(r.Context(), r.URL.Query().Get("db"), r.URL.Query().Get("name"))
 		s.reply(w, r, "", out, err)
 	})
 	mux.HandleFunc("POST /v1/pg/reset-auto-conf", func(w http.ResponseWriter, r *http.Request) {
@@ -414,4 +437,23 @@ func (c *Client) RestartContainer(ctx context.Context, name string) error {
 func (c *Client) ReloadPgBouncer(ctx context.Context) error {
 	var out map[string]bool
 	return c.do(ctx, http.MethodPost, "/v1/pgbouncer/reload", struct{}{}, &out)
+}
+
+// Objects reads databases, roles and extensions on the node.
+func (c *Client) Objects(ctx context.Context) (*PGObjects, error) {
+	var out PGObjects
+	return &out, c.do(ctx, http.MethodGet, "/v1/pg/objects", nil, &out)
+}
+
+// ApplyObjects runs database, role and extension operations on the node
+// (the primary), in order, stopping at the first failure.
+func (c *Client) ApplyObjects(ctx context.Context, ops []ObjectOp) error {
+	var out map[string]any
+	return c.do(ctx, http.MethodPost, "/v1/pg/objects", ObjectsRequest{Ops: ops}, &out)
+}
+
+// ExtensionDependents is the DROP EXTENSION dry run.
+func (c *Client) ExtensionDependents(ctx context.Context, db, name string) (*ExtensionDeps, error) {
+	var out ExtensionDeps
+	return &out, c.do(ctx, http.MethodGet, "/v1/pg/extension-deps?db="+url.QueryEscape(db)+"&name="+url.QueryEscape(name), nil, &out)
 }

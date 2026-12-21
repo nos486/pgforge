@@ -80,6 +80,32 @@
 
     <section>
       <div class="row">
+        <h2>Users, databases and extensions</h2>
+        <span class="spacer"></span>
+        <button id="objRefresh">Refresh</button>
+        <button id="objSync" title="Create or align the declared users, databases and extensions on the primary (Apply version does this too)">Sync now</button>
+      </div>
+      <p id="objMsg" class="muted"></p>
+      <table id="objItems"><thead><tr><th>Kind</th><th>Database</th><th>Name</th><th>State</th><th>Detail</th><th></th></tr></thead><tbody></tbody></table>
+      <p id="objSecret" class="secret" hidden></p>
+      <details id="objEdit">
+        <summary>Edit users and databases</summary>
+        <p class="muted">Login users get a generated password (New password shows it once). Removing an entry does not drop the object; drop it from the table above.</p>
+        <table id="userRows"><thead><tr><th>User</th><th>Login</th><th>Connection limit (0 = none)</th><th>createdb</th><th>Member of (comma separated)</th><th></th></tr></thead><tbody></tbody></table>
+        <button id="userAdd">Add user</button>
+        <table id="dbRows"><thead><tr><th>Database</th><th>Owner</th><th>Connection limit</th><th>Extensions (comma separated)</th><th></th></tr></thead><tbody></tbody></table>
+        <datalist id="extNames"></datalist>
+        <div class="row">
+          <button id="dbAdd">Add database</button>
+          <span class="spacer"></span>
+          <button id="objSave">Save as new version</button>
+        </div>
+        <ul id="objFindings" class="findings"></ul>
+      </details>
+    </section>
+
+    <section>
+      <div class="row">
         <h2>Templates and export</h2>
         <span class="spacer"></span>
         <button id="exportCluster" title="Download the stored desired state (no secrets)">Export cluster.yaml</button>
@@ -175,5 +201,6 @@
 <script src="app.js"></script>
 <script src="components.js"></script>
 <script src="templates.js"></script>
+<script src="objects.js"></script>
 </body>
 </html>

@@ -52,3 +52,8 @@ tr.hit.deny td { background: #fdecee; }
 .diff .add { color: #1b7f3b; } .diff .del { color: #b00020; }
 .filebtn { border: 1px solid #b9c0c8; border-radius: 3px; padding: .3rem .7rem; cursor: pointer; background: #f3f4f6; font-size: .9rem; }
 .filebtn input { display: none; }
+.badge.missing, .badge.differs { background: #ffe8b3; }
+.badge.unmanaged { background: #e8ecf1; }
+.badge.update { background: #dbeafe; }
+.badge.ok { background: #e6f4ea; }
+.secret { font-family: ui-monospace, monospace; background: #fff8e1; border: 1px solid #f0d58c; padding: .5rem; }

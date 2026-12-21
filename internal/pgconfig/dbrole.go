@@ -189,3 +189,6 @@ func DBRoleDiff(desired []spec.DBRoleSetting, live map[string]string, cat *catal
 	})
 	return out
 }
+
+// Leader returns the name of the current Patroni leader.
+func (e *Executor) Leader(ctx context.Context) (string, error) { return e.leader(ctx) }

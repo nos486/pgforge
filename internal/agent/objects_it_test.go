@@ -1,0 +1,95 @@
+package agent
+
+import (
+	"context"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/nos486/pgforge/internal/scram"
+)
+
+// TestObjectsLive runs against a local container named "postgres" (any
+// PostgreSQL 16+ image; the TimescaleDB image is used locally). It is
+// skipped unless PGFORGE_IT_DOCKER=1, so CI stays light.
+func TestObjectsLive(t *testing.T) {
+	if os.Getenv("PGFORGE_IT_DOCKER") != "1" {
+		t.Skip("set PGFORGE_IT_DOCKER=1 with a container named postgres")
+	}
+	ctx := context.Background()
+	o := &Ops{X: OSExec{}}
+	b := func(v bool) *bool { return &v }
+	n := func(v int) *int { return &v }
+	ver, err := scram.Verifier("app-pw'x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanup := []ObjectOp{{Op: "drop_database", Name: "it_app"}, {Op: "drop_role", Name: "it_app"}, {Op: "drop_role", Name: "it_readers"}}
+	for _, op := range cleanup {
+		_, _ = o.ApplyObjects(ctx, ObjectsRequest{Ops: []ObjectOp{op}})
+	}
+	t.Cleanup(func() {
+		for _, op := range cleanup {
+			_, _ = o.ApplyObjects(ctx, ObjectsRequest{Ops: []ObjectOp{op}})
+		}
+	})
+	res, err := o.ApplyObjects(ctx, ObjectsRequest{Ops: []ObjectOp{
+		{Op: "create_role", Name: "it_readers", Login: b(false)},
+		{Op: "create_role", Name: "it_app", Login: b(true), ConnLimit: n(20), Password: ver},
+		{Op: "grant_role", Name: "it_app", Role: "it_readers"},
+		{Op: "create_database", Name: "it_app", Owner: "it_app"},
+		{Op: "create_extension", Name: "hstore", Database: "it_app"},
+		{Op: "create_extension", Name: "earthdistance", Database: "it_app", Cascade: true},
+	}})
+	if err != nil {
+		t.Fatalf("%v %+v", err, res)
+	}
+	// The verifier is accepted: log in over TCP with the plain password.
+	if out, err := o.X.Exec(ctx, "docker", "exec", "postgres", "psql", "-X", "-A", "-t", "postgresql://it_app:app-pw%27x@127.0.0.1/it_app", "-c", "select current_user"); err != nil || strings.TrimSpace(out) != "it_app" {
+		t.Fatalf("login: %q %v", out, err)
+	}
+	live, err := o.Objects(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var db *PGDatabase
+	for i := range live.Databases {
+		if live.Databases[i].Name == "it_app" {
+			db = &live.Databases[i]
+		}
+	}
+	if db == nil || db.Owner != "it_app" || len(db.Extensions) < 4 { // plpgsql, hstore, cube, earthdistance
+		t.Fatalf("database: %+v", db)
+	}
+	var role *PGRole
+	for i := range live.Roles {
+		if live.Roles[i].Name == "it_app" {
+			role = &live.Roles[i]
+		}
+	}
+	if role == nil || !role.Login || role.ConnLimit != 20 || len(role.MemberOf) != 1 || role.MemberOf[0] != "it_readers" {
+		t.Fatalf("role: %+v", role)
+	}
+	if _, err := o.psql(ctx, "it_app", "CREATE TABLE kv (id int, attrs hstore)"); err != nil {
+		t.Fatal(err)
+	}
+	deps, err := o.ExtensionDependents(ctx, "it_app", "hstore")
+	if err != nil || len(deps.Objects) != 1 || deps.Objects[0] != "table kv" {
+		t.Fatalf("hstore deps: %+v %v", deps, err)
+	}
+	deps, err = o.ExtensionDependents(ctx, "it_app", "cube")
+	if err != nil || len(deps.Extensions) != 1 || deps.Extensions[0] != "earthdistance" {
+		t.Fatalf("cube deps: %+v %v", deps, err)
+	}
+	if _, err := o.ApplyObjects(ctx, ObjectsRequest{Ops: []ObjectOp{{Op: "drop_extension", Name: "hstore", Database: "it_app"}}}); err == nil {
+		t.Fatal("drop without cascade must fail while a table uses hstore")
+	}
+	if _, err := o.ApplyObjects(ctx, ObjectsRequest{Ops: []ObjectOp{
+		{Op: "alter_role", Name: "it_app", ConnLimit: n(-1), CreateDB: b(true)},
+		{Op: "revoke_role", Name: "it_app", Role: "it_readers"},
+		{Op: "update_extension", Name: "hstore", Database: "it_app"},
+		{Op: "alter_database", Name: "it_app", ConnLimit: n(50)},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+}

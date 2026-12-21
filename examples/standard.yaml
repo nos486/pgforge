@@ -43,3 +43,11 @@ parameters:
 #   - database: app
 #     role: app
 #     parameters: { idle_in_transaction_session_timeout: 60s }
+# Application users and databases, created on the primary by Apply (or Sync
+# in the panel). Login users get a generated password; removing an entry
+# does not drop the object. E.g.:
+# users:
+#   - { name: readers, nologin: true }
+#   - { name: app, connection_limit: 100, member_of: [readers] }
+# databases:
+#   - { name: app, owner: app, extensions: [postgis, vector, pg_trgm] }
