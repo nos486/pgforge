@@ -328,7 +328,8 @@
           <label>type the cluster name <input id="pitrConfirm" size="12" autocomplete="off"></label>
         </div>
         <div class="row">
-          <label>Your name (four eyes) <input id="pitrActor" size="14" autocomplete="off"></label>
+          <label id="pitrActorBox" hidden title="Only with the bootstrap token: signed-in users act as themselves">Your name (four eyes) <input id="pitrActor" size="14" autocomplete="off"></label>
+          <span id="pitrWho" class="muted"></span>
           <span class="spacer"></span>
           <button id="pitrRun">Start</button>
         </div>
