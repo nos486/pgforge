@@ -93,6 +93,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/v1/clusters/{name}/users/{user}/password", s.rotatePassword)
 	api.HandleFunc("GET /api/v1/clusters/{name}/timescale", s.getTimescale)
 	api.HandleFunc("POST /api/v1/clusters/{name}/timescale/jobs/{id}", s.timescaleJob)
+	api.HandleFunc("POST /api/v1/clusters/{name}/timescale/ops", s.timescaleOp)
 	api.HandleFunc("GET /api/v1/templates", s.listTemplates)
 	api.HandleFunc("POST /api/v1/templates/import", s.importTemplate)
 	api.HandleFunc("GET /api/v1/templates/{tname}", s.getTemplate)

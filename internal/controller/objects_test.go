@@ -178,6 +178,13 @@ func (n objNode) TimescaleJob(_ context.Context, req agent.TSJobRequest) error {
 	return nil
 }
 
+func (n objNode) TimescaleOp(_ context.Context, op agent.TSOp) error {
+	n.db.mu.Lock()
+	defer n.db.mu.Unlock()
+	n.db.ops = append(n.db.ops, agent.ObjectOp{Op: "ts_" + op.Op, Name: op.Table})
+	return nil
+}
+
 func TestTimescalePage(t *testing.T) {
 	st, _ := store.Open(t.TempDir())
 	t.Cleanup(func() { st.Close() })
@@ -211,7 +218,17 @@ func TestTimescalePage(t *testing.T) {
 	if resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/main/timescale/jobs/1000", []byte(`{"database":"metrics","action":"run"}`), map[string]string{"X-PGForge-Reason": "retry"}); resp.StatusCode != 200 {
 		t.Fatalf("run: %d %v", resp.StatusCode, out)
 	}
-	if len(db.ops) != 1 || db.ops[0].Op != "ts_run" {
+	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/timescale/ops", []byte(`{"database":"metrics","op":"add_retention_policy","schema":"public","table":"m","after":"forever"}`), map[string]string{"X-PGForge-Reason": "x"}); resp.StatusCode != 400 {
+		t.Fatalf("bad interval: %d", resp.StatusCode)
+	}
+	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/timescale/ops", []byte(`{"database":"metrics","op":"add_retention_policy","schema":"public","table":"m","after":"90 days"}`), map[string]string{"X-PGForge-Reason": "keep 90 days"})
+	if resp.StatusCode != 202 {
+		t.Fatalf("op: %d %v", resp.StatusCode, out)
+	}
+	if j := waitJob(t, ts.URL, out["job"].(string)); j["error"] != nil {
+		t.Fatal(j)
+	}
+	if len(db.ops) != 2 || db.ops[0].Op != "ts_run" || db.ops[1].Op != "ts_add_retention_policy" {
 		t.Fatalf("%+v", db.ops)
 	}
 }

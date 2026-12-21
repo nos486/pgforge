@@ -112,6 +112,34 @@
       </div>
       <p id="tsMsg" class="muted"></p>
       <div id="tsOut"></div>
+      <details id="tsWizard">
+        <summary>Hypertable and policy wizard</summary>
+        <div class="grid">
+          <label for="twDB">Database</label><select id="twDB"></select>
+          <label for="twStep">Step</label>
+          <select id="twStep">
+            <option value="create_hypertable">Turn a table into a hypertable</option>
+            <option value="enable_compression">Enable compression (columnstore)</option>
+            <option value="add_compression_policy">Add a compression policy</option>
+            <option value="add_retention_policy">Add a retention policy</option>
+            <option value="add_refresh_policy">Add a continuous aggregate refresh policy</option>
+            <option value="remove_compression_policy">Remove the compression policy</option>
+            <option value="remove_retention_policy">Remove the retention policy</option>
+            <option value="remove_refresh_policy">Remove the refresh policy</option>
+          </select>
+          <label for="twTarget">Table</label><select id="twTarget"></select>
+          <label for="twTime" data-for="create_hypertable">Time column</label><select id="twTime" data-for="create_hypertable"></select>
+          <label for="twChunk" data-for="create_hypertable">Chunk interval</label><input id="twChunk" data-for="create_hypertable" placeholder="1 day (empty = 7 days)">
+          <label for="twSeg" data-for="enable_compression">Segment by</label><input id="twSeg" data-for="enable_compression" placeholder="device_id, region (columns queried with =)">
+          <label for="twOrder" data-for="enable_compression">Order by</label><input id="twOrder" data-for="enable_compression" placeholder="ts DESC">
+          <label for="twAfter" data-for="add_compression_policy add_retention_policy">Older than</label><input id="twAfter" data-for="add_compression_policy add_retention_policy" placeholder="7 days">
+          <label for="twStart" data-for="add_refresh_policy">Start offset</label><input id="twStart" data-for="add_refresh_policy" placeholder="3 days">
+          <label for="twEnd" data-for="add_refresh_policy">End offset</label><input id="twEnd" data-for="add_refresh_policy" placeholder="1 hour">
+          <label for="twEvery" data-for="add_refresh_policy">Run every</label><input id="twEvery" data-for="add_refresh_policy" placeholder="1 hour">
+        </div>
+        <p id="twHint" class="muted"></p>
+        <button id="twRun">Run on the primary</button>
+      </details>
     </section>
 
     <section>

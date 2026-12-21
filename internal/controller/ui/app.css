@@ -57,3 +57,5 @@ tr.hit.deny td { background: #fdecee; }
 .badge.update { background: #dbeafe; }
 .badge.ok { background: #e6f4ea; }
 .secret { font-family: ui-monospace, monospace; background: #fff8e1; border: 1px solid #f0d58c; padding: .5rem; }
+[hidden] { display: none !important; }
+#tsWizard .grid { max-width: 640px; margin: .5rem 0; }

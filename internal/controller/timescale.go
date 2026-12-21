@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/nos486/pgforge/internal/agent"
+	"github.com/nos486/pgforge/internal/orchestrator"
 )
 
 // TimescaleDB page (plan §7.2, §11.20): read on the primary, where the job
@@ -18,6 +19,7 @@ import (
 type timescaleNode interface {
 	Timescale(ctx context.Context) ([]agent.TSDatabase, error)
 	TimescaleJob(ctx context.Context, req agent.TSJobRequest) error
+	TimescaleOp(ctx context.Context, op agent.TSOp) error
 }
 
 func (s *Server) timescaleOn(r *http.Request) (string, timescaleNode, error) {
@@ -81,4 +83,45 @@ func (s *Server) timescaleJob(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.Store.Audit(r.Context(), actor(r), "timescaledb.job."+body.Action, r.PathValue("name"), fmt.Sprintf("job %d in %s on %s: %s", id, body.Database, primary, reason))
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "primary": primary})
+}
+
+// timescaleOp runs one wizard step (create hypertable, compression,
+// retention or refresh policy) on the primary as a job: migrating the rows
+// of a large table into chunks takes a while.
+func (s *Server) timescaleOp(w http.ResponseWriter, r *http.Request) {
+	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	var op agent.TSOp
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&op); err != nil || reason == "" {
+		writeErr(w, http.StatusBadRequest, errors.Join(err, errors.New("a TimescaleDB operation and X-PGForge-Reason are required")))
+		return
+	}
+	if _, err := agent.TimescaleOpSQL(op); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	c, version, err := s.currentSpec(r)
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	s.startJob(w, r, "timescaledb."+op.Op, c.Name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+		primary, node, _, err := s.primaryNode(ctx, c)
+		if err != nil {
+			return "", err
+		}
+		n, ok := node.(timescaleNode)
+		if !ok {
+			return primary, fmt.Errorf("the agent of the primary %s cannot run TimescaleDB operations", primary)
+		}
+		d := op.Op + " on " + op.Schema + "." + op.Table + " in " + op.Database
+		emit(orchestrator.Event{Stage: "timescaledb", Node: primary, Status: orchestrator.Started, Detail: d})
+		if err := n.TimescaleOp(ctx, op); err != nil {
+			emit(orchestrator.Event{Stage: "timescaledb", Node: primary, Status: orchestrator.Failed, Detail: err.Error()})
+			return primary, err
+		}
+		emit(orchestrator.Event{Stage: "timescaledb", Node: primary, Status: orchestrator.OK, Detail: d})
+		return primary, nil
+	})
 }

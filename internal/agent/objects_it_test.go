@@ -133,3 +133,48 @@ func TestTimescaleLive(t *testing.T) {
 		t.Fatal("unknown action accepted")
 	}
 }
+
+func TestTimescaleWizardLive(t *testing.T) {
+	if os.Getenv("PGFORGE_IT_DOCKER") != "1" {
+		t.Skip("set PGFORGE_IT_DOCKER=1 with a container named postgres")
+	}
+	ctx := context.Background()
+	o := &Ops{X: OSExec{}}
+	if _, err := o.psql(ctx, "ts", "DROP TABLE IF EXISTS wiz CASCADE; CREATE TABLE wiz (ts timestamptz NOT NULL, device int, v float8); INSERT INTO wiz SELECT now() - g * interval '1 hour', g % 5, g FROM generate_series(1, 500) g"); err != nil {
+		t.Skip(err)
+	}
+	dbs, err := o.Timescale(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, d := range dbs {
+		for _, c := range d.Candidates {
+			if d.Database == "ts" && c.Name == "wiz" && len(c.TimeColumns) == 1 && c.TimeColumns[0] == "ts" {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("wiz not offered as a candidate: %+v", dbs)
+	}
+	for _, op := range []TSOp{
+		{Op: "create_hypertable", TimeColumn: "ts", ChunkInterval: "1 day"},
+		{Op: "enable_compression", SegmentBy: []string{"device"}, OrderBy: "ts DESC"},
+		{Op: "add_compression_policy", After: "7 days"},
+		{Op: "add_retention_policy", After: "90 days"},
+		{Op: "add_compression_policy", After: "7 days"}, // if_not_exists
+		{Op: "remove_retention_policy"},
+	} {
+		op.Database, op.Schema, op.Table = "ts", "public", "wiz"
+		if err := o.TimescaleOp(ctx, op); err != nil {
+			t.Fatalf("%s: %v", op.Op, err)
+		}
+	}
+	if err := o.TimescaleOp(ctx, TSOp{Database: "ts", Schema: "public", Table: "m_h", Op: "add_refresh_policy", StartOffset: "3 days", EndOffset: "1 hour", Schedule: "1 hour"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.TimescaleOp(ctx, TSOp{Database: "ts", Schema: "public", Table: "wiz", Op: "add_retention_policy", After: "1 day; drop table m"}); err == nil {
+		t.Fatal("bad interval accepted")
+	}
+}

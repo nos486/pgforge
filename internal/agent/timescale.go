@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +22,14 @@ type TSDatabase struct {
 	Hypertables []TSHypertable `json:"hypertables"`
 	Jobs        []TSJob        `json:"jobs"`
 	Caggs       []TSCagg       `json:"caggs"`
+	Candidates  []TSCandidate  `json:"candidates"`
+}
+
+// TSCandidate is a plain table with a time column that can become a hypertable.
+type TSCandidate struct {
+	Schema      string   `json:"schema"`
+	Name        string   `json:"name"`
+	TimeColumns []string `json:"time_columns"`
 }
 
 // TSHypertable is one hypertable.
@@ -95,6 +104,14 @@ const tsQuery = `SELECT json_build_object(
     'last_error', coalesce((SELECT e.err_message FROM timescaledb_information.job_errors e WHERE e.job_id = j.job_id ORDER BY e.start_time DESC LIMIT 1), ''))
     ORDER BY j.job_id), '[]')
   FROM timescaledb_information.jobs j LEFT JOIN timescaledb_information.job_stats s ON s.job_id = j.job_id),
+ 'candidates', (SELECT coalesce(json_agg(json_build_object('schema', n.nspname, 'name', c.relname, 'time_columns', tc.cols) ORDER BY n.nspname, c.relname), '[]')
+  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  CROSS JOIN LATERAL (SELECT json_agg(a.attname ORDER BY a.attnum) AS cols FROM pg_attribute a
+    WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+      AND a.atttypid IN ('timestamptz'::regtype, 'timestamp'::regtype, 'date'::regtype)) tc
+  WHERE c.relkind = 'r' AND tc.cols IS NOT NULL
+    AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE '\_timescaledb%' AND n.nspname NOT LIKE 'timescaledb\_%'
+    AND NOT EXISTS (SELECT 1 FROM timescaledb_information.hypertables h WHERE h.hypertable_schema = n.nspname AND h.hypertable_name = c.relname)),
  'caggs', (SELECT coalesce(json_agg(json_build_object(
     'schema', c.view_schema, 'name', c.view_name, 'hypertable', c.hypertable_schema || '.' || c.hypertable_name,
     'materialized_only', c.materialized_only, 'compression_enabled', c.compression_enabled,
@@ -158,5 +175,115 @@ func (o *Ops) TimescaleJob(ctx context.Context, req TSJobRequest) error {
 		return err
 	}
 	_, err = o.psql(ctx, req.Database, q)
+	return err
+}
+
+// TSOp is one TimescaleDB wizard step (plan §11.20): turn a table into a
+// hypertable, enable compression, add or remove a compression, retention
+// or continuous-aggregate refresh policy.
+type TSOp struct {
+	Database      string   `json:"database"`
+	Op            string   `json:"op"`
+	Schema        string   `json:"schema"`
+	Table         string   `json:"table"` // hypertable or continuous aggregate
+	TimeColumn    string   `json:"time_column,omitempty"`
+	ChunkInterval string   `json:"chunk_interval,omitempty"`
+	SegmentBy     []string `json:"segment_by,omitempty"`
+	OrderBy       string   `json:"order_by,omitempty"` // a column, optionally " DESC"
+	After         string   `json:"after,omitempty"`    // compress_after / drop_after
+	StartOffset   string   `json:"start_offset,omitempty"`
+	EndOffset     string   `json:"end_offset,omitempty"`
+	Schedule      string   `json:"schedule,omitempty"`
+}
+
+var tsInterval = regexp.MustCompile(`^[0-9]{1,6} ?(microseconds?|milliseconds?|seconds?|minutes?|hours?|days?|weeks?|months?|years?)$`)
+
+func intervalLit(v, what string) (string, error) {
+	v = strings.TrimSpace(v)
+	if !tsInterval.MatchString(v) {
+		return "", fmt.Errorf("%s %q is not an interval like '7 days'", what, v)
+	}
+	return "INTERVAL " + quoteLiteral(v), nil
+}
+
+// TimescaleOpSQL builds the statement of a wizard step.
+func TimescaleOpSQL(op TSOp) (string, error) {
+	if op.Database == "" || !validName(op.Database) || op.Schema == "" || !validName(op.Schema) || op.Table == "" || !validName(op.Table) {
+		return "", errors.New("a database, schema and table are required")
+	}
+	rel := quoteLiteral(quoteIdent(op.Schema)+"."+quoteIdent(op.Table)) + "::regclass"
+	switch op.Op {
+	case "create_hypertable":
+		if op.TimeColumn == "" || !validName(op.TimeColumn) {
+			return "", errors.New("a time column is required")
+		}
+		q := "SELECT create_hypertable(" + rel + ", by_range(" + quoteLiteral(op.TimeColumn)
+		if op.ChunkInterval != "" {
+			iv, err := intervalLit(op.ChunkInterval, "chunk interval")
+			if err != nil {
+				return "", err
+			}
+			q += ", " + iv
+		}
+		return q + "), migrate_data => true)", nil
+	case "enable_compression":
+		opts := []string{"timescaledb.compress"}
+		var seg []string
+		for _, c := range op.SegmentBy {
+			if c = strings.TrimSpace(c); c != "" {
+				if !validName(c) {
+					return "", fmt.Errorf("invalid column %q", c)
+				}
+				seg = append(seg, quoteIdent(c))
+			}
+		}
+		if len(seg) > 0 {
+			opts = append(opts, "timescaledb.compress_segmentby = "+quoteLiteral(strings.Join(seg, ", ")))
+		}
+		if ob := strings.TrimSpace(op.OrderBy); ob != "" {
+			col, dir, _ := strings.Cut(ob, " ")
+			dir = strings.ToUpper(strings.TrimSpace(dir))
+			if !validName(col) || (dir != "" && dir != "ASC" && dir != "DESC") {
+				return "", fmt.Errorf("order by %q must be a column, optionally followed by ASC or DESC", ob)
+			}
+			opts = append(opts, "timescaledb.compress_orderby = "+quoteLiteral(strings.TrimSpace(quoteIdent(col)+" "+dir)))
+		}
+		return "ALTER TABLE " + quoteIdent(op.Schema) + "." + quoteIdent(op.Table) + " SET (" + strings.Join(opts, ", ") + ")", nil
+	case "add_compression_policy", "add_retention_policy":
+		iv, err := intervalLit(op.After, "after")
+		if err != nil {
+			return "", err
+		}
+		if op.Op == "add_compression_policy" {
+			return "SELECT add_compression_policy(" + rel + ", compress_after => " + iv + ", if_not_exists => true)", nil
+		}
+		return "SELECT add_retention_policy(" + rel + ", drop_after => " + iv + ", if_not_exists => true)", nil
+	case "add_refresh_policy":
+		var parts []string
+		for _, x := range [][2]string{{op.StartOffset, "start_offset"}, {op.EndOffset, "end_offset"}, {op.Schedule, "schedule_interval"}} {
+			iv, err := intervalLit(x[0], x[1])
+			if err != nil {
+				return "", err
+			}
+			parts = append(parts, x[1]+" => "+iv)
+		}
+		return "SELECT add_continuous_aggregate_policy(" + rel + ", " + strings.Join(parts, ", ") + ", if_not_exists => true)", nil
+	case "remove_compression_policy":
+		return "SELECT remove_compression_policy(" + rel + ", if_exists => true)", nil
+	case "remove_retention_policy":
+		return "SELECT remove_retention_policy(" + rel + ", if_exists => true)", nil
+	case "remove_refresh_policy":
+		return "SELECT remove_continuous_aggregate_policy(" + rel + ", if_exists => true)", nil
+	}
+	return "", fmt.Errorf("unknown operation %q", op.Op)
+}
+
+// TimescaleOp runs one wizard step on the primary.
+func (o *Ops) TimescaleOp(ctx context.Context, op TSOp) error {
+	q, err := TimescaleOpSQL(op)
+	if err != nil {
+		return err
+	}
+	_, err = o.psql(ctx, op.Database, q)
 	return err
 }

@@ -225,6 +225,14 @@ func (s *Server) Handler() http.Handler {
 		}
 		s.reply(w, r, fmt.Sprintf("timescaledb job %d: %s", req.JobID, req.Action), map[string]bool{"ok": true}, s.Ops.TimescaleJob(r.Context(), req))
 	})
+	mux.HandleFunc("POST /v1/pg/timescale/op", func(w http.ResponseWriter, r *http.Request) {
+		var req TSOp
+		if err := decode(r, &req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		s.reply(w, r, "timescaledb "+req.Op+" on "+req.Schema+"."+req.Table, map[string]bool{"ok": true}, s.Ops.TimescaleOp(r.Context(), req))
+	})
 	mux.HandleFunc("POST /v1/pg/reset-auto-conf", func(w http.ResponseWriter, r *http.Request) {
 		s.reply(w, r, "postgresql.auto.conf reset", map[string]bool{"reset": true}, s.Ops.ResetAutoConf(r.Context()))
 	})
@@ -480,4 +488,10 @@ func (c *Client) Timescale(ctx context.Context) ([]TSDatabase, error) {
 func (c *Client) TimescaleJob(ctx context.Context, req TSJobRequest) error {
 	var out map[string]bool
 	return c.do(ctx, http.MethodPost, "/v1/pg/timescale/job", req, &out)
+}
+
+// TimescaleOp runs one TimescaleDB wizard step on the node (the primary).
+func (c *Client) TimescaleOp(ctx context.Context, op TSOp) error {
+	var out map[string]bool
+	return c.do(ctx, http.MethodPost, "/v1/pg/timescale/op", op, &out)
 }

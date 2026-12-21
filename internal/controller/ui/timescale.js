@@ -34,10 +34,56 @@ async function tsJob(db, job, action) {
   } catch (e) { $("tsMsg").textContent = e.message; $("tsMsg").className = "err"; }
 }
 
+let tsData = [];
+
+const twHints = {
+  create_hypertable: "Existing rows are moved into chunks (migrate_data), which locks the table while it runs: do it in a quiet hour.",
+  enable_compression: "Segment by the columns your queries filter on with =; order by the time column, newest first.",
+  add_compression_policy: "Chunks older than this are compressed by a background job on the primary.",
+  add_retention_policy: "Chunks older than this are DROPPED by a background job. Check the backups first.",
+  add_refresh_policy: "The window between start offset and end offset is refreshed on every run.",
+};
+
+function fillWizard() {
+  const db = tsData.find((d) => d.database === $("twDB").value) || tsData[0];
+  const step = $("twStep").value;
+  if (!db) return;
+  let targets = db.hypertables.map((h) => [h.schema, h.name]);
+  if (step === "create_hypertable") targets = (db.candidates || []).map((c) => [c.schema, c.name]);
+  if (step.endsWith("refresh_policy")) targets = db.caggs.map((c) => [c.schema, c.name]);
+  const keep = $("twTarget").value;
+  $("twTarget").replaceChildren(...targets.map(([sc, n]) => { const o = el("option", sc + "." + n); o.value = JSON.stringify([sc, n]); return o; }));
+  if ([...$("twTarget").options].some((o) => o.value === keep)) $("twTarget").value = keep;
+  const cand = (db.candidates || []).find((c) => JSON.stringify([c.schema, c.name]) === $("twTarget").value);
+  $("twTime").replaceChildren(...((cand && cand.time_columns) || []).map((c) => { const o = el("option", c); o.value = c; return o; }));
+  for (const e of $("tsWizard").querySelectorAll("[data-for]")) e.hidden = !e.dataset.for.split(" ").includes(step);
+  $("twHint").textContent = targets.length ? (twHints[step] || "") : "Nothing to choose for this step in " + db.database + ".";
+  $("twRun").disabled = targets.length === 0;
+}
+
+function runWizard() {
+  const [schema, table] = JSON.parse($("twTarget").value);
+  const op = { database: $("twDB").value, op: $("twStep").value, schema, table };
+  const v = (id) => $(id).value.trim();
+  if (op.op === "create_hypertable") { op.time_column = $("twTime").value; if (v("twChunk")) op.chunk_interval = v("twChunk"); }
+  if (op.op === "enable_compression") { op.segment_by = v("twSeg").split(",").map((x) => x.trim()).filter(Boolean); if (v("twOrder")) op.order_by = v("twOrder"); }
+  if (op.op === "add_compression_policy" || op.op === "add_retention_policy") op.after = v("twAfter");
+  if (op.op === "add_refresh_policy") { op.start_offset = v("twStart"); op.end_offset = v("twEnd"); op.schedule = v("twEvery"); }
+  const label = $("twStep").selectedOptions[0].textContent;
+  run("POST", base("/timescale/ops"), label + ": " + schema + "." + table + " in " + op.database + "?", op);
+  setTimeout(loadTimescale, 3000);
+}
+
 async function loadTimescale() {
   const out = $("tsOut");
   try {
     const r = await api("GET", base("/timescale"));
+    tsData = r.databases || [];
+    $("tsWizard").hidden = tsData.length === 0;
+    const keepDB = $("twDB").value;
+    $("twDB").replaceChildren(...tsData.map((d) => { const o = el("option", d.database); o.value = d.database; return o; }));
+    if (tsData.some((d) => d.database === keepDB)) $("twDB").value = keepDB;
+    fillWizard();
     if (r.error) { $("tsMsg").textContent = "Unavailable: " + r.error; $("tsMsg").className = "warn"; out.replaceChildren(); return; }
     if (r.databases.length === 0) { $("tsMsg").textContent = "No database on the primary " + r.primary + " has the timescaledb extension."; $("tsMsg").className = "muted"; out.replaceChildren(); return; }
     let failing = 0, late = 0;
@@ -74,3 +120,5 @@ async function loadTimescale() {
 }
 
 $("tsRefresh").addEventListener("click", loadTimescale);
+for (const id of ["twDB", "twStep", "twTarget"]) $(id).addEventListener("change", fillWizard);
+$("twRun").addEventListener("click", () => { try { runWizard(); } catch (e) { $("tsMsg").textContent = e.message; $("tsMsg").className = "err"; } });
