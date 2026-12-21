@@ -48,6 +48,8 @@ Based on §16 of the plan. Each phase ships in one or more commits.
 
 As listed in the plan's §16 table.
 
+- [x] Panel access (§14): users with the viewer / auditor / operator / dba / admin roles (edit and apply are separate permissions), login sessions with idle and absolute timeouts, API tokens, lockout after failed logins, TOTP, LDAP/AD sign-in with group-to-role mapping, a bootstrap token that can be turned off, `pgforge admin` for the controller host; four-eyes approval for node removal and replacement, etcd membership, member reinit, database drops and CASCADE, and `danger: four-eyes` parameters, run in the requester's name after a second person approves
+
 - [x] Config-change correlation with metrics (§8b.6): every apply, config change set (rollbacks included) and rolling restart is recorded as an annotation on the panel's metric charts and in the controller's `/metrics`; 30 minutes after it finished, a before/after report compares mean query time, TPS, replication lag, temp files and bytes, and checkpoints (regressions are audited and exported as `pgforge_config_change_regressions`); VictoriaMetrics is read through the controller host's agent by fixed series name
 - [x] Audit to SIEM and audit viewer: the hash-chained log shipped in order to RFC 5424 syslog (TCP+TLS, TCP, UDP) and/or a JSON-lines file, with the last shipped position kept per destination; panel page filtered by actor, action, target, detail and date, with the chain verification result and the export state
 
@@ -65,4 +67,6 @@ As listed in the plan's §16 table.
 | RO fallback | Described in a comment | `pg_ro` frontend + `use_backend pg_ro_primary if { nbsrv(pg_ro_replicas) eq 0 }` | Implements the described idea |
 | pgBackRest on DB nodes | Client only | Second `pgbackrest-server` service in the same image | The repo host reaches the node over TLS (port 8432) |
 | Secrets master key | Unseal with passphrase/TPM | `master.key` file (0600) | Unseal arrives in phase 3 |
+| Four-eyes | Always for destructive operations | Active once two enabled users hold the approve permission; with fewer the request runs and the audit log records `approval.skipped` | A single-admin install has no second person |
+| Member reinit | "Large" reinit needs four-eyes | Every reinit through the panel or API | The data size is not known before the request |
 | GitHub CI | Not specified | Go-only CI; heavy checks local or release-only | Keep CI fast |

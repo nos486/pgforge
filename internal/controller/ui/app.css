@@ -99,3 +99,9 @@ tr.blocker td { background: #fff4d6; }
 .chain { padding: .4rem .6rem; border-radius: 4px; }
 .chain.ok { background: #e6f4ea; }
 .chain.err { background: #fdecee; }
+.grid2 { display: grid; grid-template-columns: max-content 1fr; gap: .4rem .8rem; align-items: center; max-width: 52rem; margin-bottom: .6rem; }
+.grid2 textarea { min-height: 3rem; }
+.small { font-size: .8rem; word-break: break-all; }
+h2.inline { display: inline; }
+#whoami { color: #fff; }
+#login form { margin-bottom: .5rem; }

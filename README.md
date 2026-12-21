@@ -51,7 +51,29 @@ bin/pgforge bundle verify -pub pgforge-signing.pub pgforge-bundle-*.tar.zst
 
 ## Controller API
 
-Every `/api/` route requires `Authorization: Bearer <admin token>`.
+Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer <value>`: a login session (`pgfs_...`), an API token (`pgft_...`) or the bootstrap admin token printed at the first start (break-glass; it can be turned off once named admin users exist).
+
+### Panel access (plan §14)
+
+- **Roles**: `viewer` reads; `auditor` also reads the audit log; `operator` runs operations (restarts, switchover, backups, job control); `dba` also stores and applies configuration and approves four-eyes requests; `admin` also manages users and settings. Editing (`config.edit`) and applying (`config.apply`) are separate permissions. Every route is classified in `internal/controller/auth.go`; an unlisted write route needs `admin`.
+- **Sessions** end after 30 minutes without use or 12 hours at most; API tokens last up to 365 days. Only hashes of both are stored. Five failed logins lock an account for 5 minutes.
+- **TOTP** (RFC 6238, works offline): each user turns it on under My account; once on, every login needs a code, and a code is accepted once. An admin can reset it.
+- **LDAP / Active Directory**: service bind, user search, bind as the user over LDAPS or StartTLS; the role comes from group membership (`role_groups`, highest role wins) at every login. Local accounts are never taken over by the directory.
+- **Four-eyes**: removing or replacing a node, changing etcd members, reinitializing a member, dropping a database or using CASCADE, and configuration changes with `danger: four-eyes` parameters answer `202 {"approval_required": true}` and wait (24 hours at most) for a second user with the approve permission; on approval the stored request runs in the requester's name. Four-eyes is active once two enabled users can approve. `?dry_run=1` requests are never held. PITR in-place restore keeps its own approval flow.
+- **Locked out**: on the controller host, `pgforge admin user -data DIR -name N -role admin` (password from stdin) creates or repairs a user, `-reset-totp` turns off its TOTP, and `pgforge admin bootstrap-token -data DIR on` turns the bootstrap token back on.
+
+| Route | Purpose |
+| --- | --- |
+| `POST /api/v1/login` | `{user, password, code?}` → session token; `401 {"totp_required": true}` when a code is needed |
+| `GET /api/v1/me`, `POST /api/v1/logout` | The caller (user, role, permissions, four-eyes state); end the session |
+| `POST /api/v1/me/password`, `POST /api/v1/me/totp`, `POST /api/v1/me/totp/confirm` | Change the own password; start TOTP enrollment (secret and otpauth URI shown once); turn it on with a code |
+| `GET /api/v1/me/sessions`, `POST /api/v1/me/tokens`, `DELETE /api/v1/me/sessions/{id}` | Own sessions and API tokens; create a token (`{name, days}`, shown once); revoke |
+| `GET /api/v1/users`, `PUT /api/v1/users/{user}`, `DELETE /api/v1/users/{user}`, `POST /api/v1/users/{user}/reset-totp` | User administration (`{role, password?, disabled?}`; disabling ends the user's sessions) |
+| `GET /api/v1/sessions`, `DELETE /api/v1/sessions/{id}` | Every session and token |
+| `GET/PUT /api/v1/settings/ldap`, `POST /api/v1/settings/ldap/test` | LDAP configuration (the bind password is write-only and stored encrypted); test the connection or a user's role without saving |
+| `GET/PUT /api/v1/settings/bootstrap_token_disabled` | `{"value": "true"}` turns the bootstrap token off (needs an enabled local admin user) |
+| `GET /api/v1/approvals[?status=pending]`, `GET /api/v1/approvals/{id}` | Held requests (with the stored body) |
+| `POST /api/v1/approvals/{id}/approve`, `POST .../reject`, `DELETE /api/v1/approvals/{id}` | Approve and run (another user than the requester; not the bootstrap token), reject (`{note}`), or withdraw (the requester or an admin) |
 
 | Route | Purpose |
 | --- | --- |

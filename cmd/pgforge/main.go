@@ -72,6 +72,8 @@ func main() {
 		err = cmdNode(args)
 	case "etcd":
 		err = cmdEtcd(args)
+	case "admin":
+		err = cmdAdmin(args)
 	case "template":
 		err = cmdTemplate(args)
 	case "export":
@@ -129,6 +131,10 @@ Commands:
                             add, remove or rebuild a node (plan §11.25)
   etcd set -cluster NAME -members a,b,c[,d,e] -reason TEXT [-dry-run]
                             etcd membership, one member at a time (plan §11.12)
+  admin users|user|bootstrap-token -data DIR
+                            on the controller host: list users; create or change a
+                            user (-name N -role R [-disable] [-reset-totp]; password
+                            from stdin or PGFORGE_PASSWORD); bootstrap-token on|off
   template list
   template save NAME -cluster C -reason TEXT [-description D] [-replace VERSION]
   template export NAME [-o FILE]          signed YAML

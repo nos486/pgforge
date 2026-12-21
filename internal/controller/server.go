@@ -5,7 +5,6 @@
 package controller
 
 import (
-	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -17,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -40,9 +40,11 @@ type Server struct {
 	Store    *store.Store
 	Compat   *compat.File
 	Catalogs map[int]*catalog.Catalog
-	Token    string // bootstrap admin token; RBAC/LDAP arrive in phase 3
-	Version  string
-	Log      *slog.Logger
+	// Token is the bootstrap admin token (break-glass); it can be turned off
+	// with the bootstrap_token_disabled setting once users exist.
+	Token   string
+	Version string
+	Log     *slog.Logger
 	// Connect opens agent connections for Apply; nil disables Apply.
 	Connect       Connector
 	ApplyOptions  orchestrator.Options
@@ -57,6 +59,10 @@ type Server struct {
 	jobs  jobs
 	drift driftCache
 	pitr  pitrRequests
+
+	api      *http.ServeMux // the API routes, for replaying approved requests
+	authMu   sync.Mutex
+	totpUsed map[string]uint64 // last TOTP step used per user (no replays)
 }
 
 // Handler returns the HTTP handler.
@@ -137,6 +143,8 @@ func (s *Server) Handler() http.Handler {
 	})
 	root.HandleFunc("GET /metrics", s.metrics)
 	root.HandleFunc("GET /runbooks/", s.runbooks)
+	s.registerAuthRoutes(api)
+	s.api = api
 	root.Handle("/api/", s.auth(api))
 	sub, _ := fs.Sub(uiFS, "ui")
 	root.Handle("/", http.FileServerFS(sub))
@@ -152,24 +160,6 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("Content-Security-Policy", "default-src 'self'")
 		next.ServeHTTP(w, r)
 	})
-}
-
-func (s *Server) auth(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if !ok || s.Token == "" || subtle.ConstantTimeCompare([]byte(tok), []byte(s.Token)) != 1 {
-			writeErr(w, http.StatusUnauthorized, errors.New("unauthorized"))
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-func actor(r *http.Request) string {
-	if a := r.Header.Get("X-PGForge-Actor"); a != "" {
-		return a
-	}
-	return "admin"
 }
 
 func (s *Server) getCompat(w http.ResponseWriter, r *http.Request) {

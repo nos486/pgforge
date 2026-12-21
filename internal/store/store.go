@@ -62,6 +62,49 @@ CREATE TABLE IF NOT EXISTS secrets (
   value      BLOB NOT NULL,
   PRIMARY KEY (cluster, name)
 );
+CREATE TABLE IF NOT EXISTS users (
+  name          TEXT PRIMARY KEY,
+  role          TEXT NOT NULL,
+  source        TEXT NOT NULL DEFAULT 'local',
+  password_hash TEXT NOT NULL DEFAULT '',
+  totp_nonce    BLOB,
+  totp_secret   BLOB,
+  totp_enabled  INTEGER NOT NULL DEFAULT 0,
+  disabled      INTEGER NOT NULL DEFAULT 0,
+  failed        INTEGER NOT NULL DEFAULT 0,
+  locked_until  TEXT NOT NULL DEFAULT '',
+  created_at    TEXT NOT NULL,
+  last_login    TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  hash       TEXT PRIMARY KEY,
+  user       TEXT NOT NULL,
+  kind       TEXT NOT NULL,
+  name       TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  last_seen  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS approvals (
+  id         TEXT PRIMARY KEY,
+  requester  TEXT NOT NULL,
+  method     TEXT NOT NULL,
+  path       TEXT NOT NULL,
+  body       BLOB NOT NULL,
+  headers    TEXT NOT NULL,
+  reason     TEXT NOT NULL,
+  summary    TEXT NOT NULL,
+  status     TEXT NOT NULL,
+  approver   TEXT NOT NULL DEFAULT '',
+  note       TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  decided_at TEXT NOT NULL DEFAULT '',
+  result     TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS settings (
+  name  TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS templates (
   name        TEXT PRIMARY KEY,
   pg_major    INTEGER NOT NULL,
