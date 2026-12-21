@@ -91,3 +91,11 @@ tr.blocker td { background: #fff4d6; }
 .badge.v-worse { background: #fdecee; color: #b00020; }
 .badge.v-better { background: #e6f4ea; color: #1b7f3b; }
 .badge.v-info, .badge.v-unchanged, .badge.v-no_data { background: #e8ecf1; }
+#audEntries td.detail { max-width: 30rem; white-space: pre-wrap; word-break: break-word; font-size: .85rem; }
+#audEntries td.pick { cursor: pointer; }
+#audEntries td.pick:hover { text-decoration: underline; }
+#audEntries tr.broken td { background: #fdecee; }
+#audEntries td.id { font-family: ui-monospace, monospace; font-size: .85rem; }
+.chain { padding: .4rem .6rem; border-radius: 4px; }
+.chain.ok { background: #e6f4ea; }
+.chain.err { background: #fdecee; }

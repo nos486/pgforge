@@ -1,0 +1,243 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// Valid reports whether the entry's hash matches its content and the given
+// hash of the previous entry ("" for the first entry).
+func (e AuditEntry) Valid(prev string) bool {
+	return e.PrevHash == prev && auditHash(prev, e.TS, e.Actor, e.Action, e.Target, e.Detail) == e.Hash
+}
+
+// AuditFilter selects audit entries for the viewer. Empty fields match
+// everything. Actor and Action match exactly, or as a prefix when they end in
+// "*"; Target and Text match a substring (case-insensitive for ASCII).
+type AuditFilter struct {
+	Actor  string
+	Action string
+	Target string
+	Text   string    // substring of the detail
+	Since  time.Time // inclusive, second precision
+	Until  time.Time // exclusive, second precision
+	Before int64     // only entries with a smaller id (paging, newest first)
+	Limit  int
+}
+
+const tsSecond = "2006-01-02T15:04:05"
+
+func likeEscape(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(s)
+}
+
+func (f AuditFilter) where() (string, []any) {
+	var conds []string
+	var args []any
+	match := func(col, v string) {
+		if p, ok := strings.CutSuffix(v, "*"); ok {
+			conds = append(conds, col+` LIKE ? ESCAPE '\'`)
+			args = append(args, likeEscape(p)+"%")
+			return
+		}
+		conds = append(conds, col+" = ?")
+		args = append(args, v)
+	}
+	if f.Actor != "" {
+		match("actor", f.Actor)
+	}
+	if f.Action != "" {
+		match("action", f.Action)
+	}
+	if f.Target != "" {
+		conds = append(conds, `target LIKE ? ESCAPE '\'`)
+		args = append(args, "%"+likeEscape(f.Target)+"%")
+	}
+	if f.Text != "" {
+		conds = append(conds, `detail LIKE ? ESCAPE '\'`)
+		args = append(args, "%"+likeEscape(f.Text)+"%")
+	}
+	// ts is RFC 3339 UTC with a variable-length fraction, which does not sort
+	// as text within one second; compare the first 19 characters instead.
+	if !f.Since.IsZero() {
+		conds = append(conds, "substr(ts,1,19) >= ?")
+		args = append(args, f.Since.UTC().Format(tsSecond))
+	}
+	if !f.Until.IsZero() {
+		conds = append(conds, "substr(ts,1,19) < ?")
+		args = append(args, f.Until.UTC().Format(tsSecond))
+	}
+	if f.Before > 0 {
+		conds = append(conds, "id < ?")
+		args = append(args, f.Before)
+	}
+	if len(conds) == 0 {
+		return "", nil
+	}
+	return " WHERE " + strings.Join(conds, " AND "), args
+}
+
+func scanAudit(rows *sql.Rows) ([]AuditEntry, error) {
+	defer rows.Close()
+	var out []AuditEntry
+	for rows.Next() {
+		var e AuditEntry
+		if err := rows.Scan(&e.ID, &e.TS, &e.Actor, &e.Action, &e.Target, &e.Detail, &e.PrevHash, &e.Hash); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// SearchAudit returns the newest entries matching f, newest first.
+func (s *Store) SearchAudit(ctx context.Context, f AuditFilter) ([]AuditEntry, error) {
+	if f.Limit <= 0 || f.Limit > 5000 {
+		f.Limit = 200
+	}
+	w, args := f.where()
+	rows, err := s.db.QueryContext(ctx, `SELECT id,ts,actor,action,target,detail,prev_hash,hash FROM audit`+w+` ORDER BY id DESC LIMIT ?`, append(args, f.Limit)...)
+	if err != nil {
+		return nil, err
+	}
+	return scanAudit(rows)
+}
+
+// AuditAfter returns up to limit entries with an id above after, oldest first:
+// the order in which they were chained.
+func (s *Store) AuditAfter(ctx context.Context, after int64, limit int) ([]AuditEntry, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id,ts,actor,action,target,detail,prev_hash,hash FROM audit WHERE id > ? ORDER BY id LIMIT ?`, after, limit)
+	if err != nil {
+		return nil, err
+	}
+	return scanAudit(rows)
+}
+
+// AuditEntryByID returns one entry.
+func (s *Store) AuditEntryByID(ctx context.Context, id int64) (*AuditEntry, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id,ts,actor,action,target,detail,prev_hash,hash FROM audit WHERE id = ?`, id)
+	if err != nil {
+		return nil, err
+	}
+	l, err := scanAudit(rows)
+	if err != nil {
+		return nil, err
+	}
+	if len(l) == 0 {
+		return nil, ErrNotFound
+	}
+	return &l[0], nil
+}
+
+// AuditFacets returns the distinct actors and actions, for filter lists.
+func (s *Store) AuditFacets(ctx context.Context) (actors, actions []string, err error) {
+	col := func(c string) ([]string, error) {
+		rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT `+c+` FROM audit ORDER BY 1 LIMIT 500`)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var v string
+			if err := rows.Scan(&v); err != nil {
+				return nil, err
+			}
+			out = append(out, v)
+		}
+		return out, rows.Err()
+	}
+	if actors, err = col("actor"); err != nil {
+		return nil, nil, err
+	}
+	actions, err = col("action")
+	return actors, actions, err
+}
+
+// AuditHead returns the id and hash of the newest entry (0, "" when empty).
+func (s *Store) AuditHead(ctx context.Context) (int64, string, error) {
+	var id int64
+	var h string
+	err := s.db.QueryRowContext(ctx, `SELECT id, hash FROM audit ORDER BY id DESC LIMIT 1`).Scan(&id, &h)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, "", nil
+	}
+	return id, h, err
+}
+
+// AuditVerification is the result of checking the whole hash chain.
+type AuditVerification struct {
+	OK       bool   `json:"ok"`
+	Checked  int64  `json:"checked"`
+	HeadID   int64  `json:"head_id"`
+	HeadHash string `json:"head_hash,omitempty"`
+	BrokenAt int64  `json:"broken_at,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+
+// VerifyAuditChain recomputes the whole chain like VerifyAudit and also
+// reports how many entries were checked and the head, so a viewer can compare
+// the head hash with the one shipped to the SIEM.
+func (s *Store) VerifyAuditChain(ctx context.Context) (AuditVerification, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id,ts,actor,action,target,detail,prev_hash,hash FROM audit ORDER BY id`)
+	if err != nil {
+		return AuditVerification{}, err
+	}
+	defer rows.Close()
+	v := AuditVerification{OK: true}
+	prev := ""
+	for rows.Next() {
+		var e AuditEntry
+		if err := rows.Scan(&e.ID, &e.TS, &e.Actor, &e.Action, &e.Target, &e.Detail, &e.PrevHash, &e.Hash); err != nil {
+			return v, err
+		}
+		v.Checked++
+		if v.OK && !e.Valid(prev) {
+			v.OK = false
+			v.BrokenAt = e.ID
+			v.Error = fmt.Sprintf("audit chain broken at entry %d", e.ID)
+		}
+		prev = e.Hash
+		v.HeadID, v.HeadHash = e.ID, e.Hash
+	}
+	return v, rows.Err()
+}
+
+// --- export cursors (one per SIEM sink) ---
+
+const exportSchema = `CREATE TABLE IF NOT EXISTS audit_export (
+  sink       TEXT PRIMARY KEY,
+  last_id    INTEGER NOT NULL,
+  last_hash  TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+)`
+
+// AuditCursor returns the id and hash of the last entry shipped to sink.
+func (s *Store) AuditCursor(ctx context.Context, sink string) (int64, string, error) {
+	if _, err := s.db.ExecContext(ctx, exportSchema); err != nil {
+		return 0, "", err
+	}
+	var id int64
+	var h string
+	err := s.db.QueryRowContext(ctx, `SELECT last_id, last_hash FROM audit_export WHERE sink = ?`, sink).Scan(&id, &h)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, "", nil
+	}
+	return id, h, err
+}
+
+// SetAuditCursor records the last entry shipped to sink. The position is
+// kept with the log itself, so a restored controller backup resumes consistently.
+func (s *Store) SetAuditCursor(ctx context.Context, sink string, id int64, hash string) error {
+	if _, err := s.db.ExecContext(ctx, exportSchema); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO audit_export(sink,last_id,last_hash,updated_at) VALUES(?,?,?,?)
+ON CONFLICT(sink) DO UPDATE SET last_id=excluded.last_id, last_hash=excluded.last_hash, updated_at=excluded.updated_at`, sink, id, hash, now())
+	return err
+}

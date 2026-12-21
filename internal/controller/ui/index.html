@@ -361,6 +361,32 @@
       <table id="runbookList"><thead><tr><th>Alert</th><th>Severity</th><th>What it means</th></tr></thead><tbody></tbody></table>
     </section>
 
+    <section id="audit">
+      <div class="row">
+        <h2>Audit log</h2>
+        <span class="spacer"></span>
+        <button id="audDownload" title="Download the entries matching the filter as JSON lines">Download JSONL</button>
+        <button id="audRefresh">Refresh</button>
+      </div>
+      <p id="audChain" class="muted"></p>
+      <div id="audExport"></div>
+      <form id="audFilter" class="row">
+        <input id="audActor" list="audActors" placeholder="actor (prefix*)" size="14">
+        <datalist id="audActors"></datalist>
+        <input id="audAction" list="audActions" placeholder="action (prefix*)" size="18">
+        <datalist id="audActions"></datalist>
+        <input id="audTarget" placeholder="target contains" size="14">
+        <input id="audText" placeholder="detail contains" size="16">
+        <label>From <input id="audSince" type="date"></label>
+        <label>to <input id="audUntil" type="date"></label>
+        <button type="submit">Filter</button>
+        <button type="button" id="audClear">Clear</button>
+      </form>
+      <p id="audMsg" class="muted"></p>
+      <table id="audEntries"><thead><tr><th>#</th><th>Time</th><th>Actor</th><th>Action</th><th>Target</th><th>Detail</th></tr></thead><tbody></tbody></table>
+      <button id="audOlder" hidden>Older entries</button>
+    </section>
+
     <section>
       <h2>RAM-based tuning suggestion</h2>
       <input id="ram" type="number" value="65536" min="1024" step="1024"> MB
@@ -380,5 +406,6 @@
 <script src="pitr.js"></script>
 <script src="nodes.js"></script>
 <script src="correlate.js"></script>
+<script src="audit.js"></script>
 </body>
 </html>

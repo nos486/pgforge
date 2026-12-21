@@ -161,6 +161,8 @@ func cmdServe(args []string) error {
 	tlsCert := fs.String("tls-cert", "", "TLS certificate (default: issued from the internal CA)")
 	tlsKey := fs.String("tls-key", "", "TLS key")
 	driftEvery := fs.Duration("drift-interval", 5*time.Minute, "how often every cluster is checked for configuration drift (0 disables)")
+	var ae auditExportFlags
+	ae.register(fs)
 	fs.Parse(args)
 
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -201,6 +203,9 @@ func cmdServe(args []string) error {
 		Connect: func(c *spec.Cluster) (*orchestrator.Conn, error) {
 			return orchestrator.Connect(c, root)
 		}}
+	if srv.AuditExport, err = ae.shipper(st, log); err != nil {
+		return err
+	}
 	hs := &http.Server{Addr: *listen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -208,6 +213,7 @@ func cmdServe(args []string) error {
 	go srv.DriftLoop(ctx, *driftEvery)
 	go srv.SchedulerLoop(ctx, 30*time.Second)
 	go srv.CorrelateLoop(ctx, time.Minute)
+	go srv.AuditExport.Run(ctx)
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
