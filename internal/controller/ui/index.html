@@ -85,6 +85,18 @@
     </section>
 
     <section>
+      <div class="row">
+        <h2>Drift</h2>
+        <span class="spacer"></span>
+        <button id="driftCheck" title="Compare the DCS, postgresql.auto.conf, rendered files and database/role settings with the desired state">Check now</button>
+        <button id="driftRevert">Revert selected</button>
+        <button id="driftAdopt" title="Store the live values as a new version">Adopt selected</button>
+      </div>
+      <p id="driftMsg" class="muted"></p>
+      <table id="driftItems"><thead><tr><th></th><th>Kind</th><th>Node</th><th>Setting or file</th><th>Desired</th><th>Live</th><th></th></tr></thead><tbody></tbody></table>
+    </section>
+
+    <section>
       <h2>Job</h2>
       <p id="jobHead" class="muted">No job started from this page yet.</p>
       <table id="events"><thead><tr><th>Time</th><th>Stage</th><th>Node</th><th>Status</th><th>Detail</th></tr></thead><tbody></tbody></table>

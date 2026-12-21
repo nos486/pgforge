@@ -134,6 +134,7 @@ func cmdServe(args []string) error {
 	catalogDir := fs.String("catalog", "/app/pgforge/config/catalog", "directory of pg<major>.json catalogs")
 	tlsCert := fs.String("tls-cert", "", "TLS certificate (default: issued from the internal CA)")
 	tlsKey := fs.String("tls-key", "", "TLS key")
+	driftEvery := fs.Duration("drift-interval", 5*time.Minute, "how often every cluster is checked for configuration drift (0 disables)")
 	fs.Parse(args)
 
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -178,6 +179,7 @@ func cmdServe(args []string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	go srv.DriftLoop(ctx, *driftEvery)
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

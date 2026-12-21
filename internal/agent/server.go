@@ -159,6 +159,24 @@ func (s *Server) Handler() http.Handler {
 		out, err := s.Ops.PGSettings(r.Context(), req)
 		s.reply(w, r, "", out, err)
 	})
+	mux.HandleFunc("GET /v1/pg/db-role-settings", func(w http.ResponseWriter, r *http.Request) {
+		out, err := s.Ops.DBRoleSettings(r.Context())
+		if out == nil {
+			out = []DBRoleSetting{}
+		}
+		s.reply(w, r, "", out, err)
+	})
+	mux.HandleFunc("POST /v1/pg/db-role-settings", func(w http.ResponseWriter, r *http.Request) {
+		var req DBRoleRequest
+		if err := decode(r, &req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		s.reply(w, r, fmt.Sprintf("%d database/role settings applied", len(req.Changes)), map[string]int{"applied": len(req.Changes)}, s.Ops.ApplyDBRole(r.Context(), req))
+	})
+	mux.HandleFunc("POST /v1/pg/reset-auto-conf", func(w http.ResponseWriter, r *http.Request) {
+		s.reply(w, r, "postgresql.auto.conf reset", map[string]bool{"reset": true}, s.Ops.ResetAutoConf(r.Context()))
+	})
 	return requireController(mux)
 }
 
@@ -344,4 +362,22 @@ func (c *Client) BackupInfo(ctx context.Context) (json.RawMessage, error) {
 func (c *Client) ReloadMonitoring(ctx context.Context) error {
 	var out map[string][]string
 	return c.do(ctx, http.MethodPost, "/v1/monitoring/reload", struct{}{}, &out)
+}
+
+// DBRoleSettings reads pg_db_role_setting on the node.
+func (c *Client) DBRoleSettings(ctx context.Context) ([]DBRoleSetting, error) {
+	var out []DBRoleSetting
+	return out, c.do(ctx, http.MethodGet, "/v1/pg/db-role-settings", nil, &out)
+}
+
+// ApplyDBRole runs ALTER DATABASE/ROLE ... SET on the node (the primary).
+func (c *Client) ApplyDBRole(ctx context.Context, changes []DBRoleChange) error {
+	var out map[string]int
+	return c.do(ctx, http.MethodPost, "/v1/pg/db-role-settings", DBRoleRequest{Changes: changes}, &out)
+}
+
+// ResetAutoConf removes ALTER SYSTEM settings on the node and reloads.
+func (c *Client) ResetAutoConf(ctx context.Context) error {
+	var out map[string]bool
+	return c.do(ctx, http.MethodPost, "/v1/pg/reset-auto-conf", struct{}{}, &out)
 }

@@ -49,7 +49,8 @@ type Server struct {
 	// BackupPoll is how often a backup job polls the repository host.
 	BackupPoll time.Duration
 
-	jobs jobs
+	jobs  jobs
+	drift driftCache
 }
 
 // Handler returns the HTTP handler.
@@ -75,6 +76,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/v1/clusters/{name}/backups", s.backupRun)
 	api.HandleFunc("POST /api/v1/clusters/{name}/members/{member}/restart", s.restartMember)
 	api.HandleFunc("POST /api/v1/clusters/{name}/members/{member}/reinit", s.reinitMember)
+	api.HandleFunc("GET /api/v1/clusters/{name}/drift", s.getDrift)
+	api.HandleFunc("POST /api/v1/clusters/{name}/drift/resolve", s.resolveDrift)
 	api.HandleFunc("GET /api/v1/catalog/{major}", s.getCatalog)
 	api.HandleFunc("POST /api/v1/catalog/{major}/check", s.checkParam)
 	api.HandleFunc("GET /api/v1/audit", s.audit)
@@ -83,6 +86,7 @@ func (s *Server) Handler() http.Handler {
 	root.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "version": s.Version})
 	})
+	root.HandleFunc("GET /metrics", s.metrics)
 	root.Handle("/api/", s.auth(api))
 	sub, _ := fs.Sub(uiFS, "ui")
 	root.Handle("/", http.FileServerFS(sub))
@@ -160,6 +164,21 @@ func (s *Server) report(c *spec.Cluster) ValidationReport {
 			for k, v := range c.Parameters {
 				if err := cat.Check(k, v); err != nil {
 					rep.Params = append(rep.Params, tune.Issue{Level: tune.Blocker, Param: k, Message: err.Error()})
+				}
+			}
+			for _, d := range c.DBRoleSettings {
+				for k, v := range d.Parameters {
+					p, known := cat.Params[k]
+					switch {
+					case !known:
+						rep.Params = append(rep.Params, tune.Issue{Level: tune.Warn, Param: k, Message: d.Scope() + ": not in the parameter catalog; checked by PostgreSQL only"})
+					case p.Context != "user" && p.Context != "superuser":
+						rep.Params = append(rep.Params, tune.Issue{Level: tune.Blocker, Param: k, Message: d.Scope() + ": only user and superuser parameters can be set per database or role"})
+					default:
+						if err := cat.Check(k, v); err != nil {
+							rep.Params = append(rep.Params, tune.Issue{Level: tune.Blocker, Param: k, Message: d.Scope() + ": " + err.Error()})
+						}
+					}
 				}
 			}
 		}

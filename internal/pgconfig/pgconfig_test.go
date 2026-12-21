@@ -130,6 +130,12 @@ type sim struct {
 	restarts []string
 	patches  int
 	files    []string
+	// dbrole is pg_db_role_setting: "db/role" -> name -> value.
+	dbrole    map[string]map[string]string
+	dbroleErr error
+	autoReset []string
+	hashes    map[string]string // node + path -> sha256 on disk
+	autoConf  map[string]map[string]string
 }
 
 func newSim(t *testing.T, c *spec.Cluster, cat *catalog.Catalog) *sim {
@@ -254,7 +260,7 @@ func (n simNode) PGSettings(_ context.Context, names []string) (*agent.PGSetting
 	if m.broken {
 		return nil, errors.New("postgres is down")
 	}
-	out := &agent.PGSettings{Settings: map[string]agent.PGSetting{}}
+	out := &agent.PGSettings{Settings: map[string]agent.PGSetting{}, AutoConfValues: n.s.autoConf[n.name]}
 	for _, k := range names {
 		v, ok := m.settings[k]
 		if strings.HasPrefix(k, "custom.") {
@@ -277,6 +283,12 @@ func (n simNode) Apply(_ context.Context, r agent.ApplyRequest) ([]agent.FileRes
 	defer n.s.mu.Unlock()
 	for _, f := range r.Files {
 		n.s.files = append(n.s.files, n.name+":"+f.Path)
+		if b, err := render.ResolveSecrets(f.Content, r.Secrets); err == nil {
+			if n.s.hashes == nil {
+				n.s.hashes = map[string]string{}
+			}
+			n.s.hashes[n.name+f.Path] = render.Hash(b)
+		}
 	}
 	return nil, nil
 }
@@ -477,3 +489,75 @@ func (simNode) BackupInfo(context.Context) (json.RawMessage, error) {
 }
 
 func (simNode) ReloadMonitoring(context.Context) error { return nil }
+
+func (n simNode) Hashes(_ context.Context, paths []string) (map[string]string, error) {
+	n.s.mu.Lock()
+	defer n.s.mu.Unlock()
+	out := map[string]string{}
+	for _, p := range paths {
+		out[p] = n.s.hashes[n.name+p]
+	}
+	return out, nil
+}
+
+func (n simNode) DBRoleSettings(context.Context) ([]agent.DBRoleSetting, error) {
+	n.s.mu.Lock()
+	defer n.s.mu.Unlock()
+	var out []agent.DBRoleSetting
+	for k, m := range n.s.dbrole {
+		db, role, _ := strings.Cut(k, "/")
+		row := agent.DBRoleSetting{Database: db, Role: role}
+		for name, v := range m {
+			row.Settings = append(row.Settings, name+"="+v)
+		}
+		out = append(out, row)
+	}
+	return out, nil
+}
+
+func (n simNode) ApplyDBRole(_ context.Context, changes []agent.DBRoleChange) error {
+	n.s.mu.Lock()
+	defer n.s.mu.Unlock()
+	if m := n.s.members[n.name]; m == nil || m.role != "leader" {
+		return errors.New("not the primary")
+	}
+	if n.s.dbroleErr != nil {
+		return n.s.dbroleErr
+	}
+	if n.s.dbrole == nil {
+		n.s.dbrole = map[string]map[string]string{}
+	}
+	for _, c := range changes {
+		k := c.Database + "/" + c.Role
+		if n.s.dbrole[k] == nil {
+			n.s.dbrole[k] = map[string]string{}
+		}
+		if c.Reset {
+			delete(n.s.dbrole[k], c.Name)
+			if len(n.s.dbrole[k]) == 0 {
+				delete(n.s.dbrole, k)
+			}
+		} else {
+			n.s.dbrole[k][c.Name] = c.Value
+		}
+	}
+	return nil
+}
+
+func (n simNode) ResetAutoConf(context.Context) error {
+	n.s.mu.Lock()
+	defer n.s.mu.Unlock()
+	n.s.autoReset = append(n.s.autoReset, n.name)
+	delete(n.s.autoConf, n.name)
+	return nil
+}
+
+func (s *sim) Config(context.Context, string) (map[string]any, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pp := map[string]any{}
+	for k, v := range s.dcs {
+		pp[k] = v
+	}
+	return map[string]any{"postgresql": map[string]any{"parameters": pp}}, nil
+}

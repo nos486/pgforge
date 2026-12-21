@@ -337,3 +337,10 @@ func (fakeNode) BackupInfo(context.Context) (json.RawMessage, error) {
 }
 
 func (fakeNode) ReloadMonitoring(context.Context) error { return nil }
+
+func (fakeNode) Hashes(context.Context, []string) (map[string]string, error) {
+	return map[string]string{}, nil
+}
+func (fakeNode) DBRoleSettings(context.Context) ([]agent.DBRoleSetting, error) { return nil, nil }
+func (fakeNode) ApplyDBRole(context.Context, []agent.DBRoleChange) error       { return nil }
+func (fakeNode) ResetAutoConf(context.Context) error                           { return nil }

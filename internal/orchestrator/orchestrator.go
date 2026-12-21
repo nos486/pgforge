@@ -35,6 +35,10 @@ type Node interface {
 	BackupStatus(ctx context.Context) (*agent.BackupState, error)
 	BackupInfo(ctx context.Context) (json.RawMessage, error)
 	ReloadMonitoring(ctx context.Context) error
+	Hashes(ctx context.Context, paths []string) (map[string]string, error)
+	DBRoleSettings(ctx context.Context) ([]agent.DBRoleSetting, error)
+	ApplyDBRole(ctx context.Context, changes []agent.DBRoleChange) error
+	ResetAutoConf(ctx context.Context) error
 }
 
 // Prober performs health-check GETs (Patroni REST API, etcd /health).

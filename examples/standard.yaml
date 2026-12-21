@@ -29,3 +29,10 @@ backup:
   cipher: true
 parameters:
   cron.timezone: Asia/Tehran
+# Per-database and per-role settings (ALTER DATABASE/ROLE ... SET), e.g.:
+# db_role_settings:
+#   - role: reporting
+#     parameters: { work_mem: 256MB, statement_timeout: 5min }
+#   - database: app
+#     role: app
+#     parameters: { idle_in_transaction_session_timeout: 60s }

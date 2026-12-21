@@ -25,7 +25,55 @@ import (
 type ChangeSet struct {
 	Parameters map[string]*string            `json:"parameters,omitempty"`
 	Overrides  map[string]map[string]*string `json:"overrides,omitempty"`
+	DBRole     []DBRoleEdit                  `json:"db_role,omitempty"`
 	RollbackTo int                           `json:"rollback_to,omitempty"`
+}
+
+// DBRoleEdit changes the settings of one database, role, or role in a
+// database; a null value resets the parameter.
+type DBRoleEdit struct {
+	Database   string             `json:"database,omitempty"`
+	Role       string             `json:"role,omitempty"`
+	Parameters map[string]*string `json:"parameters"`
+}
+
+// applyDBRoleEdits merges edits into the desired settings.
+func applyDBRoleEdits(l []spec.DBRoleSetting, edits []DBRoleEdit) []spec.DBRoleSetting {
+	out := append([]spec.DBRoleSetting(nil), l...)
+	for _, e := range edits {
+		i := -1
+		for j := range out {
+			if out[j].Database == e.Database && out[j].Role == e.Role {
+				i = j
+			}
+		}
+		if i < 0 {
+			out = append(out, spec.DBRoleSetting{Database: e.Database, Role: e.Role})
+			i = len(out) - 1
+		}
+		params := map[string]string{}
+		for k, v := range out[i].Parameters {
+			params[k] = v
+		}
+		for k, v := range e.Parameters {
+			if v == nil {
+				delete(params, k)
+			} else {
+				params[k] = *v
+			}
+		}
+		out[i].Parameters = params
+	}
+	kept := out[:0]
+	for _, d := range out {
+		if len(d.Parameters) > 0 {
+			kept = append(kept, d)
+		}
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+	return kept
 }
 
 // configTarget loads the current version and builds the desired state.
@@ -52,6 +100,7 @@ func (s *Server) configTarget(ctx context.Context, name string, cs ChangeSet) (o
 			return nil, nil, 0, err
 		}
 		cur.Parameters = prev.Parameters
+		cur.DBRoleSettings = prev.DBRoleSettings
 		byName := map[string]spec.Server{}
 		for _, sv := range prev.Servers {
 			byName[sv.Name] = sv
@@ -71,6 +120,7 @@ func (s *Server) configTarget(ctx context.Context, name string, cs ChangeSet) (o
 			cur.Parameters[k] = *v
 		}
 	}
+	cur.DBRoleSettings = applyDBRoleEdits(cur.DBRoleSettings, cs.DBRole)
 	for node, kv := range cs.Overrides {
 		found := false
 		for i := range cur.Servers {
@@ -150,6 +200,13 @@ func (s *Server) configApply(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	s.runChangeSet(w, r, "config", name, base, reason, cs, restartNow, nil)
+}
+
+// runChangeSet stores a change set as a new version and applies it as a job;
+// after, if set, runs once the new values are active.
+func (s *Server) runChangeSet(w http.ResponseWriter, r *http.Request, kind, name string, base int, reason string, cs ChangeSet, restartNow bool,
+	after func(ctx context.Context, ex *pgconfig.Executor) error) {
 	old, cur, version, err := s.configTarget(r.Context(), name, cs)
 	if err != nil {
 		writeStoreErr(w, err)
@@ -194,9 +251,12 @@ func (s *Server) configApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	who := actor(r)
-	s.startJob(w, r, "config", name, newVersion, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+	s.startJob(w, r, kind, name, newVersion, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		ex := s.executor(old, cur, plan, conn, secrets, emit)
 		err := ex.Apply(ctx)
+		if err == nil && after != nil {
+			err = after(ctx, ex)
+		}
 		if err == nil && plan.Restart && restartNow {
 			err = ex.RollingRestart(ctx, pgconfig.RestartRequest{Order: plan.Order, OnCanaryFail: ex.Revert})
 		} else if err == nil && plan.Restart {

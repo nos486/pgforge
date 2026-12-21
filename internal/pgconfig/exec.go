@@ -103,8 +103,13 @@ func (e *Executor) Apply(ctx context.Context) error {
 		// Plan §8b.8: no partial apply and no local edits while the DCS is unreachable.
 		return err
 	}
-	if err := e.writeNodes(ctx, e.Cluster); err != nil {
+	// Database/role settings run in one transaction first: if PostgreSQL
+	// rejects one, nothing else has changed yet.
+	if err := e.applyDBRole(ctx, agentChanges(e.Plan.DBRole, false)); err != nil {
 		return err
+	}
+	if err := e.writeNodes(ctx, e.Cluster); err != nil {
+		return e.revert(ctx, err.Error())
 	}
 	if e.Plan.Patch != nil {
 		e.emit("dcs", "", orchestrator.Started, "PATCH /config")
@@ -297,6 +302,9 @@ func (e *Executor) revert(ctx context.Context, why string) error {
 		if err := e.writeNodes(ctx, e.Previous); err != nil {
 			errs = append(errs, err)
 		}
+	}
+	if err := e.applyDBRole(ctx, agentChanges(e.Plan.DBRole, true)); err != nil {
+		errs = append(errs, err)
 	}
 	if err := errors.Join(errs...); err != nil {
 		e.emit("revert", "", orchestrator.Failed, err.Error())

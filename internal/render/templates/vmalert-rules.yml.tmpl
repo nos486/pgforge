@@ -169,6 +169,16 @@ groups:
         expr: (min by (node, path) (pgforge_cert_expiry_timestamp_seconds{cluster="{{ $c }}"}) - time()) < 30 * 86400
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "{{ "{{ $labels.path }}" }} on {{ "{{ $labels.node }}" }} expires within 30 days", runbook: "11.16" }
+      - alert: ConfigDrift
+        expr: sum by (kind) (pgforge_config_drift_items{cluster="{{ $c }}"}) > 0
+        for: 10m
+        labels: { severity: warning, cluster: "{{ $c }}" }
+        annotations: { summary: "{{ "{{ $value }}" }} {{ "{{ $labels.kind }}" }} setting(s) in {{ $c }} differ from the desired state: revert or adopt them in the panel", runbook: "8b.1" }
+      - alert: DriftCheckFailing
+        expr: pgforge_config_drift_check_errors{cluster="{{ $c }}"} > 0 or time() - pgforge_config_drift_checked_timestamp_seconds{cluster="{{ $c }}"} > 1800
+        for: 30m
+        labels: { severity: warning, cluster: "{{ $c }}" }
+        annotations: { summary: "The drift check of {{ $c }} cannot read every node, or has not run for 30 minutes" }
 {{- if .Repo.IP }}
 
   - name: {{ $c }}-backup

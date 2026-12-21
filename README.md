@@ -61,13 +61,16 @@ Every `/api/` route requires `Authorization: Bearer <admin token>`.
 | `GET /api/v1/clusters/{name}/plan` | Plan: rendered files per node (hash, owner, mode, required secrets) and the `PATCH /config` body |
 | `GET /api/v1/clusters/{name}/history` | Version history |
 | `POST /api/v1/clusters/{name}/apply` | Roll a stored version out through the agents (`?version=N`, reason required); returns a job |
-| `POST /api/v1/clusters/{name}/config/plan` | Parameter change set → diff, apply mode (reload/restart), restart order, problems and warnings |
+| `POST /api/v1/clusters/{name}/config/plan` | Change set (cluster `parameters`, per-node `overrides`, per-database/role `db_role`) → diff, apply mode (reload/restart/new-session), restart order, problems and warnings |
 | `POST /api/v1/clusters/{name}/config/apply` | Store and apply a change set: `PATCH /config`, per-node confirmation, automatic revert of rejected values; `?restart=now` adds the rolling restart |
 | `POST /api/v1/clusters/{name}/restart` | Rolling restart of members with a pending restart (`?all=1`, `?order=primary-first`) |
 | `GET /api/v1/clusters/{name}/status` | Live Patroni view: roles, state, lag, pending restarts |
 | `POST /api/v1/clusters/{name}/switchover` | Switchover to `?candidate=` or the best healthy replica (the synchronous standby first) |
 | `POST /api/v1/clusters/{name}/members/{member}/restart`, `.../reinit` | Restart one member in place; rebuild a replica |
 | `GET /api/v1/clusters/{name}/backups`, `POST .../backups?kind=` | Backup schedule state and `pgbackrest info`; start full, diff, incr, check or restore-test |
+| `GET /api/v1/clusters/{name}/drift` | Last drift report (`?refresh=1` checks now): DCS edits, `ALTER SYSTEM`, edited files, `ALTER DATABASE/ROLE ... SET` outside the panel |
+| `POST /api/v1/clusters/{name}/drift/resolve` | `{"action": "revert"\|"adopt", "ids": [...]}`: put items back, or store their live values as a new version (`If-Match` for adopt) |
+| `GET /metrics` | Controller metrics (drift counts per cluster) for the `ConfigDrift` alert; no names or values |
 | `GET /api/v1/jobs/{id}` | Progress and result of an apply, config or restart job |
 | `GET /api/v1/catalog/{major}`, `POST .../check` | Parameter catalog and single-value validation |
 | `GET /api/v1/tune?ram_mb=N` | Tuning suggestion |

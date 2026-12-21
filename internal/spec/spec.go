@@ -213,6 +213,29 @@ type Cluster struct {
 	Monitoring       Monitoring        `yaml:"monitoring" json:"monitoring"`
 	Parameters       map[string]string `yaml:"parameters,omitempty" json:"parameters,omitempty"`
 	ExtraHBA         []string          `yaml:"extra_hba,omitempty" json:"extra_hba,omitempty"`
+	// DBRoleSettings are per-database and per-role settings (plan §8b.5),
+	// applied with ALTER DATABASE/ROLE ... SET on the primary.
+	DBRoleSettings []DBRoleSetting `yaml:"db_role_settings,omitempty" json:"db_role_settings,omitempty"`
+}
+
+// DBRoleSetting is one scope of pg_db_role_setting: a database, a role, or a
+// role in a database.
+type DBRoleSetting struct {
+	Database   string            `yaml:"database,omitempty" json:"database,omitempty"`
+	Role       string            `yaml:"role,omitempty" json:"role,omitempty"`
+	Parameters map[string]string `yaml:"parameters" json:"parameters"`
+}
+
+// Scope names the setting's target, for messages and keys.
+func (d DBRoleSetting) Scope() string {
+	switch {
+	case d.Role != "" && d.Database != "":
+		return "role " + d.Role + " in database " + d.Database
+	case d.Role != "":
+		return "role " + d.Role
+	default:
+		return "database " + d.Database
+	}
 }
 
 // Load reads a cluster spec from YAML and applies defaults.
@@ -595,7 +618,61 @@ func (c *Cluster) Validate() []Finding {
 	if c.Replication.Watchdog == "off" && !lab {
 		add(Warning, "watchdog", "watchdog is off: split-brain protection relies on Patroni alone")
 	}
+	seenScope := map[string]bool{}
+	for _, d := range c.DBRoleSettings {
+		if d.Database == "" && d.Role == "" {
+			add(Blocker, "db_role_settings", "a db_role_settings entry needs a database, a role or both")
+			continue
+		}
+		if !validIdent(d.Database) || !validIdent(d.Role) {
+			add(Blocker, "db_role_settings", "%s: names must be 1-63 characters without quotes or control characters", d.Scope())
+		}
+		if seenScope[d.Scope()] {
+			add(Blocker, "db_role_settings", "%s is listed twice", d.Scope())
+		}
+		seenScope[d.Scope()] = true
+		if len(d.Parameters) == 0 {
+			add(Blocker, "db_role_settings", "%s has no parameters", d.Scope())
+		}
+		for k := range d.Parameters {
+			if !gucName(k) {
+				add(Blocker, "db_role_settings", "%s: invalid parameter name %q", d.Scope(), k)
+			}
+		}
+	}
 	return fs
+}
+
+// validIdent accepts an empty name or a PostgreSQL identifier that can be
+// safely double-quoted.
+func validIdent(s string) bool {
+	if len(s) > 63 {
+		return false
+	}
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f || r == '"' {
+			return false
+		}
+	}
+	return true
+}
+
+func gucName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r == '_':
+		case (r >= '0' && r <= '9') || r == '.':
+			if i == 0 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // MinRAMMB returns the RAM of the smallest promotable DB node (0 if unknown).

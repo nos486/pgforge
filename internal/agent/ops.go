@@ -210,6 +210,8 @@ type PGSettings struct {
 	FileErrors []string `json:"file_errors"`
 	// AutoConf are parameters set in postgresql.auto.conf (ALTER SYSTEM): drift.
 	AutoConf []string `json:"auto_conf"`
+	// AutoConfValues are their values (the last line wins, as in PostgreSQL).
+	AutoConfValues map[string]string `json:"auto_conf_values,omitempty"`
 	// AnyPendingRestart is true if any parameter waits for a restart.
 	AnyPendingRestart bool `json:"any_pending_restart"`
 }
@@ -230,10 +232,10 @@ func (o *Ops) PGSettings(ctx context.Context, r PGSettingsRequest) (*PGSettings,
   'file_errors', (SELECT coalesce(json_agg(coalesce(f.name, f.sourcefile) || ' = ' || coalesce(f.setting, '') || ': ' || f.error), '[]')
                   FROM pg_file_settings f WHERE f.error IS NOT NULL
                   AND NOT EXISTS (SELECT 1 FROM pg_settings s WHERE s.name = f.name AND s.pending_restart)),
-  'auto_conf', (SELECT coalesce(json_agg(name), '[]') FROM pg_file_settings WHERE sourcefile LIKE '%postgresql.auto.conf' AND name IS NOT NULL),
+  'auto_conf', (SELECT coalesce(json_agg(DISTINCT name), '[]') FROM pg_file_settings WHERE sourcefile LIKE '%postgresql.auto.conf' AND name IS NOT NULL),
+  'auto_conf_values', (SELECT coalesce(json_object_agg(name, setting ORDER BY seqno), '{}') FROM pg_file_settings WHERE sourcefile LIKE '%postgresql.auto.conf' AND name IS NOT NULL),
   'any_pending_restart', (SELECT bool_or(pending_restart) FROM pg_settings))`
-	out, err := o.X.Exec(ctx, "docker", "exec", "-u", "postgres", "postgres",
-		"psql", "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-h", "/var/run/postgresql", "-d", "postgres", "-c", q)
+	out, err := o.psql(ctx, "postgres", q)
 	if err != nil {
 		return nil, err
 	}

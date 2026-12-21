@@ -49,8 +49,10 @@ type Plan struct {
 	// Revert undoes Patch.
 	Revert map[string]any `json:"-"`
 	// Nodes get a new local patroni.yml (per-node overrides changed).
-	Nodes   []string `json:"nodes,omitempty"`
-	Restart bool     `json:"restart"`
+	Nodes []string `json:"nodes,omitempty"`
+	// DBRole are ALTER DATABASE/ROLE ... SET changes run on the primary.
+	DBRole  []DBRoleChange `json:"db_role,omitempty"`
+	Restart bool           `json:"restart"`
 	// Order of the rolling restart when Restart is set.
 	Order    string   `json:"order,omitempty"`
 	Problems []string `json:"problems"`
@@ -139,6 +141,7 @@ func Diff(old, cur *spec.Cluster, cat *catalog.Catalog) Plan {
 			p.Nodes = append(p.Nodes, s.Name)
 		}
 	}
+	p.diffDBRole(old, cur, cat)
 	p.order(cat)
 	return p
 }

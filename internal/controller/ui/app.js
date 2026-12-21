@@ -73,7 +73,7 @@ async function selectCluster(name) {
     try { catalog = await api("GET", "/api/v1/catalog/" + cluster.pg_major); }
     catch (e) { $("paramHint").textContent = "No catalog for PostgreSQL " + cluster.pg_major + "; values are checked by PostgreSQL only."; }
   }
-  await Promise.all([loadStatus(), loadHistory(), loadBackups()]);
+  await Promise.all([loadStatus(), loadHistory(), loadBackups(), loadDrift(false)]);
 }
 
 function base(path) { return "/api/v1/clusters/" + encodeURIComponent(cluster.name) + path; }
@@ -164,12 +164,20 @@ function followJob(id) {
 
 // ---- configuration ---------------------------------------------------------
 
-function addChangeRow(name, value, scope) {
+const DBROLE = "database / role";
+
+function addChangeRow(name, value, scope, database, role) {
   const tr = el("tr");
   const sc = el("select");
-  const nodes = ["cluster"].concat(dbNodes());
+  const nodes = ["cluster"].concat(dbNodes(), [DBROLE]);
   for (const n of nodes) { const o = el("option", n); o.value = n; sc.appendChild(o); }
   sc.value = scope || "cluster";
+  const db = el("input"); db.placeholder = "database"; db.size = 10; db.value = database || "";
+  const rl = el("input"); rl.placeholder = "role"; rl.size = 10; rl.value = role || "";
+  const extra = el("span", null, "dbrole");
+  extra.append(db, rl);
+  extra.hidden = sc.value !== DBROLE;
+  sc.addEventListener("change", () => { extra.hidden = sc.value !== DBROLE; $("cfgApplyBtn").disabled = true; });
   const nm = el("input"); nm.value = name || ""; nm.size = 28;
   const val = el("input"); val.value = value || ""; val.size = 18;
   if (catalog && name && catalog.params[name]) {
@@ -177,10 +185,14 @@ function addChangeRow(name, value, scope) {
     val.placeholder = (p.unit ? p.unit : p.vartype) + (p.apply === "restart" ? ", restart" : "");
     val.title = (p.help || p.short_desc || "");
   }
-  for (const c of [sc, nm, val]) { const td = el("td"); td.appendChild(c); tr.appendChild(td); }
+  const scopeTd = el("td");
+  scopeTd.append(sc, extra);
+  tr.appendChild(scopeTd);
+  for (const c of [nm, val]) { const td = el("td"); td.appendChild(c); tr.appendChild(td); }
   const td = el("td");
   td.appendChild(actionButton("Remove", () => { tr.remove(); $("cfgApplyBtn").disabled = true; }));
   tr.appendChild(td);
+  tr._f = { sc, db, rl, nm, val };
   $("changes").querySelector("tbody").appendChild(tr);
   $("cfgApplyBtn").disabled = true;
 }
@@ -190,16 +202,22 @@ function dbNodes() {
 }
 
 function changeSet() {
-  const cs = { parameters: {}, overrides: {} };
+  const cs = { parameters: {}, overrides: {}, db_role: [] };
   for (const tr of $("changes").querySelector("tbody").children) {
-    const [sc, nm, val] = tr.querySelectorAll("select, input");
+    const { sc, db, rl, nm, val } = tr._f;
     const name = nm.value.trim();
     if (!name) continue;
     const v = val.value.trim() === "" ? null : val.value.trim();
     if (sc.value === "cluster") cs.parameters[name] = v;
-    else (cs.overrides[sc.value] = cs.overrides[sc.value] || {})[name] = v;
+    else if (sc.value === DBROLE) {
+      const d = db.value.trim(), r = rl.value.trim();
+      let e = cs.db_role.find((x) => (x.database || "") === d && (x.role || "") === r);
+      if (!e) { e = { parameters: {} }; if (d) e.database = d; if (r) e.role = r; cs.db_role.push(e); }
+      e.parameters[name] = v;
+    } else (cs.overrides[sc.value] = cs.overrides[sc.value] || {})[name] = v;
   }
   if (Object.keys(cs.overrides).length === 0) delete cs.overrides;
+  if (cs.db_role.length === 0) delete cs.db_role;
   return cs;
 }
 
@@ -331,6 +349,67 @@ async function loadHistory() {
 }
 let rollbackTo = 0;
 
+// ---- drift -----------------------------------------------------------------
+
+function driftTarget(it) {
+  if (it.kind === "db_role") {
+    const parts = [];
+    if (it.role) parts.push("role " + it.role);
+    if (it.database) parts.push("database " + it.database);
+    return parts.join(" in ") + ": " + it.key;
+  }
+  return it.key;
+}
+
+function driftID(it) { return [it.kind, it.node || "", it.database || "", it.role || "", it.key].join("|"); }
+
+const driftKinds = { dcs: "DCS (patronictl)", auto_conf: "ALTER SYSTEM", file: "Edited file", db_role: "ALTER DATABASE/ROLE" };
+
+async function loadDrift(refresh) {
+  const tb = $("driftItems").querySelector("tbody");
+  try {
+    if (refresh) $("driftMsg").textContent = "Checking every node...";
+    const r = await api("GET", base("/drift" + (refresh ? "?refresh=1" : "")));
+    if (!r.checked_at || r.checked_at.startsWith("0001")) {
+      $("driftMsg").textContent = "Not checked since the controller started. The controller checks every few minutes, or press Check now.";
+      $("driftMsg").className = "muted";
+      tb.replaceChildren();
+      return;
+    }
+    let msg = r.items.length ? r.items.length + " item(s) differ from version " + r.version + "." :
+      (r.errors.length ? "No drift in the parts that could be read." : "No drift: the cluster matches version " + r.version + ".");
+    msg += " Checked " + new Date(r.checked_at).toLocaleString() + ".";
+    for (const e of r.errors) msg += " Not checked: " + e + ".";
+    $("driftMsg").textContent = msg;
+    $("driftMsg").className = r.items.length || r.errors.length ? "warn" : "ok";
+    tb.replaceChildren(...r.items.map((it) => {
+      const tr = el("tr");
+      const cb = el("input"); cb.type = "checkbox"; cb.value = driftID(it); cb.dataset.adoptable = it.adoptable ? "1" : "";
+      const td0 = el("td"); td0.appendChild(cb); tr.appendChild(td0);
+      for (const v of [driftKinds[it.kind] || it.kind, it.node || "", driftTarget(it), it.desired || "(not set)", it.actual || "(not set)", it.adoptable ? "revert or adopt" : "revert only"]) tr.appendChild(el("td", v));
+      return tr;
+    }));
+  } catch (e) {
+    $("driftMsg").textContent = e.message;
+    $("driftMsg").className = "muted";
+    tb.replaceChildren();
+  }
+}
+
+function resolveDrift(action) {
+  const picked = [...$("driftItems").querySelectorAll("input[type=checkbox]:checked")];
+  if (picked.length === 0) { $("driftMsg").textContent = "Select at least one item."; return; }
+  if (action === "adopt" && picked.some((c) => !c.dataset.adoptable)) {
+    $("driftMsg").textContent = "Some selected items can only be reverted (edited files, managed parameters).";
+    return;
+  }
+  const ids = picked.map((c) => c.value);
+  const q = action === "revert" ? "Put " + ids.length + " item(s) back to the desired state?" :
+    "Take the live value of " + ids.length + " item(s) into a new version?";
+  const h = action === "adopt" ? { "If-Match": String(cluster.version) } : {};
+  run("POST", base("/drift/resolve"), q, { action, ids }, h);
+}
+
 // ---- wiring ----------------------------------------------------------------
 
 async function start() {
@@ -366,6 +445,9 @@ $("cfgApplyBtn").addEventListener("click", () => {
   }
 });
 $("paramSearch").addEventListener("input", searchParams);
+$("driftCheck").addEventListener("click", () => loadDrift(true));
+$("driftRevert").addEventListener("click", () => resolveDrift("revert"));
+$("driftAdopt").addEventListener("click", () => resolveDrift("adopt"));
 $("tune").addEventListener("click", async () => {
   try {
     const r = await api("GET", "/api/v1/tune?ram_mb=" + encodeURIComponent($("ram").value));

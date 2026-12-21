@@ -31,8 +31,11 @@ type File struct {
 }
 
 // SHA256 returns the hex digest of the rendered content (before secrets are filled in).
-func (f File) SHA256() string {
-	h := sha256.Sum256(f.Content)
+func (f File) SHA256() string { return Hash(f.Content) }
+
+// Hash is the hex sha256 the agent reports for a file.
+func Hash(b []byte) string {
+	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
 }
 

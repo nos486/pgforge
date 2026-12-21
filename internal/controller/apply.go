@@ -54,6 +54,12 @@ func (j *jobs) get(id string) (Job, bool) {
 	return cp, true
 }
 
+func (j *jobs) busy(cluster string) bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.active[cluster] != ""
+}
+
 func newID() string {
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)

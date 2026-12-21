@@ -25,7 +25,21 @@ Based on §16 of the plan. Each phase ships in one or more commits.
 - [x] Exporters (node, postgres, pgbouncer; TLS with a required client certificate), Patroni/etcd/HAProxy metrics, agent metrics (backups, certificate expiry), per-cluster VictoriaMetrics scrape jobs, 35 critical alerts of §12 for vmalert, Alertmanager routing (webhook and email, NodeDown inhibition), started and reloaded by Apply; checked locally with promtool and amtool
 - [x] 10-step wizard in the UI (live checks via `POST /api/v1/preview`, YAML import/export, save as version 1)
 
-## Phases 2-4
+## Phase 2 — Day-two operations (in progress)
+
+- [x] Per-database and per-role settings (`db_role_settings` in the spec, `ALTER DATABASE/ROLE [IN DATABASE] ... SET` in one transaction on the primary, only `user`/`superuser` parameters, reverted with the rest of a change set)
+- [x] Drift detection (§8b.1): DCS parameters, `postgresql.auto.conf`, hashes of every rendered file, `pg_db_role_setting`; checked every 5 minutes and on demand, revert or adopt per item from the panel, `ConfigDrift` alert from the controller's `/metrics`
+- [ ] Maintenance windows and sandbox validation
+- [ ] Editors for pg_hba, PgBouncer, HAProxy, pgBackRest, Patroni and etcd with safe rollout
+- [ ] Parameter templates, export/import
+- [ ] Users and databases, Extensions (per database), TimescaleDB page
+- [ ] Activity and locks, WAL widget, disk guard
+- [ ] PITR wizard
+- [ ] Add, remove and replace nodes and etcd members
+- [ ] Runbooks for every §12 alert
+- [ ] Rolling minor update from a bundle
+
+## Phases 3-4
 
 As listed in the plan's §16 table.
 

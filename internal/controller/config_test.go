@@ -157,3 +157,13 @@ func waitJob(t *testing.T, base, id string) map[string]any {
 	t.Fatal("job did not finish")
 	return nil
 }
+
+func (l *livePG) Config(context.Context, string) (map[string]any, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	pp := map[string]any{}
+	for k, v := range l.dcs {
+		pp[k] = v
+	}
+	return map[string]any{"postgresql": map[string]any{"parameters": pp}}, nil
+}

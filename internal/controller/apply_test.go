@@ -122,3 +122,10 @@ func (okNode) BackupStatus(context.Context) (*agent.BackupState, error) {
 func (okNode) BackupInfo(context.Context) (json.RawMessage, error) { return json.RawMessage(`[]`), nil }
 
 func (okNode) ReloadMonitoring(context.Context) error { return nil }
+
+func (okNode) Hashes(context.Context, []string) (map[string]string, error) {
+	return map[string]string{}, nil
+}
+func (okNode) DBRoleSettings(context.Context) ([]agent.DBRoleSetting, error) { return nil, nil }
+func (okNode) ApplyDBRole(context.Context, []agent.DBRoleChange) error       { return nil }
+func (okNode) ResetAutoConf(context.Context) error                           { return nil }

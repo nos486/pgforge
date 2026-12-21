@@ -37,3 +37,4 @@ main.wizard { max-width: 1250px; }
 textarea { width: 100%; min-height: 8rem; font-family: ui-monospace, monospace; }
 td input[type=text], td input:not([type]) { width: 100%; box-sizing: border-box; }
 main.wizard table input[type=text], main.wizard table input:not([type]) { min-width: 9rem; }
+td .dbrole input:not([type]) { margin-left: .3rem; width: 7.5rem; display: inline-block; }
