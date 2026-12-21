@@ -51,8 +51,7 @@ const (
 
 // Meta is PGForge's metadata for a parameter.
 type Meta struct {
-	HelpFA      string   `yaml:"help_fa,omitempty" json:"help_fa,omitempty"`
-	HelpEN      string   `yaml:"help_en,omitempty" json:"help_en,omitempty"`
+	Help        string   `yaml:"help,omitempty" json:"help,omitempty"`
 	Scopes      []string `yaml:"scopes,omitempty" json:"scopes,omitempty"`
 	Managed     bool     `yaml:"managed,omitempty" json:"managed,omitempty"`
 	GlobalOnly  bool     `yaml:"global_only,omitempty" json:"global_only,omitempty"`

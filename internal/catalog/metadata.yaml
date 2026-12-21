@@ -1,38 +1,36 @@
 # PGForge metadata layered over pg_settings (plan §8b.2).
 # Parameters not listed here get scopes from their pg_settings context.
 work_mem:
-  help_fa: "حافظهٔ هر عملیات sort/hash در هر کوئری. هر اتصال ممکن است چند برابر این مقدار مصرف کند؛ برای بار تحلیلی آن را به‌ازای نقش بالا ببرید نه سراسری."
-  help_en: "Memory per sort/hash node. One query can use several multiples; raise it per role for analytics, not cluster-wide."
+  help: "Memory per sort/hash node; one query can use several multiples. Raise it per role for analytics, not cluster-wide."
   runbook: "11.21"
 maintenance_work_mem:
-  help_fa: "حافظهٔ VACUUM، CREATE INDEX و ALTER TABLE ADD FOREIGN KEY."
+  help: "Memory for VACUUM, CREATE INDEX and ALTER TABLE ADD FOREIGN KEY."
 shared_buffers:
-  help_fa: "حافظهٔ اشتراکی بافر. حداکثر ۴۰٪ RAM کوچک‌ترین نود قابل ارتقا؛ تغییر آن restart غلتان می‌خواهد."
-  help_en: "Shared buffer cache. At most 40% of the smallest promotable node's RAM; needs a rolling restart."
+  help: "Shared buffer cache. At most 40% of the smallest promotable node's RAM; changing it needs a rolling restart."
 effective_cache_size:
-  help_fa: "برآورد planner از حافظهٔ کش سیستم‌عامل؛ پیشنهاد ۷۵٪ RAM."
+  help: "Planner estimate of the OS cache; about 75% of RAM."
 max_connections:
-  help_fa: "سقف اتصال‌های سرور. باید از مجموع poolهای PgBouncer + رزرو بیشتر باشد. روی standby باید ≥ primary باشد."
+  help: "Server connection limit. Must exceed the sum of PgBouncer pools plus reserves; standbys need a value >= the primary."
   global_only: true
 max_worker_processes:
-  help_fa: "سقف background workerها: ≥ 3 + timescaledb.max_background_workers + max_parallel_workers + cron.max_running_jobs + رزرو."
+  help: "Background worker limit: >= 3 + timescaledb.max_background_workers + max_parallel_workers + cron.max_running_jobs + reserve."
   global_only: true
 max_wal_senders: {global_only: true}
 max_replication_slots: {global_only: true}
 max_prepared_transactions: {global_only: true}
 max_locks_per_transaction:
-  help_fa: "با تعداد chunkهای TimescaleDB متناسب باشد (حداقل 256)."
+  help: "Scale with the number of TimescaleDB chunks (at least 256)."
   global_only: true
 wal_level: {global_only: true, danger: confirm}
 wal_log_hints: {global_only: true}
 track_commit_timestamp: {global_only: true}
 shared_preload_libraries:
-  help_fa: "timescaledb باید اولین عضو باشد. هر تغییر restart غلتان می‌خواهد."
+  help: "timescaledb must be first. Every change needs a rolling restart."
   danger: confirm
 synchronous_commit:
-  help_fa: "off به‌صورت سراسری یعنی از دست رفتن commitهای اخیر هنگام failover؛ به‌ازای نقش/تراکنش استفاده کنید."
+  help: "off cluster-wide loses recent commits on failover; set it per role or transaction instead."
   danger: four-eyes
-fsync: {danger: blocked, help_fa: "خاموش کردن fsync = خرابی غیرقابل بازیابی. در PGForge مسدود است."}
+fsync: {danger: blocked, help: "fsync=off risks unrecoverable corruption. Blocked in PGForge."}
 full_page_writes: {danger: blocked}
 data_sync_retry: {danger: four-eyes}
 zero_damaged_pages: {danger: four-eyes}
@@ -57,26 +55,26 @@ primary_conninfo: {managed: true}
 primary_slot_name: {managed: true}
 synchronous_standby_names: {managed: true}
 allow_alter_system:
+  help: "Always off: all settings are managed by PGForge (plan §8b)."
   managed: true
-  help_fa: "همیشه off: همهٔ تنظیمات فقط از PGForge (بخش ۸ب)."
-timescaledb.telemetry_level: {managed: true, help_fa: "در محیط آفلاین همیشه off."}
+timescaledb.telemetry_level: {managed: true, help: "Always off in an offline installation."}
 timescaledb.max_background_workers:
-  help_fa: "workerهای jobهای TimescaleDB (compression، retention، cagg). کمبود = «out of background workers»."
+  help: "Workers for TimescaleDB jobs (compression, retention, continuous aggregates). Too few means 'out of background workers'."
 statement_timeout:
-  help_fa: "سقف زمان هر دستور؛ بهتر است به‌ازای نقش برنامه تنظیم شود."
+  help: "Per-statement time limit; best set per application role."
 idle_in_transaction_session_timeout:
-  help_fa: "قطع sessionهایی که در تراکنش باز بیکار مانده‌اند؛ محافظ در برابر قفل و bloat."
+  help: "Ends sessions idle inside an open transaction; protects against lock pile-ups and bloat."
   runbook: "11.21"
 max_wal_size:
-  help_fa: "سقف نرم WAL بین checkpointها؛ با اندازهٔ دیسک WAL مقایسه می‌شود."
+  help: "Soft WAL limit between checkpoints; compared against the WAL disk size."
   runbook: "11.8"
 max_slot_wal_keep_size:
-  help_fa: "محافظ دیسک primary در برابر slot مرده."
+  help: "Protects the primary's disk from a dead replication slot."
   runbook: "11.8"
 hot_standby_feedback:
-  help_fa: "روشن کردنش conflictهای replica را کم ولی bloat روی primary را زیاد می‌کند."
+  help: "Reduces replica conflicts but increases bloat on the primary."
   runbook: "11.1"
 pgaudit.log:
-  help_fa: "دسته‌های لاگ audit. مقادیر پرحجم (all، read) بودجهٔ لاگ را می‌خورد."
+  help: "Audit log classes. Heavy classes (all, read) consume the log budget."
 postgis.gdal_enabled_drivers: {danger: confirm}
 postgis.enable_outdb_rasters: {danger: confirm}

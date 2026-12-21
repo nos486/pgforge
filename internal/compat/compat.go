@@ -241,3 +241,18 @@ func cmpVersion(a, b string) int {
 	}
 	return 0
 }
+
+// CompareVersions compares dotted numeric versions ("5.14.0-427" compares as 5.14.0).
+func CompareVersions(a, b string) int {
+	clean := func(v string) string {
+		end := len(v)
+		for i, r := range v {
+			if (r < '0' || r > '9') && r != '.' {
+				end = i
+				break
+			}
+		}
+		return strings.TrimSuffix(v[:end], ".")
+	}
+	return cmpVersion(clean(a), clean(b))
+}

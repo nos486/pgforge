@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="fa" dir="rtl">
+<html lang="en" dir="ltr">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -13,21 +13,21 @@
 </header>
 <main>
   <section id="login">
-    <label for="token">توکن مدیر</label>
+    <label for="token">Admin token</label>
     <input id="token" type="password" autocomplete="off">
-    <button id="save">ورود</button>
+    <button id="save">Sign in</button>
   </section>
   <section>
-    <h2>کلاسترها</h2>
-    <table id="clusters"><thead><tr><th>نام</th><th>نسخهٔ پیکربندی</th><th>آخرین تغییر</th></tr></thead><tbody></tbody></table>
+    <h2>Clusters</h2>
+    <table id="clusters"><thead><tr><th>Name</th><th>Config version</th><th>Updated</th></tr></thead><tbody></tbody></table>
   </section>
   <section>
-    <h2>پیشنهاد تیونینگ بر اساس RAM</h2>
+    <h2>RAM-based tuning suggestion</h2>
     <input id="ram" type="number" value="65536" min="1024" step="1024"> MB
-    <button id="tune">محاسبه</button>
-    <pre id="tuneOut" dir="ltr"></pre>
+    <button id="tune">Calculate</button>
+    <pre id="tuneOut"></pre>
   </section>
-  <p class="note">این رابط اسکلت فاز ۰ است. ویزارد ۱۰ مرحله‌ای و صفحهٔ Configuration در فاز ۱ ساخته می‌شوند.</p>
+  <p class="note">Phase 0 skeleton. The 10-step wizard and the Configuration page arrive in phase 1.</p>
 </main>
 <script src="app.js"></script>
 </body>

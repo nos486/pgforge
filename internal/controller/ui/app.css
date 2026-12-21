@@ -1,4 +1,4 @@
-body { font-family: Vazirmatn, Tahoma, sans-serif; margin: 0; background: #f6f7f9; color: #1d232b; }
+body { font-family: system-ui, sans-serif; margin: 0; background: #f6f7f9; color: #1d232b; }
 header { display: flex; align-items: baseline; gap: 1rem; padding: 1rem 2rem; background: #1d3557; color: #fff; }
 header h1 { margin: 0; font-size: 1.4rem; }
 main { padding: 1rem 2rem; max-width: 960px; }

@@ -1,72 +1,75 @@
 # PGForge
 
-سکوی استقرار و مدیریت **آفلاین** PostgreSQL HA:
+Offline deployment and management platform for highly available PostgreSQL:
 Patroni + etcd + HAProxy + keepalived + PgBouncer + pgBackRest + TimescaleDB + PostGIS.
 
-این مخزن پیاده‌سازی «طرح جامع معماری و عملیات PGForge (نسخه ۲.۱)» است و فاز به فاز طبق نقشهٔ راه بخش ۱۶ جلو می‌رود.
-وضعیت هر فاز در [docs/ROADMAP.md](docs/ROADMAP.md) است.
+This repository implements the PGForge architecture and operations plan (v2.1)
+phase by phase, following its roadmap (§16). Progress per phase is tracked in
+[docs/ROADMAP.md](docs/ROADMAP.md).
 
-## وضعیت فعلی: فاز ۰ (پایه)
+## Components
 
-| جزء | مسیر | بخش طرح |
+| Component | Path | Plan section |
 | --- | --- | --- |
-| ماتریس سازگاری نسخه‌ها و سیستم‌عامل‌ها | `compat.yaml`, `internal/compat` | ۱ب |
-| مدل desired state کلاستر و قواعد سخت توپولوژی | `internal/spec`, `examples/` | ۳.۱، ۸ |
-| تیونینگ بر اساس RAM، برآورد حافظه و قواعد workerها | `internal/tune` | ۷.۲، ۸ب.۳، ۱۰ |
-| موتور رندر کانفیگ‌ها (patroni.yml، haproxy.cfg، keepalived، pgbouncer، etcd، pgBackRest، nftables، compose) | `internal/render` | ۴، ۶.۴، ۹ |
-| CA داخلی برای mTLS | `internal/ca` | ۱۴ |
-| کاتالوگ پارامترها از `pg_settings` + اعتبارسنجی نوع/بازه/واحد | `internal/catalog`, `catalog/` | ۸ب.۲، ۸ب.۳ |
-| ایمیج‌ها (postgres، etcd، haproxy، keepalived، pgbouncer، کنترلر، agent) | `images/`, `Dockerfile` | ۱ب.۳، ۷ |
-| باندل آفلاین امضاشده (ed25519 + tar.zst) | `internal/bundle` | ۱۳ |
-| کنترلر: API، SQLite (WAL)، نسخه‌بندی تغییرناپذیر، قفل خوش‌بینانه، audit زنجیره‌ای، secret رمزشده | `internal/controller`, `internal/store` | ۸ب.۶، ۸ب.۸، ۱۴ |
-| agent: API تایپ‌شده با mTLS، نوشتن اتمیک فایل‌ها زیر `/app` با تاریخچه | `internal/agent`, `cmd/pgforge-agent` | ۱ب.۳، ۱۴ |
-| نصب کنترلر | `deploy/install.sh`, `deploy/controller/` | ۱ب.۳ |
+| Version and host OS compatibility matrix | `compat.yaml`, `internal/compat` | 1b |
+| Cluster desired-state model and hard topology rules | `internal/spec`, `examples/` | 3.1, 8 |
+| RAM-based tuning, memory estimate, worker rules | `internal/tune` | 7.2, 8b.3, 10 |
+| Config renderer (patroni.yml, haproxy.cfg, keepalived, PgBouncer, etcd, pgBackRest, nftables, compose) | `internal/render` | 4, 6.4, 9 |
+| Internal CA for mTLS | `internal/ca` | 14 |
+| Parameter catalog from `pg_settings` with type/range/unit checks | `internal/catalog`, `catalog/` | 8b.2, 8b.3 |
+| Prerequisites Doctor and `pgforge-check` | `internal/doctor`, `cmd/pgforge-check` | 5, 5b, 5c |
+| Images (postgres, etcd, haproxy, keepalived, pgbouncer, controller, agent) | `images/`, `Dockerfile` | 1b.3, 7 |
+| Signed offline bundle (ed25519 + tar.zst) | `internal/bundle` | 13 |
+| Controller: API, SQLite (WAL), immutable versions, optimistic locking, hash-chained audit, encrypted secrets | `internal/controller`, `internal/store` | 8b.6, 8b.8, 14 |
+| Agent: typed mTLS API, atomic file writes under `/app` with history | `internal/agent`, `cmd/pgforge-agent` | 1b.3, 14 |
+| Controller installer | `deploy/install.sh`, `deploy/controller/` | 1b.3 |
 
-## شروع سریع
+## Quick start
 
 ```sh
-make build                                   # bin/pgforge, bin/pgforge-agent
+make build                                   # bin/pgforge, bin/pgforge-agent, bin/pgforge-check
 bin/pgforge validate -f examples/standard.yaml
-bin/pgforge render   -f examples/standard.yaml -o rendered   # همهٔ فایل‌های /app هر سرور
+bin/pgforge render   -f examples/standard.yaml -o rendered   # every /app file of every server
 bin/pgforge tune -ram-mb 65536
 bin/pgforge compat check -os rhel -os-version 9.4
+bin/pgforge-check -roles db,etcd             # prerequisites of this server
 
-# کنترلر (پنل روی https://localhost:8443، توکن مدیر یک‌بار چاپ می‌شود)
+# Controller (panel on https://localhost:8443; the admin token is printed once)
 bin/pgforge serve -listen :8443 -data ./data -compat compat.yaml -catalog catalog
 
-# ایمیج‌ها، کاتالوگ و باندل (روی ماشین اینترنت‌دار)
+# Images, catalog and bundle (on an internet-connected build machine)
 make images catalog
 bin/pgforge bundle keygen -out pgforge-signing
 make bundle
 bin/pgforge bundle verify -pub pgforge-signing.pub pgforge-bundle-*.tar.zst
 ```
 
-## API کنترلر (فاز ۰)
+## Controller API
 
-همهٔ مسیرهای `/api/` توکن `Authorization: Bearer <admin token>` می‌خواهند.
+Every `/api/` route requires `Authorization: Bearer <admin token>`.
 
-| مسیر | کار |
+| Route | Purpose |
 | --- | --- |
-| `POST /api/v1/validate` | بررسی spec (YAML/JSON): قواعد توپولوژی، پارامترها، نوار حافظه |
-| `PUT /api/v1/clusters/{name}` | ثبت نسخهٔ جدید desired state؛ `If-Match: <نسخهٔ مبنا>` و `X-PGForge-Reason` اجباری |
-| `GET /api/v1/clusters/{name}/plan` | Plan: فایل‌های رندرشدهٔ هر نود (hash، مالک، مجوز، secretهای لازم) + بدنهٔ `PATCH /config` |
-| `GET /api/v1/clusters/{name}/history` | تاریخچهٔ نسخه‌ها |
-| `GET /api/v1/catalog/{major}` و `POST .../check` | کاتالوگ پارامترها و اعتبارسنجی یک مقدار |
-| `GET /api/v1/tune?ram_mb=N` | پیشنهاد تیونینگ |
-| `GET /api/v1/audit` | audit log با بررسی زنجیرهٔ hash |
+| `POST /api/v1/validate` | Check a spec (YAML/JSON): topology rules, parameters, memory bar |
+| `PUT /api/v1/clusters/{name}` | Store a new desired-state version; `If-Match: <base version>` and `X-PGForge-Reason` are required |
+| `GET /api/v1/clusters/{name}/plan` | Plan: rendered files per node (hash, owner, mode, required secrets) and the `PATCH /config` body |
+| `GET /api/v1/clusters/{name}/history` | Version history |
+| `GET /api/v1/catalog/{major}`, `POST .../check` | Parameter catalog and single-value validation |
+| `GET /api/v1/tune?ram_mb=N` | Tuning suggestion |
+| `GET /api/v1/audit` | Audit log with hash-chain verification |
 
-## توسعه و تست
+## Development and testing
 
-تست‌ها دو لایه‌اند تا CI گیت‌هاب سبک و سریع بماند:
+Tests run in two layers so GitHub CI stays light and fast:
 
-| کجا | چه چیزی | زمان |
+| Where | What | Time |
 | --- | --- | --- |
-| **GitHub CI** (هر push و PR، `ci.yml`) | فقط Go: `gofmt`، `go vet`، تست‌های واحد، build، رندر کلاستر نمونه. بدون Docker و بدون نصب پکیج | حدود ۱ تا ۲ دقیقه |
-| **محلی** (`make check`) | همهٔ موارد بالا با `-race` + بررسی خروجی رندر با ابزار واقعی: `nft -c`، `docker compose config`، `patroni --validate-config`، `haproxy -c`. هر ابزاری که نصب نباشد رد می‌شود و اعلام می‌شود | چند دقیقه |
-| **محلی** (`make smoke`) | build ایمیج postgres و smoke test اکستنشن‌ها (TimescaleDB، PostGIS روی hypertable، pg_cron، ...) | طولانی |
-| **GitHub، فقط دستی یا با تگ `v*`** (`images.yml`) | همان build ایمیج و smoke test و تولید کاتالوگ، با cache لایه‌ها | طولانی، فقط هنگام انتشار |
+| **GitHub CI** (every push and PR, `ci.yml`) | Go only: `gofmt`, `go vet`, unit tests, build, render the example cluster. No Docker, no package installs | ~1 minute |
+| **Local** (`make check`) | All of the above with `-race`, plus rendered-config checks with the real tools: `nft -c`, `docker compose config`, `patroni --validate-config`, `haproxy -c`. Missing tools are skipped with a notice | a few minutes |
+| **Local** (`make smoke`) | Build the postgres image and run the extension smoke test (TimescaleDB, PostGIS on a hypertable, pg_cron, ...) | long |
+| **GitHub, manual or `v*` tag only** (`images.yml`) | Same image build, smoke test and catalog generation, with layer caching | long, release only |
 
 ```sh
-make check      # پیش از هر push
-make smoke      # وقتی Dockerfile ایمیج postgres عوض شد
+make check      # before every push
+make smoke      # when the postgres image changes
 ```

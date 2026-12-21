@@ -63,7 +63,7 @@ func TestAuthRequired(t *testing.T) {
 	}
 	resp, _ = http.Get(ts.URL + "/")
 	b, _ := io.ReadAll(resp.Body)
-	if !strings.Contains(string(b), `dir="rtl"`) {
+	if !strings.Contains(string(b), `dir="ltr"`) {
 		t.Fatal("ui not served")
 	}
 }

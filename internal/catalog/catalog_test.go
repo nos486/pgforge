@@ -42,7 +42,7 @@ func TestBuild(t *testing.T) {
 	if got := c.Params["work_mem"].Scopes; len(got) != 4 {
 		t.Fatalf("work_mem scopes %v", got)
 	}
-	if c.Params["work_mem"].HelpFA == "" {
+	if c.Params["work_mem"].Help == "" {
 		t.Fatal("missing help")
 	}
 }
