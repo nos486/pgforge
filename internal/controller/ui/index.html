@@ -176,6 +176,32 @@
       <table id="guardNodes"><thead><tr><th>Node</th><th>State</th><th>Fullest path</th><th>Paused jobs</th><th>Problems</th></tr></thead><tbody></tbody></table>
     </section>
 
+    <section id="rotation">
+      <div class="row">
+        <h2>Credentials and certificates</h2>
+        <span class="spacer"></span>
+        <button id="rotRefresh">Refresh</button>
+      </div>
+      <p class="muted">Rotation sets the new password in PostgreSQL, rolls the files out (replicas first, the primary last), reloads each service, checks the new value from every node and only then drops the old one. A failed step puts the old value back.</p>
+      <div class="row">
+        <h3>Secrets</h3>
+        <span class="spacer"></span>
+        <button id="rotAll">Rotate all</button>
+      </div>
+      <p id="rotMsg" class="muted"></p>
+      <table id="rotSecrets"><thead><tr><th>Secret</th><th>Used for</th><th>Last rotated</th><th>State</th><th></th></tr></thead><tbody></tbody></table>
+      <div class="row">
+        <h3>Certificates</h3>
+        <span id="caInfo" class="muted"></span>
+        <span class="spacer"></span>
+        <label>expiring within <input id="certWithin" type="number" min="1" value="60" size="4"> days</label>
+        <button id="certExpiring">Re-issue expiring</button>
+        <button id="certAll">Re-issue all</button>
+      </div>
+      <p id="certMsg" class="muted"></p>
+      <table id="certs"><thead><tr><th>Node</th><th>File</th><th>Subject</th><th>Expires</th><th>Days left</th><th></th></tr></thead><tbody></tbody></table>
+    </section>
+
     <section id="correlation">
       <div class="row">
         <h2>Changes and metrics</h2>
@@ -380,5 +406,6 @@
 <script src="pitr.js"></script>
 <script src="nodes.js"></script>
 <script src="correlate.js"></script>
+<script src="rotate.js"></script>
 </body>
 </html>

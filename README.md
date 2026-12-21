@@ -25,6 +25,7 @@ phase by phase, following its roadmap (§16). Progress per phase is tracked in
 | Signed offline bundle (ed25519 + tar.zst) | `internal/bundle` | 13 |
 | Controller: API, SQLite (WAL), immutable versions, optimistic locking, hash-chained audit, encrypted secrets | `internal/controller`, `internal/store` | 8b.6, 8b.8, 14 |
 | Agent: typed mTLS API, atomic file writes under `/app` with history | `internal/agent`, `cmd/pgforge-agent` | 1b.3, 14 |
+| Credential rotation (safe order, check, rollback), certificate expiry and re-issue with rolling reloads, master key unseal by passphrase | `internal/orchestrator/rotate.go`, `internal/controller/rotate.go`, `internal/store/seal.go` | 11.16, 11.26, 14 |
 | Controller installer | `deploy/install.sh`, `deploy/controller/` | 1b.3 |
 
 ## Quick start
@@ -41,6 +42,10 @@ bin/pgforge bootstrap -f cluster.yaml -ssh-key ~/.ssh/id_ed25519 -ssh-user pgfor
 
 # Controller (panel on https://localhost:8443; the admin token is printed once)
 bin/pgforge serve -listen :8443 -data ./data -compat compat.yaml -catalog catalog
+
+# Protect the master key with a passphrase (Argon2id; the plain key files are removed).
+# Later starts need -unseal-passphrase-file, PGFORGE_UNSEAL_PASSPHRASE, or the unseal page.
+read -rs P && printf '%s\n' "$P" | bin/pgforge keys seal -data ./data
 
 # Images, catalog and bundle (on an internet-connected build machine)
 make images catalog
@@ -101,6 +106,11 @@ Every `/api/` route requires `Authorization: Bearer <admin token>`.
 | `PUT /api/v1/clusters/{name}/etcd` | `{"members": [...]}`: the etcd member set (3 or 5); members are added first (learner, then promoted) and removed last, one at a time, and Patroni's etcd host list is reloaded after each step |
 | `GET /api/v1/clusters/{name}/metrics` | Panel charts from VictoriaMetrics (read through the controller host's agent): `?series=latency,tps,lag,temp_files,temp_bytes,checkpoints_req,checkpoints_timed` (default all), `from`/`to` (unix seconds or RFC 3339, default the last 6 hours), `step`; with the rollouts in range as annotations |
 | `GET /api/v1/clusters/{name}/correlation`, `GET .../correlation/{job}` | Configuration rollouts (apply, config, restart) with who, why, result and the before/after report written 30 minutes after each one (mean of 30 minutes before vs minutes 5-30 after; worse/better past 20% and a minimum step) |
+| `GET /api/v1/clusters/{name}/secrets` | Managed secrets of the cluster (never their values): what each one is for, last rotation, age (90-day policy), state; `vrrp` and `pgbackrest_cipher` are marked manual with the reason |
+| `POST /api/v1/clusters/{name}/secrets/{secret}/rotate`, `.../secrets/all/rotate` | Rotate one secret, or every automatic one in the safe order, as a job (reason required): new password in PostgreSQL on the primary (SCRAM verifier), files rolled out and reloaded replicas first and the primary last (Patroni reload, PgBouncer `RELOAD`, exporters recreated, HAProxy validated reload), the new value checked from every DB node (TLS login, a replication connection for `replicator`, replicas streaming again), and only then stored with the old value dropped. A failed step puts the old value back; if that fails too the rotation stays pending and the next run resumes it |
+| `GET /api/v1/clusters/{name}/certs` | Every certificate under `/app/*/config/certs` on every node (subject, serial, expiry, days left; warning under 30 days, critical under 7) and the internal CA (warning under 180 days) |
+| `POST /api/v1/clusters/{name}/certs/reissue` | `{nodes?: [...], all?: true, within_days?: 60}`: re-issue leaf certificates from the internal CA as a job, one server at a time (the etcd leader and the PostgreSQL primary last): etcd restarted with a health wait, Patroni/PostgreSQL reloaded, PgBouncer reloaded, pgBackRest restarted, HAProxy reloaded; the agent, exporters and VictoriaMetrics pick the new files up on the next connection. Serials are read back from each node |
+| `POST /api/v1/unseal`, `GET /api/v1/seal` | Only while the master key is sealed (no token): `{passphrase}` opens the store and starts the controller; wrong guesses are slowed down and logged. The panel shows an unseal page instead of the login |
 | `GET /api/v1/jobs/{id}` | Progress and result of an apply, config or restart job |
 | `GET /api/v1/catalog/{major}`, `POST .../check` | Parameter catalog and single-value validation |
 | `GET /api/v1/tune?ram_mb=N` | Tuning suggestion |

@@ -49,6 +49,7 @@ Based on §16 of the plan. Each phase ships in one or more commits.
 As listed in the plan's §16 table.
 
 - [x] Config-change correlation with metrics (§8b.6): every apply, config change set (rollbacks included) and rolling restart is recorded as an annotation on the panel's metric charts and in the controller's `/metrics`; 30 minutes after it finished, a before/after report compares mean query time, TPS, replication lag, temp files and bytes, and checkpoints (regressions are audited and exported as `pgforge_config_change_regressions`); VictoriaMetrics is read through the controller host's agent by fixed series name
+- [x] Credential and certificate rotation (§11.26, §11.16): rotate `pg_monitor`, `pgbouncer_auth`, `pg_rewind`, `pg_replication`, `pg_superuser`, `patroni_rest` and `haproxy_stats` one at a time or all in a safe order (PostgreSQL first, files and reloads replicas first, check from every node, then drop the old value; automatic rollback, resumable when interrupted); `vrrp` and `pgbackrest_cipher` are documented as manual. Certificate expiry of every node and the CA, re-issue from the internal CA with rolling reloads; the agent reloads its own certificate without a restart. Master key sealed with a passphrase (`pgforge keys seal`, unseal at start or in the panel). Panel section "Credentials and certificates". Periodic automatic rotation and agent-side CSRs follow
 
 ## Deviations from the plan text
 
@@ -63,5 +64,6 @@ As listed in the plan's §16 table.
 | PgBouncer auth file | SCRAM verifier | Plaintext `pgbouncer_auth` password in the 0600 userlist | PgBouncer needs the plaintext (or the verifier copied from the server) to log in as auth_user with SCRAM; it is generated per cluster |
 | RO fallback | Described in a comment | `pg_ro` frontend + `use_backend pg_ro_primary if { nbsrv(pg_ro_replicas) eq 0 }` | Implements the described idea |
 | pgBackRest on DB nodes | Client only | Second `pgbackrest-server` service in the same image | The repo host reaches the node over TLS (port 8432) |
-| Secrets master key | Unseal with passphrase/TPM | `master.key` file (0600) | Unseal arrives in phase 3 |
+| Secrets master key | Unseal with passphrase/TPM | `master.key` file (0600) by default; `pgforge keys seal` moves it into `keys.sealed` (Argon2id + AES-GCM) and the controller then starts sealed | TPM binding is not implemented |
+| Certificate re-issue | §11.16: the agent makes a CSR, the private key never leaves the node | The controller issues the key pair and sends it over the agent's mTLS API, as at bootstrap | Same path as the initial issue; agent-side CSRs follow |
 | GitHub CI | Not specified | Go-only CI; heavy checks local or release-only | Keep CI fast |

@@ -111,15 +111,27 @@ CREATE TABLE IF NOT EXISTS agents (
 `
 
 // Open opens (or creates) the database in dir. The 32-byte master key lives in
-// dir/master.key (0600); plan §14 unseal-by-passphrase/TPM replaces it in phase 3.
+// dir/master.key (0600) unless it was sealed with a passphrase (seal.go):
+// then Open returns ErrSealed and OpenWithPassphrase is needed.
 func Open(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
+	}
+	if Sealed(dir) {
+		return nil, ErrSealed
 	}
 	key, err := loadOrCreateKey(filepath.Join(dir, "master.key"))
 	if err != nil {
 		return nil, err
 	}
+	sig, err := loadOrCreateKey(filepath.Join(dir, "signing.key"))
+	if err != nil {
+		return nil, err
+	}
+	return openWithKeys(dir, key, sig)
+}
+
+func openWithKeys(dir string, key, sig []byte) (*Store, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
@@ -134,14 +146,9 @@ func Open(dir string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(schema); err != nil {
+	if _, err := db.Exec(schema + rotationSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("store: schema: %w", err)
-	}
-	sig, err := loadOrCreateKey(filepath.Join(dir, "signing.key"))
-	if err != nil {
-		db.Close()
-		return nil, err
 	}
 	return &Store{db: db, aes: gcm, sig: ed25519.NewKeyFromSeed(sig)}, nil
 }
