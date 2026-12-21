@@ -158,6 +158,7 @@ func firewallServices(d data) []fwService {
 		add("tcp", 443, "", net.AdminNets)
 		nodes := ips(d.DB, d.Etcd, d.LB, one(d.Repo))
 		add("tcp", p.Registry, "", nodes)
+		add("tcp", p.Registry, "", net.RegistryConsumerNets)
 		add("udp", 123, "", nodes)
 		if d.C.Monitoring.Loki.Enabled {
 			add("tcp", spec.LokiPort, "", nodes)

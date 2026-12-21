@@ -136,14 +136,18 @@ func DefaultPorts() Ports {
 
 // Network describes the client/cluster/admin networks and the VIP.
 type Network struct {
-	VIP            string   `yaml:"vip" json:"vip"`
-	VIPPrefix      int      `yaml:"vip_prefix" json:"vip_prefix"`
-	VRID           int      `yaml:"vrid" json:"vrid"`
-	ClusterCIDR    string   `yaml:"cluster_cidr" json:"cluster_cidr"`
-	ClientNets     []string `yaml:"client_nets" json:"client_nets"`
-	AdminNets      []string `yaml:"admin_nets" json:"admin_nets"`
-	EnableRWDirect bool     `yaml:"enable_rw_direct" json:"enable_rw_direct"`
-	Ports          Ports    `yaml:"ports" json:"ports"`
+	VIP         string   `yaml:"vip" json:"vip"`
+	VIPPrefix   int      `yaml:"vip_prefix" json:"vip_prefix"`
+	VRID        int      `yaml:"vrid" json:"vrid"`
+	ClusterCIDR string   `yaml:"cluster_cidr" json:"cluster_cidr"`
+	ClientNets  []string `yaml:"client_nets" json:"client_nets"`
+	AdminNets   []string `yaml:"admin_nets" json:"admin_nets"`
+	// RegistryConsumerNets are servers outside the clusters that pull from
+	// the internal registry with a consumer token (plan §13b.1); the
+	// controller's firewall opens the registry port to them.
+	RegistryConsumerNets []string `yaml:"registry_consumer_nets,omitempty" json:"registry_consumer_nets,omitempty"`
+	EnableRWDirect       bool     `yaml:"enable_rw_direct" json:"enable_rw_direct"`
+	Ports                Ports    `yaml:"ports" json:"ports"`
 	// Firewall is the host firewall backend: "nftables" (default, the inet
 	// pgforge table) or "firewalld" (a pgforge policy next to the
 	// organization's zones, plan §5b.4).
@@ -586,6 +590,14 @@ func (c *Cluster) Validate() []Finding {
 	}
 	lab := c.Profile == ProfileLab
 
+	im := c.Images
+	for _, ref := range []string{im.Postgres, im.Etcd, im.HAProxy, im.Keepalived, im.PgBouncer, im.Agent,
+		im.NodeExporter, im.PostgresExporter, im.PgBouncerExporter, im.Loki, im.Alloy} {
+		if strings.HasPrefix(ref, "unverified/") || strings.Contains(ref, "/unverified/") {
+			add(Blocker, "images.unverified", "%s is an unsigned upload; an admin must trust it in the registry first", ref)
+		}
+	}
+
 	if c.Name == "" || strings.ContainsAny(c.Name, " /:") {
 		add(Blocker, "name", "cluster name is required and must not contain spaces, '/' or ':'")
 	}
@@ -686,7 +698,7 @@ func (c *Cluster) Validate() []Finding {
 			add(Blocker, "network.vrid", "VRID must be between 1 and 255")
 		}
 	}
-	for _, list := range [][]string{c.Network.ClientNets, c.Network.AdminNets} {
+	for _, list := range [][]string{c.Network.ClientNets, c.Network.AdminNets, c.Network.RegistryConsumerNets} {
 		for _, n := range list {
 			p, err := netip.ParsePrefix(n)
 			if err != nil {

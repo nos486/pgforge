@@ -56,11 +56,16 @@ type BundleImage struct {
 	bundle.Image
 	Pushed *registry.Pushed `json:"pushed,omitempty"`
 	Error  string           `json:"error,omitempty"`
+	// Arch is the platform of an uploaded image archive.
+	Arch string `json:"arch,omitempty"`
 }
 
 // BundleState is what the controller knows about one bundle.
 type BundleState struct {
-	ID       string           `json:"id"`
+	ID string `json:"id"`
+	// Kind is bundle (signed, default) or image (a plain `docker save`
+	// archive; its images go to the unverified namespace, plan §13b.3).
+	Kind     string           `json:"kind,omitempty"`
 	FileName string           `json:"file_name"`
 	Size     int64            `json:"size"`
 	Received int64            `json:"received"`
@@ -231,6 +236,7 @@ func (s *Server) createBundle(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		FileName string `json:"file_name"`
 		Size     int64  `json:"size"`
+		Kind     string `json:"kind"`
 	}
 	if err := decodeBody(w, r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -248,7 +254,14 @@ func (s *Server) createBundle(w http.ResponseWriter, r *http.Request) {
 	if name == "." || name == "/" || len(name) > 200 {
 		name = "bundle.tar.zst"
 	}
-	st := &BundleState{ID: newID(), FileName: name, Size: req.Size, Status: BundleUploading, Actor: actor(r), Created: time.Now().UTC()}
+	if req.Kind != "" && req.Kind != "bundle" && req.Kind != "image" {
+		writeErr(w, http.StatusBadRequest, errors.New("kind must be bundle or image"))
+		return
+	}
+	if req.Kind == "bundle" {
+		req.Kind = ""
+	}
+	st := &BundleState{ID: newID(), Kind: req.Kind, FileName: name, Size: req.Size, Status: BundleUploading, Actor: actor(r), Created: time.Now().UTC()}
 	if err := os.MkdirAll(b.path(st.ID), 0o700); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -352,6 +365,10 @@ func (s *Server) verifyBundle(w http.ResponseWriter, r *http.Request) {
 	}
 	if st.Received != st.Size {
 		writeErr(w, http.StatusConflict, fmt.Errorf("%d of %d bytes received; finish the upload first", st.Received, st.Size))
+		return
+	}
+	if st.Kind == "image" {
+		s.verifyImageArchive(w, b, st, actor(r), reason)
 		return
 	}
 	if len(b.Keys) == 0 {
@@ -468,6 +485,9 @@ func (s *Server) pushImage(ctx context.Context, b *Bundles, id string, im bundle
 	repo, tag, err := registry.SplitRef(im.Ref)
 	if err != nil {
 		return registry.Pushed{}, err
+	}
+	if st, _ := b.load(id); st != nil && st.Kind == "image" {
+		repo = registry.UnverifiedPrefix + strings.TrimPrefix(repo, registry.UnverifiedPrefix)
 	}
 	tmp := b.path(id, "tmp")
 	if err := os.MkdirAll(tmp, 0o700); err != nil {

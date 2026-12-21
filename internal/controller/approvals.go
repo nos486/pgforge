@@ -60,6 +60,19 @@ var fourEyesRules = map[string]fourEyesRule{
 		_ = json.Unmarshal(body, &b)
 		return true, fmt.Sprintf("upgrade %s to PostgreSQL %d", r.PathValue("name"), b.To)
 	},
+	"POST /api/v1/registry/images/trust": func(s *Server, r *http.Request, body []byte) (bool, string) {
+		var b imageRefBody
+		_ = json.Unmarshal(body, &b)
+		return true, "trust the unsigned image " + b.Repo + ":" + b.Tag
+	},
+	"POST /api/v1/registry/retention": func(s *Server, r *http.Request, body []byte) (bool, string) {
+		var b struct {
+			Keep   int  `json:"keep"`
+			DryRun bool `json:"dry_run"`
+		}
+		_ = json.Unmarshal(body, &b)
+		return !b.DryRun, fmt.Sprintf("delete registry images beyond the newest %d per repository", b.Keep)
+	},
 	"POST /api/v1/clusters/{name}/upgrade/rollback": always("roll back the major upgrade of (writes since the upgrade are lost)"),
 	"POST /api/v1/clusters/{name}/members/{member}/reinit": func(s *Server, r *http.Request, _ []byte) (bool, string) {
 		return true, "reinitialize " + r.PathValue("member") + " of " + r.PathValue("name") + " from the primary"

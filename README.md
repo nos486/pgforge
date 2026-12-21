@@ -27,6 +27,7 @@ phase by phase, following its roadmap (§16). Progress per phase is tracked in
 | Agent: typed mTLS API, atomic file writes under `/app` with history | `internal/agent`, `cmd/pgforge-agent` | 1b.3, 14 |
 | Controller installer | `deploy/install.sh`, `deploy/controller/` | 1b.3 |
 | Bundle upload, registry push without Docker, rolling image update, extension step | `internal/registry`, `internal/orchestrator/minor.go`, `internal/controller/{bundles,update}.go` | 11.22, 13, 13b |
+| Registry gateway (TLS, identities, audit), unsigned uploads under `unverified/` with admin trust, consumers, retention, garbage collection, disk alerts | `internal/registry/{gateway,catalog}.go`, `internal/controller/registry.go`, `cmd/pgforge/serve_registry.go` | 13b |
 
 ## Quick start
 
@@ -130,11 +131,17 @@ Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer 
 | `PUT /api/v1/clusters/{name}/etcd` | `{"members": [...]}`: the etcd member set (3 or 5); members are added first (learner, then promoted) and removed last, one at a time, and Patroni's etcd host list is reloaded after each step |
 | `GET /api/v1/clusters/{name}/metrics` | Panel charts from VictoriaMetrics (read through the controller host's agent): `?series=latency,tps,lag,temp_files,temp_bytes,checkpoints_req,checkpoints_timed` (default all), `from`/`to` (unix seconds or RFC 3339, default the last 6 hours), `step`; with the rollouts in range as annotations |
 | `GET /api/v1/clusters/{name}/correlation`, `GET .../correlation/{job}` | Configuration rollouts (apply, config, restart) with who, why, result and the before/after report written 30 minutes after each one (mean of 30 minutes before vs minutes 5-30 after; worse/better past 20% and a minimum step) |
-| `POST /api/v1/bundles` | `{"file_name", "size"}`: start a bundle upload; `PUT /api/v1/bundles/{id}/data?offset=N` appends a chunk (a wrong offset answers 409 with `received`, so uploads resume) |
+| `POST /api/v1/bundles` | `{"file_name", "size", "kind"}`: start a bundle upload (`kind` `image` takes a plain `docker save` archive, `.tar`/`.tar.gz`/`.tar.zst`, whose images are pushed under `unverified/`); `PUT /api/v1/bundles/{id}/data?offset=N` appends a chunk (a wrong offset answers 409 with `received`, so uploads resume) |
 | `GET /api/v1/bundles`, `GET .../{id}` | Uploaded bundles: status (uploading, verifying, verified, rejected, pushing, pushed, push-failed), manifest, images and their registry digests |
 | `POST /api/v1/bundles/{id}/verify` | Check the ed25519 signature against the trusted keys (`serve -bundle-keys`) and every file's sha256; a bundle without a valid signature is rejected (reason required) |
 | `POST /api/v1/bundles/{id}/push` | Push every image into the internal registry (`serve -registry-url`) as an OCI manifest and record its digest (reason required) |
 | `DELETE /api/v1/bundles/{id}` | Remove a bundle's files; images in the registry stay (reason required) |
+| `GET /api/v1/registry/images` | Every tag in the internal registry: digest, platform, size, created, trusted or `unverified/`, the clusters (and their last 5 versions) that use it; registry disk use and whether garbage collection runs |
+| `POST /api/v1/registry/images/trust` | Admin: `{"repo": "unverified/...", "tag", "to_tag"}` copies an unsigned upload into the trusted namespace with the same digest; never over an existing tag (reason required, four-eyes) |
+| `DELETE /api/v1/registry/images?repo=&tag=` | Admin: delete a tag that no cluster or recent version uses (reason required) |
+| `POST /api/v1/registry/retention` | Admin: `{"keep": N, "dry_run"}` keeps the newest N tags per repository plus every used tag (reason required, four-eyes unless a dry run) |
+| `POST /api/v1/registry/gc` | Admin: garbage collection through the controller host's agent; the gateway refuses pushes meanwhile, then the registry restarts (reason required) |
+| `GET /api/v1/registry/consumers`, `PUT`/`DELETE .../{consumer}` | Admin: servers outside the clusters with a pull-only `pgfr_` token limited to `{"cidrs": [...]}`; the token is shown once |
 | `GET /api/v1/clusters/{name}/update?bundle=ID` | Plan a rolling image update (or `?to_version=N` to roll back to that version's images, `?resume=1` to finish a stopped one): images that change, steps, checks (same PostgreSQL major, pushed bundle, node architecture, recent backup, base image change needs `ack_collation=1`) |
 | `POST /api/v1/clusters/{name}/update` | `{"bundle"\|"to_version"\|"resume", "ack_collation"?, "max_lag_bytes"?}`: store the version pinned to the new digests and roll it out as a job: pre-pull everywhere, etcd (leader last), repository, replicas one at a time with a lag wait, switchover, old primary, load balancers (VIP holder last), exporters; every container is checked to run the new image |
 | `GET /api/v1/clusters/{name}/update/status` | Per server and service: wanted and running images (current, outdated, stopped) |

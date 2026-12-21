@@ -34,7 +34,7 @@ async function putChunk(id, offset, blob) {
 // upload continues when the same file is chosen again.
 async function uploadBundle(file, existing) {
   let st = existing;
-  if (!st) st = await api("POST", "/api/v1/bundles", { file_name: file.name, size: file.size });
+  if (!st) st = await api("POST", "/api/v1/bundles", { file_name: file.name, size: file.size, kind: $("updKind").value });
   if (st.size !== file.size) throw new Error("This upload expects " + bytes(st.size) + "; the chosen file has " + bytes(file.size) + ".");
   let off = st.received || 0;
   let failures = 0;
@@ -51,7 +51,7 @@ async function uploadBundle(file, existing) {
   }
   updProgress(0, 0);
   await api("POST", "/api/v1/bundles/" + st.id + "/verify", undefined, { "X-PGForge-Reason": reason() });
-  updMsg("Uploaded; verifying the signature and every checksum.", "ok");
+  updMsg(st.kind === "image" ? "Uploaded and read; push it to place its images under unverified/." : "Uploaded; verifying the signature and every checksum.", "ok");
   pollBundles();
 }
 
@@ -79,6 +79,7 @@ async function loadBundles() {
     const m = b.manifest || {};
     const name = el("td", b.file_name);
     if (m.key_id) name.title = "signed by key " + m.key_id + ", " + (m.arch || "");
+    if (b.kind === "image") { name.appendChild(el("span", " unsigned image", "warn")); name.title = "pushed under unverified/ until an admin trusts it"; }
     tr.appendChild(name);
     const st = el("td", b.status + (b.status === "uploading" ? " (" + bytes(b.received) + " of " + bytes(b.size) + ")" : ""),
       b.status === "rejected" || b.status === "push-failed" ? "err" : (b.status === "pushed" ? "ok" : ""));
@@ -88,7 +89,7 @@ async function loadBundles() {
     tr.appendChild(el("td", (m.components && m.components.postgres) || ""));
     const imgs = el("td");
     for (const im of b.images || []) {
-      const line = el("div", im.ref + (im.pushed ? "  ✓" : (im.error ? "  ✗ " + im.error : "")), im.error ? "err" : "muted");
+      const line = el("div", im.ref + (im.arch ? " (" + im.arch + ")" : "") + (im.pushed ? "  ✓" : (im.error ? "  ✗ " + im.error : "")), im.error ? "err" : "muted");
       if (im.pushed) line.title = im.pushed.repo + ":" + im.pushed.tag + "@" + im.pushed.digest;
       imgs.appendChild(line);
     }
@@ -107,9 +108,14 @@ async function loadBundles() {
     }
     if (b.status === "rejected") act("Verify again", async () => { await api("POST", "/api/v1/bundles/" + b.id + "/verify", undefined, { "X-PGForge-Reason": reason() }); pollBundles(); });
     if (b.status === "verified" || b.status === "push-failed") {
-      act("Push to registry", async () => { await api("POST", "/api/v1/bundles/" + b.id + "/push", undefined, { "X-PGForge-Reason": reason() }); updMsg("Pushing the images.", "ok"); pollBundles(); });
+      act("Push to registry", async () => {
+        await api("POST", "/api/v1/bundles/" + b.id + "/push", undefined, { "X-PGForge-Reason": reason() });
+        updMsg("Pushing the images.", "ok");
+        pollBundles();
+        if (typeof loadRegistry === "function") setTimeout(loadRegistry, 3000);
+      });
     }
-    if (b.status === "pushed" && cluster) act("Plan update", () => planUpdate("bundle=" + b.id, { bundle: b.id }, "Update " + cluster.name + " to " + b.file_name));
+    if (b.status === "pushed" && cluster && b.kind !== "image") act("Plan update", () => planUpdate("bundle=" + b.id, { bundle: b.id }, "Update " + cluster.name + " to " + b.file_name));
     if (b.status !== "verifying" && b.status !== "pushing") {
       act("Delete", async () => {
         const r = reason();

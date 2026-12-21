@@ -9,9 +9,15 @@ services:
     restart: unless-stopped
     user: "1010:1010"
     command: ["serve", "-listen", ":8443", "-data", "/app/pgforge/data",
-              "-compat", "/app/pgforge/config/compat.yaml", "-catalog", "/app/pgforge/config/catalog"]
+              "-compat", "/app/pgforge/config/compat.yaml", "-catalog", "/app/pgforge/config/catalog",
+              "-registry-url", "http://registry:5000", "-registry-listen", ":5000",
+              "-registry-data", "/app/registry/data"]
     ports:
       - "${PANEL_BIND:-0.0.0.0}:443:8443"
+      # The registry gateway (plan §13b.1): TLS, identities, audit. Nodes are
+      # recognised by source IP, so the firewall opens it to the cluster
+      # servers and to registered consumers only.
+      - "${MGMT_IP:-127.0.0.1}:5000:5000"
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     read_only: true
@@ -19,6 +25,7 @@ services:
     volumes:
       - /app/pgforge/data:/app/pgforge/data
       - /app/pgforge/logs:/app/pgforge/logs
+      - /app/registry/data:/app/registry/data:ro
     logging:
       driver: json-file
       options: { max-size: "50m", max-file: "5", compress: "true" }
@@ -28,15 +35,13 @@ services:
     container_name: registry
     restart: unless-stopped
     user: "1003:1003"
-    ports:
-      - "${MGMT_IP:-127.0.0.1}:5000:5000"
+    # No published port: only the gateway in the pgforge container reaches it.
+    expose: ["5000"]
     environment:
-      REGISTRY_HTTP_TLS_CERTIFICATE: /certs/registry.crt
-      REGISTRY_HTTP_TLS_KEY: /certs/registry.key
+      REGISTRY_HTTP_RELATIVEURLS: "true"
       REGISTRY_STORAGE_DELETE_ENABLED: "true"
     volumes:
       - /app/registry/data:/var/lib/registry
-      - /app/registry/config/certs:/certs:ro
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
 
