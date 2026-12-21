@@ -19,6 +19,15 @@ if command -v nft >/dev/null 2>&1; then
   done
 else skip "nft not installed"; fi
 
+# Real load, rollback and confirm of the agent's firewall in a throwaway network namespace.
+if command -v nft >/dev/null 2>&1 && command -v unshare >/dev/null 2>&1 && $SUDO unshare -n true 2>/dev/null; then
+  f=$(realpath "$(ls "$R"/*/app/pgforge-agent/config/nftables.nft | head -1)")
+  if $SUDO env "PATH=$PATH" "HOME=$HOME" "GOCACHE=$(go env GOCACHE)" "GOMODCACHE=$(go env GOMODCACHE)" PGFORGE_NFT_RULES="$f" \
+       unshare -n go test -count=1 -tags nftlocal -run TestRealFirewall ./internal/agent/ >/tmp/pgforge-nft.log 2>&1; then
+    ok "firewall apply/rollback/confirm (netns)"
+  else bad "firewall apply/rollback/confirm (netns)"; cat /tmp/pgforge-nft.log; fi
+else skip "network namespaces not available for the firewall round trip"; fi
+
 if docker info >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
   docker volume inspect pg_run >/dev/null 2>&1 || docker volume create pg_run >/dev/null
   for c in "$R"/*/app/*/docker-compose.yml; do

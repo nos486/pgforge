@@ -1,0 +1,497 @@
+// Package orchestrator rolls a rendered cluster out to its nodes through the
+// agents (plan §13b): write files, load the firewall with a confirmed
+// rollback, pre-pull images, then start the stack in dependency order
+// (etcd → backup repository → PostgreSQL/Patroni → PgBouncer → HAProxy and
+// keepalived), waiting on health checks between stages.
+package orchestrator
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/nos486/pgforge/internal/agent"
+	"github.com/nos486/pgforge/internal/render"
+	"github.com/nos486/pgforge/internal/spec"
+)
+
+// Node is what the orchestrator needs from one agent. *agent.Client implements it.
+type Node interface {
+	Apply(ctx context.Context, req agent.ApplyRequest) ([]agent.FileResult, error)
+	ComposeUp(ctx context.Context, project string, pull bool) error
+	Pull(ctx context.Context, images []string) error
+	ReloadHAProxy(ctx context.Context) error
+	ApplyFirewall(ctx context.Context, confirmSeconds int) error
+	ConfirmFirewall(ctx context.Context) error
+}
+
+// Prober performs health-check GETs (Patroni REST API, etcd /health).
+type Prober interface {
+	Get(ctx context.Context, url string) (status int, body []byte, err error)
+}
+
+// HTTPProber is a Prober over an *http.Client (mTLS with the controller certificate).
+type HTTPProber struct{ Client *http.Client }
+
+// Get implements Prober.
+func (p HTTPProber) Get(ctx context.Context, url string) (int, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return 0, nil, err
+	}
+	resp, err := p.Client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	return resp.StatusCode, b, nil
+}
+
+// Status of one event.
+type Status string
+
+const (
+	Started Status = "started"
+	OK      Status = "ok"
+	Failed  Status = "failed"
+	Skipped Status = "skipped"
+)
+
+// Event is one line of the rollout log shown in the panel.
+type Event struct {
+	Time   time.Time `json:"time"`
+	Stage  string    `json:"stage"`
+	Node   string    `json:"node,omitempty"`
+	Status Status    `json:"status"`
+	Detail string    `json:"detail,omitempty"`
+}
+
+// Options tune the rollout. Zero values get production defaults.
+type Options struct {
+	// FirewallConfirmSeconds is the rollback window (plan §6.4).
+	FirewallConfirmSeconds int
+	// SkipFirewall leaves nftables alone (lab hosts without nft).
+	SkipFirewall bool
+	// Pull pre-pulls every image before anything is restarted (plan §13b.4).
+	SkipPull bool
+	// PollInterval and the timeouts bound the health waits.
+	PollInterval   time.Duration
+	EtcdTimeout    time.Duration
+	PrimaryTimeout time.Duration
+	ReplicaTimeout time.Duration
+}
+
+func (o *Options) defaults() {
+	if o.FirewallConfirmSeconds <= 0 {
+		o.FirewallConfirmSeconds = 60
+	}
+	if o.PollInterval <= 0 {
+		o.PollInterval = 3 * time.Second
+	}
+	if o.EtcdTimeout <= 0 {
+		o.EtcdTimeout = 3 * time.Minute
+	}
+	if o.PrimaryTimeout <= 0 {
+		o.PrimaryTimeout = 10 * time.Minute
+	}
+	if o.ReplicaTimeout <= 0 {
+		o.ReplicaTimeout = 2 * time.Hour // a replica may restore a large backup
+	}
+}
+
+// Rollout applies one cluster.
+type Rollout struct {
+	Cluster *spec.Cluster
+	Nodes   map[string]Node // keyed by server name
+	Probe   Prober
+	Secrets map[string]string
+	Options Options
+	// OnEvent, when set, receives every event as it happens.
+	OnEvent func(Event)
+
+	mu     sync.Mutex
+	events []Event
+}
+
+// Report is the outcome of Run.
+type Report struct {
+	Events  []Event `json:"events"`
+	Primary string  `json:"primary,omitempty"`
+	Error   string  `json:"error,omitempty"`
+}
+
+func (r *Rollout) emit(stage, node string, st Status, detail string) {
+	e := Event{Time: time.Now().UTC(), Stage: stage, Node: node, Status: st, Detail: detail}
+	r.mu.Lock()
+	r.events = append(r.events, e)
+	r.mu.Unlock()
+	if r.OnEvent != nil {
+		r.OnEvent(e)
+	}
+}
+
+// Run performs the whole rollout and stops at the first failing stage.
+func (r *Rollout) Run(ctx context.Context) Report {
+	r.Options.defaults()
+	primary, err := r.run(ctx)
+	rep := Report{Primary: primary}
+	if err != nil {
+		rep.Error = err.Error()
+	}
+	r.mu.Lock()
+	rep.Events = append([]Event(nil), r.events...)
+	r.mu.Unlock()
+	return rep
+}
+
+func (r *Rollout) run(ctx context.Context) (string, error) {
+	c := r.Cluster
+	for _, s := range c.Servers {
+		if r.Nodes[s.Name] == nil {
+			return "", fmt.Errorf("no agent connection for server %s", s.Name)
+		}
+	}
+	files, err := render.Cluster(c)
+	if err != nil {
+		return "", err
+	}
+	changed, err := r.writeFiles(ctx, files)
+	if err != nil {
+		return "", err
+	}
+	if !r.Options.SkipFirewall {
+		if err := r.firewall(ctx); err != nil {
+			return "", err
+		}
+	}
+	if !r.Options.SkipPull {
+		if err := r.pull(ctx); err != nil {
+			return "", err
+		}
+	}
+	if err := r.etcd(ctx); err != nil {
+		return "", err
+	}
+	if err := r.compose(ctx, "repository", spec.RoleRepo, "pgbackrest"); err != nil {
+		return "", err
+	}
+	primary, err := r.postgres(ctx)
+	if err != nil {
+		return "", err
+	}
+	if err := r.compose(ctx, "pgbouncer", spec.RoleDB, "pgbouncer"); err != nil {
+		return primary, err
+	}
+	if err := r.loadBalancers(ctx, changed); err != nil {
+		return primary, err
+	}
+	r.emit("done", "", OK, "cluster is up; primary is "+primary)
+	return primary, nil
+}
+
+// forEach runs fn for every server with the role, in parallel, and joins the errors.
+func (r *Rollout) forEach(ctx context.Context, stage string, servers []spec.Server, fn func(context.Context, spec.Server) (string, error)) error {
+	var wg sync.WaitGroup
+	errs := make([]error, len(servers))
+	for i, s := range servers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r.emit(stage, s.Name, Started, "")
+			detail, err := fn(ctx, s)
+			if err != nil {
+				r.emit(stage, s.Name, Failed, err.Error())
+				errs[i] = fmt.Errorf("%s on %s: %w", stage, s.Name, err)
+				return
+			}
+			r.emit(stage, s.Name, OK, detail)
+		}()
+	}
+	wg.Wait()
+	return errors.Join(errs...)
+}
+
+// writeFiles sends every node its rendered files. It returns, per node, the
+// paths whose content changed.
+func (r *Rollout) writeFiles(ctx context.Context, files map[string][]render.File) (map[string]map[string]bool, error) {
+	changed := map[string]map[string]bool{}
+	var mu sync.Mutex
+	err := r.forEach(ctx, "files", r.Cluster.Servers, func(ctx context.Context, s spec.Server) (string, error) {
+		req := agent.ApplyRequest{Secrets: map[string]string{}}
+		for _, f := range files[s.Name] {
+			req.Files = append(req.Files, agent.FileSpec{Path: f.Path, Mode: f.Mode, UID: f.UID, GID: f.GID, Content: f.Content})
+			for _, n := range render.SecretNames(f.Content) {
+				v, ok := r.Secrets[n]
+				if !ok {
+					return "", fmt.Errorf("secret %q is not set", n)
+				}
+				req.Secrets[n] = v
+			}
+		}
+		res, err := r.Nodes[s.Name].Apply(ctx, req)
+		if err != nil {
+			return "", err
+		}
+		set := map[string]bool{}
+		for _, fr := range res {
+			if fr.Changed {
+				set[fr.Path] = true
+			}
+		}
+		mu.Lock()
+		changed[s.Name] = set
+		mu.Unlock()
+		return fmt.Sprintf("%d files, %d changed", len(res), len(set)), nil
+	})
+	return changed, err
+}
+
+// firewall loads the ruleset on each node and confirms it over a new
+// connection; an unconfirmed node rolls itself back.
+func (r *Rollout) firewall(ctx context.Context) error {
+	return r.forEach(ctx, "firewall", r.Cluster.Servers, func(ctx context.Context, s spec.Server) (string, error) {
+		n := r.Nodes[s.Name]
+		if err := n.ApplyFirewall(ctx, r.Options.FirewallConfirmSeconds); err != nil {
+			return "", err
+		}
+		if err := n.ConfirmFirewall(ctx); err != nil {
+			return "", fmt.Errorf("controller lost access after the new ruleset; it rolls back in %ds: %w", r.Options.FirewallConfirmSeconds, err)
+		}
+		return "applied and confirmed", nil
+	})
+}
+
+// Images lists the images a server runs, fully qualified with the registry.
+func Images(c *spec.Cluster, s spec.Server) []string {
+	set := map[string]bool{}
+	add := func(ref string) { set[c.Images.Registry+"/"+ref] = true }
+	if s.Has(spec.RoleDB) {
+		add(c.Images.Postgres)
+		add(c.Images.PgBouncer)
+	}
+	if s.Has(spec.RoleEtcd) {
+		add(c.Images.Etcd)
+	}
+	if s.Has(spec.RoleLB) {
+		add(c.Images.HAProxy)
+		add(c.Images.Keepalived)
+	}
+	if s.Has(spec.RoleRepo) {
+		add(c.Images.Postgres)
+	}
+	out := make([]string, 0, len(set))
+	for k := range set {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (r *Rollout) pull(ctx context.Context) error {
+	var servers []spec.Server
+	for _, s := range r.Cluster.Servers {
+		if len(Images(r.Cluster, s)) > 0 {
+			servers = append(servers, s)
+		}
+	}
+	return r.forEach(ctx, "pull", servers, func(ctx context.Context, s spec.Server) (string, error) {
+		imgs := Images(r.Cluster, s)
+		return fmt.Sprintf("%d images", len(imgs)), r.Nodes[s.Name].Pull(ctx, imgs)
+	})
+}
+
+// compose starts one project on every server with the role.
+func (r *Rollout) compose(ctx context.Context, stage string, role spec.Role, project string) error {
+	servers := r.Cluster.With(role)
+	if len(servers) == 0 {
+		r.emit(stage, "", Skipped, "no server has role "+string(role))
+		return nil
+	}
+	return r.forEach(ctx, stage, servers, func(ctx context.Context, s spec.Server) (string, error) {
+		return "", r.Nodes[s.Name].ComposeUp(ctx, project, false)
+	})
+}
+
+// etcd starts every member at once (they wait for each other to form the
+// cluster), then waits until each reports healthy.
+func (r *Rollout) etcd(ctx context.Context) error {
+	members := r.Cluster.With(spec.RoleEtcd)
+	if err := r.compose(ctx, "etcd", spec.RoleEtcd, "etcd"); err != nil {
+		return err
+	}
+	return r.forEach(ctx, "etcd-health", members, func(ctx context.Context, s spec.Server) (string, error) {
+		url := fmt.Sprintf("https://%s:%d/health", s.IP, r.Cluster.Network.Ports.EtcdClient)
+		return "healthy", r.waitFor(ctx, r.Options.EtcdTimeout, url, func(code int, body []byte) bool {
+			var h struct {
+				Health string `json:"health"`
+			}
+			return code == http.StatusOK && json.Unmarshal(body, &h) == nil && h.Health == "true"
+		})
+	})
+}
+
+func (r *Rollout) patroniURL(s spec.Server, path string) string {
+	return fmt.Sprintf("https://%s:%d%s", s.IP, r.Cluster.Network.Ports.PatroniAPI, path)
+}
+
+// currentPrimary asks every DB node's Patroni API whether it is the leader.
+func (r *Rollout) currentPrimary(ctx context.Context) string {
+	for _, s := range r.Cluster.With(spec.RoleDB) {
+		pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		code, _, err := r.Probe.Get(pctx, r.patroniURL(s, "/primary"))
+		cancel()
+		if err == nil && code == http.StatusOK {
+			return s.Name
+		}
+	}
+	return ""
+}
+
+// BootstrapNode picks the node that initialises a new cluster: the highest
+// failover priority among nodes allowed to become primary, first in the spec on ties.
+func BootstrapNode(c *spec.Cluster) (spec.Server, error) {
+	var best spec.Server
+	found := false
+	bestPrio := -1
+	for _, s := range c.With(spec.RoleDB) {
+		if s.NoFailover {
+			continue
+		}
+		p := s.FailoverPriority
+		if p <= 0 {
+			p = 1
+		}
+		if p > bestPrio {
+			best, bestPrio, found = s, p, true
+		}
+	}
+	if !found {
+		return spec.Server{}, errors.New("no database server may become primary")
+	}
+	return best, nil
+}
+
+// postgres starts Patroni. A new cluster starts on the bootstrap node alone
+// until it is primary, then the replicas join one by one. On an existing
+// cluster the replicas are updated first and the primary last.
+func (r *Rollout) postgres(ctx context.Context) (string, error) {
+	db := r.Cluster.With(spec.RoleDB)
+	primary := r.currentPrimary(ctx)
+	var order []spec.Server
+	if primary == "" {
+		first, err := BootstrapNode(r.Cluster)
+		if err != nil {
+			return "", err
+		}
+		r.emit("postgres", first.Name, Started, "bootstrapping a new cluster")
+		if err := r.Nodes[first.Name].ComposeUp(ctx, "postgres", false); err != nil {
+			r.emit("postgres", first.Name, Failed, err.Error())
+			return "", err
+		}
+		if err := r.waitFor(ctx, r.Options.PrimaryTimeout, r.patroniURL(first, "/primary"), statusOK); err != nil {
+			r.emit("postgres", first.Name, Failed, "did not become primary: "+err.Error())
+			return "", fmt.Errorf("%s did not become primary: %w", first.Name, err)
+		}
+		r.emit("postgres", first.Name, OK, "primary")
+		primary = first.Name
+		for _, s := range db {
+			if s.Name != primary {
+				order = append(order, s)
+			}
+		}
+	} else {
+		r.emit("postgres", primary, Skipped, "cluster exists; replicas first, primary last")
+		var p spec.Server
+		for _, s := range db {
+			if s.Name == primary {
+				p = s
+			} else {
+				order = append(order, s)
+			}
+		}
+		order = append(order, p)
+	}
+	for _, s := range order {
+		r.emit("postgres", s.Name, Started, "")
+		if err := r.Nodes[s.Name].ComposeUp(ctx, "postgres", false); err != nil {
+			r.emit("postgres", s.Name, Failed, err.Error())
+			return primary, err
+		}
+		path, role := "/replica", "replica"
+		if s.Name == primary {
+			path, role = "/primary", "primary"
+		}
+		if err := r.waitFor(ctx, r.Options.ReplicaTimeout, r.patroniURL(s, path), statusOK); err != nil {
+			r.emit("postgres", s.Name, Failed, "not a healthy "+role+": "+err.Error())
+			return primary, fmt.Errorf("%s is not a healthy %s: %w", s.Name, role, err)
+		}
+		r.emit("postgres", s.Name, OK, role)
+	}
+	return primary, nil
+}
+
+// loadBalancers starts HAProxy and keepalived; a node whose haproxy.cfg
+// changed while HAProxy was already running gets a validated hitless reload.
+func (r *Rollout) loadBalancers(ctx context.Context, changed map[string]map[string]bool) error {
+	lbs := r.Cluster.With(spec.RoleLB)
+	if len(lbs) == 0 {
+		r.emit("load-balancers", "", Skipped, "no load balancer servers")
+		return nil
+	}
+	// One LB at a time, so the VIP always has a live holder.
+	for _, s := range lbs {
+		err := r.forEach(ctx, "load-balancers", []spec.Server{s}, func(ctx context.Context, s spec.Server) (string, error) {
+			n := r.Nodes[s.Name]
+			if err := n.ComposeUp(ctx, "haproxy", false); err != nil {
+				return "", err
+			}
+			detail := "started"
+			if changed[s.Name]["/app/haproxy/config/haproxy.cfg"] {
+				if err := n.ReloadHAProxy(ctx); err != nil {
+					return "", err
+				}
+				detail = "configuration reloaded"
+			}
+			return detail, n.ComposeUp(ctx, "keepalived", false)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func statusOK(code int, _ []byte) bool { return code == http.StatusOK }
+
+// waitFor polls url until ok returns true or the timeout passes.
+func (r *Rollout) waitFor(ctx context.Context, timeout time.Duration, url string, ok func(int, []byte) bool) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	var last string
+	for {
+		pctx, pcancel := context.WithTimeout(ctx, 10*time.Second)
+		code, body, err := r.Probe.Get(pctx, url)
+		pcancel()
+		if err == nil && ok(code, body) {
+			return nil
+		}
+		if err != nil {
+			last = err.Error()
+		} else {
+			last = fmt.Sprintf("HTTP %d %s", code, strings.TrimSpace(string(body)))
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("timed out after %s waiting for %s (last: %s)", timeout, url, last)
+		case <-time.After(r.Options.PollInterval):
+		}
+	}
+}

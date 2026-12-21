@@ -17,7 +17,8 @@ Based on §16 of the plan. Each phase ships in one or more commits.
 
 - [x] Prerequisites Doctor and Standards step (§5, §5b, §5c) and the standalone `pgforge-check` (firewalld zone mode, fio fsync test and pairwise network matrix follow with the agent rollout)
 - [x] Per-node certificates, SSH bootstrap (pinned host keys), agent installation and mTLS verification
-- [ ] Apply: etcd → Patroni/PG → PgBouncer → HAProxy/keepalived; firewall with 60-second rollback and exposure report
+- [x] Apply: files → firewall (60-second rollback, confirmed over a new connection) → image pre-pull → etcd → backup repository → Patroni/PG (bootstrap node first; on an existing cluster replicas first, primary last) → PgBouncer → HAProxy/keepalived one LB at a time; `POST /api/v1/clusters/{name}/apply` jobs and `pgforge apply`. Exposure report follows with the dashboard
+- [x] Patroni `post_bootstrap`: `pgbouncer_auth`, `pgforge.user_lookup()` (auth_query), `pgforge_monitor`, `pg_cron`
 - [ ] Parameter editor: `PATCH /config`, node convergence check, pending_restart and simple rolling restart, rollback
 - [ ] Status dashboard, switchover/restart/reinit
 - [ ] pgBackRest: stanza-create, schedules on the agent, restore to a new node
@@ -38,6 +39,7 @@ As listed in the plan's §16 table.
 | Agent protocol | gRPC over mTLS | HTTPS/JSON over mTLS (TLS 1.3, controller CN only) | No protoc dependency; the typed contract is kept and can be swapped later |
 | nftables | `ip saddr { @set1, @set2 }` | One rule per set | The plan's syntax fails `nft -c` |
 | Patroni tags | `nofailover` together with `failover_priority` | `failover_priority` only (0 = nofailover) | Patroni 4.1 rejects both together |
+| PgBouncer auth file | SCRAM verifier | Plaintext `pgbouncer_auth` password in the 0600 userlist | PgBouncer needs the plaintext (or the verifier copied from the server) to log in as auth_user with SCRAM; it is generated per cluster |
 | RO fallback | Described in a comment | `pg_ro` frontend + `use_backend pg_ro_primary if { nbsrv(pg_ro_replicas) eq 0 }` | Implements the described idea |
 | pgBackRest on DB nodes | Client only | Second `pgbackrest-server` service in the same image | The repo host reaches the node over TLS (port 8432) |
 | Secrets master key | Unseal with passphrase/TPM | `master.key` file (0600) | Unseal arrives in phase 3 |

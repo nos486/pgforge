@@ -185,6 +185,8 @@ func Server(c *spec.Cluster, s spec.Server) ([]File, error) {
 			item{"/app/postgres/docker-compose.yml", "postgres-compose.yml.tmpl", 0o640, 0},
 			item{"/app/postgres/.env", "env.tmpl", 0o600, 0},
 			item{"/app/postgres/config/callbacks/on_role_change.sh", "on_role_change.sh", 0o750, UIDPostgres},
+			// Holds role passwords after secret substitution, so owner-only.
+			item{"/app/postgres/config/callbacks/post_bootstrap.sh", "post_bootstrap.sh", 0o700, UIDPostgres},
 			item{"/app/pgbackrest/config/pgbackrest.conf", "pgbackrest-db.conf.tmpl", 0o640, UIDPostgres},
 			item{"/app/pgbouncer/docker-compose.yml", "pgbouncer-compose.yml.tmpl", 0o640, 0},
 			item{"/app/pgbouncer/.env", "env.tmpl", 0o600, 0},

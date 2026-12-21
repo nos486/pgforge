@@ -37,6 +37,7 @@ type HashesRequest struct {
 type Server struct {
 	Version string
 	Files   *Files
+	Ops     *Ops
 	Log     *slog.Logger
 }
 
@@ -81,7 +82,54 @@ func (s *Server) Handler() http.Handler {
 		}
 		writeJSON(w, http.StatusOK, h)
 	})
+	mux.HandleFunc("POST /v1/compose/up", func(w http.ResponseWriter, r *http.Request) {
+		var req ComposeRequest
+		if err := decode(r, &req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		out, err := s.Ops.ComposeUp(r.Context(), req)
+		s.reply(w, r, "compose up "+req.Project, map[string]string{"output": out}, err)
+	})
+	mux.HandleFunc("GET /v1/compose/ps", func(w http.ResponseWriter, r *http.Request) {
+		out, err := s.Ops.ComposePS(r.Context(), r.URL.Query().Get("project"))
+		s.reply(w, r, "", map[string]string{"output": out}, err)
+	})
+	mux.HandleFunc("POST /v1/images/pull", func(w http.ResponseWriter, r *http.Request) {
+		var req PullRequest
+		if err := decode(r, &req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		s.reply(w, r, "images pulled", map[string]int{"pulled": len(req.Images)}, s.Ops.Pull(r.Context(), req))
+	})
+	mux.HandleFunc("POST /v1/haproxy/reload", func(w http.ResponseWriter, r *http.Request) {
+		s.reply(w, r, "haproxy reloaded", map[string]bool{"reloaded": true}, s.Ops.ReloadHAProxy(r.Context()))
+	})
+	mux.HandleFunc("POST /v1/firewall/apply", func(w http.ResponseWriter, r *http.Request) {
+		var req FirewallRequest
+		if err := decode(r, &req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		s.reply(w, r, "firewall applied, awaiting confirmation", map[string]bool{"applied": true}, s.Ops.ApplyFirewall(r.Context(), req))
+	})
+	mux.HandleFunc("POST /v1/firewall/confirm", func(w http.ResponseWriter, r *http.Request) {
+		s.reply(w, r, "firewall confirmed", map[string]bool{"confirmed": s.Ops.ConfirmFirewall()}, nil)
+	})
 	return requireController(mux)
+}
+
+func (s *Server) reply(w http.ResponseWriter, r *http.Request, msg string, v any, err error) {
+	if err != nil {
+		s.Log.Warn("operation failed", "path", r.URL.Path, "err", err)
+		writeErr(w, http.StatusUnprocessableEntity, err)
+		return
+	}
+	if msg != "" {
+		s.Log.Info(msg, "peer", peerCN(r))
+	}
+	writeJSON(w, http.StatusOK, v)
 }
 
 // requireController rejects any client whose verified certificate is not the controller's.
@@ -137,7 +185,7 @@ type Client struct {
 // NewClient builds an mTLS client with the controller certificate.
 func NewClient(baseURL string, cert tls.Certificate, ca *x509.CertPool) *Client {
 	tr := &http.Transport{TLSClientConfig: &tls.Config{Certificates: []tls.Certificate{cert}, RootCAs: ca, MinVersion: tls.VersionTLS13}}
-	return &Client{BaseURL: baseURL, HTTP: &http.Client{Transport: tr, Timeout: 60 * time.Second}}
+	return &Client{BaseURL: baseURL, HTTP: &http.Client{Transport: tr, Timeout: 15 * time.Minute}}
 }
 
 func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
@@ -183,4 +231,45 @@ func (c *Client) Apply(ctx context.Context, req ApplyRequest) ([]FileResult, err
 func (c *Client) Hashes(ctx context.Context, paths []string) (map[string]string, error) {
 	out := map[string]string{}
 	return out, c.do(ctx, http.MethodPost, "/v1/files/hashes", HashesRequest{paths}, &out)
+}
+
+// ComposeUp starts a compose project on the node.
+func (c *Client) ComposeUp(ctx context.Context, project string, pull bool) error {
+	var out map[string]string
+	return c.do(ctx, http.MethodPost, "/v1/compose/up", ComposeRequest{Project: project, Pull: pull}, &out)
+}
+
+// Pull pre-pulls images on the node.
+func (c *Client) Pull(ctx context.Context, images []string) error {
+	var out map[string]int
+	return c.do(ctx, http.MethodPost, "/v1/images/pull", PullRequest{Images: images}, &out)
+}
+
+// ReloadHAProxy validates and reloads HAProxy on the node.
+func (c *Client) ReloadHAProxy(ctx context.Context) error {
+	var out map[string]bool
+	return c.do(ctx, http.MethodPost, "/v1/haproxy/reload", struct{}{}, &out)
+}
+
+// ApplyFirewall loads the rendered ruleset with a rollback timer.
+func (c *Client) ApplyFirewall(ctx context.Context, confirmSeconds int) error {
+	var out map[string]bool
+	return c.do(ctx, http.MethodPost, "/v1/firewall/apply", FirewallRequest{ConfirmSeconds: confirmSeconds}, &out)
+}
+
+// ConfirmFirewall cancels the rollback; a new connection proves the controller still gets in.
+func (c *Client) ConfirmFirewall(ctx context.Context) error {
+	// Drop kept-alive connections: an established flow survives a bad
+	// ruleset, so only a fresh connection proves the controller still gets in.
+	if t, ok := c.HTTP.Transport.(interface{ CloseIdleConnections() }); ok {
+		t.CloseIdleConnections()
+	}
+	var out map[string]bool
+	if err := c.do(ctx, http.MethodPost, "/v1/firewall/confirm", struct{}{}, &out); err != nil {
+		return err
+	}
+	if !out["confirmed"] {
+		return errors.New("firewall: nothing to confirm (rollback already ran?)")
+	}
+	return nil
 }

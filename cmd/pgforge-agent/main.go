@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -43,7 +44,9 @@ func main() {
 func run() error {
 	listen := flag.String("listen", ":9443", "listen address (bind to the node's internal IP)")
 	certDir := flag.String("certs", "/app/pgforge-agent/config/certs", "directory with ca.crt, agent.crt, agent.key")
-	hostRoot := flag.String("host-root", "/", "host filesystem root (\"/host\" when /app is bind-mounted there)")
+	hostRoot := flag.String("host-root", "/", "where the host's /etc, /proc and /sys are visible (\"/host\" in the agent container)")
+	filesRoot := flag.String("files-root", "/", "root for managed files; /app must be mounted at the same path as on the host")
+	nftTable := flag.String("nft-table", "pgforge", "the only nftables table the agent manages")
 	chown := flag.Bool("chown", true, "set file ownership (needs root)")
 	flag.Parse()
 
@@ -65,8 +68,14 @@ func run() error {
 		Version: version.Version,
 		Log:     log,
 		Files: &agent.Files{
-			Root: *hostRoot, Allowed: "/app/", Chown: *chown, Keep: 10,
+			Root: *filesRoot, Allowed: "/app/", Chown: *chown, Keep: 10,
 			History: "/app/pgforge-agent/data/config-history",
+		},
+		Ops: &agent.Ops{
+			X:          agent.OSExec{},
+			NftTable:   *nftTable,
+			RulesPath:  filepath.Join(*filesRoot, "app/pgforge-agent/config/nftables.nft"),
+			BackupPath: filepath.Join(*filesRoot, "app/pgforge-agent/data/nftables.prev"),
 		},
 	}
 	hs := &http.Server{Addr: *listen, Handler: srv.Handler(), TLSConfig: agent.TLSConfig(cert, pool), ReadHeaderTimeout: 10 * time.Second}

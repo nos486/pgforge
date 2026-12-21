@@ -1,5 +1,6 @@
-# Rendered by PGForge (plan §1b.3): host network and PID namespace, /app from
-# the host and the Docker socket. Only the controller's client certificate is accepted.
+# Rendered by PGForge (plan §1b.3): host network and PID namespace, /app at the
+# same path as on the host (so relative bind mounts in the compose projects it
+# starts resolve to host paths), the Docker socket and read-only host facts. Only the controller's client certificate is accepted.
 name: pgforge-agent
 services:
   pgforge-agent:
@@ -8,9 +9,10 @@ services:
     restart: unless-stopped
     network_mode: host
     pid: host
-    command: ["-listen", "{{ .S.IP }}:{{ .P.Agent }}", "-host-root", "/host", "-certs", "/host/app/pgforge-agent/config/certs"]
+    cap_add: [NET_ADMIN]
+    command: ["-listen", "{{ .S.IP }}:{{ .P.Agent }}", "-host-root", "/host", "-certs", "/app/pgforge-agent/config/certs"]
     volumes:
-      - /app:/host/app
+      - /app:/app
       - /var/run/docker.sock:/var/run/docker.sock
       - /etc/os-release:/host/etc/os-release:ro
       - /proc:/host/proc:ro

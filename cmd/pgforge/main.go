@@ -32,6 +32,7 @@ import (
 	"github.com/nos486/pgforge/internal/catalog"
 	"github.com/nos486/pgforge/internal/compat"
 	"github.com/nos486/pgforge/internal/controller"
+	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/render"
 	"github.com/nos486/pgforge/internal/spec"
 	"github.com/nos486/pgforge/internal/standards"
@@ -60,6 +61,8 @@ func main() {
 		err = cmdStandards(args)
 	case "bootstrap":
 		err = cmdBootstrap(args)
+	case "apply":
+		err = cmdApply(args)
 	case "compat":
 		err = cmdCompat(args)
 	case "ca":
@@ -96,8 +99,10 @@ Commands:
   tune -ram-mb N            RAM-based PostgreSQL starting values
   standards -f spec.yaml -o DIR [-server NAME] [-rhel] [-selinux]
                             render the host Standards step (sysctl, THP, chrony, ...) and apply.sh
-  bootstrap -f spec.yaml -ssh-key KEY [-ssh-user U] [-server NAME] [-force]
+  bootstrap -f spec.yaml -ssh-key KEY [-ca DIR] [-ssh-user U] [-server NAME] [-force]
                             over SSH: prerequisites, Standards step, certificates, agent
+  apply -cluster NAME -reason TEXT [-version N] [-server URL] [-token T] [-cacert FILE]
+                            roll a stored version out through the agents and follow it
   compat check [-f compat.yaml] [-os ID -os-version V -arch A]
   ca init -dir DIR          create the internal CA
   ca issue -dir DIR -cn NAME [-ip IP,...] [-dns N,...] [-usage server|client|both] -out PREFIX
@@ -150,7 +155,14 @@ func cmdServe(args []string) error {
 	if err != nil {
 		return err
 	}
-	srv := &controller.Server{Store: st, Compat: cf, Catalogs: cats, Token: token, Version: version.Version, Log: log}
+	root, err := ca.Load(filepath.Join(*dataDir, "ca"))
+	if err != nil {
+		return err
+	}
+	srv := &controller.Server{Store: st, Compat: cf, Catalogs: cats, Token: token, Version: version.Version, Log: log,
+		Connect: func(c *spec.Cluster) (map[string]orchestrator.Node, orchestrator.Prober, error) {
+			return orchestrator.Connect(c, root)
+		}}
 	hs := &http.Server{Addr: *listen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

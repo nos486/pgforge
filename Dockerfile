@@ -24,8 +24,13 @@ EXPOSE 8443
 ENTRYPOINT ["/usr/local/bin/pgforge"]
 CMD ["serve"]
 
+FROM docker:29-cli AS dockercli
+
 FROM debian:trixie-slim AS agent
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates nftables \
  && rm -rf /var/lib/apt/lists/*
+# The agent drives the host's Docker through the mounted socket (compose projects under /app).
+COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=dockercli /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
 COPY --from=build /out/pgforge-agent /usr/local/bin/pgforge-agent
 ENTRYPOINT ["/usr/local/bin/pgforge-agent"]

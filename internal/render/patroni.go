@@ -67,7 +67,8 @@ func Patroni(c *spec.Cluster, s spec.Server) ([]byte, error) {
 	}
 
 	hba := []string{
-		"local   all             all                               peer",
+		"local   all             postgres                          peer",
+		"local   all             all                               scram-sha-256",
 		fmt.Sprintf("hostssl replication     replicator   %-20s scram-sha-256", c.Network.ClusterCIDR),
 		fmt.Sprintf("hostssl all             rewind_user  %-20s scram-sha-256", c.Network.ClusterCIDR),
 		"hostssl all             all          127.0.0.1/32         scram-sha-256",
@@ -151,6 +152,7 @@ func Patroni(c *spec.Cluster, s spec.Server) ([]byte, error) {
 				"data-checksums",
 				omap{{"waldir", "/var/lib/postgresql/wal"}},
 			}},
+			{"post_bootstrap", "/etc/patroni/callbacks/post_bootstrap.sh"},
 		}},
 		{"postgresql", omap{
 			{"listen", fmt.Sprintf("%s,127.0.0.1:%d", s.IP, ports.Postgres)},

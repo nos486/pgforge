@@ -1,7 +1,7 @@
-// Package controller is the PGForge controller API (plan §1, §8, §8b). Phase 0
-// provides the skeleton: cluster desired state with optimistic locking and
-// immutable versions, validation, Plan (render + checks), the parameter
-// catalog, and the audit log. Apply/rollout arrives in phase 1.
+// Package controller is the PGForge controller API (plan §1, §8, §8b). It
+// holds the cluster desired state with optimistic locking and immutable
+// versions, validation, Plan (render + checks), Apply (rollout jobs through
+// the agents), the parameter catalog, and the audit log.
 package controller
 
 import (
@@ -22,6 +22,7 @@ import (
 
 	"github.com/nos486/pgforge/internal/catalog"
 	"github.com/nos486/pgforge/internal/compat"
+	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/render"
 	"github.com/nos486/pgforge/internal/spec"
 	"github.com/nos486/pgforge/internal/store"
@@ -39,6 +40,11 @@ type Server struct {
 	Token    string // bootstrap admin token; RBAC/LDAP arrive in phase 3
 	Version  string
 	Log      *slog.Logger
+	// Connect opens agent connections for Apply; nil disables Apply.
+	Connect      Connector
+	ApplyOptions orchestrator.Options
+
+	jobs jobs
 }
 
 // Handler returns the HTTP handler.
@@ -52,6 +58,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("PUT /api/v1/clusters/{name}", s.putCluster)
 	api.HandleFunc("GET /api/v1/clusters/{name}/history", s.history)
 	api.HandleFunc("GET /api/v1/clusters/{name}/plan", s.plan)
+	api.HandleFunc("POST /api/v1/clusters/{name}/apply", s.apply)
+	api.HandleFunc("GET /api/v1/jobs/{id}", s.getJob)
 	api.HandleFunc("GET /api/v1/catalog/{major}", s.getCatalog)
 	api.HandleFunc("POST /api/v1/catalog/{major}/check", s.checkParam)
 	api.HandleFunc("GET /api/v1/audit", s.audit)
