@@ -11,7 +11,7 @@ PGB_EXPORTER  ?= v0.12.1
 LOKI          ?= 3.7.0
 ALLOY         ?= v1.22.0
 
-.PHONY: all build test lint render-example check check-rendered smoke images image-postgres catalog bundle clean
+.PHONY: all build test lint render-example check check-rendered smoke images image-postgres image-postgres-bridge catalog bundle clean
 
 all: lint test build
 
@@ -42,6 +42,11 @@ smoke: image-postgres
 
 image-postgres:
 	docker build -t $(PG_IMAGE) --build-arg PG_MAJOR=$(PG_MAJOR) images/postgres
+
+# Major-upgrade bridge image: PG_OLD_MAJOR and PG_MAJOR side by side.
+image-postgres-bridge:
+	test -n "$(PG_OLD_MAJOR)" || { echo "set PG_OLD_MAJOR"; exit 1; }
+	docker build -t pgforge/postgres:$(PG_OLD_MAJOR)-to-$(PG_MAJOR) --build-arg PG_MAJOR=$(PG_MAJOR) --build-arg PG_OLD_MAJOR=$(PG_OLD_MAJOR) images/postgres
 
 images: image-postgres
 	docker build -t pgforge/etcd:3.6 images/etcd

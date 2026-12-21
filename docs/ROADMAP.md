@@ -48,6 +48,8 @@ Based on §16 of the plan. Each phase ships in one or more commits.
 
 As listed in the plan's §16 table.
 
+- [x] Orchestrated major upgrade (§11.23b, phase 4): bridge image with both majors and the same TimescaleDB (`make image-postgres-bridge PG_OLD_MAJOR=18 PG_MAJOR=19`), parameter migration to the new major with a diff, mandatory rehearsal on a restored backup, cut-over with automatic revert while the new major has not started, replicas rebuilt from a fresh backup, a kept replica on the old major for rollback until finalize; panel section and `pgforge upgrade`. pg_upgrade, revert and finalize are tested for real (PostgreSQL 17 to 18 with a TimescaleDB hypertable); the rehearsal against a live pgBackRest repository is not yet exercised
+
 - [x] Panel access (§14): users with the viewer / auditor / operator / dba / admin roles (edit and apply are separate permissions), login sessions with idle and absolute timeouts, API tokens, lockout after failed logins, TOTP, LDAP/AD sign-in with group-to-role mapping, a bootstrap token that can be turned off, `pgforge admin` for the controller host; four-eyes approval for node removal and replacement, etcd membership, member reinit, database drops and CASCADE, and `danger: four-eyes` parameters, run in the requester's name after a second person approves
 
 - [x] Config-change correlation with metrics (§8b.6): every apply, config change set (rollbacks included) and rolling restart is recorded as an annotation on the panel's metric charts and in the controller's `/metrics`; 30 minutes after it finished, a before/after report compares mean query time, TPS, replication lag, temp files and bytes, and checkpoints (regressions are audited and exported as `pgforge_config_change_regressions`); VictoriaMetrics is read through the controller host's agent by fixed series name
@@ -74,6 +76,8 @@ As listed in the plan's §16 table.
 | Secrets master key | Unseal with passphrase/TPM | `master.key` file (0600) | Unseal arrives in phase 3 |
 | Four-eyes | Always for destructive operations | Active once two enabled users hold the approve permission; with fewer the request runs and the audit log records `approval.skipped` | A single-admin install has no second person |
 | Member reinit | "Large" reinit needs four-eyes | Every reinit through the panel or API | The data size is not known before the request |
+| Major upgrade replicas | pg_upgrade's rsync method as an option for very large databases | Replicas are always rebuilt from the fresh full backup | Simpler and safer; rsync can be added for very large clusters |
+| Major upgrade pause | `patronictl pause` before the stop | Clean stop, replicas first (as in PITR in place) | With Patroni paused, stopping its container kills PostgreSQL instead of shutting it down |
 | Log shipper | §11.10: promtail or vector | Grafana Alloy | Promtail reached end of life; Alloy is its successor and reads the same files |
 | Loki data | §4.2: `/app/loki/data` | `loki-data` volume (under the Docker data root `/app/docker/data`) | The volume gets the image's owner (uid 10001), so enabling Loki later needs no new Standards step |
 | GitHub CI | Not specified | Go-only CI; heavy checks local or release-only | Keep CI fast |
