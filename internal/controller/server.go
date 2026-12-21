@@ -53,6 +53,7 @@ type Server struct {
 
 	jobs  jobs
 	drift driftCache
+	pitr  pitrRequests
 }
 
 // Handler returns the HTTP handler.
@@ -76,6 +77,14 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/v1/clusters/{name}/switchover", s.switchover)
 	api.HandleFunc("GET /api/v1/clusters/{name}/backups", s.backupStatus)
 	api.HandleFunc("POST /api/v1/clusters/{name}/backups", s.backupRun)
+	api.HandleFunc("GET /api/v1/clusters/{name}/pitr", s.pitrStatus)
+	api.HandleFunc("POST /api/v1/clusters/{name}/pitr/check", s.pitrCheck)
+	api.HandleFunc("POST /api/v1/clusters/{name}/pitr/side", s.pitrSide)
+	api.HandleFunc("DELETE /api/v1/clusters/{name}/pitr/side", s.pitrSideDrop)
+	api.HandleFunc("POST /api/v1/clusters/{name}/pitr/in-place", s.pitrInPlaceRequest)
+	api.HandleFunc("POST /api/v1/clusters/{name}/pitr/in-place/{id}/approve", s.pitrInPlaceApprove)
+	api.HandleFunc("DELETE /api/v1/clusters/{name}/pitr/in-place/{id}", s.pitrInPlaceCancel)
+	api.HandleFunc("POST /api/v1/clusters/{name}/restore-points", s.restorePoint)
 	api.HandleFunc("POST /api/v1/clusters/{name}/members/{member}/restart", s.restartMember)
 	api.HandleFunc("POST /api/v1/clusters/{name}/members/{member}/reinit", s.reinitMember)
 	api.HandleFunc("GET /api/v1/clusters/{name}/scheduled", s.listScheduled)

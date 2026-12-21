@@ -83,33 +83,6 @@ func (s *Server) backupRun(w http.ResponseWriter, r *http.Request) {
 		poll = 5 * time.Second
 	}
 	s.startJob(w, r, "backup", c.Name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
-		emit(orchestrator.Event{Stage: "backup", Node: repo.Name, Status: orchestrator.Started, Detail: kind})
-		run, err := node.BackupRun(ctx, agent.BackupRequest{Kind: kind})
-		if err != nil {
-			emit(orchestrator.Event{Stage: "backup", Node: repo.Name, Status: orchestrator.Failed, Detail: err.Error()})
-			return "", err
-		}
-		started := run.Started
-		for {
-			select {
-			case <-ctx.Done():
-				return "", ctx.Err()
-			case <-time.After(poll):
-			}
-			st, err := node.BackupStatus(ctx)
-			if err != nil {
-				continue // the repository host may be busy; keep waiting
-			}
-			last := st.Last[kind]
-			if st.Running == kind || last == nil || last.Started.Before(started) {
-				continue
-			}
-			if !last.OK {
-				emit(orchestrator.Event{Stage: "backup", Node: repo.Name, Status: orchestrator.Failed, Detail: last.Error})
-				return "", fmt.Errorf("%s failed: %s", kind, last.Error)
-			}
-			emit(orchestrator.Event{Stage: "backup", Node: repo.Name, Status: orchestrator.OK, Detail: strings.TrimSpace(last.Output)})
-			return "", nil
-		}
+		return "", runBackupAndWait(ctx, node, repo.Name, kind, poll, emit)
 	})
 }

@@ -39,7 +39,7 @@ Based on §16 of the plan. Each phase ships in one or more commits.
 - [x] TimescaleDB page: hypertables with chunk interval and compression ratio, background jobs with last status, late runs and last error, run now / pause / resume (audited), continuous aggregates; read on the primary
 - [x] TimescaleDB wizard: turn a table into a hypertable (with migrate_data), enable compression (segment by, order by), add or remove compression, retention and continuous-aggregate refresh policies; runs on the primary as an audited job
 - [x] Activity and locks (live `pg_stat_activity`, lock tree, audited Cancel/Terminate, PgBouncer pools), WAL widget (size, archive backlog and failures, slot retention, findings), agent disk guard (at 90% space or inodes pauses `nonessential:` pg_cron jobs, TimescaleDB compression/reorder policies and the restore test, resumes below 85%, never deletes files; `DiskGuardEngaged`/`DiskGuardFailing` alerts)
-- [ ] PITR wizard
+- [x] PITR wizard (§11.17): target by time, named restore point, LSN or latest on the backup timeline; pre-check that a backup set covers it and the WAL chain to it has no gaps; restore into a side instance on the repository host, or in place (restore point first, ordered stop, pgBackRest restore with promotion, DCS cleared, new primary on a new timeline, full backup, replicas rebuilt) after a second person approves; "Create restore point" in the panel. Not yet exercised against a live pgBackRest repository
 - [ ] Add, remove and replace nodes and etcd members
 - [x] Runbooks for every §12 alert
 - [ ] Rolling minor update from a bundle

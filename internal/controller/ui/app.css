@@ -76,3 +76,9 @@ tr.blocker td { background: #fff4d6; }
 .locktree li { margin: .2rem 0; font-size: .9rem; }
 .locktree code { font-size: .82rem; background: #f0f2f5; padding: 0 .2rem; }
 .lockroot { font-weight: 600; color: #b00020; }
+.pitr-tl { position: relative; height: 2.2rem; background: #eef1f5; border-radius: 4px; margin: .6rem 0 .2rem; cursor: crosshair; }
+.pitr-tl:empty { display: none; }
+.pitr-tl .win { position: absolute; top: .7rem; height: .8rem; background: #a8c5e6; border-radius: 3px; }
+.pitr-tl .bk { position: absolute; top: .3rem; width: 3px; height: 1.6rem; background: #1d3557; }
+.pitr-tl .bk-diff, .pitr-tl .bk-incr { background: #5b7fa8; height: 1.2rem; top: .5rem; }
+.pitr-tl .tgt { position: absolute; top: 0; width: 2px; height: 2.2rem; background: #b00020; }

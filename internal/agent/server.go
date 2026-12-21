@@ -41,6 +41,7 @@ type Server struct {
 	Ops     *Ops
 	Backup  *Backup
 	Guard   *DiskGuard
+	PITR    *PITR
 	Log     *slog.Logger
 }
 
@@ -242,6 +243,7 @@ func (s *Server) Handler() http.Handler {
 		s.reply(w, r, "postgresql.auto.conf reset", map[string]bool{"reset": true}, s.Ops.ResetAutoConf(r.Context()))
 	})
 	s.activityRoutes(mux)
+	s.pitrRoutes(mux)
 	return requireController(mux)
 }
 
