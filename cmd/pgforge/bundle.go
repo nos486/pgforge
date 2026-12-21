@@ -76,7 +76,7 @@ func cmdCatalog(args []string) error {
 
 func cmdBundle(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: pgforge bundle keygen|build|verify ...")
+		return errors.New("usage: pgforge bundle keygen|build|verify|upload|list ...")
 	}
 	switch args[0] {
 	case "keygen":
@@ -85,6 +85,10 @@ func cmdBundle(args []string) error {
 		return bundleBuild(args[1:])
 	case "verify":
 		return bundleVerify(args[1:])
+	case "upload":
+		return bundleUpload(args[1:])
+	case "list":
+		return bundleList(args[1:])
 	}
 	return fmt.Errorf("unknown bundle command %q", args[0])
 }

@@ -103,6 +103,7 @@ func (s *Server) Handler() http.Handler {
 		out, err := s.Ops.ComposePS(r.Context(), r.URL.Query().Get("project"))
 		s.reply(w, r, "", map[string]string{"output": out}, err)
 	})
+	mux.HandleFunc("GET /v1/images/running", s.runningImages)
 	mux.HandleFunc("POST /v1/images/pull", func(w http.ResponseWriter, r *http.Request) {
 		var req PullRequest
 		if err := decode(r, &req); err != nil {

@@ -9,6 +9,7 @@
 //	pgforge catalog gen|build  parameter catalog from pg_settings
 //	pgforge bundle keygen|build|verify  signed offline bundle (plan §13)
 //	pgforge node|etcd         node and etcd membership changes (plan §11.25)
+//	pgforge update            rolling image update from a bundle (plan §11.22)
 package main
 
 import (
@@ -74,6 +75,8 @@ func main() {
 		err = cmdEtcd(args)
 	case "admin":
 		err = cmdAdmin(args)
+	case "update":
+		err = cmdUpdate(args)
 	case "template":
 		err = cmdTemplate(args)
 	case "export":
@@ -154,6 +157,14 @@ Commands:
   bundle keygen -out PREFIX
   bundle build -key FILE -o FILE [flags]
   bundle verify -pub FILE[,FILE] [-extract DIR] BUNDLE
+  bundle upload -reason TEXT [-push] [-id ID] BUNDLE
+                            upload to the controller in chunks (resumable), verify, push the images
+  bundle list               bundles stored on the controller
+  update plan|run -cluster NAME -bundle ID | -to-version N | -resume [-ack-collation] [-reason TEXT]
+                            rolling image update: replicas, switchover, old primary (plan §11.22)
+  update status -cluster NAME        which service on which node runs an older image
+  update extensions -cluster NAME [-run -reason TEXT] [-restore-point NAME]
+                            ALTER EXTENSION ... UPDATE after every node runs the new image
   version
 `)
 }
@@ -169,6 +180,10 @@ func cmdServe(args []string) error {
 	driftEvery := fs.Duration("drift-interval", 5*time.Minute, "how often every cluster is checked for configuration drift (0 disables)")
 	var ae auditExportFlags
 	ae.register(fs)
+	bundleKeys := fs.String("bundle-keys", "", "comma-separated trusted bundle signing keys (default DATA/bundle-keys/*.pub)")
+	registryURL := fs.String("registry-url", "https://registry.pgforge.local:5000", "internal registry that receives bundle images (empty disables pushing)")
+	registryUser := fs.String("registry-user", "", "registry user for pushes")
+	registryPass := fs.String("registry-password-file", "", "file with the registry password")
 	fs.Parse(args)
 
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -210,6 +225,9 @@ func cmdServe(args []string) error {
 			return orchestrator.Connect(c, root)
 		}}
 	if srv.AuditExport, err = ae.shipper(st, log); err != nil {
+		return err
+	}
+	if srv.Bundles, err = bundleStore(*dataDir, *bundleKeys, *registryURL, *registryUser, *registryPass, root); err != nil {
 		return err
 	}
 	hs := &http.Server{Addr: *listen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}

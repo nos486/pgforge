@@ -236,3 +236,17 @@ func TestPGSettings(t *testing.T) {
 		t.Fatal("injection accepted")
 	}
 }
+
+func TestRunningImages(t *testing.T) {
+	x := &fakeExec{out: map[string]string{
+		"docker ps":      "aaa\nbbb\nccc\n",
+		"docker inspect": "/postgres|postgres|reg/pgforge/postgres:18.7@sha256:x|sha256:1|running\n/other|someone|x:1|sha256:2|running\n/etcd|etcd|reg/pgforge/etcd:3.6|sha256:3|exited\n",
+	}}
+	l, err := (&Ops{X: x}).RunningImages(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(l) != 2 || l[0].Container != "etcd" || l[1].Ref != "reg/pgforge/postgres:18.7@sha256:x" || l[0].State != "exited" {
+		t.Fatalf("%+v", l)
+	}
+}
