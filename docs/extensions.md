@@ -57,6 +57,14 @@ serve the original signed files.
 
 - **Image updates.** A bundle's image gets the added packages on top before it rolls out, and the
   extensions are tried on it first. If they do not work, the update stops before any server changes.
+- **Going back to the images of an earlier version** keeps what was added after that version and is in
+  use: an extension that a database has, or a library that PostgreSQL loads at its start. The plan
+  names what stays, and what leaves the image because nothing uses it. On a DR site everything added
+  stays, because its databases cannot be asked.
+- **A lost controller.** The added packages are in no bundle, so the backup server and one database
+  server keep a copy of them. A controller whose registry lacks the image puts it back by itself, once
+  the bundle with the PostgreSQL image is imported again. Uploads and downloads that are in no
+  cluster's current image are not copied.
 - **A newer package:** `pgforge extension add -upgrade ... http`, then **Update** on the page
   (`ALTER EXTENSION UPDATE`).
 - **Major upgrades** are blocked while the bridge or target image lacks an added extension. Build
@@ -77,6 +85,7 @@ person. Plans never do.
 | `nothing was changed; PostgreSQL could not use ...` | The extension does not work with this PostgreSQL version or these parameters; the text is PostgreSQL's own |
 | `the image has X` for a dependency | The package needs a newer PostgreSQL minor than the image: install a newer bundle first |
 | `the agent cannot try extensions` | Upgrade the agents to the controller's version |
+| `can be put back once the bundle ... is imported again` | The registry is new: push the bundle the cluster runs under Updates; the rest follows within a minute |
 | `the cluster's PostgreSQL image is not in the internal registry` | Push the bundle the cluster runs under Updates |
 
 `PGFORGE_IT_EXT_IMAGE=pgforge/postgres:<tag> go test ./internal/controller -run TestExtensionsWithRealImage -v`

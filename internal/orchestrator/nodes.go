@@ -891,7 +891,13 @@ func (m *Membership) replica(ctx context.Context, name string) error {
 	return nil
 }
 
+// waitLag waits until a running replica has caught up. One behind a weak
+// link may trail for hours and is never promoted, so nothing waits for it.
 func (m *Membership) waitLag(ctx context.Context, name string) error {
+	if s, ok := m.cur.Server(name); ok && s.WeakNetwork {
+		m.emit("catch-up", name, Skipped, "weak network: it runs and catches up on its own")
+		return nil
+	}
 	if m.Patroni == nil {
 		m.emit("catch-up", name, Skipped, "no Patroni client; lag not checked")
 		return nil

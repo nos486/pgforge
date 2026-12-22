@@ -92,7 +92,6 @@ func (c *Client) Open(ctx context.Context, ref string) (*PGImage, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &PGImage{Repo: repo, Tag: tag}
 	at := tag
 	if _, d, ok := strings.Cut(ref, "@"); ok {
 		at = d
@@ -104,15 +103,28 @@ func (c *Client) Open(ctx context.Context, ref string) (*PGImage, error) {
 	if at != tag && d != at {
 		return nil, fmt.Errorf("%s: the registry answered with digest %s", ref, d)
 	}
-	p.Digest = d
-	if err := json.Unmarshal(b, &p.manifest); err != nil {
+	return parseImage(ref, repo, tag, d, b, func(digest string) ([]byte, error) {
+		var raw json.RawMessage
+		_, err := c.getJSON(ctx, "/v2/"+repo+"/blobs/"+digest, &raw)
+		return raw, err
+	})
+}
+
+// parseImage reads an image from its manifest and configuration.
+func parseImage(ref, repo, tag, digest string, manifest []byte, config func(digest string) ([]byte, error)) (*PGImage, error) {
+	p := &PGImage{Repo: repo, Tag: tag, Digest: digest}
+	if err := json.Unmarshal(manifest, &p.manifest); err != nil {
 		return nil, fmt.Errorf("manifest of %s: %w", ref, err)
 	}
 	if p.manifest.Config.Digest == "" || len(p.manifest.Layers) == 0 {
 		return nil, fmt.Errorf("%s is not a single-platform image", ref)
 	}
-	if _, err := c.getJSON(ctx, "/v2/"+repo+"/blobs/"+p.manifest.Config.Digest, &p.config); err != nil {
+	raw, err := config(p.manifest.Config.Digest)
+	if err != nil {
 		return nil, err
+	}
+	if err := json.Unmarshal(raw, &p.config); err != nil {
+		return nil, fmt.Errorf("configuration of %s: %w", ref, err)
 	}
 	p.Arch, _ = p.config["architecture"].(string)
 	p.labels = map[string]string{}

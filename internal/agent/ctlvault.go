@@ -3,6 +3,8 @@ package agent
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -169,6 +171,128 @@ func (v *ControllerVault) States() ([]ControllerState, error) {
 	return out, nil
 }
 
+// ControllerImage describes the PostgreSQL image of a cluster with the
+// extensions that were added to it. The image exists only in the controller's
+// registry and no bundle brings it back, so a node keeps its description and
+// the layers of the packages (Blobs), for a new registry.
+type ControllerImage struct {
+	Cluster  string          `json:"cluster"`
+	Image    json.RawMessage `json:"image"`
+	Blobs    []string        `json:"blobs"` // sha256:<hex>
+	PushedAt string          `json:"pushed_at,omitempty"`
+}
+
+var blobDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// blobGrace protects blobs whose image description is still on its way.
+const blobGrace = 6 * time.Hour
+
+func (v *ControllerVault) blob(digest string) (string, error) {
+	if !blobDigest.MatchString(digest) {
+		return "", fmt.Errorf("invalid digest %q", digest)
+	}
+	return filepath.Join(v.dir("images"), "blobs", strings.Replace(digest, ":", "-", 1)), nil
+}
+
+// PutBlob stores a blob under its digest and refuses other content.
+func (v *ControllerVault) PutBlob(digest string, r io.Reader) error {
+	target, err := v.blob(digest)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(target), ".pgforge-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	defer tmp.Close()
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(r, MaxControllerBackup+1))
+	if err != nil {
+		return err
+	}
+	if n > MaxControllerBackup {
+		return errors.New("the layer is too large")
+	}
+	if got := "sha256:" + hex.EncodeToString(h.Sum(nil)); got != digest {
+		return fmt.Errorf("the content has digest %s, not %s", got, digest)
+	}
+	if err := tmp.Sync(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), target)
+}
+
+// PutImage records the image of a cluster, whose blobs must be here, and
+// drops the blobs no cluster needs any more.
+func (v *ControllerVault) PutImage(im ControllerImage) error {
+	if !clusterName.MatchString(im.Cluster) {
+		return fmt.Errorf("invalid cluster name %q", im.Cluster)
+	}
+	for _, d := range im.Blobs {
+		p, err := v.blob(d)
+		if err != nil {
+			return err
+		}
+		if _, err := os.Stat(p); err != nil {
+			return fmt.Errorf("the layer %s is not here", d)
+		}
+	}
+	im.PushedAt = time.Now().UTC().Format(time.RFC3339)
+	b, err := json.MarshalIndent(im, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(v.dir("images"), 0o700); err != nil {
+		return err
+	}
+	if err := writeAtomic(filepath.Join(v.dir("images"), im.Cluster+".json"), b, 0o600); err != nil {
+		return err
+	}
+	all, err := v.Images()
+	if err != nil {
+		return err // an unreadable description: keep every blob
+	}
+	used := map[string]bool{}
+	for _, x := range all {
+		for _, d := range x.Blobs {
+			used[strings.Replace(d, ":", "-", 1)] = true
+		}
+	}
+	dir := filepath.Join(v.dir("images"), "blobs")
+	ents, _ := os.ReadDir(dir)
+	for _, e := range ents {
+		if info, err := e.Info(); err == nil && !used[e.Name()] && time.Since(info.ModTime()) > blobGrace {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
+	return nil
+}
+
+// Images lists the recorded images.
+func (v *ControllerVault) Images() ([]ControllerImage, error) {
+	files, err := filepath.Glob(filepath.Join(v.dir("images"), "*.json"))
+	if err != nil {
+		return nil, err
+	}
+	out := []ControllerImage{}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return nil, err
+		}
+		var im ControllerImage
+		if err := json.Unmarshal(b, &im); err != nil {
+			return nil, fmt.Errorf("%s: %w", filepath.Base(f), err)
+		}
+		out = append(out, im)
+	}
+	return out, nil
+}
+
 func (s *Server) vault() *ControllerVault {
 	if s.Vault != nil {
 		return s.Vault
@@ -184,6 +308,42 @@ func (s *Server) vaultRoutes(mux *http.ServeMux) {
 		}
 		f, err := s.vault().PutBackup(r.PathValue("name"), r.Body)
 		s.reply(w, r, "controller backup stored", f, err)
+	})
+	mux.HandleFunc("PUT /v1/controller/images/blobs/{digest}", func(w http.ResponseWriter, r *http.Request) {
+		if s.Guard != nil && s.Guard.Engaged() {
+			writeErr(w, http.StatusServiceUnavailable, errors.New("the disk guard is engaged; copy of an extension's layer refused"))
+			return
+		}
+		d := r.PathValue("digest")
+		s.reply(w, r, "", map[string]string{"digest": d}, s.vault().PutBlob(d, r.Body))
+	})
+	// GET also answers HEAD: is the blob here?
+	mux.HandleFunc("GET /v1/controller/images/blobs/{digest}", func(w http.ResponseWriter, r *http.Request) {
+		p, err := s.vault().blob(r.PathValue("digest"))
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			writeErr(w, http.StatusNotFound, errors.New("the layer is not here"))
+			return
+		}
+		defer f.Close()
+		w.Header().Set("Content-Type", "application/octet-stream")
+		http.ServeContent(w, r, "", time.Time{}, f)
+	})
+	mux.HandleFunc("PUT /v1/controller/images", func(w http.ResponseWriter, r *http.Request) {
+		var im ControllerImage
+		if err := decode(r, &im); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		s.reply(w, r, "image with added extensions recorded", map[string]string{"cluster": im.Cluster}, s.vault().PutImage(im))
+	})
+	mux.HandleFunc("GET /v1/controller/images", func(w http.ResponseWriter, r *http.Request) {
+		l, err := s.vault().Images()
+		s.reply(w, r, "", l, err)
 	})
 	mux.HandleFunc("GET /v1/controller/backups", func(w http.ResponseWriter, r *http.Request) {
 		f, err := s.vault().Backups()
@@ -239,4 +399,78 @@ func (c *Client) PutControllerState(ctx context.Context, st ControllerState) err
 func (c *Client) ControllerStates(ctx context.Context) ([]ControllerState, error) {
 	var out []ControllerState
 	return out, c.do(ctx, http.MethodGet, "/v1/controller/state", nil, &out)
+}
+
+// PutControllerImage copies the image of a cluster to the node: the layers it
+// lacks, opened with layer, then the description.
+func (c *Client) PutControllerImage(ctx context.Context, im ControllerImage, layer func(digest string) (io.ReadCloser, error)) error {
+	for _, d := range im.Blobs {
+		if err := c.putBlob(ctx, d, layer); err != nil {
+			return err
+		}
+	}
+	var out map[string]any
+	return c.do(ctx, http.MethodPut, "/v1/controller/images", im, &out)
+}
+
+func (c *Client) putBlob(ctx context.Context, digest string, layer func(string) (io.ReadCloser, error)) error {
+	u := c.BaseURL + "/v1/controller/images/blobs/" + url.PathEscape(digest)
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, u, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.send(req)
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	if resp.StatusCode == http.StatusOK {
+		return nil
+	}
+	rc, err := layer(digest)
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+	if req, err = http.NewRequestWithContext(ctx, http.MethodPut, u, rc); err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/octet-stream")
+	if resp, err = c.send(req); err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	return blobStatus(resp, "PUT")
+}
+
+func blobStatus(resp *http.Response, method string) error {
+	if resp.StatusCode == http.StatusOK {
+		return nil
+	}
+	var e map[string]string
+	_ = json.NewDecoder(resp.Body).Decode(&e)
+	return fmt.Errorf("agent %s extension layer: %s: %s", method, resp.Status, e["error"])
+}
+
+// ControllerImages reads the images the node keeps.
+func (c *Client) ControllerImages(ctx context.Context) ([]ControllerImage, error) {
+	var out []ControllerImage
+	return out, c.do(ctx, http.MethodGet, "/v1/controller/images", nil, &out)
+}
+
+// ControllerBlob reads a layer the node keeps.
+func (c *Client) ControllerBlob(ctx context.Context, digest string) (io.ReadCloser, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/v1/controller/images/blobs/"+url.PathEscape(digest), nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.send(req)
+	if err != nil {
+		return nil, err
+	}
+	if err := blobStatus(resp, "GET"); err != nil {
+		resp.Body.Close()
+		return nil, err
+	}
+	return resp.Body, nil
 }

@@ -434,9 +434,23 @@ func (c *Client) do(req *http.Request) (*http.Response, error) {
 	return hc.Do(req)
 }
 
+// ErrNotFound matches the error of an image or blob the registry lacks.
+var ErrNotFound = errors.New("not in the registry")
+
+type httpError struct {
+	code int
+	text string
+}
+
+func (e *httpError) Error() string { return e.text }
+
+func (e *httpError) Is(target error) bool {
+	return target == ErrNotFound && e.code == http.StatusNotFound
+}
+
 func failure(resp *http.Response, what string) error {
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	return fmt.Errorf("%s: HTTP %d %s", what, resp.StatusCode, strings.TrimSpace(string(b)))
+	return &httpError{resp.StatusCode, fmt.Sprintf("%s: HTTP %d %s", what, resp.StatusCode, strings.TrimSpace(string(b)))}
 }
 
 // HasBlob reports whether the repository already has the blob.

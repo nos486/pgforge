@@ -49,7 +49,15 @@ function showBackups(b) {
       parts.push(b.last.error ? "The last one failed: " + b.last.error : "The last one was copied to " + ok + " of " + (b.last.shipped || []).length + " servers.");
     }
   }
-  msg("cbState", parts.join(" "), !b.configured || (b.last && b.last.error) ? "err" : "");
+  let lost = false;
+  for (const im of b.extension_images || []) {
+    const bad = Object.entries(im.nodes).filter((n) => n[1] !== "ok");
+    if (im.error) parts.push("Image of " + im.cluster + " with added extensions: " + im.error + ".");
+    else if (bad.length) parts.push("The added extensions of " + im.cluster + " could not be copied to " + bad.map((n) => n[0] + " (" + n[1] + ")").join(", ") + ".");
+    else if (Object.keys(im.nodes).length) parts.push("The added extensions of " + im.cluster + " are kept on " + Object.keys(im.nodes).join(", ") + ".");
+    lost = lost || !!im.error || bad.length > 0;
+  }
+  msg("cbState", parts.join(" "), !b.configured || lost || (b.last && b.last.error) ? "err" : "");
   $("cbNow").disabled = !b.configured;
   $("cbFiles").hidden = !b.files.length;
   $("cbFiles").querySelector("tbody").replaceChildren(...b.files.map((f) => {

@@ -119,7 +119,17 @@ func UpdateSteps(after *spec.Cluster, changes []ImageChange) []string {
 	by := byServer(changes)
 	var out []string
 	add := func(f string, a ...any) { out = append(out, fmt.Sprintf(f, a...)) }
-	add("pre-flight: every agent answers, etcd is healthy, Patroni has a leader and every replica streams with little lag")
+	pre := "pre-flight: every agent answers, etcd is healthy, Patroni has a leader and every replica streams with little lag"
+	var weak []string
+	for _, s := range after.With(spec.RoleDB) {
+		if s.WeakNetwork {
+			weak = append(weak, s.Name)
+		}
+	}
+	if len(weak) > 0 {
+		pre += fmt.Sprintf(" (%s: weak network, only has to run; the update does not wait until it has caught up)", strings.Join(weak, ", "))
+	}
+	add("%s", pre)
 	add("pre-pull the new images on %d servers; the update does not start unless every pull succeeds", len(by))
 	for _, s := range after.With(spec.RoleEtcd) {
 		if by[s.Name]["etcd"] {
@@ -315,18 +325,29 @@ func (u *MinorUpdate) preflight(ctx context.Context, changes []ImageChange) erro
 	if !ok {
 		return fail("", "the cluster has no leader")
 	}
+	var behind []string
 	for _, s := range u.Cluster.With(spec.RoleDB) {
 		mem, ok := cl.Member(s.Name)
 		switch {
 		case !ok:
 			return fail(s.Name, "%s is not a Patroni member; add or replace the node first", s.Name)
+		case s.WeakNetwork && !mem.IsLeader() && mem.Up():
+			// A server behind a slow link may trail for hours or replay from
+			// the archive; it is never promoted, so the others need not wait.
+			if lag := mem.LagBytes(); !mem.Healthy() || lag < 0 || lag > u.m.Member.MaxLagBytes {
+				behind = append(behind, s.Name)
+			}
 		case !mem.Healthy():
 			return fail(s.Name, "%s is %s; every member must run before an update", s.Name, mem.State)
 		case !mem.IsLeader() && (mem.LagBytes() < 0 || mem.LagBytes() > u.m.Member.MaxLagBytes):
 			return fail(s.Name, "%s lags %d bytes (limit %d); wait until it has caught up", s.Name, mem.LagBytes(), u.m.Member.MaxLagBytes)
 		}
 	}
-	u.emit(stage, "", OK, "Patroni leader is "+leader.Name+"; every replica streams")
+	msg := "Patroni leader is " + leader.Name + "; every replica streams"
+	if len(behind) > 0 {
+		msg = "Patroni leader is " + leader.Name + "; behind on a weak network, not waited for: " + strings.Join(behind, ", ")
+	}
+	u.emit(stage, "", OK, msg)
 	return nil
 }
 
