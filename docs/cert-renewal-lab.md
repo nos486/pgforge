@@ -26,12 +26,8 @@ services:
 Copy the rest of the `command` from `docker-compose.yml` and only add `-cert-renew-interval`.
 Without Compose: `PGFORGE_LEAF_VALIDITY=3h bin/pgforge serve ... -cert-renew-interval 10m`.
 
-Renewal runs only inside a maintenance window. For the lab, open one all day in the cluster spec:
-
-```yaml
-maintenance:
-  windows: ["daily 00:00-23:59"]
-```
+Renewal runs only inside a maintenance window, and not while a backup runs. For the lab, open one
+all day: Overview page, "Set window", enter `daily 00:00-23:59`.
 
 Useful commands on a database node:
 
@@ -59,7 +55,10 @@ for f in /app/*/config/certs/*.crt; do echo "$f $(openssl x509 -noout -enddate -
 5. Variations:
    - Closed window: set the window to an hour that has passed. When certificates are due, the
      panel says "due, waiting for the maintenance window" and nothing is written.
-   - No window: remove `maintenance.windows`. The panel warns that the cluster has no window.
+   - No window: `pgforge maintenance set -cluster main -d '{"windows":[]}' -reason "lab"`.
+     The panel and the readiness page warn that the cluster has no window.
+   - Running backup: start a full backup when certificates are due. The check says "postponed"
+     and names the backup; renewal follows after the backup.
    - Unhealthy cluster: when certificates are due, stop a replica
      (`docker stop postgres` on that node). The check says "postponed" and names it. Start it
      again; the next check (10 minutes) renews. Stopping it while the job runs pauses the job

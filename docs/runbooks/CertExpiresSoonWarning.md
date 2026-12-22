@@ -7,7 +7,7 @@
 ## What it means
 
 A certificate has less than a month left. Automatic renewal should have replaced it long ago (at
-two thirds of its life, inside the maintenance window), so something keeps it from running: most often the cluster has no `maintenance.windows`. It is the early warning for
+two thirds of its life, inside the maintenance window), so something keeps it from running: most often the cluster has no maintenance window (Overview page, "Set window"). It is the early warning for
 [CertExpiresSoon](CertExpiresSoon.md).
 
 ## Impact

@@ -26,15 +26,15 @@ import (
 // that accepts their expired (but CA-signed) certificates and replaces every
 // certificate at once.
 
-// ErrPaused means a renewal stopped because the cluster was not healthy.
-// Servers done before it keep their new certificates.
+// ErrPaused means a renewal stopped because the cluster was not healthy or
+// a backup was running. Servers done before it keep their new certificates.
 type ErrPaused struct {
 	Server string
 	Cause  error
 }
 
 func (e *ErrPaused) Error() string {
-	return fmt.Sprintf("paused before %s: the cluster is not healthy (%v); the next run continues", e.Server, e.Cause)
+	return fmt.Sprintf("paused before %s: %v; the next run continues", e.Server, e.Cause)
 }
 
 func (e *ErrPaused) Unwrap() error { return e.Cause }
@@ -99,11 +99,43 @@ func (x *CertReissue) clusterHealthy(ctx context.Context, r *Rollout) error {
 	return nil
 }
 
-// Healthy reports whether the cluster is healthy enough to renew certificates.
-func (x *CertReissue) Healthy(ctx context.Context) error {
+// backupIdle checks that no pgBackRest operation runs: a renewal restarts
+// pgBackRest, which would end a running backup or restore test.
+func (x *CertReissue) backupIdle(ctx context.Context) error {
+	for _, s := range x.Cluster.With(spec.RoleRepo) {
+		n, ok := x.Nodes[s.Name]
+		if !ok {
+			return fmt.Errorf("no agent for the backup server %s", s.Name)
+		}
+		st, err := n.BackupStatus(ctx)
+		switch {
+		case err != nil:
+			return fmt.Errorf("could not see whether a backup runs on %s: %w", s.Name, err)
+		case st == nil:
+		case st.Running != "":
+			return fmt.Errorf("a %s backup runs on %s", st.Running, s.Name)
+		case st.Testing:
+			return fmt.Errorf("a restore test runs on %s", s.Name)
+		}
+	}
+	return nil
+}
+
+// ready is the gate of automatic renewal: a healthy cluster and no backup
+// running.
+func (x *CertReissue) ready(ctx context.Context, r *Rollout) error {
+	if err := x.clusterHealthy(ctx, r); err != nil {
+		return fmt.Errorf("the cluster is not healthy: %w", err)
+	}
+	return x.backupIdle(ctx)
+}
+
+// Ready reports whether certificates can be renewed now: the cluster is
+// healthy and no backup runs.
+func (x *CertReissue) Ready(ctx context.Context) error {
 	r := &Rollout{Cluster: x.Cluster, Nodes: x.Nodes, Probe: x.Probe, Options: x.Options}
 	r.Options.defaults()
-	return x.clusterHealthy(ctx, r)
+	return x.ready(ctx, r)
 }
 
 // Rescue replaces the certificates of every reachable server at once and

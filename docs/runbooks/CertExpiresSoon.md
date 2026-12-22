@@ -17,7 +17,8 @@ node was unreachable.
 What a renewal touches: PostgreSQL and Patroni only reload (no restart, no switchover), PgBouncer
 and HAProxy reload without dropping connections, each etcd member restarts in turn (quorum stays).
 The entry PgBouncer and pgBackRest restart briefly: clients of the entry server reconnect, and a
-backup running at that moment fails. That is why it waits for the maintenance window.
+backup running at that moment fails. That is why it waits for the maintenance window, and pauses
+while a backup or restore test runs.
 
 ## Impact
 
@@ -56,8 +57,10 @@ exporters (monitoring) or the agent (the controller cannot manage the node).
 
 ## Prevent
 
-- Give every cluster a maintenance window (`maintenance.windows`); without one, automatic renewal
-  only reports that certificates are due.
+- Give every cluster a maintenance window: Overview page, "Set window" (or
+  `pgforge maintenance set -cluster NAME -d '{"windows":["sat 03:00-05:00"]}' -reason ...`). The
+  first setup proposes one; without one, automatic renewal only reports that certificates are due
+  and the readiness page lists it.
 - Keep the controller running: renewal happens there. After a long controller outage, check the
   Certificates section first.
 - Act on [CertExpiresSoonWarning](CertExpiresSoonWarning.md) at 30 days instead of waiting for this one.

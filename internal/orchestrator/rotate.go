@@ -416,7 +416,7 @@ type CertReissue struct {
 	// Patroni authenticates with the Patroni REST password.
 	Patroni PatroniAPI
 	// HealthGate checks the whole cluster before each server and stops with
-	// ErrPaused when it is not healthy (automatic renewal).
+	// ErrPaused when it is not healthy or a backup runs (automatic renewal).
 	HealthGate bool
 	Options    Options
 	OnEvent    func(Event)
@@ -453,7 +453,7 @@ func (x *CertReissue) Run(ctx context.Context) error {
 	}
 	for _, s := range append(append(first, etcdLeader...), last...) {
 		if x.HealthGate {
-			if err := x.clusterHealthy(ctx, r); err != nil {
+			if err := x.ready(ctx, r); err != nil {
 				r.emit("health", s.Name, Skipped, "paused before this server: "+err.Error())
 				return &ErrPaused{Server: s.Name, Cause: err}
 			}

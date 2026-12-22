@@ -26,12 +26,19 @@ type rotWorld struct {
 	patroniPW string   // password the Patroni members accept
 	certs     map[string][]agent.CertInfo
 	stopped   string // DB member Patroni reports as stopped
+	backup    string // kind of the backup the repository reports running
 }
 
 // rotNode adds the rotation methods to fakeNode.
 type rotNode struct {
 	fakeNode
 	rw *rotWorld
+}
+
+func (n rotNode) BackupStatus(context.Context) (*agent.BackupState, error) {
+	n.rw.mu.Lock()
+	defer n.rw.mu.Unlock()
+	return &agent.BackupState{Running: n.rw.backup, Last: map[string]*agent.BackupRun{}}, nil
 }
 
 func (n rotNode) SetServicePassword(_ context.Context, role, verifier string) error {

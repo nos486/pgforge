@@ -84,7 +84,7 @@ func TestGoodCluster(t *testing.T) {
 func TestNoEvidenceNeverPasses(t *testing.T) {
 	g := good(t)
 	r := Evaluate(&Evidence{Cluster: g.Cluster, Version: 3, Now: now})
-	fromSpec := []string{"ha.any_server", "ha.watchdog", "backup.encrypted", "monitoring.delivery", "config.profile", "security.encrypted_connections"}
+	fromSpec := []string{"ha.any_server", "ha.watchdog", "backup.encrypted", "monitoring.delivery", "config.profile", "security.encrypted_connections", "config.maintenance_window"}
 	for _, i := range r.Items {
 		if i.Status == Pass && !slices.Contains(fromSpec, i.ID) {
 			t.Errorf("%s passes without evidence: %s", i.ID, i.Summary)
@@ -261,4 +261,22 @@ func TestParseBackups(t *testing.T) {
 	if _, err := ParseBackups(json.RawMessage(`{`)); err == nil {
 		t.Fatal("bad JSON must not look like an empty repository")
 	}
+}
+
+func TestNoMaintenanceWindow(t *testing.T) {
+	g := good(t)
+	g.Cluster.Maintenance.Windows = nil
+	r := Evaluate(g)
+	for _, i := range r.Items {
+		if i.ID == "config.maintenance_window" {
+			if i.Status != Fail || i.Fix.Page != "overview" {
+				t.Fatalf("%+v", i)
+			}
+			if r.Verdict != NearlyReady {
+				t.Fatalf("verdict %s", r.Verdict)
+			}
+			return
+		}
+	}
+	t.Fatal("check missing")
 }
