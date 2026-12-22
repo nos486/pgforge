@@ -348,10 +348,18 @@ async function stepReview() {
       try {
         await api("PUT", "/api/v1/clusters/" + encodeURIComponent(spec.name), r.yaml, { "If-Match": "0", "X-PGForge-Reason": "initial version from the wizard" });
         localStorage.removeItem(draftKey);
-        msg.textContent = "Saved. Open the dashboard and press Apply version to install.";
+        msg.textContent = "Saved. The servers must be prepared first (the setup page does both in one go, or use pgforge bootstrap); then open the panel and press Apply version.";
         msg.className = "ok";
       } catch (e) { msg.textContent = e.message; msg.className = "err"; }
     });
+    // Opened from the setup page: hand the edited description back, so the
+    // setup installs it (Save as version 1 only stores it).
+    if (new URLSearchParams(location.search).get("from") === "setup") {
+      const use = el("button", "Continue in setup", "primary");
+      use.disabled = r.report.blocked;
+      use.addEventListener("click", () => { localStorage.setItem("pgforge.setup.yaml", r.yaml); localStorage.removeItem(draftKey); location.href = "setup.html"; });
+      row.append(use);
+    }
     row.append(dl, saveBtn, msg);
     s.appendChild(row);
   } catch (e) {

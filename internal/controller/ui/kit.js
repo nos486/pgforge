@@ -3,6 +3,10 @@
 // severity badge, a time range picker and a line chart. No dependencies and
 // no network: the panel has to work offline. Uses el of app.js.
 
+// pfHelp returns the plain explanation of a section, for pages built in
+// script. In markup write <p class="help">...</p> under the heading instead.
+function pfHelp(text) { return el("p", text, "help"); }
+
 // pfStatus returns a status mark: "up", "degraded", "down" or "unknown". The
 // word is always shown, so the state never rests on colour alone.
 function pfStatus(state, label, title) {
