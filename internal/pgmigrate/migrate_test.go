@@ -1,26 +1,29 @@
 package pgmigrate
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/nos486/pgforge/internal/pgcopy"
 )
 
 func TestFingerprint(t *testing.T) {
-	const busy, idle = "10:20:5:0:0/11:21:1:0:0", "10:20:0:0:0/"
+	const busy = "10:20:5:0:0/11:21:1:0:0"
 	for _, c := range []struct {
 		name     string
 		old, now fingerprint
 		want     bool
 	}{
-		{"unchanged", fingerprint{"a", busy}, fingerprint{"a", busy}, true},
-		{"changed", fingerprint{"a", busy}, fingerprint{"a", "10:20:6:0:0/11:21:1:0:0"}, false},
-		{"unknown", fingerprint{"a", ""}, fingerprint{"a", ""}, false},
-		{"clean restart", fingerprint{"a", busy}, fingerprint{"b", busy}, true},
-		{"zero after a crash", fingerprint{"a", idle}, fingerprint{"b", idle}, false},
-		{"one chunk of two is zero", fingerprint{"a", busy + "," + idle}, fingerprint{"b", busy + "," + idle}, false},
+		{"unchanged", fingerprint{"1/", busy}, fingerprint{"1/", busy}, true},
+		{"changed", fingerprint{"1/", busy}, fingerprint{"1/", "10:20:6:0:0/11:21:1:0:0"}, false},
+		{"unknown", fingerprint{"1/", ""}, fingerprint{"1/", ""}, false},
+		{"the same counts after a crash", fingerprint{"1/", busy}, fingerprint{"2/", busy}, false},
+		{"unknown reset time", fingerprint{"/", busy}, fingerprint{"/", busy}, false},
 	} {
 		if got := c.old.same(c.now); got != c.want {
 			t.Errorf("%s: %v", c.name, got)
@@ -78,5 +81,100 @@ func TestStopSQLQuotes(t *testing.T) {
 	}
 	if q := StopSQL("a", "2.11.2"); !strings.Contains(q, "_timescaledb_internal.stop_background_workers") {
 		t.Fatal(q)
+	}
+}
+
+func TestUnreachable(t *testing.T) {
+	for msg, want := range map[string]bool{
+		`psql: error: connection to server at "10.0.0.5", port 5432 failed: Connection timed out`:        true,
+		`psql: error: connection to server at "10.0.0.5", port 5432 failed: timeout expired`:             true,
+		`copy out x: exit status 2: could not receive data from server: Connection timed out`:            true,
+		`server closed the connection unexpectedly`:                                                      true,
+		`connection to server at "10.0.0.5" failed: FATAL:  the database system is starting up`:          true,
+		`connection to server at "10.0.0.5" failed: FATAL:  password authentication failed for user "x"`: false,
+		`connection to server at "10.0.0.5" failed: FATAL:  no pg_hba.conf entry for host "10.0.0.7"`:    false,
+		`connection to server at "10.0.0.5" failed: FATAL:  database "x" does not exist`:                 false,
+		`ERROR:  duplicate key value violates unique constraint "a_pkey"`:                                false,
+	} {
+		if got := unreachable(errors.New(msg)); got != want {
+			t.Errorf("%s: %v", msg, got)
+		}
+	}
+}
+
+func TestStillStuck(t *testing.T) {
+	a := syncProgress{Errors: 1, LSN: "0/1", Ready: 2}
+	for _, c := range []struct {
+		last, now syncProgress
+		want      int
+	}{
+		{syncProgress{}, a, 0},
+		{a, syncProgress{5, "0/1", 2}, 3},
+		{a, a, 2},
+		{a, syncProgress{5, "0/2", 2}, 0}, // a cut link: errors, but it got on
+		{a, syncProgress{5, "0/1", 3}, 0},
+	} {
+		if got := stillStuck(2, c.last, c.now); got != c.want {
+			t.Errorf("%+v %+v: %d", c.last, c.now, got)
+		}
+	}
+}
+
+func TestChangedMissing(t *testing.T) {
+	old := map[string]string{"a.x": "{1}"}
+	src := map[string]string{"a.x": "{1}", "a.n": "{5}", "a.t": "{2026-01-01}"}
+	if got := changedMissing(old, src, map[string]string{"a.n": "{5}", "a.t": "{2026-01-01}"}); len(got) != 0 {
+		t.Fatal(got)
+	}
+	got := changedMissing(old, src, map[string]string{"a.n": "{5}", "a.t": "{2026-01-02}", "a.q": "{0}"})
+	if len(got) != 2 || !strings.Contains(got[0], "a.q") || !strings.Contains(got[1], "a.t (existing rows have {2026-01-01}") {
+		t.Fatal(got)
+	}
+}
+
+func TestSplitViews(t *testing.T) {
+	l := []matview{{"slow", true}, {"a", true}, {"b", true}, {"empty", false}, {"unknown", true}}
+	now, later := splitViews(l, map[string]float64{"slow": 9, "a": 2, "b": 1})
+	if len(now) != 3 || now[0].Name != "a" || now[2].Name != "empty" || len(later) != 2 || later[0].Name != "slow" {
+		t.Fatalf("%v %v", now, later)
+	}
+}
+
+func TestMissingAccess(t *testing.T) {
+	src := &access{Logins: []string{"app", "ro"}, Members: []membership{{"readers", "ro"}}, Grants: []grant{{"app", "CONNECT"}}, Cron: true}
+	dst := &access{Logins: []string{"app"}, Grants: []grant{{"", "CONNECT"}}}
+	got := strings.Join(missingAccess(src, dst, "shop"), "\n")
+	for _, w := range []string{"use: ro", `GRANT "readers" TO "ro";`, `GRANT CONNECT ON DATABASE "shop" TO "app";`, `REVOKE CONNECT ON DATABASE "shop" FROM PUBLIC;`, "cron.job"} {
+		if !strings.Contains(got, w) {
+			t.Errorf("%q is not in\n%s", w, got)
+		}
+	}
+	src.Cron = false
+	if got := missingAccess(src, src, "shop"); len(got) != 0 {
+		t.Fatal(got)
+	}
+}
+
+// A hold stops a running stream in place and lets it go on.
+func TestHold(t *testing.T) {
+	e := &Engine{}
+	why := "no space"
+	var mu sync.Mutex
+	e.Pause = func(context.Context) string { mu.Lock(); defer mu.Unlock(); return why }
+	stop := e.watchPause(context.Background())
+	if e.Status().Waiting != "no space" {
+		t.Fatal("the reason is not shown")
+	}
+	var b strings.Builder
+	done := make(chan error, 1)
+	go func() { _, err := (&heldWriter{context.Background(), &e.hold, &b}).Write([]byte("x")); done <- err }()
+	select {
+	case <-done:
+		t.Fatal("written during a hold")
+	case <-time.After(50 * time.Millisecond):
+	}
+	stop()
+	if err := <-done; err != nil || b.String() != "x" || e.Status().Waiting != "" {
+		t.Fatalf("%v %q", err, b.String())
 	}
 }

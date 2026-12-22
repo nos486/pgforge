@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -251,6 +252,7 @@ REFRESH MATERIALIZED VIEW public.totals;`)
 		t.Fatalf("source:\n%s\ntarget:\n%s", src, dst)
 	}
 	t.Logf("both:\n%s", dst)
+	s.Switch.Notes = notAccess(s.Switch.Notes)
 	if len(s.Switch.Notes) != 1 || !strings.Contains(s.Switch.Notes[0], "start offset") {
 		t.Fatalf("notes: %q", s.Switch.Notes)
 	}
@@ -339,7 +341,7 @@ CREATE PROCEDURE public.load() LANGUAGE plpgsql AS $$ BEGIN LOOP
 	}
 	s := waitFor(t, e, "switch", 2*time.Minute, func(s Status) bool { return s.Switch.Finished != nil })
 	t.Logf("switch: %+v", *s.Switch)
-	if err := <-done; err != nil || !s.Switch.OK || len(s.Switch.Notes) > 0 {
+	if err := <-done; err != nil || !s.Switch.OK || len(notAccess(s.Switch.Notes)) > 0 {
 		t.Fatalf("switch: %v %+v", err, s.Switch)
 	}
 	const cmp = `SET TimeZone = 'UTC'; SELECT count(*), sum(hashtextextended(t::text, 0)), count(*) FILTER (WHERE v = 42) FROM public.m t; SELECT count(*), sum(hashtextextended(t::text, 0)), max(id) FROM public.p t; SELECT last_value FROM public.p_id_seq;`
@@ -450,6 +452,40 @@ CREATE PROCEDURE load() LANGUAGE plpgsql AS $$ BEGIN LOOP
 	if e.run.Slot != slot {
 		t.Fatal("the tables were synced again without a reason")
 	}
+	// A cut link ends the replication's connection, not the replication.
+	for range 3 {
+		if n := query(t, "src", "postgres", `SELECT count(pg_terminate_backend(active_pid)) FROM pg_replication_slots WHERE active;`); n == "0" {
+			t.Fatal("no replication connection")
+		}
+		time.Sleep(6 * time.Second)
+	}
+	waitFor(t, e, "in sync after a cut", time.Minute, inSync)
+	// A new column on the source stops the copy until it is here too, and
+	// loses nothing.
+	query(t, "src", db, `SET default_transaction_read_only = off; ALTER TABLE a ADD COLUMN n int DEFAULT 5; ALTER TABLE a ALTER COLUMN n SET DEFAULT 6; INSERT INTO a (id) VALUES (5000);`)
+	if err := <-done; err == nil || !strings.Contains(err.Error(), `"public"."a"`) {
+		t.Fatalf("new column: %v", err)
+	}
+	time.Sleep(6 * time.Second) // the apply worker fails meanwhile
+	query(t, "postgres", db, `SET default_transaction_read_only = off; ALTER TABLE a ADD COLUMN n int DEFAULT 6;`)
+	e = logical()
+	e.Opt.AcceptSchema = true
+	if err := e.Run(context.Background()); err == nil || !strings.Contains(err.Error(), "existing rows have {5}") {
+		t.Fatalf("another default for the existing rows: %v", err)
+	}
+	query(t, "postgres", db, `SET default_transaction_read_only = off; ALTER TABLE a DROP COLUMN n; ALTER TABLE a ADD COLUMN n int DEFAULT 5; ALTER TABLE a ALTER COLUMN n SET DEFAULT 6;`)
+	e = logical()
+	e.Opt.AcceptSchema = true
+	cancel, done = itStart(e)
+	waitFor(t, e, "in sync with the new column", time.Minute, inSync)
+	if e.run.Slot != slot {
+		t.Fatal("the tables were synced again after a new column")
+	}
+	for end := time.Now().Add(30 * time.Second); query(t, "postgres", db, `SELECT count(*), sum(n) FROM a;`) != "1001|5006"; time.Sleep(time.Second) {
+		if time.Now().After(end) {
+			t.Fatal(query(t, "postgres", db, `SELECT count(*), sum(n) FROM a;`))
+		}
+	}
 	// A failover of the target makes the tables start again. Here the old
 	// timeline is only in the record, with rows missing as after a failover to
 	// a replica that was behind.
@@ -474,7 +510,7 @@ CREATE PROCEDURE load() LANGUAGE plpgsql AS $$ BEGIN LOOP
 	}
 	s := waitFor(t, e, "switch", time.Minute, func(s Status) bool { return s.Switch.Finished != nil })
 	t.Logf("switch: %+v", *s.Switch)
-	if err := <-done; err != nil || !s.Switch.OK || len(s.Switch.Notes) > 0 {
+	if err := <-done; err != nil || !s.Switch.OK || len(notAccess(s.Switch.Notes)) > 0 {
 		t.Fatalf("switch: %v %+v", err, s.Switch)
 	}
 	const cmp = `SELECT count(*), sum(hashtextextended(t::text, 0)) FROM "S x"."Big t" t; SELECT count(*), sum(hashtextextended(t::text, 0)) FROM a t; SELECT last_value FROM "S x"."Big t_id_seq"; SELECT count(*) FROM pg_indexes WHERE schemaname IN ('public', 'S x'); SELECT conname, convalidated FROM pg_constraint WHERE contype = 'f' AND connamespace::regnamespace::text !~ '^_timescaledb';`
@@ -486,6 +522,13 @@ CREATE PROCEDURE load() LANGUAGE plpgsql AS $$ BEGIN LOOP
 	if n := query(t, "src", "postgres", `SELECT count(*) FROM pg_replication_slots;`); n != "0" {
 		t.Fatalf("%s slots are left on the source", n)
 	}
+}
+
+// notAccess leaves out what depends on the other roles of the two servers.
+func notAccess(l []string) []string {
+	return slices.DeleteFunc(slices.Clone(l), func(s string) bool {
+		return strings.HasPrefix(s, "roles that can log in") || strings.HasPrefix(s, "role memberships")
+	})
 }
 
 type testWriter struct{ t *testing.T }

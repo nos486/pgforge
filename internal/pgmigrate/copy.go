@@ -36,28 +36,7 @@ type job struct {
 
 // same reports whether the source piece is unchanged since the record.
 func (f fingerprint) same(now fingerprint) bool {
-	if f.Counters != now.Counters || f.Counters == "" {
-		return false
-	}
-	return f.Epoch == now.Epoch || countersSurvived(f.Counters)
-}
-
-// countersSurvived tells whether counters prove anything across a restart of
-// the source: a crash sets all of them to zero, a clean restart keeps them.
-func countersSurvived(c string) bool {
-	for _, chunk := range strings.Split(c, ",") {
-		some := false
-		for _, rel := range strings.Split(chunk, "/") {
-			f := strings.Split(rel, ":")
-			for i := 2; i < len(f); i++ {
-				some = some || f[i] != "0"
-			}
-		}
-		if !some {
-			return false
-		}
-	}
-	return true
+	return f == now && f.Counters != "" && !strings.HasPrefix(f.Epoch, "/")
 }
 
 // recopyAfter spaces the copies of a piece that keeps changing.
@@ -98,6 +77,11 @@ func (e *Engine) passN(ctx context.Context, final, unlogged bool) (int, error) {
 			return 0, err
 		}
 		st.LogicalBehind = logical.behind
+		problems := e.problems()
+		if logical.stuck != "" {
+			problems = append(problems, logical.stuck)
+		}
+		e.set(func(s *Status) { s.Problems = problems })
 	}
 	pause := map[string]*Pause{}
 	seen := map[pieceKey]bool{}
@@ -192,6 +176,10 @@ func (e *Engine) passN(ctx context.Context, final, unlogged bool) (int, error) {
 		st.Pauses = append(st.Pauses, *p)
 		st.PauseSeconds += p.Seconds
 	}
+	if t := e.refreshSeconds(); t > 0 {
+		st.Pauses = append(st.Pauses, Pause{Table: "materialized views", Seconds: t})
+		st.PauseSeconds += t
+	}
 	slices.SortFunc(st.Pauses, func(a, b Pause) int { return cmp.Or(cmp.Compare(b.Seconds, a.Seconds), cmp.Compare(a.Table, b.Table)) })
 	st.Pauses = st.Pauses[:min(len(st.Pauses), 50)]
 	e.set(func(s *Status) {
@@ -233,10 +221,14 @@ func (e *Engine) runJobs(ctx context.Context, jobs []job, final bool) error {
 		mu    sync.Mutex
 		first error
 	)
+	if !final && e.Pause != nil && len(jobs) > 0 {
+		stop := e.watchPause(ctx)
+		defer stop()
+	}
 	e.slots = make(chan struct{}, e.Opt.Workers)
 	alone := make(chan struct{}, 1) // one split table at a time: each holds a snapshot
 	for _, j := range jobs {
-		if err := e.mayStart(ctx, final); err != nil {
+		if e.hold.wait(ctx) != nil {
 			break
 		}
 		slot := e.slots
@@ -312,23 +304,6 @@ func (e *Engine) runJobs(ctx context.Context, jobs []job, final bool) error {
 	return ctx.Err()
 }
 
-// mayStart waits while the target needs a rest.
-func (e *Engine) mayStart(ctx context.Context, final bool) error {
-	for !final && e.Pause != nil {
-		why := e.Pause(ctx)
-		e.set(func(s *Status) { s.Waiting = why })
-		if why == "" {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(15 * time.Second):
-		}
-	}
-	return ctx.Err()
-}
-
 func (e *Engine) active(name string, on bool) {
 	e.set(func(s *Status) {
 		if on {
@@ -345,18 +320,19 @@ func (u *unit) target() *pgcopy.Table {
 }
 
 // stream copies one piece and returns the digest of what the source sent.
-func (e *Engine) stream(ctx context.Context, snap *pgcopy.Snapshot, u *unit, p pgcopy.Piece) (pgcopy.Digest, error) {
+// The statements of before run in the transaction that loads the rows.
+func (e *Engine) stream(ctx context.Context, snap *pgcopy.Snapshot, u *unit, p pgcopy.Piece, before ...string) (pgcopy.Digest, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	pr, pw := io.Pipe()
 	dg := pgcopy.NewDigestWriter()
 	out := make(chan error, 1)
 	go func() {
-		err := e.Src.CopyOut(ctx, snap, u.Table, p, io.MultiWriter(dg, pw))
+		err := e.Src.CopyOut(ctx, snap, u.Table, p, io.MultiWriter(dg, &heldWriter{ctx, &e.hold, pw}))
 		_ = pw.CloseWithError(err) // nil becomes io.EOF
 		out <- err
 	}()
-	err := e.Dst.CopyIn(ctx, pgcopy.Load{Into: u.into, Columns: u.CopyColumns()}, pr)
+	err := e.Dst.CopyIn(ctx, pgcopy.Load{Into: u.into, Columns: u.CopyColumns(), Before: before}, pr)
 	_ = pr.CloseWithError(errors.New("the load stopped"))
 	if err != nil {
 		cancel()
@@ -488,15 +464,28 @@ func (e *Engine) recheck(ctx context.Context, u *unit, p pgcopy.Piece, fp finger
 }
 
 // copyWhole replaces a plain table. A large one is read by several workers
-// in one snapshot.
+// in one snapshot, and a copy that was cut off goes on with the parts it has
+// when the table did not change since its start.
 func (e *Engine) copyWhole(ctx context.Context, u *unit, fp fingerprint) error {
 	start := time.Now()
-	// CASCADE is not needed: foreign keys come at the switch.
-	if _, err := e.Dst.Query(ctx, "BEGIN;\n"+pieceKey{u.key, "", ""}.deleteSQL()+";\nTRUNCATE "+u.into.SQL()+";\nCOMMIT;"); err != nil {
-		return err
+	var pt *parts
+	var have map[string]*pgcopy.Digest
+	if len(u.Pieces) > 1 {
+		pt = newParts(u, fp)
+		var err error
+		if have, err = e.loadParts(ctx, pt); err != nil {
+			return err
+		}
+	}
+	resumed := len(have) > 0
+	if !resumed {
+		// CASCADE is not needed: foreign keys come at the switch.
+		if _, err := e.Dst.Query(ctx, "BEGIN;\n"+pieceKey{u.key, "", ""}.deleteSQL()+";\n"+deleteParts(u.key)+";\nTRUNCATE "+u.into.SQL()+";\nCOMMIT;"); err != nil {
+			return err
+		}
 	}
 	var snap *pgcopy.Snapshot
-	if len(u.Pieces) > 1 {
+	if len(u.Pieces) > len(have) && len(u.Pieces) > 1 {
 		lock := []pgcopy.Rel{}
 		for _, p := range u.Pieces {
 			if !slices.Contains(lock, p.Rel) {
@@ -508,10 +497,27 @@ func (e *Engine) copyWhole(ctx context.Context, u *unit, fp fingerprint) error {
 			return err
 		}
 	}
-	sent, err := e.each(ctx, u.Pieces, func(ctx context.Context, p pgcopy.Piece) (pgcopy.Digest, error) { return e.stream(ctx, snap, u, p) })
+	sent, err := e.each(ctx, u.Pieces, func(ctx context.Context, p pgcopy.Piece) (pgcopy.Digest, error) {
+		if pt == nil {
+			return e.stream(ctx, snap, u, p)
+		}
+		return e.copyPart(ctx, snap, u, p, pt, have)
+	})
 	snap.Close()
 	if err != nil {
 		return err
+	}
+	if resumed {
+		// The parts come from different moments. They only fit together when
+		// nothing changed in between.
+		if ok, err := e.unchanged(ctx, u, fp); err != nil {
+			return err
+		} else if !ok {
+			if _, err := e.Dst.Query(ctx, deleteParts(u.key)+";"); err != nil {
+				return err
+			}
+			return errors.New("the table changed while its copy was interrupted, so it is copied from the start")
+		}
 	}
 	if u.Hyper != nil {
 		all := pgcopy.Piece{Rel: u.Rel, Kind: pgcopy.PieceAll, Compressed: len(u.Pieces) == 1 && u.Pieces[0].Compressed}
@@ -536,6 +542,10 @@ func (e *Engine) copyWhole(ctx context.Context, u *unit, fp fingerprint) error {
 	t := u.target()
 	got, err := e.each(ctx, pieces, func(ctx context.Context, p pgcopy.Piece) (pgcopy.Digest, error) { return e.digest(ctx, e.Dst, t, p) })
 	if err != nil {
+		return err
+	}
+	// Whatever the comparison says, these parts are used up.
+	if _, err := e.Dst.Query(ctx, deleteParts(u.key)+";"); err != nil {
 		return err
 	}
 	return e.saveVerified(ctx, &record{Rel: u.key, Fingerprint: fp, Digest: sent, Bytes: u.Size, Seconds: time.Since(start).Seconds(), CopiedAt: start.UTC()}, got)
@@ -611,6 +621,9 @@ func (e *Engine) finishCopy(ctx context.Context) error {
 	}
 	maps.Copy(e.run.Failed, failed)
 	if err := e.retryFailed(ctx); err != nil {
+		return err
+	}
+	if err := e.firstRefresh(ctx); err != nil {
 		return err
 	}
 	e.set(func(s *Status) { s.Problems = e.problems() })
