@@ -580,3 +580,22 @@ groups:
         expr: pgforge_config_last_apply_ok{cluster="{{ $c }}"} == 0
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "The last configuration rollout of {{ $c }} failed", runbook: "8b.8", runbook_url: "{{ $rb }}/ConfigApplyFailed" }
+
+  - name: {{ $c }}-client
+    interval: 15s
+    rules:
+      - alert: ClusterWriteFailed
+        expr: pgforge_probe_up{cluster="{{ $c }}",service="rw"} == 0
+        for: 30s
+        labels: { severity: critical, cluster: "{{ $c }}" }
+        annotations: { summary: "Clients cannot write to {{ $c }}: a test write through the virtual IP fails", runbook: "11.13", runbook_url: "{{ $rb }}/ClusterWriteFailed" }
+      - alert: ClusterReadFailed
+        expr: pgforge_probe_up{cluster="{{ $c }}",service="ro"} == 0
+        for: 1m
+        labels: { severity: warning, cluster: "{{ $c }}" }
+        annotations: { summary: "Clients cannot read from the replicas of {{ $c }} through the virtual IP", runbook: "11.13", runbook_url: "{{ $rb }}/ClusterReadFailed" }
+      - alert: ClusterSlowForClients
+        expr: pgforge_probe_duration_seconds{cluster="{{ $c }}"} > 1 and pgforge_probe_up{cluster="{{ $c }}"} == 1
+        for: 5m
+        labels: { severity: warning, cluster: "{{ $c }}" }
+        annotations: { summary: "A minimal {{ "{{ $labels.service }}" }} transaction on {{ $c }} takes {{ "{{ $value | humanizeDuration }}" }}", runbook: "11.21", runbook_url: "{{ $rb }}/ClusterSlowForClients" }

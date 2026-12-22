@@ -187,6 +187,10 @@ func healthySeries() series {
 	add("pgforge_config_drift_check_errors", "", flat(0))
 	add("pgforge_config_drift_checked_timestamp_seconds", "", ago(60))
 	add("pgforge_config_last_apply_ok", "", flat(1))
+	for _, k := range []string{"rw", "ro"} {
+		add("pgforge_probe_up", `service="`+k+`"`, flat(1))
+		add("pgforge_probe_duration_seconds", `service="`+k+`"`, flat(0.02))
+	}
 	add("pgforge_job_running", "", flat(0))
 
 	for _, j := range []string{"pgforge-controller", "victoriametrics", "vmalert", "alertmanager", "loki"} {
@@ -393,6 +397,9 @@ func TestRulesIT(t *testing.T) {
 		"TsdbCaggStale":           set(flat(9000), n("pgforge_tsdb_job_since_success_seconds", "pg-node1", ts)),
 		"ConfigApplyFailed":       set(flat(0), `pgforge_config_last_apply_ok{cluster="main"}`),
 
+		"ClusterWriteFailed":     set(flat(0), `pgforge_probe_up{cluster="main",service="rw"}`),
+		"ClusterReadFailed":      set(flat(0), `pgforge_probe_up{cluster="main",service="ro"}`),
+		"ClusterSlowForClients":  set(flat(2), `pgforge_probe_duration_seconds{cluster="main",service="rw"}`),
 		"RegistryDiskFilling":    set(flat(0.8), `pgforge_registry_disk_used_ratio{cluster="main"}`),
 		"RegistryDiskFull":       set(flat(0.95), `pgforge_registry_disk_used_ratio{cluster="main"}`),
 		"ControllerStandbyStale": set(ago(3600), `pgforge_controller_standby_last_sync_timestamp_seconds{standby="ctl2"}`),
