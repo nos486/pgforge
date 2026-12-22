@@ -33,6 +33,7 @@ import (
 	"github.com/nos486/pgforge/internal/bootstrap"
 	"github.com/nos486/pgforge/internal/doctor"
 	"github.com/nos486/pgforge/internal/orchestrator"
+	"github.com/nos486/pgforge/internal/render"
 	"github.com/nos486/pgforge/internal/sizing"
 	"github.com/nos486/pgforge/internal/spec"
 	"github.com/nos486/pgforge/internal/sshx"
@@ -755,6 +756,9 @@ func (s *Server) setupInstall(w http.ResponseWriter, r *http.Request) {
 	dial, login, pins := s.setupDial(), in.SSH, in.HostKeys
 	opts := bootstrap.Options{Force: in.Force, AllowSmall: in.Small, Packages: s.Packages}
 	s.startJob(w, r, "setup", c.Name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+		if err := s.openShared(ctx, c, conn, emit); err != nil {
+			return "", err
+		}
 		var failed []string
 		var mu sync.Mutex
 		var wg sync.WaitGroup
@@ -780,6 +784,34 @@ func (s *Server) setupInstall(w http.ResponseWriter, r *http.Request) {
 		}
 		return out, err
 	})
+}
+
+// openShared lets the new servers reach a controller server that already
+// serves another cluster: its firewall knows only the servers of that one,
+// and the new ones pull their agent from its registry.
+func (s *Server) openShared(ctx context.Context, c *spec.Cluster, conn *orchestrator.Conn, emit func(orchestrator.Event)) error {
+	if render.SameController == nil || len(render.SameController(c)) == 0 {
+		return nil
+	}
+	for _, sv := range c.With(spec.RoleController) {
+		n := conn.Nodes[sv.Name]
+		if n == nil {
+			continue
+		}
+		pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		_, err := n.Facts(pctx)
+		cancel()
+		if err != nil {
+			continue // the server is prepared from the start
+		}
+		emit(orchestrator.Event{Stage: "firewall", Node: sv.Name, Status: orchestrator.Started, Detail: "open the controller server for the new servers"})
+		if err := orchestrator.WriteFirewall(ctx, c, n, sv, s.ApplyOptions); err != nil {
+			emit(orchestrator.Event{Stage: "firewall", Node: sv.Name, Status: orchestrator.Failed, Detail: err.Error()})
+			return fmt.Errorf("the firewall of the controller server %s could not be opened for the new servers: %w", sv.Name, err)
+		}
+		emit(orchestrator.Event{Stage: "firewall", Node: sv.Name, Status: orchestrator.OK, Detail: "the new servers can reach the registry"})
+	}
+	return nil
 }
 
 // bootstrapOne prepares one server and reports each step as a job event.

@@ -390,17 +390,42 @@ func WriteServerFiles(ctx context.Context, c *spec.Cluster, n Node, server strin
 	return changed, err
 }
 
+// WriteFirewall writes and loads only the ruleset of one server. The
+// controller server of another cluster needs it before new servers can pull
+// their images from it.
+func WriteFirewall(ctx context.Context, c *spec.Cluster, n Node, s spec.Server, opt Options) error {
+	defer lockServer(s)()
+	files, err := render.Cluster(c)
+	if err != nil {
+		return err
+	}
+	opt.defaults()
+	fs := slices.DeleteFunc(slices.Clone(files[s.Name]), func(f render.File) bool {
+		return f.Path != render.NftablesPath && f.Path != render.FirewalldPath
+	})
+	if _, err := applyFiles(ctx, n, fs, nil); err != nil {
+		return err
+	}
+	return loadFirewall(ctx, n, c.FirewallOn(s), opt.FirewallConfirmSeconds)
+}
+
+func loadFirewall(ctx context.Context, n Node, backend string, seconds int) error {
+	if err := applyFirewall(ctx, n, backend, seconds); err != nil {
+		return err
+	}
+	if err := n.ConfirmFirewall(ctx); err != nil {
+		return fmt.Errorf("controller lost access after the new ruleset; it rolls back in %ds: %w", seconds, err)
+	}
+	return nil
+}
+
 // firewall loads the ruleset on each node and confirms it over a new
 // connection; an unconfirmed node rolls itself back.
 func (r *Rollout) firewall(ctx context.Context) error {
 	return r.forEach(ctx, "firewall", r.Cluster.Servers, func(ctx context.Context, s spec.Server) (string, error) {
 		defer lockServer(s)()
-		n := r.Nodes[s.Name]
-		if err := applyFirewall(ctx, n, r.Cluster.FirewallOn(s), r.Options.FirewallConfirmSeconds); err != nil {
+		if err := loadFirewall(ctx, r.Nodes[s.Name], r.Cluster.FirewallOn(s), r.Options.FirewallConfirmSeconds); err != nil {
 			return "", err
-		}
-		if err := n.ConfirmFirewall(ctx); err != nil {
-			return "", fmt.Errorf("controller lost access after the new ruleset; it rolls back in %ds: %w", r.Options.FirewallConfirmSeconds, err)
 		}
 		return "applied and confirmed", nil
 	})

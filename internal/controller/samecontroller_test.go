@@ -1,10 +1,13 @@
 package controller
 
 import (
+	"context"
 	"os"
 	"strings"
 	"testing"
 
+	"github.com/nos486/pgforge/internal/agent"
+	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/render"
 	"github.com/nos486/pgforge/internal/spec"
 )
@@ -34,4 +37,32 @@ func TestControllerFirewallCoversItsOtherClusters(t *testing.T) {
 			}
 		}
 	}
+
+	// A setup opens it before the new servers pull from the registry.
+	n := &firewallNode{okNode: okNode{make(chan struct{})}}
+	conn := &orchestrator.Conn{Nodes: map[string]orchestrator.Node{c.With(spec.RoleController)[0].Name: n}}
+	if err := s.openShared(context.Background(), c, conn, func(orchestrator.Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	if !n.confirmed || len(n.files) == 0 || !strings.Contains(string(n.files[0].Content), "10.10.0.111") {
+		t.Fatalf("confirmed %v, wrote %d files", n.confirmed, len(n.files))
+	}
+	for _, f := range n.files {
+		if f.Path != render.NftablesPath && f.Path != render.FirewalldPath {
+			t.Errorf("wrote %s", f.Path)
+		}
+	}
 }
+
+type firewallNode struct {
+	okNode
+	files     []agent.FileSpec
+	confirmed bool
+}
+
+func (n *firewallNode) Apply(_ context.Context, r agent.ApplyRequest) ([]agent.FileResult, error) {
+	n.files = r.Files
+	return nil, nil
+}
+
+func (n *firewallNode) ConfirmFirewall(context.Context) error { n.confirmed = true; return nil }
