@@ -1,6 +1,7 @@
 package render
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
@@ -122,6 +123,16 @@ func DCSSettings(c *spec.Cluster) map[string]any {
 	pg := m["postgresql"].(map[string]any)
 	delete(pg, "parameters")
 	return m
+}
+
+// DCSConfig is the whole cluster-wide configuration as Patroni keeps it in
+// the DCS, for a cluster that starts again on data it already has.
+func DCSConfig(c *spec.Cluster) ([]byte, error) {
+	params, err := ClusterParameters(c)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(plain(dcsSection(c, params)))
 }
 
 // Patroni renders /app/postgres/config/patroni.yml for one DB server (plan §9.1).

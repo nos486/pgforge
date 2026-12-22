@@ -18,6 +18,7 @@ import (
 	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/patroni"
 	"github.com/nos486/pgforge/internal/pgconfig"
+	"github.com/nos486/pgforge/internal/render"
 	"github.com/nos486/pgforge/internal/spec"
 )
 
@@ -542,7 +543,7 @@ func (s *Server) inPlaceJob(pc *pitrCtx, req *PITRRequest) jobFunc {
 
 		// 5. DCS
 		prefix := "/pgforge/" + pc.c.Scope() + "/"
-		if err := dcsDeletePrefix(ctx, pc.conn, pc.c, prefix); err != nil {
+		if err := dcsReset(ctx, pc.conn, pc.c); err != nil {
 			return fail("dcs", "", err, stoppedState+"; "+req.Node+" holds the restored data")
 		}
 		ev("dcs", "", orchestrator.OK, "removed %s (cluster state, leader and members)", prefix)
@@ -692,21 +693,54 @@ func repoLabel(repo int) string {
 	return fmt.Sprintf(" on repo%d", repo)
 }
 
-// dcsDeletePrefix removes every key under prefix through the etcd v3 JSON
-// gateway of the first member that answers. A variable for tests.
+// dcsDeletePrefix removes every key under prefix. A variable for tests.
 var dcsDeletePrefix = func(ctx context.Context, conn *orchestrator.Conn, c *spec.Cluster, prefix string) error {
+	end := []byte(prefix)
+	end[len(end)-1]++ // "/pgforge/pgf-x/" -> "/pgforge/pgf-x0": the whole prefix
+	if err := etcdCall(ctx, conn, c, "deleterange", map[string]string{
+		"key":       base64.StdEncoding.EncodeToString([]byte(prefix)),
+		"range_end": base64.StdEncoding.EncodeToString(end),
+	}); err != nil {
+		return fmt.Errorf("could not remove the cluster from etcd: %w", err)
+	}
+	return nil
+}
+
+// dcsPutConfig stores the cluster-wide Patroni configuration of c. Without
+// it a node that starts on restored data publishes the copy in that data:
+// the settings of the time of the backup. A variable for tests.
+var dcsPutConfig = func(ctx context.Context, conn *orchestrator.Conn, c *spec.Cluster) error {
+	cfg, err := render.DCSConfig(c)
+	if err != nil {
+		return err
+	}
+	if err := etcdCall(ctx, conn, c, "put", map[string]string{
+		"key":   base64.StdEncoding.EncodeToString([]byte("/pgforge/" + c.Scope() + "/config")),
+		"value": base64.StdEncoding.EncodeToString(cfg),
+	}); err != nil {
+		return fmt.Errorf("could not store the Patroni configuration in etcd: %w", err)
+	}
+	return nil
+}
+
+// dcsReset removes the cluster's state from etcd and leaves only the
+// configuration of next, the desired state it starts with again.
+func dcsReset(ctx context.Context, conn *orchestrator.Conn, next *spec.Cluster) error {
+	if err := dcsDeletePrefix(ctx, conn, next, "/pgforge/"+next.Scope()+"/"); err != nil {
+		return err
+	}
+	return dcsPutConfig(ctx, conn, next)
+}
+
+// etcdCall posts to the etcd v3 JSON gateway of the first member that answers.
+func etcdCall(ctx context.Context, conn *orchestrator.Conn, c *spec.Cluster, op string, req map[string]string) error {
 	if conn.HTTP == nil {
 		return errors.New("no etcd client")
 	}
-	end := []byte(prefix)
-	end[len(end)-1]++ // "/pgforge/pgf-x/" -> "/pgforge/pgf-x0": the whole prefix
-	body, _ := json.Marshal(map[string]string{
-		"key":       base64.StdEncoding.EncodeToString([]byte(prefix)),
-		"range_end": base64.StdEncoding.EncodeToString(end),
-	})
+	body, _ := json.Marshal(req)
 	var errs []string
 	for _, e := range c.With(spec.RoleEtcd) {
-		url := fmt.Sprintf("https://%s:%d/v3/kv/deleterange", e.IP, c.Network.Ports.EtcdClient)
+		url := fmt.Sprintf("https://%s:%d/v3/kv/%s", e.IP, c.Network.Ports.EtcdClient, op)
 		rq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 		if err != nil {
 			return err
@@ -725,7 +759,7 @@ var dcsDeletePrefix = func(ctx context.Context, conn *orchestrator.Conn, c *spec
 		}
 		return nil
 	}
-	return fmt.Errorf("could not remove the cluster from etcd: %s", strings.Join(errs, "; "))
+	return errors.New(strings.Join(errs, "; "))
 }
 
 type restorePointBody struct {

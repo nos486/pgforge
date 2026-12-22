@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -173,7 +174,12 @@ func TestPITR(t *testing.T) {
 		w.up, w.leader = map[string]bool{}, ""
 		return nil
 	}
-	t.Cleanup(func() { dcsDeletePrefix = saved })
+	savedPut := dcsPutConfig
+	dcsPutConfig = func(_ context.Context, _ *orchestrator.Conn, c *spec.Cluster) error {
+		w.log("dcs-config " + strconv.Itoa(c.PGMajor))
+		return nil
+	}
+	t.Cleanup(func() { dcsDeletePrefix, dcsPutConfig = saved, savedPut })
 
 	s := &Server{Store: st, Compat: cf, Token: "t0ken", Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)), BackupPoll: time.Millisecond,
 		ConfigOptions: pgconfig.Options{PollInterval: time.Millisecond, ConvergeTimeout: time.Second},
@@ -261,7 +267,7 @@ func TestPITR(t *testing.T) {
 		"restore-point pg-node2 pgforge_before_pitr",
 		"stop pg-node1", "stop pg-node3", "stop pg-node2", // replicas first, the primary last
 		"restore pg-node1 20261220-010000F registry.pgforge.local:5000/pgforge/postgres:18",
-		"dcs /pgforge/pgf-main/",
+		"dcs /pgforge/pgf-main/", "dcs-config 18",
 		"up pg-node1",
 		"backup full",
 		"up pg-node3", "reinit https://10.10.0.13:8008",

@@ -253,12 +253,21 @@ func (u *Upgrade) StartData(ctx context.Context, q UpgradeRequest, stopped func(
 	started := *run
 	go func() {
 		t0 := time.Now()
+		// The script renames pgdata, so uid 999 has to own the directory above
+		// it (Standards creates it as root).
+		_ = os.Chown(u.B.path(pgDataParentHost), 999, 999)
 		args := []string{"run", "--rm", "--name", upgradeContainer, "--network", "none", "--user", "999:999",
 			"-v", u.B.path(pgDataParentHost) + ":/var/lib/postgresql/data", "-v", u.B.path(pgWALHost) + ":/var/lib/postgresql/wal"}
 		args = append(args, q.env("/var/lib/postgresql/data", "/var/lib/postgresql/wal")...)
 		args = append(args, q.Image, "sh", "-ec", upgradeScript)
 		out, err := u.B.X.Exec(context.Background(), "docker", args...)
 		if err != nil {
+			// The whole script is in the command line; keep what it printed.
+			msg := err.Error()
+			if i := strings.LastIndex(msg, ": exit status "); i >= 0 {
+				msg = msg[i+2:]
+			}
+			err = fmt.Errorf("pg_upgrade failed: %s", tail(msg, 2000))
 			out += "\n" + u.revertFiles(q)
 		}
 		u.mu.Lock()

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -89,7 +90,12 @@ func TestMajorUpgrade(t *testing.T) {
 		w.up, w.leader = map[string]bool{}, ""
 		return nil
 	}
-	t.Cleanup(func() { dcsDeletePrefix = saved })
+	savedPut := dcsPutConfig
+	dcsPutConfig = func(_ context.Context, _ *orchestrator.Conn, c *spec.Cluster) error {
+		w.log("dcs-config " + strconv.Itoa(c.PGMajor))
+		return nil
+	}
+	t.Cleanup(func() { dcsDeletePrefix, dcsPutConfig = saved, savedPut })
 	runs, failPGU := map[string]*agent.UpgradeRun{}, false
 	s := &Server{Store: st, Compat: cf, Token: "t0ken", Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)), BackupPoll: time.Millisecond,
 		ConfigOptions: pgconfig.Options{PollInterval: time.Millisecond, ConvergeTimeout: time.Second},
@@ -141,7 +147,7 @@ func TestMajorUpgrade(t *testing.T) {
 	}
 	got := strings.Join(w.calls, " | ")
 	want := []string{"backup full", "restore-point pg-node2 pgforge_before_upgrade", "stop pg-node1", "stop pg-node3", "stop pg-node2",
-		"pg_upgrade pg-node2 timescaledb", "dcs", "up pg-node2", "commit pg-node2", "up repo", "backup stanza-upgrade", "backup full",
+		"pg_upgrade pg-node2 timescaledb", "dcs", "dcs-config 19", "up pg-node2", "commit pg-node2", "up repo", "backup stanza-upgrade", "backup full",
 		"stop pg-node3", "set-aside pg-node3", "up pg-node3"}
 	pos := 0
 	for _, c := range want {

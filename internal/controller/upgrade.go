@@ -450,6 +450,13 @@ func (s *Server) upgradeJob(uc *upgradeCtx, next *spec.Cluster, text string, b u
 			ev("restore-point", leader.Name, orchestrator.Skipped, "%v", err)
 		}
 
+		// The pull and the backup can take hours: the primary may have moved.
+		if cl, err := ex.State(ctx); err != nil {
+			return fail("pre-check", "", err, "nothing was changed")
+		} else if l, ok := cl.Leader(); !ok || l.Name != leader.Name || l.State != "running" {
+			return fail("pre-check", "", fmt.Errorf("%s is no longer the running primary; start the upgrade again", leader.Name), "nothing was changed")
+		}
+
 		// 3. stop, replicas first
 		order := append([]spec.Server(nil), dbs...)
 		sort.SliceStable(order, func(i, j int) bool { return order[j].Name == leader.Name && order[i].Name != leader.Name })
@@ -518,7 +525,7 @@ func (s *Server) upgradeJob(uc *upgradeCtx, next *spec.Cluster, text string, b u
 			}
 		}
 		prefix := "/pgforge/" + c.Scope() + "/"
-		if err := dcsDeletePrefix(ctx, uc.conn, c, prefix); err != nil {
+		if err := dcsReset(ctx, uc.conn, next); err != nil {
 			return fail("dcs", "", err, revertAll()+"; "+undoVersion())
 		}
 		ev("dcs", "", orchestrator.OK, "removed %s", prefix)
@@ -691,7 +698,7 @@ func (s *Server) upgradeRollback(w http.ResponseWriter, r *http.Request) {
 			return fail("store", "", err)
 		}
 		ev("store", "", orchestrator.OK, "version %d (PostgreSQL %d)", v, st.From)
-		if err := dcsDeletePrefix(ctx, uc.conn, old, "/pgforge/"+old.Scope()+"/"); err != nil {
+		if err := dcsReset(ctx, uc.conn, old); err != nil {
 			return fail("dcs", "", err)
 		}
 		kept := st.KeptReplica

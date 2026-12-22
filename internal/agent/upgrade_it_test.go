@@ -76,6 +76,7 @@ func TestUpgradeLive(t *testing.T) {
 	psql("17", "app", "INSERT INTO m SELECT now() - g * interval '1 hour', g FROM generate_series(1, 500) g")
 	stop()
 
+	_ = os.Chown(data, 0, 0) // as Standards creates it on a node
 	u := &Upgrade{B: &Backup{X: x, Root: root}}
 	stopped := func(context.Context) error { return nil }
 	req := UpgradeRequest{Image: image, OldMajor: 17, NewMajor: 18, Preload: "timescaledb", InitDB: initdb}
