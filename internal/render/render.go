@@ -342,6 +342,11 @@ func Server(c *spec.Cluster, s spec.Server) ([]File, error) {
 			return nil, err
 		}
 	}
+	jf, err := logicalJobs(c, s)
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, jf...)
 	rf, err := repo2Files(d)
 	if err != nil {
 		return nil, err
