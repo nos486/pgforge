@@ -61,6 +61,7 @@
       <div class="cap">Observe</div>
       <a data-nav="c:overview">Overview</a>
       <a data-nav="c:monitoring">Monitoring</a>
+      <a data-nav="c:logs" data-need="ops">Logs</a>
       <a data-nav="c:activity">Activity and locks</a>
       <a data-nav="c:queries" data-detail>Query insights</a>
       <div class="cap">Change</div>
@@ -357,6 +358,39 @@
         <thead><tr><th>Member</th><th>Role</th><th>State</th><th>Timeline</th><th>Lag</th><th>Pending restart</th><th></th></tr></thead>
         <tbody></tbody>
       </table>
+    </section>
+
+    <section data-page="c:logs" id="logsBox">
+      <div class="row"><h2>Logs</h2><span class="spacer"></span><span id="lgRange"></span></div>
+      <p class="help">What PostgreSQL and the other services wrote on every server, in one place. Pick a service and a server, or type a word to look for. Start with "Only problems" when something went wrong.</p>
+      <div id="lgOff" hidden>
+        <p>The central logs are off. When they are on, every server sends its logs to the controller, where they can be searched here.</p>
+        <div class="row">
+          <label for="lgDays">Keep for</label> <input id="lgDays" type="number" min="1" max="3650" value="14" size="5"> days
+          <button id="lgOn" class="primary" data-need="config.edit">Turn on the logs</button>
+        </div>
+      </div>
+      <div id="lgSearch" hidden>
+        <div class="row">
+          <select id="lgService" aria-label="Service"></select>
+          <select id="lgNode" aria-label="Server"></select>
+          <input id="lgText" placeholder="Text to look for" aria-label="Text to look for" autocomplete="off">
+          <label><input id="lgProblems" type="checkbox"> Only problems</label>
+          <button id="lgGo" class="primary">Search</button>
+          <label><input id="lgFollow" type="checkbox"> Follow</label>
+        </div>
+      </div>
+      <p id="lgMsg" class="muted"></p>
+      <div id="lgLines"></div>
+      <button id="lgOlder" hidden>Older lines</button>
+      <details id="lgSet" data-detail hidden>
+        <summary>Settings of the logs</summary>
+        <div class="grid2">
+          <label for="lgKeep">Keep for (days)</label><input id="lgKeep" type="number" min="1" max="3650">
+          <label for="lgRate">Limit for this cluster (MB per second)</label><input id="lgRate" type="number" min="1" max="1024">
+        </div>
+        <div class="row"><button id="lgSave" data-need="config.edit">Save</button> <button id="lgStop" data-need="config.edit">Turn off the logs</button></div>
+      </details>
     </section>
 
     <section data-page="c:monitoring" data-tab="Services" id="monitoringSlot">
@@ -1355,6 +1389,7 @@
 <script src="browser.js"></script>
 <script src="monitoring.js"></script>
 <script src="alertsettings.js"></script>
+<script src="logs.js"></script>
 <script src="alerts.js"></script>
 <script src="writes.js"></script>
 </body>

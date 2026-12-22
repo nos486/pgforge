@@ -152,7 +152,10 @@ async function alPut(change, msg) {
       }
       await new Promise((r) => setTimeout(r, 1000));
     }
-    if (cluster && cluster.name === name) await alLoad("keep");
+    if (cluster && cluster.name === name) {
+      await selectCluster(name); // the new version
+      await alLoad("keep");
+    }
     alSay(msg, "Saved and active.", "ok");
   } catch (e) {
     alSay(msg, e.message, "err");
