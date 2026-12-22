@@ -114,6 +114,11 @@ CREATE TABLE IF NOT EXISTS templates (
   author      TEXT NOT NULL,
   updated_at  TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS template_shares (
+  name       TEXT PRIMARY KEY,
+  actor      TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS scheduled_ops (
   id         TEXT PRIMARY KEY,
   cluster    TEXT NOT NULL,

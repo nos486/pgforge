@@ -484,6 +484,7 @@ async function start() {
     $("login").hidden = true;
     $("app").hidden = false;
     if (typeof loadSession === "function") loadSession();
+    if (typeof loadOverview === "function") loadOverview();
   } catch (e) {
     $("login").hidden = false;
     $("app").hidden = true;

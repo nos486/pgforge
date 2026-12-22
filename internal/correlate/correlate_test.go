@@ -21,10 +21,13 @@ func TestQueryAndCheck(t *testing.T) {
 	if _, err := Query("tps", `main"} or up{x="`); err == nil {
 		t.Fatal("label injection accepted")
 	}
-	for _, s := range Catalog {
-		if q, err := Query(s.Name, "c1"); err != nil || strings.Contains(q, "$C") {
+	for _, s := range append(append([]Series{}, Catalog...), Status...) {
+		if q, err := Query(s.Name, "c1"); err != nil || strings.Contains(q, "$C") || strings.Contains(q, "$L") || !strings.Contains(q, `cluster="c1"`) {
 			t.Fatalf("%s: %q %v", s.Name, q, err)
 		}
+	}
+	if q, _ := Query("alerts_critical", "c1"); q != `count(ALERTS{alertstate="firing",severity="critical",cluster="c1"})` {
+		t.Fatalf("%q", q)
 	}
 	ok := Request{Series: "tps", Cluster: "main", Start: 1000, End: 4600, Step: 60}
 	if err := ok.Check(); err != nil {
