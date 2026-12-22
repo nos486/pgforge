@@ -56,6 +56,15 @@ func (s *Server) pitrRoutes(mux *http.ServeMux) {
 		run, err := p.StartRestore(r.Context(), req)
 		busy(w, r, "in-place restore started: "+req.Target.String(), run, err)
 	})
+	mux.HandleFunc("POST /v1/pg/wal/move", func(w http.ResponseWriter, r *http.Request) {
+		var req WALMoveRequest
+		if err := decode(r, &req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		run, err := p.StartWALMove(r.Context(), req)
+		busy(w, r, "moving pg_wal to the WAL disk", run, err)
+	})
 	mux.HandleFunc("GET /v1/pitr/restore", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, p.RestoreStatus())
 	})
@@ -109,6 +118,13 @@ func (c *Client) PITRStopPostgres(ctx context.Context) error {
 func (c *Client) PITRRestoreStart(ctx context.Context, req PITRRestoreRequest) (*PITRRun, error) {
 	var out PITRRun
 	return &out, c.do(ctx, http.MethodPost, "/v1/pitr/restore", req, &out)
+}
+
+// WALMove starts to move pg_wal of a stopped node to the WAL disk;
+// PITRRestoreStatus follows it.
+func (c *Client) WALMove(ctx context.Context, req WALMoveRequest) (*PITRRun, error) {
+	var out PITRRun
+	return &out, c.do(ctx, http.MethodPost, "/v1/pg/wal/move", req, &out)
 }
 
 // PITRRestoreStatus reports the node's last in-place restore.

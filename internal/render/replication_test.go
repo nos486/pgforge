@@ -61,7 +61,7 @@ func TestNoRepositoryKeepsNoWAL(t *testing.T) {
 	if !strings.Contains(yml, "archive_command: /bin/true") || strings.Contains(yml, "restore_command") || strings.Contains(yml, "archive-push") {
 		t.Fatal("a repository is still used")
 	}
-	if !strings.Contains(yml, "- basebackup") || strings.Contains(yml, "- pgbackrest\n") {
+	if !strings.Contains(yml, "- pgforge_basebackup") || strings.Contains(yml, "- pgbackrest\n") {
 		t.Fatal("replicas are still restored from the repository")
 	}
 	if conf := standardFile(t, c, "pg-node1", "/app/pgbackrest/config/pgbackrest.conf"); strings.Contains(conf, "repo1-host") {

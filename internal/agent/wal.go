@@ -80,6 +80,7 @@ type WALReport struct {
 	OldestPrep    *time.Time   `json:"oldest_prepared"`
 	Disk          *FSUsage     `json:"disk,omitempty"`
 	Ballast       bool         `json:"ballast"`
+	Location      WALLocation  `json:"location"`
 	Findings      []WALFinding `json:"findings"`
 	// Replicas is the slot watch's last check (the primary only).
 	Replicas *ReplicaWALReport `json:"replicas,omitempty"`
@@ -107,7 +108,8 @@ const walSQL = `SELECT json_build_object(
   'prepared_xacts', (SELECT count(*) FROM pg_prepared_xacts),
   'oldest_prepared', (SELECT min(prepared) FROM pg_prepared_xacts))`
 
-// walDir is the host path of pg_wal (postgres-compose.yml mounts it there).
+// walDir is the host path of the WAL mount (postgres-compose.yml); pg_wal
+// links to a directory on it. locateWAL says where it really is.
 const walDir = "app/postgres/data/wal"
 
 // BallastPath is the emergency file of plan §11.8: an operator deletes it
@@ -129,14 +131,14 @@ func (o *Ops) WAL(ctx context.Context, root string, statfs func(string) (FSUsage
 		r.Slots = []WALSlot{}
 	}
 	if statfs != nil {
-		if u, err := statfs(filepath.Join(root, walDir)); err == nil {
-			u.Path = "/" + walDir
+		if u, err := walFS(root, statfs); err == nil {
 			r.Disk = &u
 		}
 	}
 	if _, err := os.Stat(filepath.Join(root, BallastPath)); err == nil {
 		r.Ballast = true
 	}
+	r.Location = locateWAL(root)
 	r.Findings = DiagnoseWAL(&r)
 	return &r, nil
 }
@@ -250,6 +252,9 @@ func DiagnoseWAL(r *WALReport) []WALFinding {
 		f = append(f, WALFinding{"warning", "wal_keep_size is large",
 			fmt.Sprintf("wal_keep_size is %s on a %s WAL disk", gib(r.Settings.WALKeepSize), gib(int64(r.Disk.SizeBytes))),
 			"Lower wal_keep_size; replicas catch up from the archive."})
+	}
+	if x, ok := r.Location.finding(); ok {
+		f = append(f, x)
 	}
 	if len(f) == 0 && r.WALBytes > 2*limit+r.Settings.WALKeepSize {
 		f = append(f, WALFinding{"info", "WAL volume above max_wal_size",

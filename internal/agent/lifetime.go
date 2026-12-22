@@ -260,7 +260,7 @@ func (o *Ops) LifetimePreview(ctx context.Context, root string, req LifetimeRequ
 	if u, err := statfs(filepath.Join(root, "app/postgres/data/pgdata")); err == nil {
 		f.DataDisk = &u
 	}
-	if u, err := statfs(filepath.Join(root, walDir)); err == nil {
+	if u, err := walFS(root, statfs); err == nil {
 		f.WALDisk = &u
 	}
 	p := EvaluateLifetime(req, f)

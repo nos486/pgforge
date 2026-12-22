@@ -443,20 +443,18 @@ func (u *Upgrade) Finalize(ctx context.Context, oldMajor, newMajor int) (string,
 	if rb, _ := filepath.Glob(u.B.path(filepath.Join(pgDataParentHost, "pgdata.pg"+strconv.Itoa(newMajor)+"*"))); len(rb) > 0 {
 		done = append(done, "kept "+strings.Join(rb, ", ")+" (set aside by a rollback; delete it by hand when it is not needed)")
 	}
-	walRoot := u.B.path(pgWALHost)
-	// The new cluster's WAL lives in wal/pg<new>; the old one's at the root.
+	// The WAL of the old major is at the root of the mount or in wal/pg<old>*.
 	link, _ := os.Readlink(filepath.Join(cur, "pg_wal"))
-	if strings.HasSuffix(link, "/pg"+strconv.Itoa(newMajor)) {
-		entries, _ := os.ReadDir(walRoot)
-		n := 0
-		for _, e := range entries {
-			if oldWALRE.MatchString(e.Name()) || (e.IsDir() && (e.Name() == "archive_status" || e.Name() == "summaries")) {
-				if os.RemoveAll(filepath.Join(walRoot, e.Name())) == nil {
-					n++
-				}
+	if strings.HasPrefix(link, walMountContainer+"/") {
+		if n := removeRootWAL(u.B.Root); n > 0 {
+			done = append(done, fmt.Sprintf("removed %d old WAL entries", n))
+		}
+		dirs, _ := filepath.Glob(filepath.Join(u.B.path(pgWALHost), "pg"+strconv.Itoa(oldMajor)+"*"))
+		for _, d := range dirs {
+			if filepath.Base(d) != filepath.Base(link) && os.RemoveAll(d) == nil {
+				done = append(done, "removed "+d)
 			}
 		}
-		done = append(done, fmt.Sprintf("removed %d old WAL entries", n))
 	}
 	if len(done) == 0 {
 		return "nothing left to remove", nil

@@ -52,7 +52,7 @@ func good(t *testing.T) *Evidence {
 		Conversions:      Got([]string{}),
 	}
 	for _, s := range c.Servers {
-		e.Disks[s.Name] = Got(&agent.DiskGuardState{Paths: []agent.FSUsage{{Path: "/app", UsedRatio: .4}}})
+		e.Disks[s.Name] = Got(&agent.DiskGuardState{WAL: &agent.WALLocation{}, Paths: []agent.FSUsage{{Path: "/app", UsedRatio: .4}}})
 		e.Facts[s.Name] = Got(agent.Facts{CPUs: 16, MemTotalMB: 64000, Watchdog: true})
 		e.Certs[s.Name] = Got([]Cert{{Node: s.Name, Path: "/app/tls/server.crt", DaysLeft: 200, OK: true}})
 	}
@@ -191,6 +191,9 @@ func TestChecks(t *testing.T) {
 			e.Disks["repo"] = Got(&agent.DiskGuardState{Paths: []agent.FSUsage{{Path: "/a", UsedRatio: .2}, {Path: "/b", UsedRatio: .9}}})
 		}, Fail, "repo (/b, 90% used)"},
 		{"one disk unread", "capacity.disk", func(e *Evidence) { e.Disks["repo"] = Missing[*agent.DiskGuardState](down) }, Unknown, "repo"},
+		{"wal on the data disk", "capacity.wal_disk", func(e *Evidence) {
+			e.Disks["pg-node2"] = Got(&agent.DiskGuardState{WAL: &agent.WALLocation{InData: true, OtherDisk: true}})
+		}, Fail, "pg-node2"},
 		{"small server", "capacity.hardware", func(e *Evidence) { e.Facts["pg-node1"] = Got(agent.Facts{CPUs: 2, MemTotalMB: 4000}) }, Fail, "pg-node1 (2 CPU"},
 		{"tuning", "capacity.tuning", func(e *Evidence) { e.Tuning = Got([]advisor.Suggestion{{Level: "warning"}}) }, Fail, "1 warning"},
 		{"lab", "config.profile", func(e *Evidence) { e.Cluster.Profile = spec.ProfileLab }, Fail, "lab"},

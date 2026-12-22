@@ -962,8 +962,10 @@ func (p *PITR) inPlace(ctx context.Context, req PITRRestoreRequest) (string, err
 		"-e", "PGBACKREST_CONFIG=/etc/pgbackrest/pgbackrest.conf",
 	}
 	started := time.Now()
+	oldLink, _ := os.Readlink(p.B.path(pgDataHost + "/pg_wal"))
 	args := append([]string{"run", "--rm", "--network", "host", "--user", "999:999"}, mounts...)
-	args = append(args, req.Image, "pgbackrest", "--stanza="+req.Stanza, "--delta", "--log-level-console=info")
+	// The link is not restored by itself: pg_wal would become a directory on the data disk.
+	args = append(args, req.Image, "pgbackrest", "--stanza="+req.Stanza, "--delta", "--link-map=pg_wal="+walTarget(p.B.Root, req.PGMajor), "--log-level-console=info")
 	args = append(args, req.Target.restoreArgs(req.Set)...)
 	args = append(args, "restore")
 	out, err := x.Exec(ctx, "docker", args...)
@@ -972,6 +974,9 @@ func (p *PITR) inPlace(ctx context.Context, req PITRRestoreRequest) (string, err
 		return log.String(), fmt.Errorf("pgbackrest restore failed: %w", err)
 	}
 	step("restore took %s", time.Since(started).Round(time.Second))
+	if oldLink == walMountContainer {
+		step("removed %d WAL files of the old data", removeRootWAL(p.B.Root))
+	}
 
 	_, _ = x.Exec(context.Background(), "docker", "rm", "-f", pitrRecoverName)
 	// Socket only; archiving stays as configured so the new timeline's

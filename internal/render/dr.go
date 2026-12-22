@@ -66,11 +66,11 @@ func drArchiveGet(c *spec.Cluster) string {
 func replicaMethods(c *spec.Cluster) []string {
 	switch {
 	case c.DRArchiveEnabled():
-		return []string{DRReplicaMethod, "basebackup"}
+		return []string{DRReplicaMethod, CloneMethod}
 	case c.IsStandbyCluster(), !c.HasArchive():
-		return []string{"basebackup"}
+		return []string{CloneMethod}
 	}
-	return []string{"pgbackrest", "basebackup"}
+	return []string{"pgbackrest", CloneMethod}
 }
 
 // drReplicaMethod defines DRReplicaMethod on a DR site with an archive.
@@ -79,8 +79,8 @@ func drReplicaMethod(c *spec.Cluster) omap {
 		return nil
 	}
 	return omap{{DRReplicaMethod, omap{
-		{"command", fmt.Sprintf("pgbackrest --config=%s --stanza=%s --delta --process-max=%d restore",
-			drSourceInContainer, c.DR.StandbyOf.Archive.Stanza, c.Backup.ProcessMax)},
+		{"command", fmt.Sprintf("%s restore --config=%s --stanza=%s --delta --process-max=%d",
+			cloneScript, drSourceInContainer, c.DR.StandbyOf.Archive.Stanza, c.Backup.ProcessMax)},
 		{"keep_data", true},
 		{"no_params", true},
 		{"no_leader", true},
@@ -99,12 +99,12 @@ func standbyCluster(c *spec.Cluster) omap {
 	if so.Source == spec.DRSourceStream {
 		m = append(m, kv{"host", so.Host}, kv{"port", so.Port}, kv{"primary_slot_name", so.SlotName})
 	}
-	methods := []string{"basebackup"}
+	methods := []string{CloneMethod}
 	switch {
 	case c.DRArchiveEnabled() && so.Source == spec.DRSourceArchive:
 		methods = []string{DRReplicaMethod}
 	case c.DRArchiveEnabled():
-		methods = []string{DRReplicaMethod, "basebackup"}
+		methods = []string{DRReplicaMethod, CloneMethod}
 	}
 	m = append(m, kv{"create_replica_methods", methods})
 	if c.DRArchiveEnabled() {

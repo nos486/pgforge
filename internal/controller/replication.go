@@ -191,6 +191,9 @@ func (s *Server) replicationState(ctx context.Context, c *spec.Cluster) (*Replic
 		}
 		if r := reports[i]; r != nil && errs[i] == nil {
 			x.Disk, x.WALBytes = r.Disk, r.WALBytes
+			if r.Location.InData && r.Location.OtherDisk {
+				add(spec.Warning, "wal.location", "%s keeps its WAL on the data disk, and the WAL disk is unused: move it under Activity, WAL and disk", sv.Name)
+			}
 			// A server that never becomes primary keeps no WAL for others.
 			if r.Disk != nil && pol.Budget.Peak >= 0 && (sv.Promotable() || sv.Name == v.Primary) {
 				free := int64(r.Disk.AvailBytes) + r.WALBytes - pol.Budget.Peak

@@ -51,7 +51,7 @@ func (r *Rollout) RunReplication(ctx context.Context) error {
 		}
 		r.emit("files", s.Name, Started, "")
 		cctx, cancel := context.WithTimeout(ctx, time.Minute)
-		_, err := applyFiles(cctx, r.Nodes[s.Name], files, r.Secrets)
+		_, err := applyFiles(cctx, r.Nodes[s.Name], render.WithCloneScript(files, after[s.Name]), r.Secrets)
 		if err == nil && set[patroniYML] && r.Patroni != nil {
 			err = r.Patroni.Reload(cctx, r.patroniURL(s, ""))
 		}

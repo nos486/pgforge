@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"path/filepath"
 	"strings"
 )
 
@@ -92,7 +91,7 @@ func (m *Monitor) postgres(ctx context.Context, p *promText) {
 	g("background_workers_max", "max_worker_processes.", s.MaxWorkers)
 	p.counter("pgforge_pg_wal_position_bytes", "WAL written so far (replayed, on a replica).", s.WALPosition)
 	g("wal_dir_bytes", "Size of pg_wal.", s.WALBytes)
-	if u, err := statfs(filepath.Join(m.Root, walDir)); err == nil {
+	if u, err := walFS(m.Root, statfs); err == nil {
 		g("wal_fs_size_bytes", "Size of the filesystem that holds pg_wal.", float64(u.SizeBytes))
 	}
 	if s.ArchiveOn {

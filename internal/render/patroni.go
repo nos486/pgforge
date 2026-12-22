@@ -3,6 +3,7 @@ package render
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 
@@ -206,7 +207,7 @@ func Patroni(c *spec.Cluster, s spec.Server) ([]byte, error) {
 				omap{{"locale-provider", "icu"}},
 				omap{{"icu-locale", "en-US"}},
 				"data-checksums",
-				omap{{"waldir", "/var/lib/postgresql/wal"}},
+				omap{{"waldir", walDir(c)}},
 			}},
 			{"post_bootstrap", "/etc/patroni/callbacks/post_bootstrap.sh"},
 		}},
@@ -228,12 +229,14 @@ func Patroni(c *spec.Cluster, s spec.Server) ([]byte, error) {
 			{"parameters", sortedParams(local)},
 			{"create_replica_methods", replicaMethods(c)},
 			{"pgbackrest", omap{
-				{"command", fmt.Sprintf("pgbackrest --stanza=%s --delta --process-max=%d restore", c.Backup.Stanza, c.Backup.ProcessMax)},
+				{"command", fmt.Sprintf("%s restore --stanza=%s --delta --process-max=%d", cloneScript, c.Backup.Stanza, c.Backup.ProcessMax)},
 				{"keep_data", true},
 				{"no_params", true},
 				{"no_leader", true},
 			}},
-			{"basebackup", omap{{"checkpoint", "fast"}, {"max-rate", "200M"}}},
+			{CloneMethod, omap{{"command", cloneScript + " basebackup"}, {"keep_data", true}}},
+			// Patroni's own method, for "reinit --from-leader".
+			{"basebackup", omap{{"checkpoint", "fast"}, {"max-rate", "200M"}, {"waldir", walDir(c)}}},
 			{"remove_data_directory_on_rewind_failure", false},
 			{"remove_data_directory_on_diverged_timelines", false},
 			{"callbacks", omap{{"on_role_change", "/etc/patroni/callbacks/on_role_change.sh"}}},
@@ -254,6 +257,38 @@ func Patroni(c *spec.Cluster, s spec.Server) ([]byte, error) {
 		"# After bootstrap, bootstrap.dcs is ignored: cluster-wide settings change only via PATCH /config.\n"
 	return append([]byte(header), out...), nil
 }
+
+// CloneMethod copies a running server with pg_basebackup. Unlike Patroni's
+// basebackup it can also replace data whose WAL is on the mount point itself.
+const CloneMethod = "pgforge_basebackup"
+
+const (
+	cloneScript     = "/etc/patroni/callbacks/clone_replica.sh"
+	cloneScriptHost = "/app/postgres/config/callbacks/clone_replica.sh"
+	patroniFile     = "/app/postgres/config/patroni.yml"
+)
+
+// WithCloneScript adds the script that patroni.yml calls, when some of a
+// server's files are written and patroni.yml is one of them: a server set up
+// by an older PGForge may not have it yet.
+func WithCloneScript(some, all []File) []File {
+	has := func(p string) bool {
+		return slices.ContainsFunc(some, func(f File) bool { return f.Path == p })
+	}
+	if !has(patroniFile) || has(cloneScriptHost) {
+		return some
+	}
+	for _, f := range all {
+		if f.Path == cloneScriptHost {
+			return append([]File{f}, some...)
+		}
+	}
+	return some
+}
+
+// walDir is a directory on the WAL mount, not the mount point: Patroni and
+// PostgreSQL's tools remove and create it.
+func walDir(c *spec.Cluster) string { return fmt.Sprintf("/var/lib/postgresql/wal/pg%d", c.PGMajor) }
 
 // DynamicConfig returns the DCS dynamic configuration body that the controller
 // sends with PATCH /config when cluster-wide settings change (plan §8b.1, §8b.4).

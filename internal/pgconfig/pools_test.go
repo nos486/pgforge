@@ -158,7 +158,7 @@ func TestFailoverPriorityChange(t *testing.T) {
 	if err := e.Apply(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(s.files) != 1 || !strings.HasSuffix(s.files[0], "patroni.yml") {
+	if len(s.files) != 2 || !strings.HasSuffix(s.files[1], "patroni.yml") {
 		t.Fatalf("files %v", s.files)
 	}
 }

@@ -247,7 +247,7 @@ func TestPITRInPlace(t *testing.T) {
 	all := strings.Join(x.lines(), "\n")
 	for _, want := range []string{
 		"-v /app/postgres/data/pgdata:/var/lib/postgresql/data/pgdata -v /app/postgres/data/wal:/var/lib/postgresql/wal",
-		"pgbackrest --stanza=pgf-main --delta --log-level-console=info --set=20261220-010000F --type=lsn --target=1/5000000 --target-action=promote restore",
+		"pgbackrest --stanza=pgf-main --delta --link-map=pg_wal=/var/lib/postgresql/wal/pg18 --log-level-console=info --set=20261220-010000F --type=lsn --target=1/5000000 --target-action=promote restore",
 		"run -d --name pgforge-pitr-recover --network host",
 		"-c listen_addresses= -c unix_socket_directories=/tmp",
 		"docker stop -t 300 pgforge-pitr-recover",
