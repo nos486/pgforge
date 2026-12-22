@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -45,6 +46,9 @@ type Options struct {
 	AcceptProblems bool `json:"accept_problems,omitempty"`
 	// AcceptSchema takes over a schema change that was also made on the target.
 	AcceptSchema bool `json:"accept_schema,omitempty"`
+	// Logical keeps the plain tables of the source's publication in sync with
+	// logical replication instead of copying them again when they change.
+	Logical bool `json:"logical,omitempty"`
 }
 
 // Engine runs one migration.
@@ -54,7 +58,10 @@ type Engine struct {
 	Src, Dst, Admin pgcopy.DB
 	// SourceID names the source, so that a run never continues with another one.
 	SourceID string
-	Opt      Options
+	// SubConn is the source's connection string with its password, for a
+	// subscription.
+	SubConn string
+	Opt     Options
 	// Pause returns why no piece may start now ("" when it may), for example
 	// because the target's disk is filling up. It may be nil.
 	Pause func(ctx context.Context) string
@@ -107,6 +114,22 @@ type Status struct {
 	LastPass       *time.Time `json:"last_pass,omitempty"`
 	Active         []string   `json:"active,omitempty"`
 	Switch         *Switch    `json:"switch,omitempty"`
+
+	// Pauses are the tables that change, with the time the switch needs to
+	// copy them again, longest first. PauseSeconds is for all of them.
+	Pauses       []Pause `json:"pauses,omitempty"`
+	PauseSeconds float64 `json:"pause_seconds,omitempty"`
+	// Logical are the tables kept in sync by logical replication.
+	Logical       []string `json:"logical,omitempty"`
+	LogicalReady  int      `json:"logical_ready,omitempty"`
+	LogicalBehind int64    `json:"logical_behind,omitempty"` // bytes of WAL
+}
+
+// Pause is what one table adds to the switch, measured at its last copy.
+type Pause struct {
+	Table   string  `json:"table"`
+	Bytes   int64   `json:"bytes"`
+	Seconds float64 `json:"seconds"`
 }
 
 // Switch is the last switch attempt.
@@ -140,6 +163,8 @@ func (e *Engine) Status() Status {
 	s := e.st
 	s.Problems = append([]string(nil), s.Problems...)
 	s.Active = append([]string(nil), s.Active...)
+	s.Pauses = append([]Pause(nil), s.Pauses...)
+	s.Logical = append([]string(nil), s.Logical...)
 	if s.Switch != nil {
 		c := *s.Switch
 		c.Notes = append([]string(nil), c.Notes...)
@@ -202,6 +227,32 @@ type fatal struct{ error }
 
 func (f fatal) Unwrap() error { return f.error }
 
+// patiently tries a first step again while a server cannot be reached, so
+// that a copy which continues by itself survives an outage of the source.
+func (e *Engine) patiently(ctx context.Context, step func(context.Context) error) error {
+	for i := 1; ; i++ {
+		err := step(ctx)
+		if err == nil || ctx.Err() != nil || i == maxFailures || !unreachable(err) {
+			return err
+		}
+		e.set(func(s *Status) { s.Error = err.Error() })
+		select {
+		case <-ctx.Done():
+			return errors.New("stopped")
+		case <-time.After(min(e.Every, time.Duration(i)*15*time.Second)):
+		}
+	}
+}
+
+func unreachable(err error) bool {
+	for _, s := range []string{"connection to server", "Connection refused", "the database system is", "is not running", "server closed the connection", "terminating connection"} {
+		if strings.Contains(err.Error(), s) && !strings.Contains(err.Error(), "authentication failed") && !strings.Contains(err.Error(), "does not exist") {
+			return true
+		}
+	}
+	return false
+}
+
 // Run works until the switch is done, ctx ends or an error needs the user.
 // Calling it again on the same target continues where it stopped.
 func (e *Engine) Run(ctx context.Context) (err error) {
@@ -217,7 +268,7 @@ func (e *Engine) Run(ctx context.Context) (err error) {
 			}
 		})
 	}()
-	if err := e.prepare(ctx); err != nil {
+	if err := e.patiently(ctx, e.prepare); err != nil {
 		return err
 	}
 	if e.run.Phase == PhaseSwitched {
@@ -238,6 +289,9 @@ func (e *Engine) Run(ctx context.Context) (err error) {
 			s.Switch.Finished, s.Switch.OK, s.Switch.Step, s.Switch.Notes = &now, true, "", e.problems()
 		})
 		return e.afterSwitch(ctx)
+	}
+	if err := e.patiently(ctx, e.startLogical); err != nil {
+		return err
 	}
 	for failures := 0; ; {
 		pctx, end := context.WithCancel(ctx)
@@ -278,7 +332,7 @@ func (e *Engine) Run(ctx context.Context) (err error) {
 				}
 			})
 			if !complete {
-				wait = time.Second // more pieces appeared or a table must be copied again
+				wait = min(wait, 5*time.Second) // more pieces appeared or a table must be copied again
 			}
 		}
 		select {

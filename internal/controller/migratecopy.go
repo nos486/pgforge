@@ -35,6 +35,7 @@ type migrationRun struct {
 	Since    time.Time `json:"since"`
 	// Accepted problems stay accepted when the copy is started again.
 	AcceptProblems bool `json:"accept_problems,omitempty"`
+	Logical        bool `json:"logical,omitempty"`
 	// Error is why the copy stopped by itself.
 	Error string `json:"error,omitempty"`
 }
@@ -149,6 +150,8 @@ func (s *Server) startMigrationCopy(w http.ResponseWriter, r *http.Request) {
 		Workers        int    `json:"workers"`
 		AcceptProblems bool   `json:"accept_problems"`
 		AcceptSchema   bool   `json:"accept_schema"`
+		// Logical is kept when it is left out.
+		Logical *bool `json:"logical"`
 	}
 	if !decodeStrict(w, r, &req) {
 		return
@@ -175,6 +178,9 @@ func (s *Server) startMigrationCopy(w http.ResponseWriter, r *http.Request) {
 		if req.Workers == 0 {
 			req.Workers = run.Workers
 		}
+		if req.Logical == nil {
+			req.Logical = &run.Logical
+		}
 	} else {
 		rep, err := s.migrationReport(r.Context(), c.Name, name)
 		if err != nil {
@@ -192,8 +198,9 @@ func (s *Server) startMigrationCopy(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	logical := req.Logical != nil && *req.Logical
 	start := agent.MigrationCopyRequest{Source: src, Database: req.Database,
-		Options: pgmigrate.Options{Workers: req.Workers, AcceptProblems: req.AcceptProblems, AcceptSchema: req.AcceptSchema}}
+		Options: pgmigrate.Options{Workers: req.Workers, AcceptProblems: req.AcceptProblems, AcceptSchema: req.AcceptSchema, Logical: logical}}
 	if err := start.Validate(); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -229,7 +236,7 @@ func (s *Server) startMigrationCopy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, err)
 		return
 	}
-	run = &migrationRun{Database: start.Database, Workers: start.Options.Workers, Want: "run", By: actor(r), Since: time.Now().UTC(), AcceptProblems: req.AcceptProblems}
+	run = &migrationRun{Database: start.Database, Workers: start.Options.Workers, Want: "run", By: actor(r), Since: time.Now().UTC(), AcceptProblems: req.AcceptProblems, Logical: logical}
 	if err := s.putMigrationRun(r.Context(), c.Name, name, actor(r), run); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -405,5 +412,5 @@ func (s *Server) resumeMigration(ctx context.Context, cluster, name string, src 
 	}
 	s.Log.Info("continuing a migration", "cluster", cluster, "source", name)
 	return n.MigrationCopyStart(ctx, agent.MigrationCopyRequest{Source: src, Database: run.Database,
-		Options: pgmigrate.Options{Workers: run.Workers, AcceptProblems: run.AcceptProblems}})
+		Options: pgmigrate.Options{Workers: run.Workers, AcceptProblems: run.AcceptProblems, Logical: run.Logical}})
 }

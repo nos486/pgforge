@@ -4,11 +4,14 @@
 package migrate
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/nos486/pgforge/internal/agent"
+	"github.com/nos486/pgforge/internal/pgcopy"
+	"github.com/nos486/pgforge/internal/pgmigrate"
 )
 
 // Severities of a finding.
@@ -100,7 +103,7 @@ func Check(src *agent.MigrationFacts, dst *agent.MigrationTarget, database strin
 		add(Blocker, "privilege", "GRANT USAGE on the schemas and SELECT on the tables, or GRANT pg_read_all_data (PostgreSQL 14+)", "the user cannot read %d table(s): %s", len(closed), list(closed))
 	}
 	if len(big) > 0 {
-		add(Warning, "table.big", "plan the pause of the switch for these tables", "%d plain table(s) over 10 GB get changes. A changed plain table is copied again as a whole during the switch: %s", len(big), list(big))
+		add(Warning, "table.big", "keep them in sync with logical replication, or plan the pause of the switch for them", "%d plain table(s) over 10 GB get changes. A changed plain table is copied again as a whole during the switch: %s", len(big), list(big))
 	}
 	if src.LargeObjects > 0 {
 		add(Warning, "large_objects", "", "%d large objects are not copied; move them by hand", src.LargeObjects)
@@ -149,11 +152,46 @@ type Estimate struct {
 	NewestBytes   int64   `json:"newest_bytes"` // the newest chunk of every hypertable
 	SwitchSeconds float64 `json:"switch_seconds"`
 	Workers       int     `json:"workers"`
+	// Tables are the tables that change, with what the switch has to copy.
+	Tables []TablePause `json:"tables"`
+}
+
+// TablePause is how long writes stop for one table.
+type TablePause struct {
+	Table   string  `json:"table"`
+	Kind    string  `json:"kind"` // hypertable or table
+	Bytes   int64   `json:"bytes"`
+	Seconds float64 `json:"seconds"`
+	// Logical: the table can stay in sync, then it adds next to nothing.
+	Logical bool `json:"logical"`
+}
+
+// LogicalFrom is the size from which logical replication is suggested. A
+// smaller table is copied again in seconds.
+const LogicalFrom = 1 << 30
+
+// PublicationSQL is what the user runs on the source to keep its large plain
+// tables in sync with logical replication: those that change and have a
+// primary key or replica identity. It is "" when there are none.
+func PublicationSQL(src *agent.MigrationFacts) string {
+	if src == nil {
+		return ""
+	}
+	var l []pgcopy.Rel
+	for _, t := range src.Tables {
+		if t.Changes > 0 && t.ReplicaIdent && !t.IsPartitioned && t.CopyBytes >= LogicalFrom {
+			l = append(l, pgcopy.Rel{Schema: t.Schema, Name: t.Name})
+		}
+	}
+	if len(l) == 0 {
+		return ""
+	}
+	return pgmigrate.PublicationSQL(l)
 }
 
 // Estimates applies the trial's speed to the source. SwitchSeconds is the
 // last pass when only the newest chunks changed; checks, sequences and
-// changed plain tables come on top.
+// plain tables that changed come on top; Tables lists them.
 func Estimates(src *agent.MigrationFacts, tr *agent.MigrationTrial) *Estimate {
 	if src == nil || tr == nil || tr.BytesPerSecond <= 0 {
 		return nil
@@ -163,11 +201,17 @@ func Estimates(src *agent.MigrationFacts, tr *agent.MigrationTrial) *Estimate {
 		e.CopyBytes += h.CopyBytes
 		e.IndexBytes += h.IndexBytes
 		e.NewestBytes += h.NewestChunkBytes
+		e.Tables = append(e.Tables, TablePause{h.Schema + "." + h.Name, "hypertable", h.NewestChunkBytes, float64(h.NewestChunkBytes) / tr.BytesPerSecond, false})
 	}
 	for _, t := range src.Tables {
 		e.CopyBytes += t.CopyBytes
 		e.IndexBytes += t.IndexBytes
+		if t.Changes == 0 {
+			continue
+		}
+		e.Tables = append(e.Tables, TablePause{t.Schema + "." + t.Name, "table", t.CopyBytes, float64(t.CopyBytes) / tr.BytesPerSecond, t.ReplicaIdent && !t.IsPartitioned})
 	}
+	slices.SortStableFunc(e.Tables, func(a, b TablePause) int { return cmp.Compare(b.Bytes, a.Bytes) })
 	e.CopySeconds = float64(e.CopyBytes) / tr.BytesPerSecond
 	e.SwitchSeconds = float64(e.NewestBytes) / tr.BytesPerSecond
 	return e

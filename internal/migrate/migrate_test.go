@@ -63,3 +63,19 @@ func TestEstimates(t *testing.T) {
 		t.Fatal("no speed, no estimate")
 	}
 }
+
+func TestPausesAndPublication(t *testing.T) {
+	src := &agent.MigrationFacts{Hypertables: []agent.MigrationHypertable{{Schema: "public", Name: "m", NewestChunkBytes: 1 << 30}},
+		Tables: []agent.MigrationTable{
+			{Schema: "S x", Name: "orders", CopyBytes: 40 << 30, Changes: 5, ReplicaIdent: true},
+			{Schema: "public", Name: "nokey", CopyBytes: 2 << 30, Changes: 5},
+			{Schema: "public", Name: "static", CopyBytes: 90 << 30, ReplicaIdent: true},
+			{Schema: "public", Name: "small", CopyBytes: 1 << 20, Changes: 5, ReplicaIdent: true}}}
+	e := Estimates(src, &agent.MigrationTrial{BytesPerSecond: 100 << 20})
+	if len(e.Tables) != 4 || e.Tables[0].Table != "S x.orders" || int(e.Tables[0].Seconds) != 409 || !e.Tables[0].Logical || e.Tables[1].Logical {
+		t.Fatalf("%+v", e.Tables)
+	}
+	if q := PublicationSQL(src); q != "CREATE PUBLICATION pgforge_migration FOR TABLE\n  \"S x\".\"orders\";" {
+		t.Fatal(q)
+	}
+}

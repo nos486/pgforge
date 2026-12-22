@@ -25,11 +25,18 @@ type runState struct {
 	Failed map[string]string `json:"failed,omitempty"`
 	// Indexes are the archive entries to restore after a table's first copy.
 	Indexes map[string][]string `json:"indexes"`
+	// Keys are those of them that are constraints or make up a replica identity.
+	Keys    map[string][]string `json:"keys"`
 	Late    []string            `json:"late"`  // after the first copy
 	Final   []string            `json:"final"` // at the switch
 	Foreign []foreignKey        `json:"foreign"`
 	Caggs   []cagg              `json:"caggs"`
 	Indexed map[string]bool     `json:"indexed"`
+	// Logical are the tables in the subscription, Slot its slot on the source
+	// and Timeline the target's timeline when they were synced.
+	Logical  []string `json:"logical,omitempty"`
+	Slot     string   `json:"slot,omitempty"`
+	Timeline string   `json:"timeline,omitempty"`
 	// Notes are things the user must do by hand.
 	Notes      []string   `json:"notes,omitempty"`
 	SwitchedAt *time.Time `json:"switched_at,omitempty"`
@@ -130,9 +137,15 @@ func ReadState(ctx context.Context, dst pgcopy.DB) (*Status, error) {
 }
 
 // Forget removes the migration's records from the target database. The
-// copied tables stay.
+// copied tables stay. An error for which SlotLeft is true comes after everything here is removed.
 func Forget(ctx context.Context, dst pgcopy.DB) error {
-	_, err := dst.Query(ctx, `DROP SCHEMA IF EXISTS `+StateSchema+` CASCADE;`)
+	err := dropSubscription(ctx, dst)
+	if err != nil && !SlotLeft(err) {
+		return err
+	}
+	if _, serr := dst.Query(ctx, `DROP SCHEMA IF EXISTS `+StateSchema+` CASCADE;`); serr != nil {
+		return serr
+	}
 	return err
 }
 

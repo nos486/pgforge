@@ -99,7 +99,7 @@ var featureDocs = map[string]routeDoc{
 		Body: "`{schema, table, workers?, sample_mb?}` (4 workers, 512 MB each)", Reason: true, Job: true},
 	"GET /api/v1/clusters/{name}/migration/{source}/copy": {Tag: "migration", Summary: "Progress of the full copy, live from the primary, and the SQL that stops the writers of the source or gives it back to them"},
 	"POST /api/v1/clusters/{name}/migration/{source}/copy": {Tag: "migration", Summary: "Start the full copy into a new database, or continue it; the source is only read",
-		Body: "`{database?, workers?, accept_problems?, accept_schema?}`", Reason: true},
+		Body: "`{database?, workers?, accept_problems?, accept_schema?, logical?}`", Reason: true},
 	"POST /api/v1/clusters/{name}/migration/{source}/copy/action": {Tag: "migration", Summary: "Stop the copy, switch over (after the writers of the source were stopped) or forget it (the copied database stays)",
 		Body: "`{action: stop|switch|forget, max_pause_seconds?}`", Reason: true},
 

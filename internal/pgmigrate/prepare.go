@@ -286,6 +286,7 @@ type tableObjects struct {
 	// Constraints are the statements for hypertables, by OID: pg_dump writes
 	// ALTER TABLE ONLY, which a hypertable refuses.
 	Constraints map[string]string `json:"constraints"`
+	Identities  []string          `json:"identities"` // indexes that are a replica identity
 }
 
 const tableObjectsSQL = `SELECT pg_catalog.jsonb_build_object(
@@ -296,6 +297,7 @@ const tableObjectsSQL = `SELECT pg_catalog.jsonb_build_object(
  'foreign', (SELECT coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('table', ` + relName + `, 'name', k.conname, 'def', pg_catalog.pg_get_constraintdef(k.oid),
      'not_valid', NOT k.convalidated, 'plain', c.relkind = 'r') ORDER BY k.oid), '[]')
    FROM pg_catalog.pg_constraint k JOIN pg_catalog.pg_class c ON c.oid = k.conrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE k.contype = 'f' AND k.conparentid = 0 AND ` + notUser + `),
+ 'identities', (SELECT coalesce(pg_catalog.jsonb_agg(i.indexrelid::text), '[]') FROM pg_catalog.pg_index i WHERE i.indisreplident),
  'constraints', (SELECT coalesce(pg_catalog.jsonb_object_agg(k.oid, 'ALTER TABLE ' || ` + relName + ` || ' ADD CONSTRAINT ' || pg_catalog.quote_ident(k.conname) || ' ' || pg_catalog.pg_get_constraintdef(k.oid)), '{}')
    FROM pg_catalog.pg_constraint k JOIN pg_catalog.pg_class c ON c.oid = k.conrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE k.contype IN ('p', 'u', 'x', 'c') AND ` + notUser + `),
  'ts_triggers', (SELECT coalesce(pg_catalog.jsonb_agg(t.oid::text), '[]') FROM pg_catalog.pg_trigger t WHERE t.tgname IN ('ts_insert_blocker', 'ts_cagg_invalidation_trigger')),
@@ -382,7 +384,7 @@ func (e *Engine) restoreSchema(ctx context.Context) error {
 		seen[t.ID] = true
 	}
 	var early, constraints []string
-	r.Indexes, r.Late, r.Final = map[string][]string{}, nil, nil
+	r.Indexes, r.Keys, r.Late, r.Final = map[string][]string{}, map[string][]string{}, nil, nil
 	for _, t := range post {
 		table := obj.Indexes[t.OID]
 		switch {
@@ -394,6 +396,9 @@ func (e *Engine) restoreSchema(ctx context.Context) error {
 				early = append(early, t.ID)
 			} else {
 				r.Indexes[table] = append(r.Indexes[table], t.ID)
+				if t.Class == "2606" || slices.Contains(obj.Identities, t.OID) {
+					r.Keys[table] = append(r.Keys[table], t.ID)
+				}
 			}
 		case t.Class == "2620" || t.Class == "3466": // triggers and event triggers
 			r.Final = append(r.Final, t.ID)
