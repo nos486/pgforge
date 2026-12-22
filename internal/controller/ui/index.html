@@ -115,7 +115,7 @@
       </div>
       <div id="ovAttention" hidden></div>
       <table id="ovClusters">
-        <thead><tr><th>Cluster</th><th>Health</th><th>Readiness</th><th>PostgreSQL</th><th>Version</th><th>Drift</th><th>Alerts</th><th>Jobs</th><th>Shared templates</th></tr></thead>
+        <thead><tr><th>Cluster</th><th>Health</th><th>Readiness</th><th>PostgreSQL</th><th>Version</th><th>Drift</th><th>Alerts</th><th>Connections</th><th>Jobs</th><th>Shared templates</th></tr></thead>
         <tbody></tbody>
       </table>
       <div id="ovShared" hidden>
@@ -127,7 +127,11 @@
       <p id="ovMsg" class="muted"></p>
     </section>
 
-    <section data-page="f:alerts" id="alertsSlot" hidden></section>
+    <section data-page="f:alerts" id="alertsSlot">
+      <div class="row"><h2>Alerts now</h2><span class="spacer"></span><span id="alertsMsg" class="muted"></span></div>
+      <p class="help">Everything that is wrong at this moment, in every cluster and on the controller, worst first. Click an alert for its runbook: what it means and how to fix it. The same alerts go to the webhook and e-mail receivers of the cluster.</p>
+      <div id="alertsNow"></div>
+    </section>
 
     <section data-page="f:alerts">
       <div class="row">
@@ -339,12 +343,25 @@
       </table>
     </section>
 
-    <section data-page="c:monitoring" id="monitoringSlot">
-      <div class="row"><h2>Service health</h2></div>
-      <p class="muted">Service status, charts and logs for this cluster appear here.</p>
+    <section data-page="c:monitoring" data-tab="Services" id="monitoringSlot">
+      <div class="row"><h2>Service health</h2><span class="spacer"></span><span id="monMsg" class="err"></span></div>
+      <p class="help">Shows whether applications can use the cluster and whether every service runs on every server. Start here when something seems wrong: the alerts name the cause. It refreshes every 15 seconds.</p>
+      <div id="monServices"></div>
     </section>
 
-    <section data-detail data-page="c:monitoring" id="correlation">
+    <section data-page="c:monitoring" data-tab="Connections">
+      <div class="row"><h2>Live connections</h2><span class="spacer"></span><span id="monRange-connections"></span></div>
+      <p class="help">Who is connected to which database, how many connections each user has and how long they last. Applications connect to PgBouncer, which shares a smaller number of PostgreSQL sessions among them. The buttons change the time span of the charts.</p>
+      <div id="monConnections"></div>
+    </section>
+
+    <section data-page="c:monitoring" data-tab="Servers">
+      <div class="row"><h2>Server load</h2><span class="spacer"></span><span id="monRange-servers"></span></div>
+      <p class="help">CPU, memory, disk and replication of every server over time. Use it to find a server that is overloaded or runs full. The Detailed view adds disk speed, network, WAL and memory per service.</p>
+      <div id="monServers"></div>
+    </section>
+
+    <section data-detail data-page="c:monitoring" data-tab="Changes" id="correlation">
       <div class="row">
         <h2>Changes and metrics</h2>
         <label>Range <select id="corrRange"><option value="1">1 hour</option><option value="6" selected>6 hours</option><option value="24">24 hours</option><option value="168">7 days</option></select></label>
@@ -979,5 +996,7 @@
 <script src="drills.js"></script>
 <script src="kit.js"></script>
 <script src="shell.js"></script>
+<script src="monitoring.js"></script>
+<script src="alerts.js"></script>
 </body>
 </html>
