@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
 )
 
 func TestGatewayAndCatalog(t *testing.T) {
@@ -14,7 +15,7 @@ func TestGatewayAndCatalog(t *testing.T) {
 	defer back.Close()
 	u, _ := url.Parse(back.URL)
 	readOnly := false
-	var audit []string
+	audit := make(chan string, 100)
 	g := &Gateway{Backend: u,
 		Authorize: func(r *http.Request) (string, Access) {
 			user, pass, ok := r.BasicAuth()
@@ -27,7 +28,7 @@ func TestGatewayAndCatalog(t *testing.T) {
 			return "", NoAccess
 		},
 		ReadOnly: func() bool { return readOnly },
-		Audit:    func(who, action, target, _ string) { audit = append(audit, who+" "+action+" "+target) },
+		Audit:    func(who, action, target, _ string) { audit <- who + " " + action + " " + target },
 	}
 	gw := httptest.NewServer(g)
 	defer gw.Close()
@@ -52,8 +53,17 @@ func TestGatewayAndCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(audit) == 0 || audit[len(audit)-1] != "ci registry.push unverified/tools:1.0" {
-		t.Fatalf("audit: %v", audit)
+	// The gateway writes the entry after it has answered, so wait for it.
+	for want, seen := "ci registry.push unverified/tools:1.0", []string{}; ; {
+		select {
+		case e := <-audit:
+			seen = append(seen, e)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("audit: %v", seen)
+		}
+		if seen[len(seen)-1] == want {
+			break
+		}
 	}
 	list, err := puller.List(ctx)
 	if err != nil || len(list) != 1 || list[0].Trusted || list[0].Digest != p.Digest || list[0].Arch != "amd64" {

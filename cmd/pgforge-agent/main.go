@@ -98,6 +98,7 @@ func run() error {
 	// A drill fault left behind by a crash or restart is undone first (plan §17).
 	srv.Chaos = &agent.Chaos{X: agent.OSExec{}, Root: *filesRoot, Log: log}
 	srv.Chaos.Recover(context.Background())
+	srv.Monitor = &agent.Monitor{O: srv.Ops, Root: *filesRoot, Log: log}
 	tlsCfg := agent.TLSConfig(*cert, pool)
 	tlsCfg.Certificates, tlsCfg.GetCertificate = nil, certs.GetCertificate
 	hs := &http.Server{Addr: *listen, Handler: srv.Handler(), TLSConfig: tlsCfg, ReadHeaderTimeout: 10 * time.Second}
@@ -114,6 +115,8 @@ func run() error {
 	go srv.Backup.Loop(ctx)
 	// The disk guard works without the controller (plan §11.8).
 	go srv.Guard.Loop(ctx, 30*time.Second)
+	go srv.Monitor.Loop(ctx)
+	go (&agent.Watch{Root: *filesRoot, Roots: pool, Log: log}).Loop(ctx)
 	log.Info("pgforge-agent listening", "addr", *listen, "version", version.Version)
 	if err := hs.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err

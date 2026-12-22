@@ -1,6 +1,7 @@
 # Alert runbooks
 
-One page per alert that vmalert evaluates (`internal/render/templates/vmalert-rules.yml.tmpl`).
+One page per alert that vmalert evaluates (`internal/render/templates/vmalert-rules.yml.tmpl` per cluster and
+`vmalert-controller.yml.tmpl` for the controller itself).
 Every rule carries a `runbook_url` annotation that points at the page on the controller panel
 (`https://<controller>/runbooks/<AlertName>`), so the link arrives with each Alertmanager e-mail
 or webhook. The same pages are listed in the panel under **Alerts and runbooks**, and a test

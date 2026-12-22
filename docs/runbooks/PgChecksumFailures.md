@@ -2,7 +2,7 @@
 
 > PostgreSQL found pages with bad data checksums.
 
-**Severity:** critical · **Fires when:** `pg_stat_database.checksum_failures` increased in the last 10 minutes · **Plan:** §11.23
+**Severity:** critical · **Fires when:** `checksum_failures` in `pg_stat_database` is above zero for any database, until the counter is reset with `pg_stat_reset()` in that database after the repair · **Plan:** §11.23
 
 ## What it means
 
