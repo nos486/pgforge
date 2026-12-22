@@ -139,6 +139,9 @@ type Switch struct {
 	OK       bool       `json:"ok"`
 	Error    string     `json:"error,omitempty"`
 	Step     string     `json:"step,omitempty"`
+	// Copied: every row is here and compared; only triggers, foreign keys
+	// and the like are missing.
+	Copied bool `json:"copied,omitempty"`
 	// Seconds is how long the application had to wait for PGForge.
 	Seconds float64  `json:"seconds,omitempty"`
 	Pieces  int      `json:"pieces"` // copied during the pause

@@ -34,6 +34,8 @@ type UpdateRequest struct {
 	ToVersion int `json:"to_version,omitempty"`
 	// Resume finishes the last image update (after a failure).
 	Resume bool `json:"resume,omitempty"`
+	// AgentsOnly takes only the agent from the bundle: nothing else restarts.
+	AgentsOnly bool `json:"agents_only,omitempty"`
 	// AckCollation accepts a new base image (glibc/ICU) after planning the reindex.
 	AckCollation bool  `json:"ack_collation,omitempty"`
 	MaxLagBytes  int64 `json:"max_lag_bytes,omitempty"`
@@ -101,7 +103,7 @@ func updateRequestFromQuery(r *http.Request) UpdateRequest {
 	q := r.URL.Query()
 	v, _ := strconv.Atoi(q.Get("to_version"))
 	lag, _ := strconv.ParseInt(q.Get("max_lag_bytes"), 10, 64)
-	return UpdateRequest{Bundle: q.Get("bundle"), ToVersion: v, Resume: q.Get("resume") == "1",
+	return UpdateRequest{Bundle: q.Get("bundle"), ToVersion: v, Resume: q.Get("resume") == "1", AgentsOnly: q.Get("agents_only") == "1",
 		AckCollation: q.Get("ack_collation") == "1", MaxLagBytes: lag}
 }
 
@@ -124,6 +126,9 @@ func (s *Server) planUpdate(ctx context.Context, name string, req UpdateRequest)
 	}
 	if modes != 1 {
 		return nil, errors.New("give exactly one of bundle, to_version and resume")
+	}
+	if req.AgentsOnly && req.Bundle == "" {
+		return nil, errors.New("agents_only needs a bundle")
 	}
 	newBase, baseKnown := "", false
 	switch {
@@ -154,6 +159,9 @@ func (s *Server) planUpdate(ctx context.Context, name string, req UpdateRequest)
 			if err != nil {
 				continue
 			}
+			if req.AgentsOnly && f.name != "agent" {
+				continue
+			}
 			for _, im := range st.Images {
 				if im.Pushed != nil && im.Pushed.Repo == repo {
 					*f.ref = im.Pushed.Ref()
@@ -162,10 +170,11 @@ func (s *Server) planUpdate(ctx context.Context, name string, req UpdateRequest)
 			}
 		}
 		if st.Status == BundlePushed {
+			s.keepSameImages(ctx, p)
 			s.carryPackages(ctx, p)
 		}
 		for _, im := range st.Images {
-			if !used[im.Ref] {
+			if !used[im.Ref] && !req.AgentsOnly {
 				p.check("ok", "%s is not used by this cluster", im.Ref)
 			}
 		}
@@ -180,6 +189,8 @@ func (s *Server) planUpdate(ctx context.Context, name string, req UpdateRequest)
 		}
 		p.before, p.after, p.store = cur, cloneSpec(cur), true
 		p.after.Images = old.Images
+		// The controller talks to the agents: they stay at its version.
+		p.after.Images.Agent = cur.Images.Agent
 		newBase, baseKnown = s.baseImage(ctx, p.after.Images.Postgres)
 	default:
 		// Resume: the running images are those of the last version before
@@ -230,7 +241,12 @@ func (s *Server) planUpdate(ctx context.Context, name string, req UpdateRequest)
 	if changes != nil {
 		p.Changes = changes
 	}
-	p.Steps = orchestrator.UpdateSteps(p.after, p.Changes)
+	if len(p.Changes) > 0 {
+		p.Steps = orchestrator.UpdateSteps(p.after, p.Changes)
+	}
+	if orchestrator.AgentChanges(p.before, p.after) {
+		p.Steps = append([]string{"the PGForge agents, one server at a time; PostgreSQL keeps running, and an agent that does not start goes back to its previous image"}, p.Steps...)
+	}
 
 	if p.before.Images.Postgres != p.after.Images.Postgres {
 		oldBase, oldKnown := s.baseImage(ctx, p.before.Images.Postgres)
@@ -250,6 +266,83 @@ func (s *Server) planUpdate(ctx context.Context, name string, req UpdateRequest)
 	}
 	s.liveUpdateChecks(ctx, p)
 	return p, nil
+}
+
+// keepSameImages keeps the reference of every image that a bundle brings
+// again unchanged: another name for the running image would restart the
+// service, and switch the cluster over, for nothing. The registry says that
+// the two references are one image; the servers must confirm that they run it,
+// because tags could move in older versions.
+func (s *Server) keepSameImages(ctx context.Context, p *UpdatePlan) {
+	if s.Bundles.Registry == nil || s.Connect == nil {
+		return
+	}
+	var running []agent.RunningImage
+	asked := false
+	var same []string
+	after := imageFields(&p.after.Images)
+	for i, f := range imageFields(&p.before.Images) {
+		if *f.ref == *after[i].ref {
+			continue
+		}
+		_, digest, ok := strings.Cut(*after[i].ref, "@")
+		old, err := s.Bundles.Registry.Open(ctx, *f.ref)
+		if err != nil || !ok {
+			continue
+		}
+		base := old
+		if len(old.Packages) > 0 { // added extensions stand on the bundle's image
+			if base, err = s.Bundles.Registry.Open(ctx, old.BaseRef()); err != nil {
+				continue
+			}
+		}
+		if base.Digest != digest {
+			continue
+		}
+		if !asked {
+			asked = true
+			if running, err = s.allRunning(ctx, p.before); err != nil {
+				return
+			}
+		}
+		runs := true
+		for _, r := range running {
+			if repo, _, err := registry.SplitRef(r.Ref); err == nil && repo == old.Repo && r.ID != old.Digest && r.ID != old.ConfigDigest() {
+				runs = false
+			}
+		}
+		if runs {
+			*after[i].ref = *f.ref
+			same = append(same, f.name)
+		}
+	}
+	if len(same) > 0 {
+		p.check("ok", "already the bundle's image, stays running: %s", strings.Join(same, ", "))
+	}
+}
+
+// allRunning lists the containers of every server; an error when one server
+// does not say.
+func (s *Server) allRunning(ctx context.Context, c *spec.Cluster) ([]agent.RunningImage, error) {
+	conn, err := s.Connect(c)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var out []agent.RunningImage
+	for _, sv := range c.Servers {
+		l, ok := conn.Nodes[sv.Name].(runningLister)
+		if !ok {
+			return nil, fmt.Errorf("the agent on %s cannot report images", sv.Name)
+		}
+		r, err := l.RunningImages(ctx)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r...)
+	}
+	return out, nil
 }
 
 func firstBlocker(rep ValidationReport) string {
@@ -511,7 +604,7 @@ func (s *Server) serviceImages(ctx context.Context, c *spec.Cluster) ([]ServiceI
 		}
 		for _, f := range files[sv.Name] {
 			project, ok := strings.CutSuffix(strings.TrimPrefix(f.Path, "/app/"), "/docker-compose.yml")
-			if !ok || project == "pgforge-agent" || !agent.ManagedProject(project) {
+			if !ok || project != agent.AgentProject && !agent.ManagedProject(project) {
 				continue
 			}
 			si := ServiceImage{Server: sv.Name, Project: project, Want: composeImageRefs(f.Content), State: "unknown"}
@@ -521,11 +614,14 @@ func (s *Server) serviceImages(ctx context.Context, c *spec.Cluster) ([]ServiceI
 				continue
 			}
 			si.State = "stopped"
+			if project == agent.AgentProject {
+				si.State, si.Error = "unknown", "the agent is too old to report its own image"
+			}
 			for _, ri := range running {
 				if ri.Project != project {
 					continue
 				}
-				si.Running = append(si.Running, ri.Ref)
+				si.Running, si.Error = append(si.Running, ri.Ref), ""
 				if si.State == "outdated" {
 					continue
 				}

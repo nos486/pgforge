@@ -102,7 +102,7 @@ type ExtensionDeps struct {
 
 // ProtectedRoles and ProtectedDatabases are owned by PGForge and Patroni.
 var (
-	ProtectedRoles     = map[string]bool{"postgres": true, "replicator": true, "rewind_user": true, "pgbouncer_auth": true, "pgforge_monitor": true, "pgforge_browse_read": true, "pgforge_browse_write": true}
+	ProtectedRoles     = map[string]bool{"postgres": true, "replicator": true, "rewind_user": true, "pgbouncer_auth": true, "pgforge_monitor": true, "pgforge_browse_read": true, "pgforge_browse_write": true, spec.MoveRole: true}
 	ProtectedDatabases = map[string]bool{"postgres": true, "template0": true, "template1": true}
 	extName            = regexp.MustCompile(`^[a-z0-9_][a-z0-9_-]{0,62}$`)
 	extVersion         = regexp.MustCompile(`^[A-Za-z0-9._-]{1,32}$`)

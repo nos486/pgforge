@@ -268,3 +268,12 @@ func TestControllerFilesServeEveryCluster(t *testing.T) {
 		t.Errorf("firewalld closed Loki for the other cluster: %v", err)
 	}
 }
+
+// A database made from template0 (a restore, a migration) has no lookup
+// function, so PgBouncer asks for passwords in one fixed database.
+func TestPgBouncerLooksUpUsersInOneDatabase(t *testing.T) {
+	b, err := templateFS.ReadFile("templates/pgbouncer.ini.tmpl")
+	if err != nil || !strings.Contains(string(b), "\nauth_dbname = postgres\n") {
+		t.Fatalf("auth_dbname is not set: %v", err)
+	}
+}

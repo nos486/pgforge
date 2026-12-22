@@ -6,3 +6,4 @@
 /pgforge-signing.*
 /packages/
 /catalog/pg*.json
+/offline/

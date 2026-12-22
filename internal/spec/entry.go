@@ -48,6 +48,10 @@ const EntryProject = "pgbouncer-entry"
 // for the shared address.
 const EntryRolePrefix = "pgforge_entry_"
 
+// MoveRole reads a database that moves to another cluster. It exists only
+// during the move.
+const MoveRole = "pgforge_move"
+
 var (
 	entryUnsafe  = regexp.MustCompile(`[^a-z0-9_]`)
 	entryDBName  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}$`)
@@ -121,6 +125,11 @@ func (c *Cluster) validateEntry() []Finding {
 	for _, ip := range c.Network.EntrySources {
 		if _, err := netip.ParseAddr(ip); err != nil {
 			add("network.entry_sources: %q is not an IP address", ip)
+		}
+	}
+	for _, ip := range c.Network.MoveReaders {
+		if _, err := netip.ParseAddr(ip); err != nil {
+			fs = append(fs, Finding{Blocker, "move", fmt.Sprintf("network.move_readers: %q is not an IP address", ip)})
 		}
 	}
 	e := c.Entry

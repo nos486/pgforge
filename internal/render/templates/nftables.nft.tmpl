@@ -31,6 +31,9 @@ table inet pgforge {
 {{- if .EntryFrom }}
   set entry_sources { type ipv4_addr; elements = { {{ join .EntryFrom }} } }
 {{- end }}
+{{- if .C.Network.MoveReaders }}
+  set move_readers { type ipv4_addr; elements = { {{ join .C.Network.MoveReaders }} } }
+{{- end }}
 {{- if .C.DR.SiteNets }}
   set dr_site_nets  { type ipv4_addr; flags interval; auto-merge; elements = { {{ join .C.DR.SiteNets }} } }
 {{- end }}
@@ -84,6 +87,10 @@ table inet pgforge {
     ip daddr {{ .S.IP }} tcp dport {{ .P.Postgres }} ip saddr @repo_nodes accept
 {{- end }}
     ip daddr {{ .S.IP }} tcp dport {{ .P.Postgres }} ip saddr @controller accept
+{{- if .C.Network.MoveReaders }}
+    # another cluster copies a database that moves there
+    ip daddr {{ .S.IP }} tcp dport {{ .P.Postgres }} ip saddr @move_readers accept
+{{- end }}
 {{- if and .LB .C.Network.EnableRWDirect }}
     # HAProxy's rw_direct listener connects to PostgreSQL without PgBouncer
     ip daddr {{ .S.IP }} tcp dport {{ .P.Postgres }} ip saddr @lb_nodes accept
