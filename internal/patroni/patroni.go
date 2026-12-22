@@ -40,22 +40,27 @@ func (m Member) Healthy() bool { return m.State == "running" || m.State == "stre
 // catches up, but does not stream from the primary yet.
 func (m Member) Up() bool { return m.Healthy() || m.State == "in archive recovery" }
 
-// SyncPending reports whether a third server streams but does not confirm
-// commits yet. Patroni adds a replica to the synchronous ones on its next
-// round (loop_wait) after it came back. After a switchover to candidate before
-// that, only the stopping old primary may confirm, and writes hang.
+// SyncPending reports whether a switchover to candidate should wait: Patroni
+// adds a replica that came back to the synchronous ones only on its next round
+// (loop_wait). Before that it refuses the candidate, or, when only a third
+// server is missing, just the stopping old primary may confirm commits after
+// the switchover, and writes hang.
 func (c *Cluster) SyncPending(candidate string, weak func(name string) bool) bool {
-	pending := false
+	cand, only, confirms, third := false, false, false, false
 	for _, m := range c.Members {
-		if m.IsLeader() || m.Name == candidate || !m.Healthy() || weak(m.Name) {
-			continue
+		sync := m.Role == "sync_standby" || m.Role == "quorum_standby"
+		switch {
+		case m.IsLeader() || !m.Healthy() || weak(m.Name):
+		case m.Name == candidate:
+			cand = !sync
+		case sync:
+			confirms = true
+			only = only || m.Role == "sync_standby" // the mode "on" has a fixed number of them
+		default:
+			third = true
 		}
-		if m.Role == "sync_standby" || m.Role == "quorum_standby" {
-			return false
-		}
-		pending = true
 	}
-	return pending
+	return cand && !only || third && !confirms
 }
 
 // LagBytes returns the replication lag in bytes, or -1 when unknown.

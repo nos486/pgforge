@@ -127,4 +127,17 @@ func TestSyncPending(t *testing.T) {
 			t.Errorf("%s: %v", name, got)
 		}
 	}
+	back := m("b", "replica", "streaming")
+	for name, c := range map[string]struct {
+		third Member
+		want  bool
+	}{
+		"candidate just back, third is weak": {m("w", "replica", "streaming"), true},
+		"candidate just back, quorum":        {m("c", "quorum_standby", "streaming"), true},
+		"another is the synchronous one":     {m("c", "sync_standby", "streaming"), false},
+	} {
+		if got := (&Cluster{Members: []Member{lead, back, c.third}}).SyncPending("b", weak); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
 }
