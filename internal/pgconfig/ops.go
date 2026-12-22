@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/patroni"
+	"github.com/nos486/pgforge/internal/spec"
 )
 
 // Switchover hands the primary role to candidate ("" picks the best healthy
@@ -109,7 +111,7 @@ func (e *Executor) Reinit(ctx context.Context, name string, timeout time.Duratio
 	}
 	s, _ := e.server(name)
 	e.emit("reinit", name, orchestrator.Started, "data directory is rebuilt")
-	if err := e.Patroni.Reinitialize(ctx, e.base(s)); err != nil {
+	if err := e.reinitialize(ctx, s); err != nil {
 		e.emit("reinit", name, orchestrator.Failed, err.Error())
 		return err
 	}
@@ -123,6 +125,32 @@ func (e *Executor) Reinit(ctx context.Context, name string, timeout time.Duratio
 		e.emit("reinit", name, orchestrator.Failed, err.Error())
 		return err
 	}
-	e.emit("reinit", name, orchestrator.OK, "streaming again")
+	detail := "streaming again"
+	if cl, err := e.state(ctx); err == nil {
+		if m, ok := cl.Member(name); ok && !m.Healthy() {
+			detail = "the copy is complete; it replays WAL from the backup repository before it streams"
+		}
+	}
+	e.emit("reinit", name, orchestrator.OK, detail)
 	return nil
+}
+
+// reinitialize asks again while Patroni is busy: it refuses during its own
+// attempts to start or rewind a replica, which it repeats when they fail.
+func (e *Executor) reinitialize(ctx context.Context, s spec.Server) error {
+	end := time.Now().Add(e.Options.RestartTimeout)
+	for {
+		err := e.Patroni.Reinitialize(ctx, e.base(s))
+		if err == nil || strings.Contains(err.Error(), "reinitialize already in progress") {
+			return nil
+		}
+		if !strings.Contains(err.Error(), "already in progress") || time.Now().After(end) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(e.Options.PollInterval):
+		}
+	}
 }

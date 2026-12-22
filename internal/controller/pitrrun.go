@@ -501,7 +501,7 @@ func (x *inPlaceJob) rejoin(ctx context.Context) error {
 			failed = append(failed, fmt.Errorf("%s: %w", sv.Name, x.fail("rejoin", sv.Name, err, node+" runs as the primary")))
 			continue
 		}
-		x.ev("rejoin", sv.Name, orchestrator.OK, "streaming from %s", node)
+		x.ev("rejoin", sv.Name, orchestrator.OK, "a replica of %s", node)
 		x.run.Joined = append(x.run.Joined, sv.Name)
 		if err := x.s.putInPlace(ctx, x.run); err != nil {
 			return err

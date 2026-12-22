@@ -134,6 +134,7 @@ type sim struct {
 	dbrole    map[string]map[string]string
 	dbroleErr error
 	autoReset []string
+	busy      int               // Reinitialize refuses this many times
 	hashes    map[string]string // node + path -> sha256 on disk
 	autoConf  map[string]map[string]string
 	settings  map[string]any // DCS keys other than postgresql.parameters
@@ -267,6 +268,10 @@ func (s *sim) Switchover(_ context.Context, _ string, leader, cand string) error
 func (s *sim) Reinitialize(_ context.Context, base string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.busy > 0 {
+		s.busy--
+		return &patroni.Error{Status: 503, Body: "restarting after failure already in progress"}
+	}
 	s.restarts = append(s.restarts, "reinit:"+s.name(base))
 	return nil
 }
@@ -490,6 +495,7 @@ func TestSwitchoverRestartReinit(t *testing.T) {
 	if err := e.Reinit(ctx, db[1].Name, 0); err == nil {
 		t.Fatal("reinit of the primary accepted")
 	}
+	s.busy = 2 // Patroni tries to start the replica again and again
 	if err := e.Reinit(ctx, db[2].Name, time.Second); err != nil {
 		t.Fatal(err)
 	}
