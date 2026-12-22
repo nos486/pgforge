@@ -30,6 +30,7 @@ import (
 	"github.com/nos486/pgforge/internal/pgconfig"
 	"github.com/nos486/pgforge/internal/render"
 	"github.com/nos486/pgforge/internal/siem"
+	"github.com/nos486/pgforge/internal/sizing"
 	"github.com/nos486/pgforge/internal/spec"
 	"github.com/nos486/pgforge/internal/store"
 	"github.com/nos486/pgforge/internal/tune"
@@ -155,6 +156,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/v1/clusters/{name}/timescale/jobs/{id}", s.timescaleJob)
 	api.HandleFunc("POST /api/v1/clusters/{name}/timescale/ops", s.timescaleOp)
 	api.HandleFunc("GET /api/v1/clusters/{name}/suggestions", s.getSuggestions)
+	api.HandleFunc("GET /api/v1/clusters/{name}/tuning", s.getTuning)
 	api.HandleFunc("GET /api/v1/clusters/{name}/effective", s.getEffective)
 	api.HandleFunc("GET /api/v1/clusters/{name}/activity", s.getActivity)
 	api.HandleFunc("POST /api/v1/clusters/{name}/activity/{pid}/{action}", s.signalSession)
@@ -272,6 +274,8 @@ type ValidationReport struct {
 	Findings []spec.Finding       `json:"findings"`
 	Params   []tune.Issue         `json:"params"`
 	Memory   *tune.MemoryEstimate `json:"memory,omitempty"`
+	// Servers checks every database server against its own hardware.
+	Servers []sizing.ServerCheck `json:"servers,omitempty"`
 }
 
 func (s *Server) report(c *spec.Cluster) ValidationReport {
@@ -293,6 +297,13 @@ func (s *Server) report(c *spec.Cluster) ValidationReport {
 					rep.Params = append(rep.Params, tune.Issue{Level: tune.Blocker, Param: k, Message: err.Error()})
 				}
 			}
+			for _, sv := range c.With(spec.RoleDB) {
+				for k, v := range sv.Overrides {
+					if err := cat.Check(k, v); err != nil {
+						rep.Params = append(rep.Params, tune.Issue{Level: tune.Blocker, Param: k, Message: sv.Name + ": " + err.Error()})
+					}
+				}
+			}
 			for _, d := range c.DBRoleSettings {
 				for k, v := range d.Parameters {
 					p, known := cat.Params[k]
@@ -309,10 +320,12 @@ func (s *Server) report(c *spec.Cluster) ValidationReport {
 				}
 			}
 		}
-		rep.Params = append(rep.Params, tune.Validate(params, c.MinRAMMB())...)
-		if ram := c.MinRAMMB(); ram > 0 {
-			if e, err := tune.EstimateMemory(params, ram); err == nil {
-				rep.Memory = &e
+		rep.Params = append(rep.Params, sizing.Validate(c, params)...)
+		rep.Servers, _ = sizing.Check(c, sizing.SpecHardware(c))
+		for i := range rep.Servers { // the tightest server that can become primary
+			sc := &rep.Servers[i]
+			if sc.Promotable && sc.Memory.RAM > 0 && (rep.Memory == nil || sc.Memory.Ratio > rep.Memory.Ratio) {
+				rep.Memory = &sc.Memory
 			}
 		}
 	}

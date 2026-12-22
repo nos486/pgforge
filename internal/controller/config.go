@@ -16,6 +16,7 @@ import (
 	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/patroni"
 	"github.com/nos486/pgforge/internal/pgconfig"
+	"github.com/nos486/pgforge/internal/sizing"
 	"github.com/nos486/pgforge/internal/spec"
 )
 
@@ -30,6 +31,8 @@ type ChangeSet struct {
 	// Template merges a stored parameter template into Parameters; values
 	// given in Parameters win.
 	Template string `json:"template,omitempty"`
+	// Connection limits, failover priority and hardware of the servers.
+	sizing.SizingEdits
 }
 
 // DBRoleEdit changes the settings of one database, role, or role in a
@@ -108,8 +111,15 @@ func (s *Server) configTarget(ctx context.Context, name string, cs ChangeSet) (o
 		for _, sv := range prev.Servers {
 			byName[sv.Name] = sv
 		}
+		for _, n := range spec.PoolSettings {
+			*cur.PgBouncer.Field(n) = *prev.PgBouncer.Field(n)
+		}
 		for i := range cur.Servers {
-			cur.Servers[i].Overrides = byName[cur.Servers[i].Name].Overrides
+			was, ok := byName[cur.Servers[i].Name]
+			cur.Servers[i].Overrides, cur.Servers[i].PgBouncer = was.Overrides, was.PgBouncer
+			if ok {
+				cur.Servers[i].FailoverPriority = was.FailoverPriority
+			}
 		}
 		return old, cur, row.Version, nil
 	}
@@ -163,6 +173,9 @@ func (s *Server) configTarget(ctx context.Context, name string, cs ChangeSet) (o
 			return nil, nil, 0, fmt.Errorf("no server %q", node)
 		}
 	}
+	if err := cs.SizingEdits.Apply(cur); err != nil {
+		return nil, nil, 0, err
+	}
 	return old, cur, row.Version, nil
 }
 
@@ -190,7 +203,7 @@ func (s *Server) configPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	plan := pgconfig.Diff(old, cur, s.Catalogs[cur.PGMajor])
 	out := map[string]any{"base_version": version, "plan": plan, "report": s.report(cur)}
-	if r.URL.Query().Get("sandbox") == "1" && len(plan.Changes) > 0 && !plan.Blocked() {
+	if r.URL.Query().Get("sandbox") == "1" && plan.PostgresChanges() > 0 && !plan.Blocked() {
 		if s.Connect == nil {
 			out["sandbox_error"] = "agent connections are not configured"
 		} else if conn, secrets, err := s.connect(r.Context(), cur); err != nil {
@@ -264,6 +277,10 @@ func (s *Server) runChangeSet(w http.ResponseWriter, r *http.Request, kind, name
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"plan": plan, "report": rep})
 		return
 	}
+	if plan.PoolsNeedRestart() && restart != "now" {
+		writeErr(w, http.StatusUnprocessableEntity, errors.New("the higher PgBouncer limits count on the new max_connections, which is active only after a restart: apply with a rolling restart now, or raise max_connections first and the limits after the restart"))
+		return
+	}
 	conn, secrets, err := s.connect(r.Context(), cur)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -282,7 +299,7 @@ func (s *Server) runChangeSet(w http.ResponseWriter, r *http.Request, kind, name
 	// (recorded in the version's reason).
 	if r.URL.Query().Get("sandbox") == "off" {
 		reason += " (sandbox skipped)"
-	} else if len(plan.Changes) > len(plan.DBRole) { // database/role settings are checked by their own transaction
+	} else if plan.PostgresChanges() > 0 { // database/role settings are checked by their own transaction
 		sctx, cancel := context.WithTimeout(r.Context(), 4*time.Minute)
 		runs, err := s.executor(old, cur, plan, conn, secrets, nil).Sandbox(sctx, true)
 		cancel()
@@ -314,6 +331,9 @@ func (s *Server) runChangeSet(w http.ResponseWriter, r *http.Request, kind, name
 		}
 		if err == nil && plan.Restart && restart == "now" {
 			err = ex.RollingRestart(ctx, pgconfig.RestartRequest{Order: plan.Order, OnCanaryFail: ex.Revert})
+			if err == nil {
+				err = ex.FinishPools(ctx)
+			}
 		} else if err == nil && plan.Restart && restart == "window" {
 			op, next, serr := s.scheduleRestart(ctx, cur, who, reason, restartParams{Order: plan.Order})
 			if serr != nil {

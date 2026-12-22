@@ -174,6 +174,9 @@ func (d data) NodeSets() []string {
 	return out
 }
 
+// PgBouncer returns this server's pooler settings (its own limits included).
+func (d data) PgBouncer() spec.PgBouncerSettings { return d.C.PgBouncerFor(d.S) }
+
 // Image returns the full registry reference of an image.
 func (d data) Image(ref string) string { return d.C.Images.Registry + "/" + ref }
 

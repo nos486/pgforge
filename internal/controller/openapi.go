@@ -112,6 +112,8 @@ var routeDocs = map[string]routeDoc{
 		Body: "`{action: revert | adopt, ids: [...]}`", Reason: true, Desc: "`adopt` needs `If-Match` with the base version."},
 	"GET /api/v1/clusters/{name}/effective": {Tag: "config", Summary: "The value a session gets on each DB server and the layer it comes from",
 		Query: []string{"name!: parameter", "database: database", "role: role"}},
+	"GET /api/v1/clusters/{name}/tuning": {Tag: "config", Summary: "Memory, workers and connections of every DB server: cluster value, own value, final value, a recommended change set, and what a failover changes",
+		Out: Tuning{}},
 	"GET /api/v1/clusters/{name}/suggestions": {Tag: "config", Summary: "Auto-tune suggestions from live RAM and the primary's counters"},
 
 	// Operations.
