@@ -120,7 +120,7 @@ func (s *Server) upgradePlan(c *spec.Cluster, b upgradeBody) (*spec.Cluster, []p
 			Message: fmt.Sprintf("no parameter catalog for PostgreSQL %d is loaded; values are not checked against it", b.To),
 			Fix:     "load the new major's catalog from the bundle"})
 	}
-	if rep := s.report(next); rep.Blocked {
+	if rep := s.report(context.Background(), next); rep.Blocked {
 		for _, f := range rep.Findings {
 			if f.Severity == spec.Blocker {
 				fs = append(fs, pgupgrade.Finding{Severity: pgupgrade.Blocker, Code: f.Rule, Message: f.Message})

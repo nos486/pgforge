@@ -313,9 +313,9 @@ type ValidationReport struct {
 	Servers []sizing.ServerCheck `json:"servers,omitempty"`
 }
 
-func (s *Server) report(c *spec.Cluster) ValidationReport {
+func (s *Server) report(ctx context.Context, c *spec.Cluster) ValidationReport {
 	rep := ValidationReport{Findings: append([]spec.Finding{}, c.Validate()...), Params: []tune.Issue{}}
-	rep.Findings = append(rep.Findings, s.overlap(context.Background(), c)...)
+	rep.Findings = append(rep.Findings, s.overlap(ctx, c)...)
 	if _, ok := s.Compat.Find(c.PGMajor); !ok {
 		rep.Findings = append(rep.Findings, spec.Finding{Severity: spec.Blocker, Rule: "compat", Message: fmt.Sprintf("PostgreSQL %d is not in compat.yaml", c.PGMajor)})
 	}
@@ -385,7 +385,7 @@ func (s *Server) validate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.report(c))
+	writeJSON(w, http.StatusOK, s.report(r.Context(), c))
 }
 
 func (s *Server) tune(w http.ResponseWriter, r *http.Request) {
@@ -400,7 +400,7 @@ func (s *Server) tune(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listClusters(w http.ResponseWriter, r *http.Request) {
-	l, err := s.Store.ListClusters(r.Context())
+	l, err := s.visibleClusters(r)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -444,6 +444,16 @@ func (s *Server) putCluster(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusPreconditionRequired, errors.New("If-Match with the base version is required"))
 		return
 	}
+	if p := principalOf(r); p != nil && !p.Can(PermConfigEdit) {
+		prev, err := s.loadSpec(r.Context(), name)
+		if err == nil {
+			err = s.checkSpecAccess(r.Context(), p, prev, c)
+		}
+		if err != nil {
+			writeAccessErr(w, err)
+			return
+		}
+	}
 	drFs, drText, code, err := s.prepareDRSpec(r.Context(), c, base)
 	if err != nil {
 		writeErr(w, code, err)
@@ -452,7 +462,7 @@ func (s *Server) putCluster(w http.ResponseWriter, r *http.Request) {
 	if drText != "" {
 		text = drText
 	}
-	rep := s.report(c)
+	rep := s.report(r.Context(), c)
 	if len(drFs) > 0 {
 		rep.Findings = append(rep.Findings, drFs...)
 		rep.Blocked = rep.Blocked || spec.Blocked(drFs)
@@ -510,7 +520,7 @@ func (s *Server) plan(w http.ResponseWriter, r *http.Request) {
 	}
 	dyn, _ := render.DynamicConfig(c)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"cluster": c.Name, "version": row.Version, "report": s.report(c),
+		"cluster": c.Name, "version": row.Version, "report": s.report(r.Context(), c),
 		"nodes": nodes, "dcs_patch": dyn,
 	})
 }
@@ -542,7 +552,7 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	out := map[string]any{"report": s.report(c), "spec": c, "yaml": text}
+	out := map[string]any{"report": s.report(r.Context(), c), "spec": c, "yaml": text}
 	if nodes, err := planFiles(c, r.URL.Query().Get("content") == "1"); err == nil {
 		out["nodes"] = nodes
 		dyn, _ := render.DynamicConfig(c)

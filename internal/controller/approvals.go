@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -20,7 +21,8 @@ import (
 // the approve permission. The request is stored as it was sent; on approval
 // it runs in the requester's name, so the audit log shows both people.
 //
-// Four-eyes is active once at least two enabled users can approve; with
+// Four-eyes is active once at least two enabled users can approve on the
+// clusters a request acts on (in general, for shared things); with
 // fewer there is no second person and requests run directly (the audit log
 // says so). PITR in-place restore has its own approval flow (pitr.go).
 
@@ -184,15 +186,16 @@ func dangerous(p pgconfig.Plan, cluster string) (bool, string) {
 
 type approvedKey struct{}
 
-// fourEyesActive reports whether a second approver exists.
-func (s *Server) fourEyesActive(ctx context.Context) bool {
+// fourEyesActive reports whether a second approver exists for a request
+// that acts on these clusters (none: on something shared).
+func (s *Server) fourEyesActive(ctx context.Context, clusters ...string) bool {
 	users, err := s.Store.Users(ctx)
 	if err != nil {
 		return false
 	}
 	n := 0
-	for _, u := range users {
-		if !u.Disabled && (&Principal{Perms: Roles[u.Role]}).Can(PermApprove) {
+	for i := range users {
+		if !users[i].Disabled && userPrincipal(&users[i], "").CanAll(PermApprove, clusters) {
 			n++
 		}
 	}
@@ -220,7 +223,16 @@ func (s *Server) holdForApproval(w http.ResponseWriter, r *http.Request, p *Prin
 	if !need {
 		return false
 	}
-	if !s.fourEyesActive(r.Context()) {
+	var clusters []string
+	if scopeOf(pattern) == scopeCluster {
+		peers, err := s.peerClusters(r, pattern)
+		if err != nil {
+			writeStoreErr(w, err)
+			return true
+		}
+		clusters = append([]string{r.PathValue("name")}, peers...)
+	}
+	if !s.fourEyesActive(r.Context(), clusters...) {
 		_ = s.Store.Audit(r.Context(), actor(r), "approval.skipped", r.Method+" "+r.URL.Path,
 			"four-eyes inactive (fewer than two approvers): "+summary)
 		return false
@@ -258,13 +270,13 @@ func (s *Server) listApprovals(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	l = slices.DeleteFunc(l, func(a store.Approval) bool { return !s.seesApproval(r, &a) })
 	writeJSON(w, http.StatusOK, l)
 }
 
 func (s *Server) getApproval(w http.ResponseWriter, r *http.Request) {
-	a, err := s.Store.GetApproval(r.Context(), r.PathValue("id"))
-	if err != nil {
-		writeStoreErr(w, err)
+	a, ok := s.visibleApproval(w, r)
+	if !ok {
 		return
 	}
 	out := map[string]any{"approval": a}
@@ -284,15 +296,16 @@ func decisionErr(w http.ResponseWriter, err error) {
 
 // cancelApproval: the requester (or an admin) withdraws a pending request.
 func (s *Server) cancelApproval(w http.ResponseWriter, r *http.Request) {
-	p := principalOf(r)
-	a, err := s.Store.GetApproval(r.Context(), r.PathValue("id"))
-	if err != nil {
-		writeStoreErr(w, err)
+	a, ok := s.visibleApproval(w, r)
+	if !ok {
 		return
 	}
-	if a.Requester != actor(r) && !p.Can(PermAdmin) {
-		writeErr(w, http.StatusForbidden, errors.New("only the requester or an admin can cancel"))
-		return
+	if a.Requester != actor(r) {
+		cl, err := s.approvalClusters(r.Context(), a)
+		if p := principalOf(r); !p.Can(PermAdmin) && (err != nil || !p.CanAll(PermAdmin, cl)) {
+			writeErr(w, http.StatusForbidden, errors.New("only the requester or an admin can cancel"))
+			return
+		}
 	}
 	if err := s.Store.DecideApproval(r.Context(), a.ID, store.ApprovalCanceled, actor(r), ""); err != nil {
 		decisionErr(w, err)
@@ -321,12 +334,11 @@ func secondPerson(r *http.Request, a *store.Approval) error {
 }
 
 func (s *Server) reject(w http.ResponseWriter, r *http.Request) {
-	a, err := s.Store.GetApproval(r.Context(), r.PathValue("id"))
-	if err != nil {
-		writeStoreErr(w, err)
+	a, ok := s.visibleApproval(w, r)
+	if !ok {
 		return
 	}
-	if err := secondPerson(r, a); err != nil {
+	if err := errors.Join(secondPerson(r, a), s.mayDecide(r, a)); err != nil {
 		writeErr(w, http.StatusForbidden, err)
 		return
 	}
@@ -341,16 +353,15 @@ func (s *Server) reject(w http.ResponseWriter, r *http.Request) {
 // returned. The requester must still exist and still hold the permission.
 func (s *Server) approve(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	a, err := s.Store.GetApproval(ctx, r.PathValue("id"))
-	if err != nil {
-		writeStoreErr(w, err)
+	a, ok := s.visibleApproval(w, r)
+	if !ok {
 		return
 	}
-	if err := secondPerson(r, a); err != nil {
+	if err := errors.Join(secondPerson(r, a), s.mayDecide(r, a)); err != nil {
 		writeErr(w, http.StatusForbidden, err)
 		return
 	}
-	req, err := http.NewRequestWithContext(ctx, a.Method, a.Path, bytes.NewReader(a.Body))
+	req, pattern, err := s.heldRequest(ctx, a)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -369,9 +380,8 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, fmt.Errorf("the requester %s can no longer run this: %w", a.Requester, err))
 		return
 	}
-	_, pattern := s.api.Handler(req)
-	if perm := permFor(req.Method, pattern); !requester.Can(perm) {
-		writeErr(w, http.StatusConflict, fmt.Errorf("the requester %s no longer has the %s permission", a.Requester, perm))
+	if err := s.authorize(requester, req, pattern); err != nil {
+		writeErr(w, http.StatusConflict, fmt.Errorf("the requester %s can no longer run this: %w", a.Requester, err))
 		return
 	}
 	if err := s.Store.DecideApproval(ctx, a.ID, store.ApprovalApproved, actor(r), decodeNote(r)); err != nil {
@@ -409,7 +419,7 @@ func (s *Server) principalFor(ctx context.Context, name, kind string) (*Principa
 	if u.Disabled {
 		return nil, errors.New("the account is disabled")
 	}
-	return &Principal{User: u.Name, Role: u.Role, Kind: "approved", Perms: Roles[u.Role]}, nil
+	return userPrincipal(u, "approved"), nil
 }
 
 func truncate(s string, n int) string {

@@ -83,7 +83,9 @@ func init() {
 				case len(l) == 0:
 					return fail("No second site follows this cluster.")
 				}
-				return pass("Second site: %s.", strings.Join(l, ", "))
+				// No names: the report is shared by everyone who can read this
+				// cluster, and they may not have access to the other one.
+				return pass("Clusters that follow this one as a second site: %d.", len(l))
 			},
 		},
 		Check{

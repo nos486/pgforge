@@ -45,12 +45,12 @@
       <a href="#/approvals" data-nav="f:approvals">Approvals <span id="apprCount" class="badge pending" hidden></span></a>
       <div class="cap">Shared</div>
       <a href="#/registry" data-nav="f:registry" data-detail>Registry</a>
-      <a href="#/audit" data-nav="f:audit" data-detail>Audit log</a>
+      <a href="#/audit" data-nav="f:audit" data-detail data-need-any="audit.read">Audit log</a>
       <div class="cap">Admin</div>
       <a href="#/users" data-nav="f:users">Users and access</a>
       <a href="#/account" data-nav="f:account">My account</a>
-      <a href="setup.html" data-need="admin">Add a cluster</a>
-      <a href="wizard.html" data-detail data-need="admin">Detailed cluster wizard</a>
+      <a href="setup.html" data-need-all="admin">Add a cluster</a>
+      <a href="wizard.html" data-detail data-need-all="config.edit">Detailed cluster wizard</a>
     </nav>
 
     <nav id="navCluster" aria-label="Cluster" hidden>
@@ -70,6 +70,7 @@
       <a data-nav="c:storage">Storage and data lifetime</a>
       <a data-nav="c:nodes" data-detail>Nodes and components</a>
       <a data-nav="c:security" data-detail>Credentials and certificates</a>
+      <a data-nav="c:access" data-need="admin">Access</a>
       <a data-nav="c:migration">Migration</a>
       <div class="cap">Protect</div>
       <a data-nav="c:readiness">Production readiness</a>
@@ -107,14 +108,14 @@
         <span id="ovSummary" class="row"></span>
         <span class="spacer"></span>
         <span id="ovAt" class="muted"></span>
-        <a href="setup.html" class="filebtn" data-need="admin">Add a cluster</a>
+        <a href="setup.html" class="filebtn" data-need-all="admin">Add a cluster</a>
         <button id="ovRefresh" title="Read health and alerts from every cluster again">Refresh</button>
       </div>
       <p class="help">Every cluster this controller manages. The list on top shows what needs a person, worst first. Open a cluster to work on it.</p>
       <div id="ovEmpty" class="empty" hidden>
         <h3>No cluster yet</h3>
-        <p>Name a few servers and PGForge checks them, proposes what runs where and installs everything after one review.</p>
-        <a href="setup.html" class="filebtn primary" data-need="admin">Set up the first cluster</a>
+        <p data-need-all="admin">Name a few servers and PGForge checks them, proposes what runs where and installs everything after one review.</p>
+        <a href="setup.html" class="filebtn primary" data-need-all="admin">Set up the first cluster</a>
       </div>
       <div id="ovAttention" hidden></div>
       <table id="ovClusters">
@@ -222,11 +223,12 @@
     <section data-page="f:users" id="adminBox" hidden>
       <div class="row"><h2>Panel users and access</h2></div>
       <p class="help">The people who may sign in to this panel and what each of them may do.</p>
-        <p class="muted">Roles: viewer reads; auditor also reads the audit log; operator runs operations (restarts, switchover, backups); dba also edits and applies configuration and approves; admin also manages users and settings.</p>
-        <table id="users"><thead><tr><th>User</th><th>Source</th><th>Role</th><th>Two-factor</th><th>Last sign-in</th><th>State</th><th></th></tr></thead><tbody></tbody></table>
+        <p class="muted">A role on all clusters holds everywhere, also on clusters added later. Someone who should reach only some clusters gets "none" there and a role on each of those clusters. An admin of one cluster runs it and decides who else reaches it; users, settings, templates, the registry and new clusters need a role on all clusters.</p>
+        <p class="muted">Roles: viewer reads; auditor also reads the audit log; operator runs operations (restarts, switchover, backups); dba also edits and applies configuration and approves; admin also manages access.</p>
+        <table id="users"><thead><tr><th>User</th><th>Source</th><th>Role on all clusters</th><th>Roles on single clusters</th><th>Two-factor</th><th>Last sign-in</th><th>State</th><th></th></tr></thead><tbody></tbody></table>
         <div class="row">
           <input id="newUser" placeholder="user name" size="18">
-          <select id="newRole"><option>viewer</option><option>auditor</option><option>operator</option><option>dba</option><option>admin</option></select>
+          <select id="newRole" title="Role on all clusters"><option value="none">none: only chosen clusters</option><option selected>viewer</option><option>auditor</option><option>operator</option><option>dba</option><option>admin</option></select>
           <input id="newPass" type="password" placeholder="initial password (12+)" autocomplete="new-password">
           <button id="addUser">Add user</button>
         </div>
@@ -242,7 +244,8 @@
           <label for="ldapFilter">User filter</label><input id="ldapFilter" placeholder="(&amp;(objectClass=user)(sAMAccountName=%s))">
           <label for="ldapGroupAttr">Group attribute</label><input id="ldapGroupAttr" placeholder="memberOf">
           <label for="ldapGroups">Role groups (role=group DN, one per line)</label><textarea id="ldapGroups" rows="4" placeholder="admin=CN=PG Admins,OU=Groups,DC=example,DC=com"></textarea>
-          <label for="ldapDefault">Role without a group</label><select id="ldapDefault"><option value="">refuse sign-in</option><option>viewer</option><option>auditor</option><option>operator</option></select>
+          <label for="ldapClusterGroups">Cluster groups (cluster:role=group DN, one per line)</label><textarea id="ldapClusterGroups" rows="3" placeholder="shop:dba=CN=Shop DBAs,OU=Groups,DC=example,DC=com"></textarea>
+          <label for="ldapDefault">Role without a group</label><select id="ldapDefault"><option value="">refuse sign-in</option><option value="none">none: only clusters given here</option><option>viewer</option><option>auditor</option><option>operator</option></select>
         </div>
         <div class="row">
           <button id="ldapSave">Save</button>
@@ -855,6 +858,18 @@
       <table id="certs"><thead><tr><th>Node</th><th>File</th><th>Subject</th><th>Expires</th><th>Days left</th><th></th></tr></thead><tbody></tbody></table>
     </section>
 
+    <section data-page="c:access" id="clusterAccess" data-need="admin">
+      <div class="row"><h2>Access to this cluster</h2></div>
+      <p class="muted">Everyone who can reach this cluster. A role on all clusters is changed under Users and access; a role given here holds on this cluster only and adds to it.</p>
+      <table id="accUsers"><thead><tr><th>User</th><th>Role on all clusters</th><th>Role on this cluster</th></tr></thead><tbody></tbody></table>
+      <div class="row">
+        <input id="accUser" placeholder="existing user name" size="20">
+        <select id="accRole" aria-label="Role"><option>viewer</option><option>auditor</option><option>operator</option><option>dba</option><option>admin</option></select>
+        <button id="accAdd">Give access</button>
+      </div>
+      <p id="accMsg" class="muted"></p>
+    </section>
+
     <section data-page="c:backups" data-tab="Backups">
       <div class="row">
         <h2>Backups</h2>
@@ -1155,12 +1170,21 @@
 
 <dialog id="brDlg" aria-labelledby="brDlgTitle"></dialog>
 <div id="brMenu" class="br-menu" role="menu" hidden></div>
+<dialog id="accessDlg">
+  <form method="dialog">
+    <h2 id="accessWho"></h2>
+    <p id="accessHelp" class="muted"></p>
+    <div class="access-rows"><table><thead><tr><th>Cluster</th><th>Role</th></tr></thead><tbody id="accessRows"></tbody></table></div>
+    <div class="row"><span class="spacer"></span><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Save</button></div>
+  </form>
+</dialog>
 
 <dialog id="palette">
   <input id="paletteInput" placeholder="Go to a cluster or page" autocomplete="off" aria-label="Go to">
   <ul id="paletteList" class="results"></ul>
 </dialog>
 
+<script src="access.js"></script>
 <script src="app.js"></script>
 <script src="auth.js"></script>
 <script src="upgrade.js"></script>

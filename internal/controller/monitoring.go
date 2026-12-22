@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -222,7 +223,8 @@ func (s *Server) alerts(ctx context.Context, cluster string) ([]Alert, error) {
 	return out, nil
 }
 
-// getAlerts lists the alerts of every cluster and of the controller.
+// getAlerts lists the alerts of every cluster and of the controller that the
+// caller may see: those of the controller need a role on all clusters.
 func (s *Server) getAlerts(w http.ResponseWriter, r *http.Request) { s.writeAlerts(w, r, "") }
 
 func (s *Server) getClusterAlerts(w http.ResponseWriter, r *http.Request) {
@@ -242,6 +244,7 @@ func (s *Server) writeAlerts(w http.ResponseWriter, r *http.Request, cluster str
 		writeErr(w, http.StatusBadGateway, errors.New("vmalert does not answer"))
 		return
 	}
+	l = slices.DeleteFunc(l, func(a Alert) bool { return !sees(r, a.Cluster) })
 	writeJSON(w, http.StatusOK, map[string]any{"alerts": l})
 }
 

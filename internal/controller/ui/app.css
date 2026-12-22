@@ -245,6 +245,45 @@ td .dbrole input:not([type]) { margin-left: .3rem; width: 7.5rem; display: inlin
 #rdCardItems li { margin: .3rem 0; }
 @media (max-width: 760px) { .rd-item { flex-wrap: wrap; } .rd-side { flex-basis: 100%; } }
 
+/* Hidden because the user lacks the permission (access.js). */
+body[data-lacks~="read"] [data-need="read"],
+body[data-lacks~="read"] [data-need-buttons="read"] button,
+body[data-lacks-any~="read"] [data-need-any="read"],
+body[data-lacks-all~="read"] [data-need-all="read"],
+body[data-lacks~="audit.read"] [data-need="audit.read"],
+body[data-lacks~="audit.read"] [data-need-buttons="audit.read"] button,
+body[data-lacks-any~="audit.read"] [data-need-any="audit.read"],
+body[data-lacks-all~="audit.read"] [data-need-all="audit.read"],
+body[data-lacks~="ops"] [data-need="ops"],
+body[data-lacks~="ops"] [data-need-buttons="ops"] button,
+body[data-lacks-any~="ops"] [data-need-any="ops"],
+body[data-lacks-all~="ops"] [data-need-all="ops"],
+body[data-lacks~="config.edit"] [data-need="config.edit"],
+body[data-lacks~="config.edit"] [data-need-buttons="config.edit"] button,
+body[data-lacks-any~="config.edit"] [data-need-any="config.edit"],
+body[data-lacks-all~="config.edit"] [data-need-all="config.edit"],
+body[data-lacks~="config.apply"] [data-need="config.apply"],
+body[data-lacks~="config.apply"] [data-need-buttons="config.apply"] button,
+body[data-lacks-any~="config.apply"] [data-need-any="config.apply"],
+body[data-lacks-all~="config.apply"] [data-need-all="config.apply"],
+body[data-lacks~="approve"] [data-need="approve"],
+body[data-lacks~="approve"] [data-need-buttons="approve"] button,
+body[data-lacks-any~="approve"] [data-need-any="approve"],
+body[data-lacks-all~="approve"] [data-need-all="approve"],
+body[data-lacks~="admin"] [data-need="admin"],
+body[data-lacks~="admin"] [data-need-buttons="admin"] button,
+body[data-lacks-any~="admin"] [data-need-any="admin"],
+body[data-lacks-all~="admin"] [data-need-all="admin"],
+body[data-lacks~="data.read"] [data-need="data.read"],
+body[data-lacks~="data.read"] [data-need-buttons="data.read"] button,
+body[data-lacks-any~="data.read"] [data-need-any="data.read"],
+body[data-lacks-all~="data.read"] [data-need-all="data.read"],
+body[data-lacks~="data.write"] [data-need="data.write"],
+body[data-lacks~="data.write"] [data-need-buttons="data.write"] button,
+body[data-lacks-any~="data.write"] [data-need-any="data.write"],
+body[data-lacks-all~="data.write"] [data-need-all="data.write"] { display: none !important; }
+#accessDlg .access-rows { max-height: 50vh; overflow: auto; margin-bottom: .9rem; }
+
 /* Storage page (storage.js). */
 .st-head { font-size: 18px; font-weight: 600; margin: .3rem 0 .8rem; }
 .st-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; margin-top: 12px; }
