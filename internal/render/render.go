@@ -381,7 +381,12 @@ func Server(c *spec.Cluster, s spec.Server) ([]File, error) {
 	if err != nil {
 		return nil, err
 	}
-	files = append(files, File{Path: MonitorJobPath, Mode: 0o600, Content: mj})
+	wj, err := watchJob(d)
+	if err != nil {
+		return nil, err
+	}
+	// The webhook address may hold a token.
+	files = append(files, File{Path: MonitorJobPath, Mode: 0o600, Content: mj}, File{Path: WatchJobPath, Mode: 0o600, Content: wj})
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	return files, nil
 }

@@ -12,6 +12,7 @@ import (
 
 const (
 	failoverTestMaxAge = 180 * 24 * time.Hour
+	probeMaxAge        = 5 * time.Minute
 	drDrillMaxAge      = 120 * 24 * time.Hour // the default schedule is quarterly
 )
 
@@ -30,6 +31,13 @@ func init() {
 			Why:   "When the primary fails, a replica takes over by itself, but only if it runs, is close behind and automatic failover is not paused.",
 			Fix:   Fix{Page: "overview", How: "Look at State and Lag in the Members table. Reinitialize a replica that is stopped or far behind, and end maintenance mode if Patroni is paused."},
 			Eval:  standbyReady,
+		},
+		Check{
+			ID: "ha.clients", Area: AreaHA, Level: Critical,
+			Title: "Applications can connect and write",
+			Why:   "Every part can look healthy while applications still get no connection. This is tested all the time through the cluster address, the way an application connects.",
+			Fix:   Fix{Page: "monitoring", How: "Look at the load balancers, the cluster address and the connection pooler. The alert ClusterWriteFailed has the steps."},
+			Eval:  clients,
 		},
 		Check{
 			ID: "ha.any_server", Area: AreaHA, Level: Critical,
@@ -162,6 +170,22 @@ func standbyReady(e *Evidence) Result {
 		return unknown("how far %s is behind the primary.", strings.Join(unsure, ", "))
 	}
 	return fail("If %s fails, no replica can take over right now.", leader.Name)
+}
+
+func clients(e *Evidence) Result {
+	if e.Cluster.IsStandbyCluster() {
+		return notApplicable("This is a DR site. Applications write to the primary site.")
+	}
+	p, ok := e.ClientProbe.Get()
+	switch {
+	case !ok:
+		return unknown("a test connection (%s).", e.ClientProbe.Err())
+	case e.Now.Sub(p.At) > probeMaxAge:
+		return unknown("the last test connection was %s.", ago(e.Now, p.At))
+	case !p.OK:
+		return fail("A test write through the cluster address failed.")
+	}
+	return pass("A test write through the cluster address works.")
 }
 
 // anyServer removes one server at a time from the layout and asks whether a

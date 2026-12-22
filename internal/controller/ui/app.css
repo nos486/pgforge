@@ -213,3 +213,12 @@ td .dbrole input:not([type]) { margin-left: .3rem; width: 7.5rem; display: inlin
 #ovSync table { width: auto; min-width: 60%; }
 #overview .badge, #overview .small { white-space: nowrap; word-break: normal; }
 #overview td.note div { white-space: normal; word-break: normal; }
+.rd-item { display: flex; gap: 14px; align-items: flex-start; padding: 12px 0; border-top: 1px solid var(--line-soft); }
+.rd-side { flex: 0 0 84px; }
+.rd-body { flex: 1 1 auto; max-width: 80ch; }
+.rd-body p { margin: .35rem 0 0; }
+.rd-summary { font-weight: 600; font-size: 15px; }
+.rd-item button { flex: 0 0 auto; }
+#rdPassed { margin-top: 1rem; }
+#rdCardItems li { margin: .3rem 0; }
+@media (max-width: 760px) { .rd-item { flex-wrap: wrap; } .rd-side { flex-basis: 100%; } }

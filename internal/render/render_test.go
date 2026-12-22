@@ -160,7 +160,8 @@ func TestNftablesPerRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	lb := string(find(all["lb-a"], "/app/pgforge-agent/config/nftables.nft").Content)
-	if !strings.Contains(lb, "ip daddr 10.50.0.100 tcp dport { 5432, 5433 } ip saddr @client_nets accept") {
+	if !strings.Contains(lb, "ip daddr 10.50.0.100 tcp dport { 5432, 5433 } ip saddr @client_nets accept") ||
+		!strings.Contains(lb, "ip daddr 10.50.0.100 tcp dport { 5432, 5433 } ip saddr @controller accept") {
 		t.Errorf("lb nft:\n%s", lb)
 	}
 	if strings.Contains(lb, "@client_nets accept") && strings.Contains(lb, "database node") {

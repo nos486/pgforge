@@ -19,7 +19,7 @@ const (
 
 // inClusterFile explains a setting that has no form in the panel yet.
 func inClusterFile(setting string) string {
-	return "Export cluster.yaml here and set " + setting + " in it. Store it with: pgforge api PUT /api/v1/clusters/NAME -d @cluster.yaml -if-match VERSION -reason TEXT. Then press Apply version on the Overview page."
+	return "On the Templates tab, export cluster.yaml and set " + setting + " in it. Store it with: pgforge api PUT /api/v1/clusters/NAME -d @cluster.yaml -if-match VERSION -reason TEXT. Then press Apply version on the Overview page."
 }
 
 func init() {

@@ -76,6 +76,13 @@ type Cert struct {
 	OK         bool // far enough from its expiry
 }
 
+// ClientProbe is the newest connection made the way an application makes it:
+// through the cluster address, the load balancer and the pooler, with a write.
+type ClientProbe struct {
+	At time.Time
+	OK bool
+}
+
 // DRDrill is the newest drill of a DR site.
 type DRDrill struct {
 	At time.Time
@@ -107,6 +114,7 @@ type Evidence struct {
 	Alerts           Known[Alerts]
 	Drift            Known[*pgconfig.DriftReport]
 	Rollout          Known[Rollout]
+	ClientProbe      Known[ClientProbe]
 	Tuning           Known[[]advisor.Suggestion]
 	Drills           Known[[]chaos.Report] // newest first
 	DRSites          Known[[]string]

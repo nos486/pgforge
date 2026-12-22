@@ -46,6 +46,7 @@ func good(t *testing.T) *Evidence {
 		Rollout:          Got(Rollout{Applied: 3, LastOK: true}),
 		Tuning:           Got([]advisor.Suggestion{{Level: "suggest"}}),
 		Drills:           Got([]chaos.Report{{Status: chaos.StatusStopped, Started: before(time.Hour)}, {Status: chaos.StatusPassed, Started: before(48 * time.Hour), RTOSeconds: &rto}}),
+		ClientProbe:      Got(ClientProbe{At: before(10 * time.Second), OK: true}),
 		DRSites:          Got([]string{"dr"}),
 		ControllerBackup: Got(ControllerBackup{Configured: true, Last: before(10 * time.Hour), Copies: 2}),
 	}
@@ -142,6 +143,8 @@ func TestChecks(t *testing.T) {
 			pat(e).Members[1].Lag, pat(e).Members[2].Lag = json.RawMessage(`"unknown"`), nil
 		}, Unknown, "pg-node2, pg-node3"},
 		{"paused", "ha.standby_ready", func(e *Evidence) { pat(e).Pause = true }, Fail, "paused"},
+		{"clients cannot write", "ha.clients", func(e *Evidence) { e.ClientProbe = Got(ClientProbe{At: now}) }, Fail, "failed"},
+		{"old probe", "ha.clients", func(e *Evidence) { e.ClientProbe = Got(ClientProbe{At: before(time.Hour), OK: true}) }, Unknown, "60 minutes"},
 		{"one LB", "ha.any_server", func(e *Evidence) {
 			e.Cluster.Servers = slices.DeleteFunc(e.Cluster.Servers, func(s spec.Server) bool { return s.Name == "lb-b" })
 		}, Fail, "lb-a (applications lose their address)"},

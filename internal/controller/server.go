@@ -77,6 +77,7 @@ type Server struct {
 	jobs      jobs
 	registry  registryState
 	drift     driftCache
+	probes    probeCache
 	pitr      pitrRequests
 	vault     vaultState
 	drills    drillRuns
@@ -156,6 +157,11 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/v1/clusters/{name}/timescale/jobs/{id}", s.timescaleJob)
 	api.HandleFunc("POST /api/v1/clusters/{name}/timescale/ops", s.timescaleOp)
 	api.HandleFunc("GET /api/v1/clusters/{name}/readiness", s.getReadiness)
+	api.HandleFunc("GET /api/v1/clusters/{name}/migration", s.getMigration)
+	api.HandleFunc("PUT /api/v1/clusters/{name}/migration/{source}", s.putMigrationSource)
+	api.HandleFunc("DELETE /api/v1/clusters/{name}/migration/{source}", s.deleteMigrationSource)
+	api.HandleFunc("POST /api/v1/clusters/{name}/migration/{source}/check", s.migrationCheck)
+	api.HandleFunc("POST /api/v1/clusters/{name}/migration/{source}/trial", s.migrationTrial)
 	api.HandleFunc("GET /api/v1/clusters/{name}/suggestions", s.getSuggestions)
 	api.HandleFunc("GET /api/v1/clusters/{name}/effective", s.getEffective)
 	api.HandleFunc("GET /api/v1/clusters/{name}/activity", s.getActivity)

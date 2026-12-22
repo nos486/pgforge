@@ -200,7 +200,7 @@ func collectAlerts(ctx context.Context, r *readinessRun) {
 }
 
 // collectStored reads what the controller already knows: the last drift
-// check, the rollouts, the drill reports and the DR sites.
+// check, the rollouts, the client probe, the drill reports and the DR sites.
 func collectStored(ctx context.Context, r *readinessRun) {
 	s, name := r.s, r.c.Name
 	if d := s.drift.get(name); d != nil {
@@ -243,6 +243,13 @@ func collectStored(ctx context.Context, r *readinessRun) {
 		}
 		return out, nil
 	}())
+
+	r.ev.ClientProbe = readiness.Missing[readiness.ClientProbe](errors.New("no test ran yet; it needs the cluster address, a load balancer and an applied version"))
+	for _, p := range s.probes.all() {
+		if p.Cluster == name && p.Service == "rw" {
+			r.ev.ClientProbe = readiness.Got(readiness.ClientProbe{At: p.At, OK: p.Up})
+		}
+	}
 
 	var last *readiness.DRDrill
 	if l := s.drDrills(ctx, name); len(l) > 0 {
