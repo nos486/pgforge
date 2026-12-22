@@ -38,7 +38,7 @@ func (o *Ops) RunningImages(ctx context.Context) ([]RunningImage, error) {
 	}
 	for _, line := range strings.Split(strings.TrimSpace(text), "\n") {
 		f := strings.Split(line, "|")
-		if len(f) != 5 || !Projects[f[1]] {
+		if len(f) != 5 || !ManagedProject(f[1]) {
 			continue
 		}
 		out = append(out, RunningImage{Container: strings.TrimPrefix(f[0], "/"), Project: f[1], Ref: f[2], ID: f[3], State: f[4]})

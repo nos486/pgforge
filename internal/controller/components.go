@@ -42,7 +42,7 @@ func rolloutAction(path string, prev, cur []byte) string {
 		return "haproxy -c, hitless reload, VIP holder last; the previous file returns if pg_rw has no server UP"
 	case path == "/app/keepalived/config/keepalived.conf":
 		return "keepalived restart, the VIP holder last"
-	case strings.HasPrefix(path, "/app/pgbackrest/"):
+	case strings.HasPrefix(path, "/app/pgbackrest/") || strings.HasPrefix(path, "/app/"+spec.RepoProject("x")[:len(spec.RepoProject("x"))-1]):
 		return "read by the next pgBackRest command; Apply runs pgbackrest check"
 	case strings.HasSuffix(path, "nftables.nft"):
 		return "nftables load with a 60-second rollback unless the controller still gets in"

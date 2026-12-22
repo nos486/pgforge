@@ -17,7 +17,7 @@ import (
 func monitorText(m *Monitor, f func(context.Context, *promText)) string {
 	m.collect(context.Background(), "fast", time.Minute, f)
 	var sb strings.Builder
-	m.WriteMetrics(&sb)
+	m.WriteMetrics(&sb, "pgbackrest")
 	return sb.String()
 }
 

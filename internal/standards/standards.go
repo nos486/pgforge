@@ -245,7 +245,7 @@ type dirSpec struct {
 	mode string
 }
 
-func appDirs(s spec.Server) []dirSpec {
+func appDirs(c *spec.Cluster, s spec.Server) []dirSpec {
 	d := []dirSpec{
 		{"/app", 0, "0755"},
 		{"/app/docker/data", 0, "0711"},
@@ -275,7 +275,10 @@ func appDirs(s spec.Server) []dirSpec {
 		)
 	}
 	if s.Has(spec.RoleRepo) {
-		d = append(d, dirSpec{"/app/pgbackrest/data/repo", 999, "0750"})
+		if c.RepoInstance() != "" {
+			d = append(d, dirSpec{c.RepoDir() + "/config/certs", 999, "0700"}, dirSpec{c.RepoDir() + "/logs", 999, "0750"})
+		}
+		d = append(d, dirSpec{c.RepoDir() + "/data/repo", 999, "0750"})
 	}
 	if s.Has(spec.RoleMinIO) {
 		// MinIO (backup repo2): data should be a mount of its own.
@@ -318,7 +321,7 @@ func ApplyScript(c *spec.Cluster, h Host) string {
 	}
 
 	b.WriteString("\n# ---- /app tree (plan §4.1) ----\n")
-	for _, d := range appDirs(s) {
+	for _, d := range appDirs(c, s) {
 		fmt.Fprintf(&b, "install -d -o %d -g %d -m %s %s\n", d.uid, d.uid, d.mode, d.path)
 	}
 

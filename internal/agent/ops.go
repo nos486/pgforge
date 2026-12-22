@@ -52,6 +52,12 @@ var Projects = map[string]bool{
 	"minio": true,
 }
 
+var repoInstanceRE = regexp.MustCompile(`^pgbackrest-repo-[a-z0-9][a-z0-9_-]*$`)
+
+// ManagedProject reports whether the agent may manage a compose project: the
+// fixed ones and the repository of each cluster that has its own instance.
+func ManagedProject(p string) bool { return Projects[p] || repoInstanceRE.MatchString(p) }
+
 var imageRefRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._/-]*(:[0-9]+)?(/[a-z0-9._-]+)*(:[A-Za-z0-9._-]+)?(@sha256:[a-f0-9]{64})?$`)
 
 // Ops are the typed operations the controller can request.
@@ -88,7 +94,7 @@ func composeArgs(project string, rest ...string) []string {
 
 // ComposeUp runs "docker compose up -d" for an allow-listed project.
 func (o *Ops) ComposeUp(ctx context.Context, r ComposeRequest) (string, error) {
-	if !Projects[r.Project] {
+	if !ManagedProject(r.Project) {
 		return "", fmt.Errorf("project %q is not managed by PGForge", r.Project)
 	}
 	if r.Pull {
@@ -174,7 +180,7 @@ func unsettled(inspect string, now time.Time) (name, state string) {
 
 // ComposePS returns the JSON state of the project's containers.
 func (o *Ops) ComposePS(ctx context.Context, project string) (string, error) {
-	if !Projects[project] {
+	if !ManagedProject(project) {
 		return "", fmt.Errorf("project %q is not managed by PGForge", project)
 	}
 	return o.X.Exec(ctx, "docker", composeArgs(project, "ps", "--all", "--format", "json")...)

@@ -24,9 +24,9 @@ import (
 	"time"
 )
 
-// pgbackrestConfPath is the repository host's pgBackRest configuration. The
-// container sees /app/pgbackrest/config as /etc/pgbackrest.
-const pgbackrestConfPath = "/app/pgbackrest/config/pgbackrest.conf"
+// pgbackrestConfPath is the pgBackRest configuration in the directory of an
+// instance. The container sees that config directory as /etc/pgbackrest.
+const pgbackrestConfPath = "config/pgbackrest.conf"
 
 // S3Repo is what the agent needs to reach repo2 (read from pgbackrest.conf,
 // so the credentials have one source).
@@ -38,8 +38,8 @@ type S3Repo struct {
 }
 
 // readRepo2 parses the repo2-* options of the [global] section.
-func readRepo2(root string) (*S3Repo, error) {
-	f, err := os.Open(path.Join(root, pgbackrestConfPath))
+func readRepo2(root, dir string) (*S3Repo, error) {
+	f, err := os.Open(path.Join(root, dir, pgbackrestConfPath))
 	if err != nil {
 		return nil, err
 	}
@@ -73,8 +73,8 @@ func readRepo2(root string) (*S3Repo, error) {
 		}
 	}
 	if ca := opts["repo2-storage-ca-file"]; ca != "" {
-		// /etc/pgbackrest inside the container is /app/pgbackrest/config here.
-		r.CAFile = path.Join(root, "/app/pgbackrest/config", strings.TrimPrefix(ca, "/etc/pgbackrest"))
+		// /etc/pgbackrest inside the container is the config directory here.
+		r.CAFile = path.Join(root, dir, "config", strings.TrimPrefix(ca, "/etc/pgbackrest"))
 	}
 	if r.Host == "" || r.Bucket == "" || r.Key == "" || r.Secret == "" {
 		return nil, errors.New("pgbackrest.conf: repo2 needs repo2-s3-endpoint, -bucket, -key and -key-secret")
@@ -177,7 +177,7 @@ var repo2InitWait = 2 * time.Minute
 // An external store that does not let these credentials create buckets
 // needs the bucket made by its owner.
 func (b *Backup) repo2Init(ctx context.Context) (string, error) {
-	r, err := readRepo2(b.Root)
+	r, err := readRepo2(b.Root, b.dir())
 	if err != nil {
 		return "", err
 	}
@@ -247,7 +247,7 @@ func (p *PITR) listWALRemote(ctx context.Context, repo int, stanza, archiveID st
 	if !stanzaRE.MatchString(stanza) || !repoLsArchiveIDRE.MatchString(archiveID) {
 		return nil, nil, fmt.Errorf("invalid stanza %q or archive id %q", stanza, archiveID)
 	}
-	out, err := p.B.X.Exec(ctx, "docker", "exec", "pgbackrest", "pgbackrest", "--repo="+strconv.Itoa(repo),
+	out, err := p.B.X.Exec(ctx, "docker", "exec", p.B.project(), "pgbackrest", "--repo="+strconv.Itoa(repo),
 		"--output=json", "--recurse", "repo-ls", "archive/"+stanza+"/"+archiveID)
 	if err != nil {
 		return nil, nil, err

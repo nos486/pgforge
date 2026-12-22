@@ -204,6 +204,10 @@ type Backup struct {
 	// backups, no point-in-time restore, and a replica that falls behind
 	// max_slot_wal_keep_size must be rebuilt.
 	WithoutRepository bool `yaml:"without_repository,omitempty" json:"without_repository,omitempty"`
+	// OwnInstance gives this cluster its own pgBackRest directory, container
+	// and port on the repository host, so that a shared controller can hold
+	// the repositories of several clusters. Set when the cluster is created.
+	OwnInstance bool `yaml:"own_instance,omitempty" json:"own_instance,omitempty"`
 	// Repo2 is the optional second repository (MinIO or external S3).
 	Repo2 Repo2 `yaml:"repo2,omitempty" json:"repo2,omitzero"`
 	// Logical are the scheduled table and database backups.
@@ -689,6 +693,10 @@ func (c *Cluster) Validate() []Finding {
 	case "", FirewallNftables, FirewallFirewalld:
 	default:
 		add(Blocker, "network.firewall", "network.firewall must be %q or %q, got %q", FirewallNftables, FirewallFirewalld, c.Network.Firewall)
+	}
+
+	if c.Backup.OwnInstance && !instanceNameRE.MatchString(c.Name) {
+		add(Blocker, "backup.own_instance", "a cluster with its own backup instance needs a name of lower-case letters, digits, - and _; %q is used for its directory and container", c.Name)
 	}
 
 	db, etcd, lb := c.With(RoleDB), c.With(RoleEtcd), c.With(RoleLB)

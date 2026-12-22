@@ -48,7 +48,8 @@ the primary. Such a backup helps after a mistake (a deleted table, a bad release
 together with that server's disk**; the panel, the job and the validation say so. An operation
 stops before the disk is 90 % full.
 
-Files are under `/app/pgforge-backups` on the storing server. With `backup.cipher: true` they are
+Files are under `/app/pgforge-backups` on the storing server (`/app/pgforge-backups-<cluster>` on a
+backup server where the cluster has `backup.own_instance`). With `backup.cipher: true` they are
 encrypted (AES-256-GCM) with the generated secret `logical_cipher`, which is part of the
 controller's own backup.
 

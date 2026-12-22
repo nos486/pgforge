@@ -489,10 +489,11 @@ func (x *CertReissue) server(ctx context.Context, r *Rollout, s spec.Server) err
 		}
 		return false
 	}
-	steps := []struct {
+	type step struct {
 		dir, stage, detail string
 		fn                 func() error
-	}{
+	}
+	steps := []step{
 		{"/app/etcd/config/certs/", "etcd-restart", "restart with the new certificate", func() error {
 			if !r.etcdHealthy(ctx) {
 				return errors.New("the etcd cluster is not healthy; not restarting a member")
@@ -513,7 +514,7 @@ func (x *CertReissue) server(ctx context.Context, r *Rollout, s spec.Server) err
 		}},
 		{"/app/pgbouncer/config/certs/", "pgbouncer", "reload", func() error { return n.ReloadPgBouncer(ctx) }},
 		{"/app/pgbackrest/config/certs/", "pgbackrest", "short restart", func() error {
-			if s.Has(spec.RoleRepo) {
+			if s.Has(spec.RoleRepo) && r.Cluster.RepoInstance() == "" {
 				if err := n.RestartContainer(ctx, "pgbackrest"); err != nil {
 					return err
 				}
@@ -524,6 +525,9 @@ func (x *CertReissue) server(ctx context.Context, r *Rollout, s spec.Server) err
 			return nil
 		}},
 		{"/app/haproxy/config/certs/", "haproxy", "validated reload", func() error { return n.ReloadHAProxy(ctx) }},
+	}
+	if p := r.Cluster.RepoProject(); r.Cluster.RepoInstance() != "" {
+		steps = append(steps, step{r.Cluster.RepoDir() + "/config/certs/", "pgbackrest", "short restart", func() error { return n.RestartContainer(ctx, p) }})
 	}
 	for _, st := range steps {
 		if !has(st.dir) {

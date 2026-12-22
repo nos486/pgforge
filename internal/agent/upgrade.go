@@ -120,7 +120,6 @@ type Upgrade struct {
 
 const (
 	upgradeStatePath  = "/app/pgforge-agent/data/upgrade-state.json"
-	upgradeScratch    = "/app/pgbackrest/data/upgrade-rehearsal"
 	upgradeRecover    = "pgforge-upgrade-recover"
 	upgradeContainer  = "pgforge-upgrade"
 	pgDataParentHost  = "/app/postgres/data"
@@ -132,7 +131,7 @@ func (u *Upgrade) load() {
 		return
 	}
 	u.loaded = true
-	raw, err := os.ReadFile(u.B.path(upgradeStatePath))
+	raw, err := os.ReadFile(u.B.path(u.B.own(upgradeStatePath)))
 	if err != nil {
 		return
 	}
@@ -148,7 +147,7 @@ func (u *Upgrade) load() {
 
 func (u *Upgrade) save() {
 	raw, _ := json.MarshalIndent(u.run, "", "  ")
-	path := u.B.path(upgradeStatePath)
+	path := u.B.path(u.B.own(upgradeStatePath))
 	_ = os.MkdirAll(filepath.Dir(path), 0o750)
 	if os.WriteFile(path+".tmp", raw, 0o640) == nil {
 		_ = os.Rename(path+".tmp", path)
@@ -501,6 +500,7 @@ func (u *Upgrade) rehearse(ctx context.Context, q UpgradeRequest, repoPath strin
 		u.mu.Unlock()
 	}
 	x := u.B.X
+	upgradeScratch, upgradeRecover := u.B.dir()+"/data/upgrade-rehearsal", u.B.own(upgradeRecover)
 	dir := u.B.path(upgradeScratch)
 	cleanup := func() {
 		_, _ = x.Exec(context.Background(), "docker", "rm", "-f", upgradeRecover)
@@ -518,8 +518,8 @@ func (u *Upgrade) rehearse(ctx context.Context, q UpgradeRequest, repoPath strin
 	}
 	_ = os.Chown(hba, 999, 999)
 	mounts := []string{
-		"-v", "/app/pgbackrest/config/restore-test.conf:/etc/pgbackrest/pgbackrest.conf:ro",
-		"-v", "/app/pgbackrest/data/repo:" + repoPath + ":ro",
+		"-v", u.B.dir() + "/config/restore-test.conf:/etc/pgbackrest/pgbackrest.conf:ro",
+		"-v", u.B.dir() + "/data/repo:" + repoPath + ":ro",
 		"-v", upgradeScratch + ":/restore",
 	}
 

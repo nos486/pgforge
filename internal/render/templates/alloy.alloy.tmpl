@@ -7,7 +7,7 @@ logging {
 
 local.file_match "app" {
   path_targets = [
-{{- range .LogDirs }}{{ if ne . "/app/docker/data/containers" }}
+{{- range .SharedLogDirs }}{{ if ne . "/app/docker/data/containers" }}
     {__path__ = "{{ . }}/**/*.log"},
 {{- end }}{{ end }}
   ]
@@ -39,6 +39,24 @@ loki.process "app" {
   forward_to = [loki.write.controller.receiver]
 }
 
+{{ if .Repos -}}
+// Backup repositories of single clusters: their logs carry that cluster's
+// name, which goes before the label of this server.
+local.file_match "repos" {
+  path_targets = [
+{{- range .Repos }}
+    {__path__ = "{{ .RepoDir }}/logs/**/*.log", cluster = "{{ .Name }}", component = "pgbackrest"},
+{{- end }}
+  ]
+}
+
+loki.source.file "repos" {
+  targets       = local.file_match.repos.targets
+  forward_to    = [loki.write.controller.receiver]
+  tail_from_end = true
+}
+
+{{ end -}}
 // Containers that log to stdout (etcd, HAProxy, the exporters, ...): the
 // json-file logs of the Docker data root. The container id is the label.
 local.file_match "docker" {

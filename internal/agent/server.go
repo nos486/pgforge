@@ -58,10 +58,16 @@ type Server struct {
 	// Metrics queries the local VictoriaMetrics (controller host only).
 	Metrics *correlate.Client
 	Log     *slog.Logger
+
+	instances instances
 }
 
 // Handler returns the API mux.
 func (s *Server) Handler() http.Handler {
+	return requireController(s.byInstance(s.handler()))
+}
+
+func (s *Server) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/facts", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, Gather(s.Version))
@@ -164,9 +170,14 @@ func (s *Server) Handler() http.Handler {
 		if s.Files != nil {
 			root = s.Files.Root
 		}
-		s.WriteMetrics(w, root, time.Now())
+		backups := r.URL.Query().Get("backup_instance") != render.NoBackupInstance
+		s.writeMetrics(w, root, time.Now(), backups)
 		if s.Monitor != nil {
-			s.Monitor.WriteMetrics(w)
+			own := ""
+			if s.Backup != nil && backups {
+				own = s.Backup.project()
+			}
+			s.Monitor.WriteMetrics(w, own)
 		}
 	})
 	mux.HandleFunc("POST /v1/monitoring/reload", func(w http.ResponseWriter, r *http.Request) {
@@ -356,7 +367,9 @@ func writeErr(w http.ResponseWriter, code int, err error) {
 // Client is the controller-side client of an agent.
 type Client struct {
 	BaseURL string
-	HTTP    *http.Client
+	// Instance selects a pgBackRest instance on a repository host.
+	Instance string
+	HTTP     *http.Client
 }
 
 // NewClient builds an mTLS client with the controller certificate.
@@ -379,6 +392,9 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if c.Instance != "" {
+		req.Header.Set(instanceHeader, c.Instance)
+	}
 	resp, err := c.send(req)
 	if err != nil {
 		return err

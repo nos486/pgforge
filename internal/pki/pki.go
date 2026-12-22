@@ -115,7 +115,7 @@ func Server(root *ca.CA, c *spec.Cluster, s spec.Server) ([]render.File, error) 
 		)
 	}
 	if s.Has(spec.RoleRepo) {
-		b := "/app/pgbackrest/config/certs"
+		b := c.RepoDir() + "/config/certs"
 		steps = append(steps, func() error {
 			i.put(b+"/ca.crt", pg, 0o644, root.PEM)
 			if err := i.pair(b, "server", pg, host(s, ca.Server)); err != nil {

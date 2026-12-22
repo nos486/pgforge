@@ -412,7 +412,7 @@ func (l *Logical) load() {
 	}
 	l.loaded = true
 	l.schedules = map[string]*ScheduleResult{}
-	raw, err := os.ReadFile(l.B.path(logicalStatePath))
+	raw, err := os.ReadFile(l.B.path(l.B.own(logicalStatePath)))
 	if err != nil {
 		return
 	}
@@ -433,7 +433,7 @@ func (l *Logical) load() {
 
 func (l *Logical) save() {
 	raw, _ := json.Marshal(logicalState{Run: l.run, Schedules: l.schedules})
-	p := l.B.path(logicalStatePath)
+	p := l.B.path(l.B.own(logicalStatePath))
 	_ = os.MkdirAll(filepath.Dir(p), 0o750)
 	if os.WriteFile(p+".tmp", raw, 0o640) == nil {
 		_ = os.Rename(p+".tmp", p)
@@ -472,7 +472,7 @@ func (l *Logical) Status(now time.Time) LogicalStatus {
 			}
 		}
 	}
-	if u, err := statfs(existingDir(l.B.path(logicalDir))); err == nil {
+	if u, err := statfs(existingDir(l.B.path(l.root()))); err == nil {
 		st.Disk = &u
 	}
 	return st
@@ -583,9 +583,9 @@ func (l *Logical) start(run *LogicalRun, conn LogicalConn, fn func(ctx context.C
 // guarded prepares the work directory, watches the disk and cleans up.
 func (o *op) guarded(ctx context.Context, cancel context.CancelCauseFunc, fn func(context.Context, *op) error) error {
 	l := o.l
-	work := l.B.path(logicalWork)
+	work := l.B.path(l.work())
 	clean := func() {
-		for _, c := range []string{logicalContainer, logicalScratch} {
+		for _, c := range []string{l.B.own(logicalContainer), l.B.own(logicalScratch)} {
 			_ = l.docker(context.Background(), "rm", "-f", c).Run()
 		}
 		_ = os.RemoveAll(work)
@@ -630,12 +630,12 @@ func (o *op) guarded(ctx context.Context, cancel context.CancelCauseFunc, fn fun
 }
 
 func (l *Logical) diskOK() error {
-	u, err := statfs(l.B.path(logicalDir))
+	u, err := statfs(l.B.path(l.root()))
 	if err != nil {
 		return err
 	}
 	if u.UsedRatio >= logicalMaxUsed {
-		return fmt.Errorf("the disk of %s is %.0f%% full; the operation stops at %.0f%% to keep the server safe", logicalDir, u.UsedRatio*100, logicalMaxUsed*100)
+		return fmt.Errorf("the disk of %s is %.0f%% full; the operation stops at %.0f%% to keep the server safe", l.root(), u.UsedRatio*100, logicalMaxUsed*100)
 	}
 	return nil
 }
@@ -823,7 +823,7 @@ func (l *Logical) Delete(id string) error {
 // ---- schedules ---------------------------------------------------------------
 
 func (l *Logical) jobs() (*render.LogicalJobs, error) {
-	raw, err := os.ReadFile(l.B.path(render.LogicalJobsPath))
+	raw, err := os.ReadFile(l.B.path(render.LogicalJobsFile(l.B.Instance)))
 	if err != nil {
 		return nil, err
 	}
@@ -933,9 +933,9 @@ const textOptions = "-c lc_monetary=C -c bytea_output=hex -c extra_float_digits=
 // password is in a file only uid 999 can read, never in an argument.
 func (o *op) startClient(ctx context.Context) error {
 	o.step("connect", 0)
-	args := []string{"run", "-d", "--name", logicalContainer, "--user", "999:999", "--restart", "no",
+	args := []string{"run", "-d", "--name", o.l.B.own(logicalContainer), "--user", "999:999", "--restart", "no",
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
-		"-v", o.l.B.path(logicalWork) + ":/work", "-e", "PGUSER=postgres", "-e", "PGAPPNAME=pgforge-backup", "-e", "PGTZ=UTC", "-e", "PGOPTIONS=" + textOptions}
+		"-v", o.l.B.path(o.l.work()) + ":/work", "-e", "PGUSER=postgres", "-e", "PGAPPNAME=pgforge-backup", "-e", "PGTZ=UTC", "-e", "PGOPTIONS=" + textOptions}
 	if o.conn.Side {
 		if _, err := o.l.dockerRun(ctx, "inspect", pitrContainer); err != nil {
 			return errors.New("there is no side instance; start a point-in-time side restore first")
@@ -944,7 +944,7 @@ func (o *op) startClient(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		args = append(args, "--network", "none", "-v", o.l.B.path(pitrDir)+":/restore", "-e", "PGHOST=/restore", "-e", "PGPORT="+port)
+		args = append(args, "--network", "none", "-v", o.l.B.path(o.l.B.dir()+"/data/pitr")+":/restore", "-e", "PGHOST=/restore", "-e", "PGPORT="+port)
 	} else {
 		pass := strings.NewReplacer(`\`, `\\`, `:`, `\:`).Replace(o.conn.Password)
 		if err := o.workFile("pgpass", []byte("*:*:*:postgres:"+pass+"\n")); err != nil {
@@ -980,7 +980,7 @@ func (o *op) sidePort() (string, error) {
 }
 
 func (o *op) workFile(name string, b []byte) error {
-	p := filepath.Join(o.l.B.path(logicalWork), name)
+	p := filepath.Join(o.l.B.path(o.l.work()), name)
 	if err := os.WriteFile(p, b, 0o600); err != nil {
 		return err
 	}
@@ -1044,11 +1044,13 @@ FROM pg_catalog.pg_database WHERE NOT datistemplate AND datallowconn;`, &out.Dat
 }
 
 // db is a database of the cluster (or of the side instance).
-func (o *op) db(name string) pgcopy.DB { return pgcopy.DB{Tool: o.tool(logicalContainer), Name: name} }
+func (o *op) db(name string) pgcopy.DB {
+	return pgcopy.DB{Tool: o.tool(o.l.B.own(logicalContainer)), Name: name}
+}
 
 // scratchDB is a database of the throwaway PostgreSQL.
 func (o *op) scratchDB(name string) pgcopy.DB {
-	return pgcopy.DB{Tool: o.tool(logicalScratch), Name: name}
+	return pgcopy.DB{Tool: o.tool(o.l.B.own(logicalScratch)), Name: name}
 }
 
 // startScratch starts an empty PostgreSQL without network, with the roles of
@@ -1063,8 +1065,8 @@ exec $B/postgres -D $D/d -c listen_addresses= -c unix_socket_directories=$D/s -c
  -c fsync=off -c full_page_writes=off -c synchronous_commit=off -c wal_level=minimal -c max_wal_senders=0 -c max_wal_size=8GB \
  -c shared_buffers=256MB -c maintenance_work_mem=256MB -c huge_pages=off -c max_connections=60 -c max_locks_per_transaction=2048 \
  -c autovacuum=off -c logging_collector=off -c jit=off`
-	args := []string{"run", "-d", "--name", logicalScratch, "--network", "none", "--user", "999:999", "--restart", "no", "--shm-size", "1g",
-		"--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "-v", o.l.B.path(logicalWork) + ":/work",
+	args := []string{"run", "-d", "--name", o.l.B.own(logicalScratch), "--network", "none", "--user", "999:999", "--restart", "no", "--shm-size", "1g",
+		"--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "-v", o.l.B.path(o.l.work()) + ":/work",
 		"-e", "PGHOST=/work/scratch/s", "-e", "PGUSER=postgres", "-e", "PGTZ=UTC", "-e", "PGOPTIONS=" + textOptions}
 	if _, err := o.l.dockerRun(ctx, append(args, o.conn.Image, "bash", "-c", script, "bash", preload)...); err != nil {
 		return err
@@ -1075,9 +1077,9 @@ exec $B/postgres -D $D/d -c listen_addresses= -c unix_socket_directories=$D/s -c
 		if err == nil {
 			break
 		}
-		running, _ := o.l.dockerRun(ctx, "inspect", "-f", "{{.State.Running}}", logicalScratch)
+		running, _ := o.l.dockerRun(ctx, "inspect", "-f", "{{.State.Running}}", o.l.B.own(logicalScratch))
 		if strings.TrimSpace(running) != "true" || i > 240 || ctx.Err() != nil {
-			logs, _ := o.l.docker(ctx, "logs", "--tail", "30", logicalScratch).CombinedOutput()
+			logs, _ := o.l.docker(ctx, "logs", "--tail", "30", o.l.B.own(logicalScratch)).CombinedOutput()
 			return fmt.Errorf("the PostgreSQL for the check did not start: %w: %s", err, strings.TrimSpace(string(logs)))
 		}
 		select {

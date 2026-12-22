@@ -254,7 +254,7 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 	// 4b. SELinux pre-flight (§5b.3): a confined container can use /app.
 	if rhel && selinux && !o.SkipStandards {
 		if err := step("selinux-probe", func() (string, error) {
-			out, err := r.Run(ctx, "sh -s", []byte(standards.SELinuxProbe(s, c.Images.Registry+"/"+c.Images.Agent)))
+			out, err := r.Run(ctx, "sh -s", []byte(standards.SELinuxProbe(c, s, c.Images.Registry+"/"+c.Images.Agent)))
 			if err != nil {
 				return "", fmt.Errorf("SELinux denies a container on /app (never disable SELinux; check the labels and the pgforge module): %s", strings.TrimSpace(out))
 			}

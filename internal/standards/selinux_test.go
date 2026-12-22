@@ -113,7 +113,7 @@ func TestSELinuxScriptsParse(t *testing.T) {
 	for _, s := range c.Servers {
 		for name, sc := range map[string]string{
 			"apply": ApplyScript(c, Host{Server: s, RHEL: true, SELinux: true}),
-			"probe": SELinuxProbe(s, "registry.pgforge.local:5000/pgforge/pgforge-agent:0.1.0"),
+			"probe": SELinuxProbe(c, s, "registry.pgforge.local:5000/pgforge/pgforge-agent:0.1.0"),
 		} {
 			p := filepath.Join(dir, s.Name+"-"+name+".sh")
 			if err := os.WriteFile(p, []byte(sc), 0o600); err != nil {
