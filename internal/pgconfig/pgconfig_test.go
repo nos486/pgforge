@@ -137,6 +137,7 @@ type sim struct {
 	hashes    map[string]string // node + path -> sha256 on disk
 	autoConf  map[string]map[string]string
 	settings  map[string]any // DCS keys other than postgresql.parameters
+	flagLate  int            // cluster reads before Patroni reports a pending restart
 }
 
 func newSim(t *testing.T, c *spec.Cluster, cat *catalog.Catalog) *sim {
@@ -177,9 +178,17 @@ func (s *sim) Cluster(_ context.Context, base string) (*patroni.Cluster, error) 
 		return nil, errors.New("connection refused")
 	}
 	cl := &patroni.Cluster{}
+	waiting := false
+	for _, m := range s.members {
+		waiting = waiting || len(m.pending) > 0
+	}
+	flagged := s.flagLate <= 0
+	if waiting && !flagged {
+		s.flagLate--
+	}
 	for _, sv := range s.c.With(spec.RoleDB) {
 		m := s.members[sv.Name]
-		cl.Members = append(cl.Members, patroni.Member{Name: sv.Name, Role: m.role, State: m.state, PendingRestart: len(m.pending) > 0, Lag: []byte("0")})
+		cl.Members = append(cl.Members, patroni.Member{Name: sv.Name, Role: m.role, State: m.state, PendingRestart: flagged && len(m.pending) > 0, Lag: []byte("0")})
 	}
 	return cl, nil
 }
@@ -350,6 +359,7 @@ func TestApplyReloadConverges(t *testing.T) {
 func TestApplyRestartRolling(t *testing.T) {
 	old := load(t)
 	e, s, log := executor(t, old, with(t, "shared_buffers", "1GB"))
+	s.flagLate = 3 // Patroni notices on its next loop
 	ctx := context.Background()
 	if err := e.Apply(ctx); err != nil {
 		t.Fatalf("%v\n%s", err, strings.Join(*log, "\n"))

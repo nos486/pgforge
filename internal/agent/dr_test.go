@@ -42,6 +42,14 @@ func TestSetAsideData(t *testing.T) {
 	data := filepath.Join(p.B.Root, pgDataHost)
 	_ = os.MkdirAll(data, 0o700)
 	_ = os.WriteFile(filepath.Join(data, "PG_VERSION"), []byte("18\n"), 0o600)
+	// The server lost power: a rebuild takes it, an in-place restore does not.
+	_ = os.WriteFile(filepath.Join(data, "postmaster.pid"), []byte("1\n"), 0o600)
+	if err := p.StopForRebuild(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.StopPostgres(context.Background()); err == nil {
+		t.Fatal("an unclean shutdown was accepted for a restore")
+	}
 	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
 	msg, err := p.SetAsideData(context.Background(), "dr-rebuild", now)
 	if err != nil {

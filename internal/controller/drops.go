@@ -25,6 +25,8 @@ var (
 	drPromoteLimit = 5 * time.Minute  // standby_leader -> leader
 	drDemoteLimit  = 2 * time.Minute  // leader -> standby_leader
 	drCatchUpLimit = 60 * time.Second // DR site receives the demoted primary's last WAL
+	drReturnLimit  = 30 * time.Minute // a failback waits for the lost site's servers
+	drStartLimit   = 3 * time.Minute  // their etcd and repository
 	drCloneLimit   = 12 * time.Hour   // a rebuild clones the whole database
 	drFollowLimit  = 2 * time.Minute  // the old site follows the new timeline
 )
@@ -77,7 +79,31 @@ func (s *Server) waitLeaderRole(ctx context.Context, sc *siteCtx, role string, l
 		got = m
 		return ok && m.Role == role && m.Healthy()
 	}, sc.c.Name+" has no healthy "+role)
-	return got, err
+	if err != nil {
+		return got, err
+	}
+	// Patroni shows the role its configuration asks for before PostgreSQL has
+	// it: a stanza or a backup started in between fails, and the measured RTO
+	// would be zero.
+	ag, err := sc.agentOf(got.Name)
+	if err != nil {
+		return got, err
+	}
+	deadline := time.Now().Add(limit)
+	for {
+		pos, err := ag.Position(ctx)
+		if err == nil && pos.InRecovery == (role == "standby_leader") {
+			return got, nil
+		}
+		if time.Now().After(deadline) {
+			return got, fmt.Errorf("PostgreSQL on %s did not become %s within %s", got.Name, role, limit)
+		}
+		select {
+		case <-ctx.Done():
+			return got, ctx.Err()
+		case <-time.After(s.pitrPoll()):
+		}
+	}
 }
 
 func (sc *siteCtx) agentOf(name string) (drAgent, error) {
@@ -441,6 +467,60 @@ func (s *Server) fence(ctx context.Context, sc *siteCtx, leader string, ev func(
 
 // ---- rebuild and failback ----------------------------------------------------
 
+// retry runs f until it succeeds, for servers that are starting.
+func (s *Server) retry(ctx context.Context, limit time.Duration, f func() error) error {
+	deadline := time.Now().Add(limit)
+	for {
+		err := f()
+		if err == nil || time.Now().After(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(s.pitrPoll()):
+		}
+	}
+}
+
+// stopReturning stops PostgreSQL on every database server of a site at the
+// same time. A failback starts while the lost site is still off: Docker would
+// start each PostgreSQL as a primary of its own etcd, so every server is
+// stopped as soon as its agent answers.
+func (s *Server) stopReturning(ctx context.Context, sc *siteCtx, ev func(string, string, orchestrator.Status, string, ...any)) (string, error) {
+	type result struct {
+		node string
+		err  error
+	}
+	dbs := sc.c.With(spec.RoleDB)
+	done := make(chan result, len(dbs))
+	for _, sv := range dbs {
+		ag, err := sc.agentOf(sv.Name)
+		if err != nil {
+			return sv.Name, err
+		}
+		go func() {
+			err := ag.StopForRebuild(ctx)
+			if err != nil {
+				ev("stop", sv.Name, orchestrator.Started, "waiting up to %s for the server (start it now if it is off): %v", drReturnLimit, err)
+				err = s.retry(ctx, drReturnLimit, func() error { return ag.StopForRebuild(ctx) })
+			}
+			if err == nil {
+				ev("stop", sv.Name, orchestrator.OK, "PostgreSQL stopped")
+			}
+			done <- result{sv.Name, err}
+		}()
+	}
+	var node string
+	var failed error
+	for range dbs {
+		if r := <-done; r.err != nil && failed == nil {
+			node, failed = r.node, r.err
+		}
+	}
+	return node, failed
+}
+
 // rebuildSite re-clones a DR site from its primary site: PostgreSQL stops
 // everywhere, the data is set aside (kept), the site's DCS state is
 // removed and Patroni bootstraps the standby cluster again.
@@ -450,12 +530,12 @@ func (s *Server) rebuildSite(ctx context.Context, sc *siteCtx, ev func(string, s
 		return "", err
 	}
 	dbs := sc.c.With(spec.RoleDB)
+	if node, err := s.stopReturning(ctx, sc, ev); err != nil {
+		return fail("stop", node, err)
+	}
 	for _, sv := range dbs {
 		ag, err := sc.agentOf(sv.Name)
 		if err != nil {
-			return fail("stop", sv.Name, err)
-		}
-		if err := ag.PITRStopPostgres(ctx); err != nil {
 			return fail("stop", sv.Name, err)
 		}
 		msg, err := ag.SetAsideData(ctx, "dr-rebuild")
@@ -464,13 +544,19 @@ func (s *Server) rebuildSite(ctx context.Context, sc *siteCtx, ev func(string, s
 		}
 		ev("set-aside", sv.Name, orchestrator.OK, "%s", msg)
 	}
-	if err := dcsDeletePrefix(ctx, sc.conn, sc.c, "/pgforge/"+sc.c.Scope()+"/"); err != nil {
+	// etcd and the repository server may still be starting.
+	if err := s.retry(ctx, drStartLimit, func() error {
+		return dcsDeletePrefix(ctx, sc.conn, sc.c, "/pgforge/"+sc.c.Scope()+"/")
+	}); err != nil {
 		return fail("dcs", "", err)
 	}
 	ev("dcs", "", orchestrator.OK, "removed %s's state from etcd", sc.c.Scope())
 	for _, sv := range sc.c.Servers {
 		if sv.Has(spec.RoleDB) || sv.Has(spec.RoleRepo) {
-			if _, err := orchestrator.WriteServerFiles(ctx, sc.c, sc.conn.Nodes[sv.Name], sv.Name, sc.secrets); err != nil {
+			if err := s.retry(ctx, drStartLimit, func() error {
+				_, err := orchestrator.WriteServerFiles(ctx, sc.c, sc.conn.Nodes[sv.Name], sv.Name, sc.secrets)
+				return err
+			}); err != nil {
 				return fail("files", sv.Name, err)
 			}
 		}
@@ -706,6 +792,32 @@ func (s *Server) switchChecks(ctx context.Context, d, p *siteCtx, maxLag int64) 
 	return lag, probs
 }
 
+// finalPosition is the end of a demoted primary's WAL. Patroni shows the new
+// role before PostgreSQL has restarted as a standby, so it waits until the
+// server is in recovery and has replayed its own WAL (the same position twice).
+func (s *Server) finalPosition(ctx context.Context, ag drAgent) (*agent.Position, error) {
+	deadline := time.Now().Add(drCatchUpLimit)
+	last := ""
+	for {
+		pos, err := ag.Position(ctx)
+		if err == nil && pos.InRecovery && pos.ReplayLSN != "" {
+			if pos.ReplayLSN == last {
+				return pos, nil
+			}
+			last = pos.ReplayLSN
+		} else {
+			last = ""
+		}
+		if time.Now().After(deadline) {
+			if err != nil {
+				return nil, fmt.Errorf("no WAL position after the demotion: %w", err)
+			}
+			return nil, fmt.Errorf("no final WAL position within %s of the demotion", drCatchUpLimit)
+		}
+		time.Sleep(s.pitrPoll())
+	}
+}
+
 // siteSwitch moves the primary from site p to its DR site d without losing
 // data: p is demoted into a standby cluster of d (Patroni demote-cluster),
 // d receives p's last WAL, then d is promoted and p follows it.
@@ -746,9 +858,9 @@ func (s *Server) siteSwitch(ctx context.Context, d, p *siteCtx, who, reason stri
 	if err != nil {
 		return undo(err)
 	}
-	fin, err := oag.Position(ctx)
+	fin, err := s.finalPosition(ctx, oag)
 	if err != nil {
-		return undo(err)
+		return undo(fmt.Errorf("%s: %w", old.Name, err))
 	}
 	res.FinalLSN = fin.ReplayLSN
 	_, dag, err := s.siteLeader(ctx, d)

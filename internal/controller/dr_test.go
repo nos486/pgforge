@@ -26,11 +26,12 @@ import (
 
 // drSite is one site of the fake two-site world.
 type drSite struct {
-	nodes  []string
-	leader string
-	role   string // leader | standby_leader
-	lsn    uint64 // primary: current; standby: received
-	down   bool
+	nodes    []string
+	leader   string
+	role     string // leader | standby_leader
+	lsn      uint64 // primary: current; standby: received
+	demoting int    // Position answers still as a primary after a demotion
+	down     bool
 }
 
 type drWorld struct {
@@ -127,6 +128,10 @@ func (n drNode) Position(context.Context) (*agent.Position, error) {
 	defer n.w.mu.Unlock()
 	st := n.w.site(n.name)
 	lsn := "0/" + strings.ToUpper(strconvHex(st.lsn))
+	if st.role != "leader" && st.demoting > 0 {
+		st.demoting-- // Patroni already shows the new role
+		return &agent.Position{Now: time.Now(), CurrentLSN: lsn}, nil
+	}
 	if st.role == "leader" {
 		return &agent.Position{Now: time.Now(), CurrentLSN: lsn}, nil
 	}
@@ -136,6 +141,7 @@ func (n drNode) SetAsideData(context.Context, string) (string, error) {
 	n.w.log("set-aside " + n.name)
 	return "moved", nil
 }
+func (n drNode) StopForRebuild(ctx context.Context) error { return n.PITRStopPostgres(ctx) }
 func (n drNode) PITRStopPostgres(context.Context) error {
 	n.w.mu.Lock()
 	defer n.w.mu.Unlock()
@@ -351,6 +357,7 @@ func TestDRSite(t *testing.T) {
 	w.calls = nil
 	w.sites["10.10."].lsn = 0x5000000
 	w.sites["10.30."].lsn = 0x5000000
+	w.sites["10.30."].demoting = 2
 	if resp, out := req(t, "POST", api+"main/dr/switchover", []byte(`{"confirm":"main"}`), reason); resp.StatusCode != 202 {
 		t.Fatalf("switchover: %d %v", resp.StatusCode, out)
 	} else if j := waitJob(t, ts.URL, out["job"].(string)); j["error"] != nil {

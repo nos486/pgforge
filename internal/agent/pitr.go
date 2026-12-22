@@ -865,12 +865,20 @@ func (p *PITR) DropSide(ctx context.Context) error {
 // postgresStopped reports whether the postgres container is down and left
 // no postmaster.pid behind (a clean shutdown).
 func (p *PITR) postgresStopped(ctx context.Context) error {
-	out, err := p.B.X.Exec(ctx, "docker", "inspect", "-f", "{{.State.Running}}", "postgres")
-	if err == nil && strings.TrimSpace(out) == "true" {
-		return errors.New("the postgres container is still running")
+	if err := p.postgresDown(ctx); err != nil {
+		return err
 	}
 	if _, err := os.Stat(p.B.path(filepath.Join(pgDataHost, "postmaster.pid"))); err == nil {
 		return errors.New("postmaster.pid is still present: PostgreSQL did not shut down cleanly")
+	}
+	return nil
+}
+
+// postgresDown reports whether the postgres container is down.
+func (p *PITR) postgresDown(ctx context.Context) error {
+	out, err := p.B.X.Exec(ctx, "docker", "inspect", "-f", "{{.State.Running}}", "postgres")
+	if err == nil && strings.TrimSpace(out) == "true" {
+		return errors.New("the postgres container is still running")
 	}
 	return nil
 }

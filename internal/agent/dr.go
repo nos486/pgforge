@@ -99,7 +99,9 @@ func (p *PITR) SetAsideData(ctx context.Context, suffix string, now time.Time) (
 	if !setAsideRE(suffix) {
 		return "", fmt.Errorf("invalid suffix %q", suffix)
 	}
-	if err := p.postgresStopped(ctx); err != nil {
+	// The data is only moved, so a server that lost power (postmaster.pid
+	// still there) is fine.
+	if err := p.postgresDown(ctx); err != nil {
 		return "", err
 	}
 	cur := p.B.path(pgDataHost)
@@ -118,6 +120,16 @@ func (p *PITR) SetAsideData(ctx context.Context, suffix string, now time.Time) (
 	}
 	_ = os.Chown(cur, 999, 999)
 	return "moved the data directory to " + old, nil
+}
+
+// StopForRebuild stops Patroni and PostgreSQL on a node whose data will be
+// set aside. Unlike StopPostgres it accepts data that was not shut down
+// cleanly: the servers of a lost site usually lost power.
+func (p *PITR) StopForRebuild(ctx context.Context) error {
+	if _, err := p.B.X.Exec(ctx, "docker", composeArgs("postgres", "stop", "-t", "300", "postgres")...); err != nil {
+		return err
+	}
+	return p.postgresDown(ctx)
 }
 
 func setAsideRE(s string) bool {
@@ -145,6 +157,13 @@ func (s *Server) drRoutes(mux *http.ServeMux) {
 		out, err := s.Ops.Position(r.Context())
 		s.reply(w, r, "", out, err)
 	})
+	mux.HandleFunc("POST /v1/dr/stop", func(w http.ResponseWriter, r *http.Request) {
+		if s.PITR.B == nil {
+			writeErr(w, http.StatusUnprocessableEntity, errors.New("this agent has no data directory"))
+			return
+		}
+		s.reply(w, r, "postgres stopped for a rebuild", map[string]bool{"stopped": true}, s.PITR.StopForRebuild(r.Context()))
+	})
 	mux.HandleFunc("POST /v1/dr/set-aside", func(w http.ResponseWriter, r *http.Request) {
 		var req SetAsideRequest
 		if err := decode(r, &req); err != nil {
@@ -164,6 +183,12 @@ func (s *Server) drRoutes(mux *http.ServeMux) {
 func (c *Client) Position(ctx context.Context) (*Position, error) {
 	var out Position
 	return &out, c.do(ctx, http.MethodGet, "/v1/pg/position", nil, &out)
+}
+
+// StopForRebuild stops PostgreSQL before SetAsideData, also after a crash.
+func (c *Client) StopForRebuild(ctx context.Context) error {
+	var out map[string]bool
+	return c.do(ctx, http.MethodPost, "/v1/dr/stop", struct{}{}, &out)
 }
 
 // SetAsideData moves a stopped node's data directory out of the way.

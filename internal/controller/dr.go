@@ -41,6 +41,7 @@ type drAgent interface {
 	Position(ctx context.Context) (*agent.Position, error)
 	SetAsideData(ctx context.Context, suffix string) (string, error)
 	PITRStopPostgres(ctx context.Context) error
+	StopForRebuild(ctx context.Context) error
 }
 
 // drRequired are the parameters PostgreSQL requires to be at least as high
@@ -167,7 +168,7 @@ func drFindings(dr, primary *spec.Cluster) []spec.Finding {
 	}
 	for _, p := range paramDiffs(dr, primary) {
 		if p.Required && p.Lower {
-			add(spec.Blocker, "%s is %s on the DR site and %s on the primary site: a standby needs at least the primary's value (use Sync parameters)", p.Name, p.DR, p.Primary)
+			add(spec.Blocker, "%s is %s on %s and %s on %s: the standby site %s needs at least the primary site's value (raise it there, or use Sync parameters)", p.Name, p.DR, dr.Name, p.Primary, primary.Name, dr.Name)
 		}
 	}
 	return fs

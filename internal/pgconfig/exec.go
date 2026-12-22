@@ -269,7 +269,7 @@ func (e *Executor) converge(ctx context.Context) error {
 			}
 		}
 		if len(done) == len(db) {
-			return nil
+			return e.waitPending(ctx, pending)
 		}
 		if time.Now().After(deadline) {
 			var missing []string
@@ -280,6 +280,39 @@ func (e *Executor) converge(ctx context.Context) error {
 			}
 			// Plan §8b.8: an offline node picks the DCS value up when it returns.
 			return fmt.Errorf("incomplete: %d of %d nodes confirmed; not confirmed: %s", len(done), len(db), strings.Join(missing, ", "))
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(e.Options.PollInterval):
+		}
+	}
+}
+
+// waitPending waits until Patroni reports the pending restarts PostgreSQL
+// already shows. Patroni notices them on its next loop, and a rolling restart
+// started before that would skip every member.
+func (e *Executor) waitPending(ctx context.Context, pending map[string][]string) error {
+	deadline := time.Now().Add(e.Options.ConvergeTimeout)
+	for {
+		missing := []string{}
+		cl, err := e.state(ctx)
+		for name, params := range pending {
+			if len(params) == 0 {
+				continue
+			}
+			if err != nil {
+				missing = append(missing, name)
+			} else if m, ok := cl.Member(name); !ok || !m.PendingRestart {
+				missing = append(missing, name)
+			}
+		}
+		if len(missing) == 0 {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			sort.Strings(missing)
+			return fmt.Errorf("the values wait for a restart that Patroni does not report on %s", strings.Join(missing, ", "))
 		}
 		select {
 		case <-ctx.Done():
