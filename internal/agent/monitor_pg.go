@@ -120,6 +120,7 @@ func (m *Monitor) postgres(ctx context.Context, p *promText) {
 
 // monitorDBSQL reads one database: its tables with the most dead rows.
 const monitorDBSQL = `SET statement_timeout = '20s'; SELECT json_build_object(
+ 'convert', to_regclass('pgforge_convert.jobs') IS NOT NULL,
  'timescale', EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'timescaledb'),
  'tables', (SELECT coalesce(json_agg(json_build_object('schema', schemaname, 'table', relname, 'live', n_live_tup, 'dead', n_dead_tup)), '[]')
    FROM (SELECT schemaname, relname, n_live_tup, n_dead_tup FROM pg_stat_user_tables WHERE n_dead_tup > 10000 ORDER BY n_dead_tup DESC LIMIT 10) t))`
@@ -155,6 +156,7 @@ func (m *Monitor) databases(ctx context.Context, p *promText) {
 	for _, db := range dbs {
 		out, err := m.O.psql(ctx, db, monitorDBSQL)
 		var d struct {
+			Convert   bool `json:"convert"`
 			Timescale bool `json:"timescale"`
 			Tables    []struct {
 				Schema, Table string
@@ -169,9 +171,27 @@ func (m *Monitor) databases(ctx context.Context, p *promText) {
 			p.gauge("pgforge_pg_table_dead_rows", "Dead rows of the tables that have the most (over 10,000).", t.Dead, l...)
 			p.gauge("pgforge_pg_table_live_rows", "Live rows of the same tables.", t.Live, l...)
 		}
+		if d.Convert {
+			m.conversions(ctx, p, db)
+		}
 		if d.Timescale {
 			m.timescale(ctx, p, db)
 		}
+	}
+}
+
+func (m *Monitor) conversions(ctx context.Context, p *promText, db string) {
+	l, err := m.O.openConversions(ctx, db)
+	if err != nil {
+		if m.Log != nil {
+			m.Log.Warn("monitor: table conversions", "database", db, "err", err)
+		}
+		return
+	}
+	for _, c := range l {
+		lb := []string{"datname", db, "table", c.Schema + "." + c.Table}
+		p.gauge("pgforge_convert_running", "For every table whose conversion is not finished: 1 while a step of a conversion runs in its database.", b2f(c.Running), lb...)
+		p.gauge("pgforge_convert_log_bytes", "Size of the log of changes to a table whose conversion is not finished.", float64(c.LogBytes), lb...)
 	}
 }
 
