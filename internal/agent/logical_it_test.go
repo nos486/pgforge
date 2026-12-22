@@ -61,6 +61,7 @@ type logicalIT struct {
 	all     []pgcopy.Rel // every table with rows
 	// timescale: the image has TimescaleDB, and the database hypertables.
 	timescale bool
+	db        func(name string) pgcopy.DB
 	q         func(db, sql string) string
 	sum       func(db, table string) string
 	wait, ok  func(*LogicalRun, error) *LogicalRun
@@ -212,7 +213,7 @@ SELECT public.add_retention_policy('public.plainm', interval '20 years');`)
 	sum := func(db, table string) string {
 		return q(db, "SELECT count(*) || ':' || coalesce(sum(hashtextextended(t::text, 0)), 0) FROM "+table+" t;")
 	}
-	return &logicalIT{l: l, conn: conn, root: root, primary: primary, port: itLogicalPort, all: all, timescale: timescale, q: q, sum: sum, wait: wait, ok: ok}
+	return &logicalIT{l: l, conn: conn, root: root, primary: primary, port: itLogicalPort, all: all, timescale: timescale, db: at, q: q, sum: sum, wait: wait, ok: ok}
 }
 
 func TestLogicalLiveTables(t *testing.T) {
@@ -265,6 +266,28 @@ func TestLogicalLiveTables(t *testing.T) {
 	if timescale {
 		if n := q("shop", "SELECT count(*) FILTER (WHERE is_compressed) FROM timescaledb_information.chunks WHERE hypertable_schema = '"+schema+"' AND hypertable_name = 'metrics';"); n != "5" {
 			t.Fatalf("%s compressed chunks in the copy", n)
+		}
+		// The chunks are made before the load, with the bounds of the original.
+		bounds := func(schema string) string {
+			return q("shop", "SELECT string_agg(range_start || '-' || range_end, ',' ORDER BY range_start) FROM timescaledb_information.chunks WHERE hypertable_schema = '"+schema+"' AND hypertable_name = 'metrics';")
+		}
+		if a, b := bounds(schema), bounds("public"); a != b {
+			t.Fatalf("chunks %s, want %s", a, b)
+		}
+		for _, h := range m.Tables {
+			if h.Hyper == nil {
+				continue
+			}
+			if len(h.Slices) != len(h.Pieces) {
+				t.Fatalf("%s: %d chunk bounds for %d pieces", h.Rel, len(h.Slices), len(h.Pieces))
+			}
+			// Into an empty copy of the table, to see that TimescaleDB takes them.
+			q("shop", "CREATE TABLE public.bounds (LIKE "+h.SQL()+" INCLUDING ALL); "+strings.Join(h.Hyper.CreateSQL("public", pgcopy.Rel{Schema: "public", Name: "bounds"}), ";")+";")
+			(&op{l: l}).makeChunks(t.Context(), x.db("shop"), pgcopy.Rel{Schema: "public", Name: "bounds"}, h.Slices)
+			if n := q("shop", "SELECT count(*) FROM timescaledb_information.chunks WHERE hypertable_name = 'bounds';"); n != strconv.Itoa(len(h.Slices)) {
+				t.Fatalf("%s: %s of %d chunks made before the load", h.Rel, n, len(h.Slices))
+			}
+			q("shop", "DROP TABLE public.bounds;")
 		}
 	}
 	q("shop", `SET client_min_messages = error; DROP SCHEMA "`+schema+`" CASCADE;`)

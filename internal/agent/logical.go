@@ -267,6 +267,9 @@ type TableBackup struct {
 	*pgcopy.Table
 	Digest pgcopy.Digest `json:"digest"`
 	Stored []StoredPiece `json:"stored"`
+	// Slices are the bounds of every chunk of a hypertable, as TimescaleDB's
+	// create_chunk takes them.
+	Slices []json.RawMessage `json:"slices,omitempty"`
 }
 
 // StoredPiece is the content of a piece.
