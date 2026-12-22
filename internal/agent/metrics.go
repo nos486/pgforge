@@ -66,6 +66,9 @@ func (s *Server) WriteMetrics(w io.Writer, root string, now time.Time) {
 		}
 		fmt.Fprintf(w, "# HELP pgforge_backup_running 1 while a pgBackRest operation runs.\n# TYPE pgforge_backup_running gauge\npgforge_backup_running %d\n", running)
 	}
+	if s.Logical != nil {
+		s.Logical.WriteMetrics(w, now)
+	}
 	writeRepoFS(w, root, statfs)
 
 	if s.Guard != nil {

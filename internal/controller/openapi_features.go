@@ -1,5 +1,7 @@
 package controller
 
+import "github.com/nos486/pgforge/internal/agent"
+
 // Route documentation of the phase 3-4 features that were built next to
 // the public API document: controller backup, rotation, rolling updates
 // and bundles, the internal registry, the major upgrade, the overview and
@@ -49,7 +51,7 @@ var featureDocs = map[string]routeDoc{
 	// Bundles and rolling updates.
 	"GET /api/v1/bundles": {Tag: "updates", Summary: "Uploaded bundles and image archives with their status and images"},
 	"POST /api/v1/bundles": {Tag: "updates", Summary: "Start a resumable upload",
-		Body: "`{file_name, size, kind?}`; `kind: image` takes a plain `docker save` archive whose images are pushed under `unverified/`"},
+		Body: "`{file_name, size, kind?}`; `kind: image` takes a plain `docker save` archive whose images are pushed under `unverified/`; `kind: extension` (admin) takes a `.deb` or an archive of an extension's files (with `pg_major` for plain files)"},
 	"GET /api/v1/bundles/{id}": {Tag: "updates", Summary: "One upload: status, bytes received, manifest, images and digests"},
 	"PUT /api/v1/bundles/{id}/data": {Tag: "updates", Summary: "Append a chunk (application/octet-stream); a wrong offset answers 409 with `received`",
 		Query: []string{"offset!: the byte offset of this chunk"}, Body: "the raw bytes of the chunk"},
@@ -88,6 +90,19 @@ var featureDocs = map[string]routeDoc{
 	"POST /api/v1/clusters/{name}/upgrade/finalize": {Tag: "upgrade", Summary: "Drop the kept old-major replica and the old data", Reason: true, Job: true},
 	"POST /api/v1/clusters/{name}/upgrade/rollback": {Tag: "upgrade", Summary: "Go back to the old major (four-eyes; writes since the upgrade are lost)", Reason: true, Job: true},
 
+	// Backups of single tables and databases.
+	"GET /api/v1/clusters/{name}/logical": {Tag: "backups", Summary: "Table and database backups on every server that can store them, with the running operation, schedules and free space"},
+	"GET /api/v1/clusters/{name}/logical/catalog": {Tag: "backups", Summary: "Databases that can be backed up, and the tables of one with their sizes",
+		Query: []string{"database: list the tables of this database"}},
+	"POST /api/v1/clusters/{name}/logical": {Tag: "backups", Summary: "Back up some tables or one database, then restore the backup into a separate PostgreSQL and compare it",
+		Body: "`{level: table|database, database, tables: [\"schema.table\"], store, side, workers, test_limit_gb}`", In: logicalBackupBody{}, Reason: true, Job: true},
+	"POST /api/v1/clusters/{name}/logical/{server}/cancel": {Tag: "backups", Summary: "Stop the running table or database operation of a server", Reason: true},
+	"POST /api/v1/clusters/{name}/logical/{server}/{id}/test": {Tag: "backups", Summary: "Repeat the restore test of a stored backup",
+		Body: "`{workers, test_limit_gb}`", In: logicalTestBody{}, Reason: true, Job: true},
+	"POST /api/v1/clusters/{name}/logical/{server}/{id}/restore": {Tag: "backups", Summary: "Restore a table or database backup next to the live data (copy) or in its place (replace: four-eyes)",
+		Body: "`{mode: copy|replace, database, tables: [\"schema.table\"], overwrite, workers, confirm}`", In: logicalRestoreBody{}, Reason: true, Job: true},
+	"DELETE /api/v1/clusters/{name}/logical/{server}/{id}": {Tag: "backups", Summary: "Delete a stored table or database backup (four-eyes)", Reason: true},
+
 	// Migration from another PostgreSQL server.
 	"GET /api/v1/clusters/{name}/migration": {Tag: "migration", Summary: "Migration sources (never their passwords) with the last check, trial and time estimate"},
 	"PUT /api/v1/clusters/{name}/migration/{source}": {Tag: "migration", Summary: "Add or change a source (stored encrypted; an empty password keeps the stored one for the same server and user)",
@@ -97,6 +112,11 @@ var featureDocs = map[string]routeDoc{
 		Reason: true, Job: true},
 	"POST /api/v1/clusters/{name}/migration/{source}/trial": {Tag: "migration", Summary: "Copy a sample of one table into a scratch database on the primary, compress it, measure and drop it",
 		Body: "`{schema, table, workers?, sample_mb?}` (4 workers, 512 MB each)", Reason: true, Job: true},
+	"GET /api/v1/clusters/{name}/migration/{source}/copy": {Tag: "migration", Summary: "Progress of the full copy, live from the primary, and the SQL that stops the writers of the source or gives it back to them"},
+	"POST /api/v1/clusters/{name}/migration/{source}/copy": {Tag: "migration", Summary: "Start the full copy into a new database, or continue it; the source is only read",
+		Body: "`{database?, workers?, accept_problems?, accept_schema?}`", Reason: true},
+	"POST /api/v1/clusters/{name}/migration/{source}/copy/action": {Tag: "migration", Summary: "Stop the copy, switch over (after the writers of the source were stopped) or forget it (the copied database stays)",
+		Body: "`{action: stop|switch|forget, max_pause_seconds?}`", Reason: true},
 
 	// Failover drills.
 	"GET /api/v1/clusters/{name}/drills": {Tag: "drills", Summary: "Failover drill reports, newest first"},
@@ -106,6 +126,28 @@ var featureDocs = map[string]routeDoc{
 	"GET /api/v1/clusters/{name}/drills/{id}":  {Tag: "drills", Summary: "One drill report: timeline, RTO, RPO, SLA result"},
 	"GET /api/v1/clusters/{name}/drills/{id}/export": {Tag: "drills", Summary: "A drill report as a document",
 		Query: []string{"format: markdown or json"}},
+
+	// Database browser.
+	"GET /api/v1/clusters/{name}/browser/databases": {Tag: "browser", Summary: "Databases with their owner, size and connections", Query: browserNodeQuery},
+	"GET /api/v1/clusters/{name}/browser/tree": {Tag: "browser", Summary: "Schemas, tables and views of a database with estimated rows and size",
+		Query: append([]string{"db!: database"}, browserNodeQuery...)},
+	"GET /api/v1/clusters/{name}/browser/table": {Tag: "browser", Summary: "One table: columns, indexes, constraints, grants, settings, hypertable state",
+		Query: append([]string{"db!: database", "schema!: schema", "table!: table"}, browserNodeQuery...)},
+	"GET /api/v1/clusters/{name}/browser/chunks": {Tag: "browser", Summary: "The chunks of a hypertable, oldest first",
+		Query: append([]string{"db!: database", "schema!: schema", "table!: table"}, browserNodeQuery...)},
+	"POST /api/v1/clusters/{name}/browser/rows": {Tag: "browser", Summary: "One page of a table (nothing is counted; at most 20 seconds)",
+		In: BrowserRowsRequest{}, Out: agent.BrowseResult{}, Query: browserNodeQuery},
+	"POST /api/v1/clusters/{name}/browser/query": {Tag: "browser", Summary: "Run one read-only SQL statement with a time and row limit",
+		In: BrowserQueryRequest{}, Out: agent.BrowseResult{}, Query: browserNodeQuery},
+	"POST /api/v1/clusters/{name}/browser/execute": {Tag: "browser", Summary: "Run one SQL statement that may change data, on the primary, and commit it",
+		In: BrowserQueryRequest{}, Out: agent.BrowseResult{}, Reason: true},
+	"POST /api/v1/clusters/{name}/browser/edit": {Tag: "browser", Summary: "Insert, update and delete rows by primary key in one transaction",
+		In: BrowserEditRequest{}, Reason: true},
+	"POST /api/v1/clusters/{name}/browser/table": {Tag: "browser", Summary: "One table operation: rename, comment, owner, grant, revoke, settings, chunk interval, indexes, vacuum, analyze",
+		Desc: "Quick operations answer when done; vacuum, analyze and index work answer 202 with a job.", In: agent.TableOp{}, Reason: true},
+	"POST /api/v1/clusters/{name}/browser/compression": {Tag: "browser", Summary: "Compress or decompress a hypertable chunk by chunk, with a disk space check before each chunk",
+		In: BrowserCompressionRequest{}, Reason: true, Job: true},
+	"POST /api/v1/clusters/{name}/browser/jobs/{job}/stop": {Tag: "browser", Summary: "Stop a compression job after the chunk it works on"},
 
 	// DR site.
 	"GET /api/v1/clusters/{name}/dr":       {Tag: "dr", Summary: "DR state of a primary or standby cluster: role, lag, last sync and drills"},
@@ -124,6 +166,8 @@ var featureDocs = map[string]routeDoc{
 	"GET /api/v1/clusters/{name}/dr/drills/{id}": {Tag: "dr", Summary: "One DR drill report",
 		Query: []string{"format: markdown or json"}},
 }
+
+var browserNodeQuery = []string{"node: a database server to read from; default the primary"}
 
 func init() {
 	for k, v := range featureDocs {

@@ -4,7 +4,7 @@ import "strings"
 
 // ReservedRoles and ReservedDatabases belong to PGForge and Patroni.
 var (
-	ReservedRoles     = map[string]bool{"postgres": true, "replicator": true, "rewind_user": true, "pgbouncer_auth": true, "pgforge_monitor": true}
+	ReservedRoles     = map[string]bool{"postgres": true, "replicator": true, "rewind_user": true, "pgbouncer_auth": true, "pgforge_monitor": true, "pgforge_browse_read": true, "pgforge_browse_write": true}
 	ReservedDatabases = map[string]bool{"postgres": true, "template0": true, "template1": true}
 )
 
@@ -98,7 +98,7 @@ func (c *Cluster) validateObjects(add func(Severity, string, string, ...any)) {
 			case e == "pg_cron":
 				add(Blocker, "extensions", "%s: pg_cron lives in the postgres database (cron.database_name); use cron.schedule_in_database for jobs here", d.Name)
 			case !known:
-				add(Warning, "extensions", "%s: %s is not in the standard image; CREATE EXTENSION fails unless the image has it", d.Name, e)
+				add(Warning, "extensions", "%s: %s is not in the standard image; it must have been added to the image (Extensions page, pgforge extension add)", d.Name, e)
 			case e == "file_fdw" || e == "dblink":
 				add(Warning, "extensions", "%s: %s reaches outside the database; allow it only on purpose", d.Name, e)
 			}

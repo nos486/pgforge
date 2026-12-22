@@ -206,6 +206,8 @@ type Backup struct {
 	WithoutRepository bool `yaml:"without_repository,omitempty" json:"without_repository,omitempty"`
 	// Repo2 is the optional second repository (MinIO or external S3).
 	Repo2 Repo2 `yaml:"repo2,omitempty" json:"repo2,omitzero"`
+	// Logical are the scheduled table and database backups.
+	Logical []LogicalBackup `yaml:"logical,omitempty" json:"logical,omitempty"`
 }
 
 // Images pins the container image references (by digest after bundle build).
@@ -910,6 +912,7 @@ func (c *Cluster) Validate() []Finding {
 	}
 	fs = append(fs, c.validateLoki()...)
 	fs = append(fs, c.validateDR()...)
+	fs = append(fs, c.validateLogical()...)
 	return append(fs, c.validateRepo2()...)
 }
 

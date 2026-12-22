@@ -65,6 +65,7 @@ type UpdatePlan struct {
 
 	before, after *spec.Cluster
 	store         bool
+	composed      *registry.Composed // the new image with the added extension packages
 }
 
 func (p *UpdatePlan) check(level, f string, a ...any) {
@@ -160,6 +161,9 @@ func (s *Server) planUpdate(ctx context.Context, name string, req UpdateRequest)
 				}
 			}
 		}
+		if st.Status == BundlePushed {
+			s.carryPackages(ctx, p)
+		}
 		for _, im := range st.Images {
 			if !used[im.Ref] {
 				p.check("ok", "%s is not used by this cluster", im.Ref)
@@ -176,7 +180,7 @@ func (s *Server) planUpdate(ctx context.Context, name string, req UpdateRequest)
 		}
 		p.before, p.after, p.store = cur, cloneSpec(cur), true
 		p.after.Images = old.Images
-		newBase, baseKnown = s.baseImage(p.after.Images.Postgres)
+		newBase, baseKnown = s.baseImage(ctx, p.after.Images.Postgres)
 	default:
 		// Resume: the running images are those of the last version before
 		// this one with other images.
@@ -205,7 +209,7 @@ func (s *Server) planUpdate(ctx context.Context, name string, req UpdateRequest)
 			return nil, errors.New("no earlier version with other images; nothing to resume")
 		}
 		p.after = cur
-		newBase, baseKnown = s.baseImage(cur.Images.Postgres)
+		newBase, baseKnown = s.baseImage(ctx, cur.Images.Postgres)
 	}
 
 	for i, f := range imageFields(&p.before.Images) {
@@ -229,7 +233,7 @@ func (s *Server) planUpdate(ctx context.Context, name string, req UpdateRequest)
 	p.Steps = orchestrator.UpdateSteps(p.after, p.Changes)
 
 	if p.before.Images.Postgres != p.after.Images.Postgres {
-		oldBase, oldKnown := s.baseImage(p.before.Images.Postgres)
+		oldBase, oldKnown := s.baseImage(ctx, p.before.Images.Postgres)
 		switch {
 		case !oldKnown || !baseKnown || oldBase == "" || newBase == "":
 			p.check("warning", "the base image of the running or the new PostgreSQL image is unknown; make sure glibc and ICU do not change (collations)")
@@ -261,9 +265,15 @@ func firstBlocker(rep ValidationReport) string {
 }
 
 // baseImage is the base image of the bundle that supplied ref.
-func (s *Server) baseImage(ref string) (string, bool) {
+func (s *Server) baseImage(ctx context.Context, ref string) (string, bool) {
 	if s.Bundles == nil {
 		return "", false
+	}
+	if s.Bundles.Registry != nil {
+		// An image with added extension packages stands on a bundle's image.
+		if im, err := s.Bundles.Registry.Open(ctx, ref); err == nil {
+			ref = im.BaseRef()
+		}
 	}
 	return s.Bundles.BaseImageOf(ref)
 }
@@ -387,6 +397,13 @@ func (s *Server) startUpdate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	if p.composed != nil {
+		if err := s.Bundles.Registry.PutComposed(r.Context(), p.composed); err != nil {
+			writeErr(w, http.StatusBadGateway, fmt.Errorf("nothing was changed: the image with the added extensions: %w", err))
+			return
+		}
+		p.after.Images.Postgres = p.composed.Ref()
+	}
 	version := p.Version
 	if p.store {
 		text, err := yaml.Marshal(p.after)
@@ -399,14 +416,28 @@ func (s *Server) startUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	ro := &orchestrator.Rollout{Cluster: p.after, Previous: p.before, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets,
-		Options: s.ApplyOptions, HTTP: conn.HTTP, Patroni: conn.Patroni, Certs: conn.Certs}
-	if ro.Patroni == nil && conn.HTTP != nil {
-		ro.Patroni = &patroni.Client{HTTP: conn.HTTP, Username: "patroni", Password: secrets["patroni_rest"]}
-	}
-	u := &orchestrator.MinorUpdate{Rollout: ro, Update: orchestrator.UpdateOptions{MaxLagBytes: req.MaxLagBytes, Arch: p.Arch}}
+	who := actor(r)
+	u := s.minorUpdate(p.before, p.after, conn, secrets, orchestrator.UpdateOptions{MaxLagBytes: req.MaxLagBytes, Arch: p.Arch})
 	s.startJob(w, r, "image-update", name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		u.OnEvent = emit
+		if p.composed != nil {
+			// The packages were tried on the old image: try them on the new one
+			// before a node runs it.
+			if err := s.tryPackages(ctx, p.after, conn, secrets, p.composed.Packages, emit); err != nil {
+				if !p.store {
+					return "", fmt.Errorf("no server was changed: %w", err)
+				}
+				// No server runs the new version, so the old one goes back.
+				text, rerr := yaml.Marshal(p.before)
+				if rerr == nil {
+					_, rerr = s.Store.PutCluster(ctx, name, string(text), version, who, "rolled back: the added extensions do not work with the new image")
+				}
+				if rerr != nil {
+					return "", fmt.Errorf("%w (no server was changed, but version %d is stored: roll back to the previous version; %v)", err, version, rerr)
+				}
+				return "", fmt.Errorf("nothing was changed: %w", err)
+			}
+		}
 		noteStored(ctx, name, p.Version, version)
 		rep := u.Run(ctx)
 		if rep.Error != "" {
@@ -414,6 +445,16 @@ func (s *Server) startUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 		return rep.Primary, nil
 	})
+}
+
+// minorUpdate prepares the rolling update between two versions.
+func (s *Server) minorUpdate(before, after *spec.Cluster, conn *orchestrator.Conn, secrets map[string]string, opt orchestrator.UpdateOptions) *orchestrator.MinorUpdate {
+	ro := &orchestrator.Rollout{Cluster: after, Previous: before, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets,
+		Options: s.ApplyOptions, HTTP: conn.HTTP, Patroni: conn.Patroni, Certs: conn.Certs}
+	if ro.Patroni == nil && conn.HTTP != nil {
+		ro.Patroni = &patroni.Client{HTTP: conn.HTTP, Username: "patroni", Password: secrets["patroni_rest"]}
+	}
+	return &orchestrator.MinorUpdate{Rollout: ro, Update: opt}
 }
 
 // ServiceImage is one compose project on one server: the images the spec

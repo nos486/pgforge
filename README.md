@@ -14,7 +14,7 @@ phase by phase, following its roadmap (§16). Progress per phase is tracked in
 | Version and host OS compatibility matrix | `compat.yaml`, `internal/compat` | 1b |
 | Cluster desired-state model and hard topology rules | `internal/spec`, `examples/` | 3.1, 8 |
 | RAM-based tuning, memory estimate, worker rules | `internal/tune` | 7.2, 8b.3, 10 |
-| Migration check and time estimate from another PostgreSQL server | `internal/migrate`, `internal/agent/migrate.go` | |
+| Migration from another PostgreSQL server: check, time estimate, resumable copy, switch ([guide](docs/migration.md)) | `internal/migrate`, `internal/pgmigrate`, `internal/pgcopy`, `internal/agent/migrate*.go` | |
 | Config renderer (patroni.yml, haproxy.cfg, keepalived, PgBouncer, etcd, pgBackRest, nftables or a firewalld policy, compose) | `internal/render` | 4, 5b.4, 6.4, 9 |
 | Internal CA for mTLS | `internal/ca` | 14 |
 | Parameter catalog from `pg_settings` with type/range/unit checks | `internal/catalog`, `catalog/` | 8b.2, 8b.3 |
@@ -28,6 +28,7 @@ phase by phase, following its roadmap (§16). Progress per phase is tracked in
 | Agent: typed mTLS API, atomic file writes under `/app` with history | `internal/agent`, `cmd/pgforge-agent` | 1b.3, 14 |
 | Credential rotation (safe order, check, rollback), certificate expiry and re-issue with rolling reloads, master key unseal by passphrase | `internal/orchestrator/rotate.go`, `internal/controller/rotate.go`, `internal/store/seal.go` | 11.16, 11.26, 14 |
 | Controller installer | `deploy/install.sh`, `deploy/controller/` | 1b.3 |
+| Adding extensions: signed APT packages or uploads as image layers, trial, rollout | `internal/extpkg`, `internal/registry/compose.go`, `internal/controller/extensions.go` | 7.3 |
 | Bundle upload, registry push without Docker, rolling image update, extension step | `internal/registry`, `internal/orchestrator/minor.go`, `internal/controller/{bundles,update}.go` | 11.22, 13, 13b |
 | Registry gateway (TLS, identities, audit), unsigned uploads under `unverified/` with admin trust, consumers, retention, garbage collection, disk alerts | `internal/registry/{gateway,catalog}.go`, `internal/controller/registry.go`, `cmd/pgforge/serve_registry.go` | 13b |
 
@@ -114,6 +115,8 @@ Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer 
 | `POST /api/v1/clusters/{name}/switchover` | Switchover to `?candidate=` or the best healthy replica (the synchronous standby first) |
 | `POST /api/v1/clusters/{name}/members/{member}/restart`, `.../reinit` | Restart one member in place; rebuild a replica |
 | `GET /api/v1/clusters/{name}/backups`, `POST .../backups?kind=[&repo=1\|2]` | Backup schedule state per repository and `pgbackrest info`; start full, diff, incr (both repositories, or one), check, restore-test or repo2-init |
+| `GET /api/v1/clusters/{name}/logical`, `GET .../logical/catalog?database=`, `POST .../logical` | Backups of single tables and databases ([docs](docs/backup-tables-databases.md)): stored backups, schedules and running operations of every storing server; databases and tables to choose from; start one `{level, database, tables, store, side, workers, test_limit_gb}`. Each is restored into a separate PostgreSQL and compared |
+| `POST /api/v1/clusters/{name}/logical/{server}/{id}/restore`, `POST .../test`, `DELETE .../{id}`, `POST .../logical/{server}/cancel` | Restore `{mode: copy\|replace, database, tables, overwrite, confirm}` next to the live data or in its place (`replace` and deleting are four-eyes); repeat the test; delete; cancel |
 | `PUT /api/v1/clusters/{name}/backups/repo2/credentials` | S3 access key of an external repo2 store (`{key, secret}`, reason required, `config.apply`) |
 | `GET /api/v1/clusters/{name}/pitr`, `POST .../pitr/check` | Point-in-time restore: side instance state and in-place requests waiting for approval; pre-check a target `{type: time\|name\|lsn\|latest, time?, name?, lsn?, set?}` (backup set that covers it, restorable window, WAL chain gaps) |
 | `POST /api/v1/clusters/{name}/pitr/side`, `DELETE .../pitr/side` | Restore `{target, port?}` into a side instance on the repository host (127.0.0.1 only, archiving off; production untouched) as a job; drop it |
@@ -134,6 +137,10 @@ Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer 
 | `GET /api/v1/clusters/{name}/objects` | Declared users, databases and extensions compared with the primary: missing, differs, unmanaged, update available, and the pending operations |
 | `POST /api/v1/clusters/{name}/objects/sync` | Create and align the declared objects on the primary (Apply does this after the rollout); new login users get a generated password |
 | `POST /api/v1/clusters/{name}/objects/drop` | `{kind: user\|database\|extension, name, database?, cascade?, confirm}`: drop an object that is not in the spec; `confirm` repeats the name |
+| `GET`/`POST /api/v1/clusters/{name}/extensions` | Extensions the cluster has and can have; POST (`{name, databases, package?, preload?, upgrade?}`, `?dry_run=1` for the plan) adds one: package, image, trial, rollout, preload and `CREATE EXTENSION` as needed ([docs/extensions.md](docs/extensions.md)) |
+| `POST /api/v1/clusters/{name}/extensions/remove` | `{name, databases, cascade?, purge?, confirm}`: drop it; `purge` also takes an added package out of the image |
+| `GET /api/v1/clusters/{name}/extensions/search`, `GET .../extensions/profile` | What the signed repositories offer (`?q=`); what the image has, for `pgforge extension fetch` |
+| `POST /api/v1/extensions/images`, `GET`/`PUT /api/v1/extensions/sources` | Add packages to an image without rolling it out; downloads on or off, proxy and mirrors |
 | `GET /api/v1/clusters/{name}/extensions/deps`, `POST .../extensions/update` | DROP EXTENSION dry run (`?database=&name=`); `ALTER EXTENSION ... UPDATE` once every node runs the new image |
 | `POST /api/v1/clusters/{name}/users/{user}/password` | Set a new generated password for a declared login user and return it once |
 | `GET /api/v1/clusters/{name}/timescale`, `POST .../timescale/jobs/{id}` | TimescaleDB on the primary: hypertables, compression, jobs with their last error, continuous aggregates; `{database, action: run\|pause\|resume}` for a job (reason required); `POST .../timescale/ops` runs a wizard step (`create_hypertable`, `enable_compression`, `add_refresh_policy`, `remove_*_policy`) as a job |
@@ -143,9 +150,12 @@ Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer 
 | `GET /api/v1/clusters/{name}/effective` | `?name=&database=&role=`: the value a session gets on each DB server and the layer it comes from |
 | `GET /api/v1/clusters/{name}/migration`, `PUT`/`DELETE .../migration/{source}` | Sources to migrate from (other PostgreSQL servers, with or without TimescaleDB), each with its last check, trial and time estimate. Passwords are stored encrypted and never returned |
 | `POST /api/v1/clusters/{name}/migration/{source}/check`, `.../trial` | Read-only on the source, as jobs. Check compares versions, extensions, privileges, sizes and disk space and lists blockers. Trial copies a sample (`{schema, table, workers?, sample_mb?}`) into a scratch database on the primary, compresses it like the source and drops it, to measure the speed of a real copy |
+| `GET`/`POST /api/v1/clusters/{name}/migration/{source}/copy` | The full copy into a new database, run by the primary's agent. `POST` starts or continues it (`{database?, workers?, accept_problems?, accept_schema?}`), `GET` shows its progress and the SQL that stops the source's writers. It is not a job, so the cluster stays operable; the controller continues it after an agent restart or a failover |
+| `POST /api/v1/clusters/{name}/migration/{source}/copy/action` | `{action: stop\|switch\|forget, max_pause_seconds?}`. `switch` refuses while a session is connected to the source, copies the last changes and ends without effect when that takes longer than the pause |
 | `GET /api/v1/clusters/{name}/activity` | `pg_stat_activity` of one DB node (`?node=`, default the primary), the lock tree from `pg_blocking_pids` and the node's PgBouncer pools (`SHOW POOLS`) |
 | `POST /api/v1/clusters/{name}/activity/{pid}/{cancel\|terminate}?node=` | Cancel the query of, or terminate, one client session (reason required, audited with user, database and query; other backend types are refused) |
 | `GET /api/v1/clusters/{name}/wal` | Why `pg_wal` is big on one DB node: size, archive backlog and last archived WAL, archive failures, WAL kept by each replication slot, old prepared transactions, WAL disk usage, with findings and fixes |
+| `/api/v1/clusters/{name}/browser/...` | Database browser: databases, tables, rows, queries, row edits, table actions and compression; see [docs/database-browser.md](docs/database-browser.md) |
 | `GET\|PUT /api/v1/clusters/{name}/replication` | WAL limit and replicas on weak networks: how far each replica is behind, how long the limit lasts at the current write rate, whether it fits every disk. `PUT` takes `{wal_limit?, slot_ttl?, ro_max_lag?, archive_queue?, weak?: {server: bool}}` (`?dry_run=1` only checks; see [docs/weak-network.md](docs/weak-network.md)) |
 | `GET /api/v1/clusters/{name}/diskguard` | Disk guard state of every agent: guarded paths, engaged or not, paused jobs, problems |
 | `GET /api/v1/clusters/{name}/queries` | Query insights on one DB node (`?node=`, default the primary): top `pg_stat_statements` entries filtered by `database` and `role`, ranked by `order=total\|mean\|calls\|io\|temp\|rows`, `limit` (default 50, at most 500); with totals, evictions, `stats_reset` and the `pg_wait_sampling` profile (wait events and samples per statement) when the extension is created |
@@ -290,6 +300,12 @@ Apply renders and starts:
 
 Each compose file carries a hash of its configuration, so a configuration change recreates the container. Turning Loki off again stops rendering the files but leaves the containers running until they are removed by hand. The Logs page of a cluster searches them by service, server and text, and turns them on or off (it needs the `ops` permission, because log lines can hold statements with their values). Outside the panel, query Loki with any client that presents a certificate from the internal CA (for example Grafana).
 
+### Backups of tables and databases (optional)
+
+`backup.logical` schedules backups of single tables (TimescaleDB hypertables included) or
+databases, kept on the repository host or on a database server, each verified by a restore. See
+[docs/backup-tables-databases.md](docs/backup-tables-databases.md).
+
 ### Second backup repository (optional)
 
 `backup.repo2` adds a second pgBackRest repository on MinIO (`type: minio`, on a server with the
@@ -301,6 +317,11 @@ scheduled backups run on both with their own retention, PITR can restore from ei
 backup:
   repo2: { type: minio, retention_full: 4 }   # plus a server with roles: [minio]
 ```
+
+### Extensions
+
+`pgforge extension add -cluster main -db app -reason TEXT http` (or **Add** on the panel's Extensions page)
+turns on any PostgreSQL extension, also one the image does not ship. See [docs/extensions.md](docs/extensions.md).
 
 ### DR site (optional)
 

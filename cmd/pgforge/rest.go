@@ -82,6 +82,13 @@ var restCmds = []restCmd{
 	{Use: "correlation show", Route: "GET /api/v1/clusters/{name}/correlation/{job}"},
 	{Use: "backup list", Route: "GET /api/v1/clusters/{name}/backups"},
 	{Use: "backup run", Route: "POST /api/v1/clusters/{name}/backups"},
+	{Use: "logical list", Route: "GET /api/v1/clusters/{name}/logical"},
+	{Use: "logical catalog", Route: "GET /api/v1/clusters/{name}/logical/catalog"},
+	{Use: "logical backup", Route: "POST /api/v1/clusters/{name}/logical"},
+	{Use: "logical cancel", Route: "POST /api/v1/clusters/{name}/logical/{server}/cancel"},
+	{Use: "logical test", Route: "POST /api/v1/clusters/{name}/logical/{server}/{id}/test"},
+	{Use: "logical restore", Route: "POST /api/v1/clusters/{name}/logical/{server}/{id}/restore"},
+	{Use: "logical delete", Route: "DELETE /api/v1/clusters/{name}/logical/{server}/{id}"},
 	{Use: "pitr status", Route: "GET /api/v1/clusters/{name}/pitr"},
 	{Use: "pitr check", Route: "POST /api/v1/clusters/{name}/pitr/check"},
 	{Use: "pitr side", Route: "POST /api/v1/clusters/{name}/pitr/side"},
@@ -99,6 +106,17 @@ var restCmds = []restCmd{
 	{Use: "timescale show", Route: "GET /api/v1/clusters/{name}/timescale"},
 	{Use: "timescale job", Route: "POST /api/v1/clusters/{name}/timescale/jobs/{id}"},
 	{Use: "timescale op", Route: "POST /api/v1/clusters/{name}/timescale/ops"},
+	{Use: "browser databases", Route: "GET /api/v1/clusters/{name}/browser/databases"},
+	{Use: "browser tree", Route: "GET /api/v1/clusters/{name}/browser/tree"},
+	{Use: "browser table", Route: "GET /api/v1/clusters/{name}/browser/table"},
+	{Use: "browser chunks", Route: "GET /api/v1/clusters/{name}/browser/chunks"},
+	{Use: "browser rows", Route: "POST /api/v1/clusters/{name}/browser/rows"},
+	{Use: "browser query", Route: "POST /api/v1/clusters/{name}/browser/query"},
+	{Use: "browser execute", Route: "POST /api/v1/clusters/{name}/browser/execute"},
+	{Use: "browser edit", Route: "POST /api/v1/clusters/{name}/browser/edit"},
+	{Use: "browser table-op", Route: "POST /api/v1/clusters/{name}/browser/table"},
+	{Use: "browser compression", Route: "POST /api/v1/clusters/{name}/browser/compression"},
+	{Use: "browser stop", Route: "POST /api/v1/clusters/{name}/browser/jobs/{job}/stop"},
 	{Use: "timescale lifetime-preview", Route: "POST /api/v1/clusters/{name}/timescale/lifetime/preview"},
 	{Use: "timescale lifetime", Route: "POST /api/v1/clusters/{name}/timescale/lifetime"},
 	{Use: "storage", Route: "GET /api/v1/clusters/{name}/storage"},
@@ -107,6 +125,9 @@ var restCmds = []restCmd{
 	{Use: "migration delete", Route: "DELETE /api/v1/clusters/{name}/migration/{source}"},
 	{Use: "migration check", Route: "POST /api/v1/clusters/{name}/migration/{source}/check"},
 	{Use: "migration trial", Route: "POST /api/v1/clusters/{name}/migration/{source}/trial"},
+	{Use: "migration status", Route: "GET /api/v1/clusters/{name}/migration/{source}/copy"},
+	{Use: "migration copy", Route: "POST /api/v1/clusters/{name}/migration/{source}/copy"},
+	{Use: "migration action", Route: "POST /api/v1/clusters/{name}/migration/{source}/copy/action"},
 	{Use: "template show", Route: "GET /api/v1/templates/{tname}"},
 	{Use: "catalog show", Route: "GET /api/v1/catalog/{major}"},
 	{Use: "catalog check", Route: "POST /api/v1/catalog/{major}/check"},
@@ -210,6 +231,14 @@ var handRoutes = map[string]string{
 	"PUT /api/v1/bundles/{id}/data":                     "bundle upload",
 	"POST /api/v1/bundles/{id}/verify":                  "bundle upload",
 	"POST /api/v1/bundles/{id}/push":                    "bundle upload -push",
+	"GET /api/v1/clusters/{name}/extensions":            "extension list",
+	"POST /api/v1/clusters/{name}/extensions":           "extension add",
+	"POST /api/v1/clusters/{name}/extensions/remove":    "extension remove",
+	"GET /api/v1/clusters/{name}/extensions/search":     "extension search",
+	"GET /api/v1/clusters/{name}/extensions/profile":    "extension profile",
+	"POST /api/v1/extensions/images":                    "extension build",
+	"GET /api/v1/extensions/sources":                    "extension sources",
+	"PUT /api/v1/extensions/sources":                    "extension sources",
 	"GET /api/v1/clusters/{name}/update":                "update plan",
 	"POST /api/v1/clusters/{name}/update":               "update run",
 	"GET /api/v1/clusters/{name}/update/status":         "update status",
@@ -227,8 +256,8 @@ var handRoutes = map[string]string{
 	"POST /api/v1/controller/demote":                    "controller promote (on the standby)",
 }
 
-// pathFlag names the flag of a path parameter.
-var pathFlag = map[string]string{"name": "cluster", "tname": "template"}
+// pathFlag names the flag of a path parameter (-server is the controller).
+var pathFlag = map[string]string{"name": "cluster", "tname": "template", "server": "store"}
 
 var pathVar = regexp.MustCompile(`\{([^}]+)\}`)
 
