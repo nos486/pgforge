@@ -16,6 +16,9 @@ type bucket struct {
 }
 
 var table = []bucket{
+	// Below the plan's table: enough for a test setup, within the memory check.
+	{2, map[string]string{"shared_buffers": "512MB", "effective_cache_size": "1GB", "work_mem": "2MB", "maintenance_work_mem": "128MB", "autovacuum_work_mem": "64MB", "max_connections": "100", "max_wal_size": "1GB", "min_wal_size": "256MB", "wal_buffers": "16MB", "max_parallel_workers": "2", "max_parallel_workers_per_gather": "1", "timescaledb.max_background_workers": "8", "autovacuum_max_workers": "3", "huge_pages": "off", "max_locks_per_transaction": "256"}},
+	{4, map[string]string{"shared_buffers": "1GB", "effective_cache_size": "3GB", "work_mem": "4MB", "maintenance_work_mem": "256MB", "autovacuum_work_mem": "128MB", "max_connections": "100", "max_wal_size": "2GB", "min_wal_size": "512MB", "wal_buffers": "16MB", "max_parallel_workers": "2", "max_parallel_workers_per_gather": "1", "timescaledb.max_background_workers": "8", "autovacuum_max_workers": "3", "huge_pages": "off", "max_locks_per_transaction": "256"}},
 	{8, map[string]string{"shared_buffers": "2GB", "effective_cache_size": "6GB", "work_mem": "8MB", "maintenance_work_mem": "512MB", "autovacuum_work_mem": "256MB", "max_connections": "100", "max_wal_size": "4GB", "min_wal_size": "1GB", "wal_buffers": "16MB", "max_parallel_workers": "4", "max_parallel_workers_per_gather": "2", "timescaledb.max_background_workers": "8", "autovacuum_max_workers": "3", "huge_pages": "off", "max_locks_per_transaction": "256"}},
 	{16, map[string]string{"shared_buffers": "4GB", "effective_cache_size": "12GB", "work_mem": "16MB", "maintenance_work_mem": "1GB", "autovacuum_work_mem": "512MB", "max_connections": "200", "max_wal_size": "8GB", "min_wal_size": "2GB", "wal_buffers": "16MB", "max_parallel_workers": "8", "max_parallel_workers_per_gather": "2", "timescaledb.max_background_workers": "8", "autovacuum_max_workers": "3", "huge_pages": "try", "max_locks_per_transaction": "256"}},
 	{32, map[string]string{"shared_buffers": "8GB", "effective_cache_size": "24GB", "work_mem": "24MB", "maintenance_work_mem": "2GB", "autovacuum_work_mem": "1GB", "max_connections": "200", "max_wal_size": "16GB", "min_wal_size": "2GB", "wal_buffers": "32MB", "max_parallel_workers": "12", "max_parallel_workers_per_gather": "4", "timescaledb.max_background_workers": "16", "autovacuum_max_workers": "5", "huge_pages": "try", "max_locks_per_transaction": "512"}},
@@ -31,7 +34,7 @@ const CronMaxRunningJobs = 4
 const WorkerReserve = 4
 
 // Recommend returns the plan §10 values for the largest bucket not exceeding
-// ramMB (the smallest bucket if the host is below 8GB), with
+// ramMB (the smallest bucket if the host is below 2GB), with
 // max_worker_processes derived from the formula of plan §7.2.
 func Recommend(ramMB int) map[string]string {
 	b := table[0]

@@ -17,9 +17,9 @@ import (
 	"github.com/nos486/pgforge/internal/orchestrator"
 )
 
-// Migration from other PostgreSQL servers into a cluster. This is the
-// read-only part: named sources, the check, and the trial that measures the
-// copy with a sample. Nothing here writes to a source.
+// Migration from other PostgreSQL servers into a cluster: named sources, the
+// check, and the trial that measures the copy with a sample. The full copy is
+// in migratecopy.go. Nothing writes to a source.
 
 type migrationNode interface {
 	MigrationTargetFacts(ctx context.Context) (*agent.MigrationTarget, error)
@@ -96,6 +96,7 @@ func (s *Server) getMigration(w http.ResponseWriter, r *http.Request) {
 		Name string `json:"name"`
 		agent.MigrationSource
 		Report   *MigrationReport  `json:"report"`
+		Run      *migrationRun     `json:"run,omitempty"`
 		Estimate *migrate.Estimate `json:"estimate,omitempty"`
 	}
 	out := []item{}
@@ -107,7 +108,12 @@ func (s *Server) getMigration(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusInternalServerError, err)
 			return
 		}
-		out = append(out, item{name, m, rep, migrate.Estimates(rep.Source, rep.Trial)})
+		run, err := s.migrationRunOf(r.Context(), c.Name, name)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		out = append(out, item{name, m, rep, run, migrate.Estimates(rep.Source, rep.Trial)})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sources": out})
 }
@@ -192,6 +198,13 @@ func (s *Server) deleteMigrationSource(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, ok := all[name]; !ok {
 		writeErr(w, http.StatusNotFound, errors.New("no such migration source"))
+		return
+	}
+	if run, err := s.migrationRunOf(r.Context(), c.Name, name); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	} else if run != nil {
+		writeErr(w, http.StatusConflict, errors.New("this source has a copy; stop and forget it first"))
 		return
 	}
 	delete(all, name)
