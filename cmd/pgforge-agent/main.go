@@ -116,6 +116,7 @@ func run() error {
 	// The disk guard works without the controller (plan §11.8).
 	go srv.Guard.Loop(ctx, 30*time.Second)
 	go srv.Monitor.Loop(ctx)
+	go (&agent.Watch{Root: *filesRoot, Roots: pool, Log: log}).Loop(ctx)
 	log.Info("pgforge-agent listening", "addr", *listen, "version", version.Version)
 	if err := hs.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err

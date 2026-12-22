@@ -416,6 +416,7 @@ func (s *Server) startUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	who := actor(r)
 	u := s.minorUpdate(p.before, p.after, conn, secrets, orchestrator.UpdateOptions{MaxLagBytes: req.MaxLagBytes, Arch: p.Arch})
 	s.startJob(w, r, "image-update", name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		u.OnEvent = emit
@@ -423,7 +424,18 @@ func (s *Server) startUpdate(w http.ResponseWriter, r *http.Request) {
 			// The packages were tried on the old image: try them on the new one
 			// before a node runs it.
 			if err := s.tryPackages(ctx, p.after, conn, secrets, p.composed.Packages, emit); err != nil {
-				return "", errors.New(err.Error() + " (no server was changed, but version " + strconv.Itoa(version) + " is stored: roll back to the previous version)")
+				if !p.store {
+					return "", fmt.Errorf("no server was changed: %w", err)
+				}
+				// No server runs the new version, so the old one goes back.
+				text, rerr := yaml.Marshal(p.before)
+				if rerr == nil {
+					_, rerr = s.Store.PutCluster(ctx, name, string(text), version, who, "rolled back: the added extensions do not work with the new image")
+				}
+				if rerr != nil {
+					return "", fmt.Errorf("%w (no server was changed, but version %d is stored: roll back to the previous version; %v)", err, version, rerr)
+				}
+				return "", fmt.Errorf("nothing was changed: %w", err)
 			}
 		}
 		rep := u.Run(ctx)

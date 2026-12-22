@@ -55,6 +55,7 @@ func (f *registryGatewayFlags) server(dataDir, backend string, srv *controller.S
 	gw := &registry.Gateway{
 		Backend:   u,
 		Transport: &http.Transport{ResponseHeaderTimeout: 5 * time.Minute, MaxIdleConnsPerHost: 16},
+		Health:    controller.LocalMonitoring(),
 		Authorize: srv.RegistryAuthorize,
 		ReadOnly:  srv.RegistryReadOnly,
 		Audit: func(who, action, target, detail string) {

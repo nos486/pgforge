@@ -91,7 +91,7 @@ func Extension(major int, name, version, depends string) Deb {
 	return Deb{Name: fmt.Sprintf("postgresql-%d-%s", major, strings.ReplaceAll(name, "_", "-")), Version: version + "-1.pgdg13+1", Depends: depends,
 		Description: name + " for tests",
 		Files: map[string]string{
-			fmt.Sprintf("usr/share/postgresql/%d/extension/%s.control", major, name): "comment = '" + name + " extension'\ndefault_version = '" + version + "'\nmodule_pathname = '$libdir/" + name + "'\n",
+			fmt.Sprintf("usr/share/postgresql/%d/extension/%s.control", major, name):          "comment = '" + name + " extension'\ndefault_version = '" + version + "'\nmodule_pathname = '$libdir/" + name + "'\n",
 			fmt.Sprintf("usr/share/postgresql/%d/extension/%s--%s.sql", major, name, version): "-- sql",
 			fmt.Sprintf("usr/lib/postgresql/%d/lib/%s.so", major, name):                       "so " + version,
 			"usr/share/doc/" + name + "/copyright":                                            "text",
@@ -170,9 +170,34 @@ func ImageFiles(major int, key []byte, installed map[string]string) map[string]s
 	return map[string]string{
 		"var/lib/dpkg/status": st.String(),
 		"usr/lib/os-release":  "NAME=Debian\nVERSION_CODENAME=trixie\n",
-		"usr/share/postgresql-common/pgdg/apt.postgresql.org.asc": string(key),
-		"etc/apt/keyrings/timescaledb.gpg":                        string(key),
-		"usr/share/keyrings/debian-archive-keyring.gpg":           string(key),
+		"usr/share/postgresql-common/pgdg/apt.postgresql.org.asc":              string(key),
+		"etc/apt/keyrings/timescaledb.gpg":                                     string(key),
+		"usr/share/keyrings/debian-archive-keyring.gpg":                        string(key),
 		fmt.Sprintf("usr/share/postgresql/%d/extension/vector.control", major): "default_version = '1.0.0'\n",
 	}
+}
+
+// SaveArchive is a `docker save` archive of an image with one layer.
+func SaveArchive(t testing.TB, ref string, major int, files map[string]string) []byte {
+	t.Helper()
+	layer, err := gzip.NewReader(bytes.NewReader(Tar(t, files)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lb, buf bytes.Buffer
+	if _, err := lb.ReadFrom(layer); err != nil {
+		t.Fatal(err)
+	}
+	tw := tar.NewWriter(&buf)
+	add := func(name string, b []byte) {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(b)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = tw.Write(b)
+	}
+	add("blobs/sha256/l1", lb.Bytes())
+	add("blobs/sha256/c1", []byte(fmt.Sprintf(`{"architecture":"amd64","os":"linux","config":{"Labels":{"io.pgforge.pg-major":"%d"}},"rootfs":{"type":"layers","diff_ids":["sha256:%x"]}}`, major, sha256.Sum256(lb.Bytes()))))
+	add("manifest.json", []byte(fmt.Sprintf(`[{"Config":"blobs/sha256/c1","RepoTags":[%q],"Layers":["blobs/sha256/l1"]}]`, ref)))
+	tw.Close()
+	return buf.Bytes()
 }
