@@ -9,7 +9,7 @@ const PAGES = {
   "f:audit": "Audit log", "f:users": "Users and access", "f:account": "My account",
   "c:overview": "Overview", "c:monitoring": "Monitoring", "c:activity": "Activity and locks",
   "c:queries": "Query insights", "c:config": "Configuration", "c:databases": "Databases and users",
-  "c:nodes": "Nodes and components", "c:security": "Credentials and certificates",
+  "c:nodes": "Nodes and components", "c:security": "Credentials and certificates", "c:access": "Access",
   "c:backups": "Backups and restore", "c:hadr": "Failover and DR", "c:updates": "Updates and upgrades",
   "c:history": "Jobs and versions",
 };
@@ -171,8 +171,8 @@ function paletteItems() {
   const items = [];
   for (const o of $("cluster").options) items.push({ label: "Cluster " + o.value, href: pageHref("c:overview", "", o.value) });
   for (const [key, label] of Object.entries(PAGES)) {
-    if (key.startsWith("c:")) { if (cluster) items.push({ label: cluster.name + " · " + label, href: pageHref(key) }); }
-    else if (!document.querySelector('[data-nav="' + key + '"]').hidden) items.push({ label, href: pageHref(key) });
+    if (key.startsWith("c:")) { if (cluster && (key !== "c:access" || can("admin", cluster.name))) items.push({ label: cluster.name + " · " + label, href: pageHref(key) }); }
+    else if (document.querySelector('[data-nav="' + key + '"]').getAttribute("hidden") === null && (key !== "f:audit" || canAny("audit.read"))) items.push({ label, href: pageHref(key) });
   }
   return items;
 }

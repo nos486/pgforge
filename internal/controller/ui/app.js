@@ -64,6 +64,7 @@ async function loadClusters() {
   const keep = sel.value;
   sel.replaceChildren(...rows.map((c) => { const o = el("option", c.name); o.value = c.name; return o; }));
   if (rows.length === 0) {
+    if (me && !can("read")) { report("You have no access to a cluster yet. Ask an administrator."); return; }
     report("No cluster stored yet. PUT a spec to /api/v1/clusters/{name} (the wizard comes later).");
     return;
   }
@@ -94,6 +95,7 @@ async function selectCluster(name) {
   if (typeof loadQueries === "function") loadQueries();
   if (typeof loadUpdates === "function") loadUpdates();
   if (typeof loadDrills === "function") loadDrills();
+  if (typeof loadClusterAccess === "function") loadClusterAccess();
   await Promise.all([loadStatus(), loadHistory(), loadBackups(), loadDrift(false), loadScheduled()]);
 }
 
@@ -488,6 +490,7 @@ async function start() {
   const h = await (await fetch("/healthz")).json();
   $("ver").textContent = "v" + h.version;
   try {
+    if (typeof loadMe === "function") await loadMe(); // first: it decides what is shown
     await loadClusters();
     $("login").hidden = true;
     $("app").hidden = false;

@@ -59,7 +59,7 @@ async function loadTemplates() {
         }));
       }
       td.appendChild(actionButton("Export", () => download("/api/v1/templates/" + encodeURIComponent(t.name) + "/export", t.name + ".yaml").catch((e) => tplMsg(e.message, "err"))));
-      td.appendChild(actionButton("Delete", async () => {
+      const del = td.appendChild(actionButton("Delete", async () => {
         try {
           const why = reason();
           if (!window.confirm("Delete template " + t.name + "?")) return;
@@ -68,6 +68,7 @@ async function loadTemplates() {
           loadTemplates();
         } catch (e) { tplMsg(e.message, "err"); }
       }));
+      del.dataset.needAll = "config.edit";
       tr.appendChild(td);
       return tr;
     }));

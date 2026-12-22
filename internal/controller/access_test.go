@@ -525,3 +525,36 @@ func TestLDAPClusterGroups(t *testing.T) {
 		t.Errorf("%+v", p)
 	}
 }
+
+func TestSetPathValuesWildcard(t *testing.T) {
+	r := httptest.NewRequest("GET", "/api/v1/clusters/alpha/prometheus/api/v1/query", nil)
+	setPathValues(r, "GET /api/v1/clusters/{name}/prometheus/{path...}")
+	if r.PathValue("name") != "alpha" || r.PathValue("path") != "api/v1/query" {
+		t.Errorf("%q %q", r.PathValue("name"), r.PathValue("path"))
+	}
+}
+
+// access.js names elements of index.html; a renamed one would show again.
+func TestPanelNeedsExist(t *testing.T) {
+	js, err1 := os.ReadFile("ui/access.js")
+	html, err2 := os.ReadFile("ui/index.html")
+	if err1 != nil || err2 != nil {
+		t.Fatal(err1, err2)
+	}
+	block, _, ok := strings.Cut(string(js[strings.Index(string(js), "const NEEDS = {"):]), "\n};")
+	if !ok {
+		t.Fatal("NEEDS not found")
+	}
+	n := 0
+	for _, list := range regexp.MustCompile(`(?s)\[([^\]]*)\]`).FindAllStringSubmatch(block, -1) {
+		for _, id := range regexp.MustCompile(`"([^"]+)"`).FindAllStringSubmatch(list[1], -1) {
+			n++
+			if !strings.Contains(string(html), `id="`+id[1]+`"`) {
+				t.Errorf("index.html has no element %q", id[1])
+			}
+		}
+	}
+	if n < 30 {
+		t.Errorf("only %d ids", n)
+	}
+}

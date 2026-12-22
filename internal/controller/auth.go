@@ -288,6 +288,11 @@ func setPathValues(r *http.Request, pattern string) {
 		return
 	}
 	ps, rs := strings.Split(pp, "/"), strings.Split(r.URL.Path, "/")
+	if last := ps[len(ps)-1]; strings.HasSuffix(last, "...}") && len(rs) >= len(ps) {
+		n := len(ps) - 1
+		r.SetPathValue(strings.TrimSuffix(strings.TrimPrefix(last, "{"), "...}"), strings.Join(rs[n:], "/"))
+		ps, rs = ps[:n], rs[:n]
+	}
 	if len(ps) != len(rs) {
 		return
 	}
