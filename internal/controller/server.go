@@ -77,6 +77,7 @@ type Server struct {
 	jobs     jobs
 	registry registryState
 	drift    driftCache
+	probes   probeCache
 	pitr     pitrRequests
 	vault    vaultState
 	drills   drillRuns
