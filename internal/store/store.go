@@ -194,7 +194,7 @@ func openWithKeys(dir string, key, sig []byte) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	dsn := "file:" + filepath.Join(dir, dbName) + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)"
+	dsn := "file:" + filepath.Join(dir, dbName) + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_txlock=immediate"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
@@ -348,6 +348,8 @@ func (s *Store) GetVersion(ctx context.Context, cluster string, version int) (*V
 
 // --- audit (hash chain) ---
 
+// execQuerier is a transaction: an audit entry follows the one before it, so
+// nothing may write between reading that one and adding the new one.
 type execQuerier interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row
@@ -374,9 +376,19 @@ func appendAudit(ctx context.Context, q execQuerier, actor, action, target, deta
 	return err
 }
 
-// Audit appends an audit entry.
+// Audit appends an audit entry, also when the request it belongs to was
+// cancelled meanwhile.
 func (s *Store) Audit(ctx context.Context, actor, action, target, detail string) error {
-	return appendAudit(ctx, s.db, actor, action, target, detail)
+	ctx = context.WithoutCancel(ctx)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := appendAudit(ctx, tx, actor, action, target, detail); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // AuditEntry is one audit row.
@@ -411,23 +423,11 @@ func (s *Store) AuditLog(ctx context.Context, limit int) ([]AuditEntry, error) {
 
 // VerifyAudit recomputes the hash chain; it returns the id of the first broken entry.
 func (s *Store) VerifyAudit(ctx context.Context) (int64, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,ts,actor,action,target,detail,prev_hash,hash FROM audit ORDER BY id`)
-	if err != nil {
-		return 0, err
+	v, err := s.VerifyAuditChain(ctx)
+	if err == nil && !v.OK {
+		err = errors.New(v.Error)
 	}
-	defer rows.Close()
-	prev := ""
-	for rows.Next() {
-		var e AuditEntry
-		if err := rows.Scan(&e.ID, &e.TS, &e.Actor, &e.Action, &e.Target, &e.Detail, &e.PrevHash, &e.Hash); err != nil {
-			return 0, err
-		}
-		if e.PrevHash != prev || auditHash(prev, e.TS, e.Actor, e.Action, e.Target, e.Detail) != e.Hash {
-			return e.ID, fmt.Errorf("audit chain broken at entry %d", e.ID)
-		}
-		prev = e.Hash
-	}
-	return 0, rows.Err()
+	return v.BrokenAt, err
 }
 
 // --- secrets ---

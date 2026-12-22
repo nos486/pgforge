@@ -53,7 +53,8 @@ function audChain(v) {
   if (!v) { p.textContent = ""; return; }
   audBroken = v.ok ? 0 : v.broken_at;
   if (v.ok) {
-    p.textContent = "Hash chain verified: " + v.checked + " entries" + (v.head_id ? ", newest #" + v.head_id + " has hash " + v.head_hash.slice(0, 16) + "\u2026" : "");
+    p.textContent = "Hash chain verified: " + v.checked + " entries" + (v.head_id ? ", newest #" + v.head_id + " has hash " + v.head_hash.slice(0, 16) + "\u2026" : "") +
+      (v.overlaps ? ". " + v.overlaps + " of them were written at the same moment as another by an older version of PGForge; they are whole" : "");
     p.className = "chain ok";
   } else {
     p.textContent = "Hash chain BROKEN at entry #" + v.broken_at + " (" + v.checked + " entries checked): an entry was changed or removed after it was written. Keep the database and the SIEM copy as evidence.";

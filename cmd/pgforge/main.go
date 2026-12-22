@@ -247,6 +247,8 @@ Commands:
   controller promote -data DIR -reason TEXT -confirm-old-stopped -confirm-address-moved -confirm-loss
                      [-skip-demote] [-dry-run]    make this standby the active controller
   controller demote -data DIR -reason TEXT        fence a stopped controller (read-only)
+  controller activate -data DIR -reason TEXT -confirm-other-stopped
+                                                  make a fenced controller active again when its successor is gone
   gitops plan -dir DIR [-format text|markdown|json] [-o FILE] [-detailed-exitcode]
   gitops apply -dir DIR -reason TEXT [-cluster a,b] [-store-only] [-no-follow]
                             plan or store and roll out the cluster.yaml / *.cluster.yaml
@@ -410,6 +412,9 @@ func cmdServe(args []string) error {
 					stop()
 				}
 			}()
+		}
+		if err := ctlha.RecordPromotion(ctx, *dataDir, st); err != nil {
+			log.Warn("the promotion of this controller is not in the audit log", "err", err)
 		}
 		if srv.HA, err = controller.NewControllerHA(*dataDir, filepath.Dir(*compatPath), cbf.registry); err != nil {
 			return nil, err

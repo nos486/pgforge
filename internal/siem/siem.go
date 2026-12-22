@@ -252,18 +252,17 @@ func (s *Shipper) ShipOnce(ctx context.Context, k Sink) (bool, error) {
 	}
 
 	recs := make([]Record, len(entries))
-	prev := lastHash
+	order := store.NewAuditChain(lastHash)
 	var broken int64
 	for i, e := range entries {
 		chain := "ok"
-		if !e.Valid(prev) {
+		if !order.Next(e) {
 			chain = "broken"
 			if broken == 0 {
 				broken = e.ID
 			}
 		}
 		recs[i] = Record{AuditEntry: e, Source: "pgforge", Host: s.Host, Chain: chain}
-		prev = e.Hash
 	}
 	if broken != 0 {
 		s.Log.Error("audit chain broken while exporting; entries are shipped marked chain=broken", "sink", name, "entry", broken)
