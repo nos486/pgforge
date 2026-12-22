@@ -81,12 +81,19 @@ func (m *Monitor) collect(ctx context.Context, part string, limit time.Duration,
 	m.parts[part] = b.Bytes()
 }
 
-// WriteMetrics prints the last collection.
-func (m *Monitor) WriteMetrics(w io.Writer) {
+var repoContainerRE = regexp.MustCompile(`container="(pgbackrest(?:-repo-[^"]+)?)"`)
+
+// WriteMetrics prints the last collection, without the backup repositories
+// of other clusters: ownRepo is the container of the asking one, if any.
+func (m *Monitor) WriteMetrics(w io.Writer, ownRepo string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, part := range []string{"fast", "slow"} {
-		_, _ = w.Write(m.parts[part])
+		for line := range bytes.Lines(m.parts[part]) {
+			if x := repoContainerRE.FindSubmatch(line); x == nil || string(x[1]) == ownRepo {
+				_, _ = w.Write(line)
+			}
+		}
 	}
 }
 

@@ -17,9 +17,11 @@ type lokiData struct {
 	// Clusters are the clusters of this controller that ship logs, by name.
 	Clusters []*spec.Cluster
 	// Label is the cluster label of this server's logs.
-	Label          string
-	ConfigSHA      string
-	LogDirs        []string
+	Label     string
+	ConfigSHA string
+	LogDirs   []string
+	// Repos are the clusters with a backup repository of their own here.
+	Repos          []*spec.Cluster
 	RetentionHours int
 	RateMB         int
 	BurstMB        int
@@ -61,6 +63,13 @@ func LogDirs(c *spec.Cluster, s spec.Server) []string {
 	return append(d, "/app/docker/data/containers")
 }
 
+// SharedLogDirs are the log directories without those of Repos.
+func (d lokiData) SharedLogDirs() []string {
+	return slices.DeleteFunc(slices.Clone(d.LogDirs), func(dir string) bool {
+		return slices.ContainsFunc(d.Repos, func(c *spec.Cluster) bool { return dir == c.RepoDir()+"/logs" })
+	})
+}
+
 // LokiPort is Loki's port on the controller.
 func (d data) LokiPort() int { return spec.LokiPort }
 
@@ -97,6 +106,9 @@ func lokiFiles(d data) ([]File, error) {
 		for _, s := range c.Servers {
 			if s.IP != d.S.IP {
 				continue
+			}
+			if s.Has(spec.RoleRepo) && c.RepoInstance() != "" {
+				ld.Repos = append(ld.Repos, c)
 			}
 			for _, dir := range LogDirs(c, s) {
 				if !slices.Contains(ld.LogDirs, dir) {

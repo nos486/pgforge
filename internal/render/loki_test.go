@@ -121,3 +121,23 @@ func TestLokiEnabled(t *testing.T) {
 		t.Error("compose did not change with loki.yml")
 	}
 }
+
+// The log of a cluster's own backup repository carries that cluster's name.
+func TestLokiOwnRepository(t *testing.T) {
+	c := example(t)
+	c.Monitoring.Loki = spec.LokiSettings{Enabled: true, RetentionDays: 30}
+	c.Backup.OwnInstance = true
+	c.ApplyDefaults()
+	all, err := Cluster(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf := string(find(all[c.With(spec.RoleRepo)[0].Name], "/app/alloy/config/config.alloy").Content)
+	want := `{__path__ = "` + c.RepoDir() + `/logs/**/*.log", cluster = "` + c.Name + `", component = "pgbackrest"}`
+	if !strings.Contains(conf, want) || strings.Count(conf, c.RepoDir()) != 1 {
+		t.Errorf("%s", conf)
+	}
+	if db := string(find(all[c.With(spec.RoleDB)[0].Name], "/app/alloy/config/config.alloy").Content); strings.Contains(db, `"repos"`) {
+		t.Errorf("%s", db)
+	}
+}

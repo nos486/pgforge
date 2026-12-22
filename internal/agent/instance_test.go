@@ -103,3 +103,23 @@ func TestBackupInstances(t *testing.T) {
 		t.Error("the schedule ran for the first repository")
 	}
 }
+
+// A cluster sees the container of its own repository only.
+func TestMonitorHidesOtherRepositories(t *testing.T) {
+	m := &Monitor{parts: map[string][]byte{"slow": []byte(`a{container="etcd"} 1
+a{container="pgbackrest"} 1
+a{container="pgbackrest-server"} 1
+a{container="pgbackrest-repo-second",project="pgbackrest-repo-second"} 1
+`)}}
+	for own, want := range map[string]string{"": "etcd pgbackrest-server", "pgbackrest": "etcd pgbackrest pgbackrest-server", "pgbackrest-repo-second": "etcd pgbackrest-server pgbackrest-repo-second"} {
+		var b strings.Builder
+		m.WriteMetrics(&b, own)
+		var got []string
+		for _, l := range strings.Split(strings.TrimSpace(b.String()), "\n") {
+			got = append(got, strings.Split(l, `"`)[1])
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%q: %v", own, got)
+		}
+	}
+}

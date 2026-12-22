@@ -170,9 +170,14 @@ func (s *Server) handler() http.Handler {
 		if s.Files != nil {
 			root = s.Files.Root
 		}
-		s.writeMetrics(w, root, time.Now(), r.URL.Query().Get("backup_instance") != render.NoBackupInstance)
+		backups := r.URL.Query().Get("backup_instance") != render.NoBackupInstance
+		s.writeMetrics(w, root, time.Now(), backups)
 		if s.Monitor != nil {
-			s.Monitor.WriteMetrics(w)
+			own := ""
+			if s.Backup != nil && backups {
+				own = s.Backup.project()
+			}
+			s.Monitor.WriteMetrics(w, own)
 		}
 	})
 	mux.HandleFunc("POST /v1/monitoring/reload", func(w http.ResponseWriter, r *http.Request) {
