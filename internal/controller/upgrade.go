@@ -512,6 +512,7 @@ func (s *Server) upgradeJob(uc *upgradeCtx, next *spec.Cluster, text string, b u
 		if err != nil {
 			return fail("store", "", err, revertAll())
 		}
+		noteStored(ctx, c.Name, uc.version, newVersion)
 		ev("store", "", orchestrator.OK, "version %d (PostgreSQL %d)", newVersion, b.To)
 		undoVersion := func() string {
 			old, _ := yaml.Marshal(c)
@@ -698,6 +699,7 @@ func (s *Server) upgradeRollback(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return fail("store", "", err)
 		}
+		noteStored(ctx, uc.c.Name, uc.version, v)
 		ev("store", "", orchestrator.OK, "version %d (PostgreSQL %d)", v, st.From)
 		if err := dcsReset(ctx, uc.conn, old); err != nil {
 			return fail("dcs", "", err)

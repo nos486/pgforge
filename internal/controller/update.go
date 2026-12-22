@@ -438,6 +438,7 @@ func (s *Server) startUpdate(w http.ResponseWriter, r *http.Request) {
 				return "", fmt.Errorf("nothing was changed: %w", err)
 			}
 		}
+		noteStored(ctx, name, p.Version, version)
 		rep := u.Run(ctx)
 		if rep.Error != "" {
 			return rep.Primary, errors.New(rep.Error + " (version " + strconv.Itoa(version) + " is stored; the services updated so far run the new images: fix the cause and resume, or roll back to the previous version, whose images are still on every node)")
@@ -449,7 +450,7 @@ func (s *Server) startUpdate(w http.ResponseWriter, r *http.Request) {
 // minorUpdate prepares the rolling update between two versions.
 func (s *Server) minorUpdate(before, after *spec.Cluster, conn *orchestrator.Conn, secrets map[string]string, opt orchestrator.UpdateOptions) *orchestrator.MinorUpdate {
 	ro := &orchestrator.Rollout{Cluster: after, Previous: before, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets,
-		Options: s.ApplyOptions, HTTP: conn.HTTP, Patroni: conn.Patroni}
+		Options: s.ApplyOptions, HTTP: conn.HTTP, Patroni: conn.Patroni, Certs: conn.Certs}
 	if ro.Patroni == nil && conn.HTTP != nil {
 		ro.Patroni = &patroni.Client{HTTP: conn.HTTP, Username: "patroni", Password: secrets["patroni_rest"]}
 	}

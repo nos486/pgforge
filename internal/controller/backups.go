@@ -99,6 +99,10 @@ func (s *Server) backupRun(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("only full, diff and incr backups run on one repository"))
 		return
 	}
+	if c.IsStandbyCluster() && kind != agent.KindRestoreTest && kind != agent.KindRepo2Init {
+		writeErr(w, http.StatusConflict, fmt.Errorf("%s is a DR standby site: it takes no backups of its own until it is promoted; run this on its primary site", c.Name))
+		return
+	}
 	poll := s.BackupPoll
 	if poll <= 0 {
 		poll = 5 * time.Second

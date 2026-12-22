@@ -147,6 +147,10 @@ type Rollout struct {
 	Patroni PatroniAPI
 	// HTTP, when set, reads HAProxy's stats page to verify pg_rw after a reload.
 	HTTP *http.Client
+	// Certs, when set, issues a server's certificates from the internal CA.
+	// Bootstrap places those of the services known then; a service turned on
+	// later (Loki and its log shippers, a new role) gets its own here.
+	Certs func(c *spec.Cluster, s spec.Server) ([]render.File, error)
 
 	mu     sync.Mutex
 	events []Event
@@ -197,6 +201,9 @@ func (r *Rollout) run(ctx context.Context) (string, error) {
 	// A healthy etcd before the new files land means an existing cluster:
 	// changed member settings then need a rolling restart.
 	etcdWasHealthy := r.etcdHealthy(ctx)
+	if err := r.missingCerts(ctx); err != nil {
+		return "", err
+	}
 	changed, err := r.writeFiles(ctx, files)
 	if err != nil {
 		return "", err
@@ -337,6 +344,7 @@ func WriteServerFiles(ctx context.Context, c *spec.Cluster, n Node, server strin
 // connection; an unconfirmed node rolls itself back.
 func (r *Rollout) firewall(ctx context.Context) error {
 	return r.forEach(ctx, "firewall", r.Cluster.Servers, func(ctx context.Context, s spec.Server) (string, error) {
+		defer lockServer(s)()
 		n := r.Nodes[s.Name]
 		if err := applyFirewall(ctx, n, r.Cluster.FirewallOn(s), r.Options.FirewallConfirmSeconds); err != nil {
 			return "", err
@@ -618,6 +626,7 @@ func (r *Rollout) backupStanza(ctx context.Context) error {
 // VictoriaMetrics, vmalert and Alertmanager pick up the rendered configuration.
 func (r *Rollout) monitoring(ctx context.Context) error {
 	if err := r.forEach(ctx, "exporters", r.Cluster.Servers, func(ctx context.Context, s spec.Server) (string, error) {
+		defer lockServer(s)()
 		return "", r.Nodes[s.Name].ComposeUp(ctx, "exporters", false)
 	}); err != nil {
 		return err
@@ -630,6 +639,7 @@ func (r *Rollout) monitoring(ctx context.Context) error {
 		return err
 	}
 	return r.forEach(ctx, "monitoring", ctrl[:1], func(ctx context.Context, s spec.Server) (string, error) {
+		defer lockServer(s)()
 		return "scrape jobs and alert rules reloaded", r.Nodes[s.Name].ReloadMonitoring(ctx)
 	})
 }
@@ -642,11 +652,13 @@ func (r *Rollout) logs(ctx context.Context, ctrl spec.Server) error {
 		return nil
 	}
 	if err := r.forEach(ctx, "loki", []spec.Server{ctrl}, func(ctx context.Context, s spec.Server) (string, error) {
+		defer lockServer(s)()
 		return "", r.Nodes[s.Name].ComposeUp(ctx, "loki", false)
 	}); err != nil {
 		return err
 	}
 	return r.forEach(ctx, "log-shipper", r.Cluster.Servers, func(ctx context.Context, s spec.Server) (string, error) {
+		defer lockServer(s)()
 		return "", r.Nodes[s.Name].ComposeUp(ctx, "alloy", false)
 	})
 }

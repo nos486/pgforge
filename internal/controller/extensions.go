@@ -780,6 +780,7 @@ func (x *extRun) store(ctx context.Context, next *spec.Cluster, why string) erro
 	if err != nil {
 		return fmt.Errorf("the cluster's spec changed meanwhile, run it again: %w", err)
 	}
+	noteStored(ctx, next.Name, x.version, v)
 	x.version = v
 	return nil
 }

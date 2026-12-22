@@ -2,7 +2,7 @@
 
 > No member of the cluster holds the primary role.
 
-**Severity:** critical · **Fires when:** no Patroni member reports `patroni_primary == 1` (or the metric is absent) for 30s · **Plan:** §11.3
+**Severity:** critical · **Fires when:** no Patroni member reports `patroni_primary == 1` (or the metric is absent) for 30s; not on a DR standby site · **Plan:** §11.3
 
 ## What it means
 
