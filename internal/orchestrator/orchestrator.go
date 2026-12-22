@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/nos486/pgforge/internal/agent"
+	"github.com/nos486/pgforge/internal/patroni"
 	"github.com/nos486/pgforge/internal/render"
 	"github.com/nos486/pgforge/internal/spec"
 )
@@ -109,6 +110,13 @@ type Options struct {
 	// StartFailedTimeout is how long Patroni may retry a PostgreSQL that does
 	// not start before the rollout stops there. Default 3 minutes.
 	StartFailedTimeout time.Duration
+	// CopyPatience is how long a change waits for a replica that copies the
+	// database; after that it goes on, and the replica joins by itself.
+	// Default 10 minutes.
+	CopyPatience time.Duration
+	// DownTimeout is how long an apply waits for a replica that was not
+	// running before it either. Default 3 minutes.
+	DownTimeout time.Duration
 	// DCSSettle is how long Patroni gets to apply a PATCH /config before it
 	// is verified (default 2 × loop_wait + 5s).
 	DCSSettle time.Duration
@@ -133,6 +141,12 @@ func (o *Options) defaults() {
 	if o.StartFailedTimeout <= 0 {
 		o.StartFailedTimeout = 3 * time.Minute
 	}
+	if o.CopyPatience <= 0 {
+		o.CopyPatience = 10 * time.Minute
+	}
+	if o.DownTimeout <= 0 {
+		o.DownTimeout = 3 * time.Minute
+	}
 	if o.ReplicaTimeout <= 0 {
 		o.ReplicaTimeout = 2 * time.Hour // a replica may restore a large backup
 	}
@@ -153,6 +167,9 @@ type Rollout struct {
 	// load them. KeepUnfinished stores the list, and nil when all is loaded.
 	Unfinished     map[string][]string
 	KeepUnfinished func(map[string][]string)
+	// Only limits the rollout to these servers: it finishes an apply that
+	// left them out (Report.Left).
+	Only []string
 	// OnEvent, when set, receives every event as it happens.
 	OnEvent func(Event)
 	// Previous is the version before this one, if any: it decides whether a
@@ -169,8 +186,10 @@ type Rollout struct {
 	// later (Loki and its log shippers, a new role) gets its own here.
 	Certs func(c *spec.Cluster, s spec.Server) ([]render.File, error)
 
-	mu     sync.Mutex
-	events []Event
+	mu        sync.Mutex
+	events    []Event
+	left      map[string]Left     // servers for later
+	heldFiles map[string][]string // their files that no service loaded
 }
 
 // Report is the outcome of Run.
@@ -178,6 +197,8 @@ type Report struct {
 	Events  []Event `json:"events"`
 	Primary string  `json:"primary,omitempty"`
 	Error   string  `json:"error,omitempty"`
+	// Left are the servers to finish later, set when the change succeeded.
+	Left map[string]Left `json:"left,omitempty"`
 }
 
 func (r *Rollout) emit(stage, node string, st Status, detail string) {
@@ -200,6 +221,9 @@ func (r *Rollout) Run(ctx context.Context) Report {
 	}
 	r.mu.Lock()
 	rep.Events = append([]Event(nil), r.events...)
+	if err == nil {
+		rep.Left = r.left
+	}
 	r.mu.Unlock()
 	return rep
 }
@@ -215,12 +239,21 @@ func (r *Rollout) run(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	running := r.currentPrimary(ctx)
+	if err := r.reach(ctx, running); err != nil {
+		return "", err
+	}
+	if r.Only != nil && len(r.here(c.Servers)) == 0 {
+		return running, nil // still away
+	}
+	before := r.memberStates(ctx)
 	// A healthy etcd before the new files land means an existing cluster:
 	// changed member settings then need a rolling restart.
 	etcdWasHealthy := r.etcdHealthy(ctx)
 	if err := r.missingCerts(ctx); err != nil {
 		return "", err
 	}
+	r.intend(files)
 	changed, err := r.writeFiles(ctx, files)
 	r.addUnfinished(changed)
 	if err != nil {
@@ -236,27 +269,27 @@ func (r *Rollout) run(ctx context.Context) (string, error) {
 			return "", err
 		}
 	}
-	if err := r.etcd(ctx, changed, etcdWasHealthy); err != nil {
+	if err := r.etcd(ctx, changed, etcdWasHealthy, running != ""); err != nil {
 		return "", err
 	}
 	if err := r.compose(ctx, "repository", spec.RoleRepo, r.Cluster.RepoProject()); err != nil {
 		return "", err
 	}
 	// repo2 before PostgreSQL: WAL archiving pushes to both repositories.
-	if err := r.repo2(ctx); err != nil {
+	if err := r.repo2(ctx, changed); err != nil {
 		return "", err
 	}
 	existed := r.currentPrimary(ctx) != ""
-	primary, err := r.postgres(ctx, changed)
+	primary, err := r.postgres(ctx, changed, before)
 	if err != nil {
 		return "", err
 	}
-	if existed {
+	if existed && r.Only == nil {
 		if err := r.dcs(ctx); err != nil {
 			return primary, err
 		}
 	}
-	if err := r.backupStanza(ctx); err != nil {
+	if err := r.backupStanza(ctx, changed); err != nil {
 		return primary, err
 	}
 	if err := r.pgbouncer(ctx, changed, existed, primary); err != nil {
@@ -275,10 +308,12 @@ func (r *Rollout) run(ctx context.Context) (string, error) {
 	if err := r.monitoring(ctx); err != nil {
 		return primary, err
 	}
-	if r.KeepUnfinished != nil {
-		r.KeepUnfinished(nil)
+	r.loaded()
+	done := "cluster is up; primary is " + primary
+	if later := Later(r.left); later != "" {
+		done += "; for later: " + later
 	}
-	r.emit("done", "", OK, "cluster is up; primary is "+primary)
+	r.emit("done", "", OK, done)
 	return primary, nil
 }
 
@@ -309,20 +344,23 @@ func (r *Rollout) forEach(ctx context.Context, stage string, servers []spec.Serv
 func (r *Rollout) writeFiles(ctx context.Context, files map[string][]render.File) (map[string]map[string]bool, error) {
 	changed := map[string]map[string]bool{}
 	var mu sync.Mutex
-	err := r.forEach(ctx, "files", r.Cluster.Servers, func(ctx context.Context, s spec.Server) (string, error) {
+	err := r.forEach(ctx, "files", r.here(r.Cluster.Servers), func(ctx context.Context, s spec.Server) (string, error) {
 		res, err := applyFiles(ctx, r.Nodes[s.Name], files[s.Name], r.Secrets)
-		if err != nil {
-			return "", err
-		}
 		set := map[string]bool{}
 		for _, fr := range res {
 			if fr.Changed {
 				set[fr.Path] = true
 			}
 		}
+		if err != nil && !errors.Is(err, errNotSent) {
+			set = paths(files[s.Name]) // the answer may be lost, and not the files
+		}
 		mu.Lock()
 		changed[s.Name] = set
 		mu.Unlock()
+		if err != nil {
+			return "", err
+		}
 		return fmt.Sprintf("%d files, %d changed", len(res), len(set)), nil
 	})
 	return changed, err
@@ -347,6 +385,9 @@ func (r *Rollout) addUnfinished(changed map[string]map[string]bool) {
 	}
 }
 
+// errNotSent is a fault found before anything went to the server.
+var errNotSent = errors.New("nothing was written")
+
 // applyFiles writes rendered files to a node with the secrets they name.
 func applyFiles(ctx context.Context, n Node, files []render.File, secrets map[string]string) ([]agent.FileResult, error) {
 	req := agent.ApplyRequest{Secrets: map[string]string{}}
@@ -356,12 +397,12 @@ func applyFiles(ctx context.Context, n Node, files []render.File, secrets map[st
 			v, ok := secrets[name]
 			if !ok {
 				if strings.HasPrefix(name, "repo2_s3_") {
-					return nil, fmt.Errorf("secret %q is not set: set the S3 credentials of repo2 (PUT /api/v1/clusters/{name}/backups/repo2/credentials) and apply again", name)
+					return nil, fmt.Errorf("%w: secret %q is not set: set the S3 credentials of repo2 (PUT /api/v1/clusters/{name}/backups/repo2/credentials) and apply again", errNotSent, name)
 				}
 				if name == spec.SecretSMTPPassword || name == spec.SecretTelegramToken {
-					return nil, fmt.Errorf("secret %q is not set: enter it under Monitoring, Alert settings (PUT /api/v1/clusters/{name}/alerts/settings) and apply again", name)
+					return nil, fmt.Errorf("%w: secret %q is not set: enter it under Monitoring, Alert settings (PUT /api/v1/clusters/{name}/alerts/settings) and apply again", errNotSent, name)
 				}
-				return nil, fmt.Errorf("secret %q is not set", name)
+				return nil, fmt.Errorf("%w: secret %q is not set", errNotSent, name)
 			}
 			req.Secrets[name] = v
 		}
@@ -422,7 +463,7 @@ func loadFirewall(ctx context.Context, n Node, backend string, seconds int) erro
 // firewall loads the ruleset on each node and confirms it over a new
 // connection; an unconfirmed node rolls itself back.
 func (r *Rollout) firewall(ctx context.Context) error {
-	return r.forEach(ctx, "firewall", r.Cluster.Servers, func(ctx context.Context, s spec.Server) (string, error) {
+	return r.forEach(ctx, "firewall", r.here(r.Cluster.Servers), func(ctx context.Context, s spec.Server) (string, error) {
 		defer lockServer(s)()
 		if err := loadFirewall(ctx, r.Nodes[s.Name], r.Cluster.FirewallOn(s), r.Options.FirewallConfirmSeconds); err != nil {
 			return "", err
@@ -474,7 +515,7 @@ func Images(c *spec.Cluster, s spec.Server) []string {
 
 func (r *Rollout) pull(ctx context.Context) error {
 	var servers []spec.Server
-	for _, s := range r.Cluster.Servers {
+	for _, s := range r.here(r.Cluster.Servers) {
 		if len(Images(r.Cluster, s)) > 0 {
 			servers = append(servers, s)
 		}
@@ -492,31 +533,30 @@ func (r *Rollout) compose(ctx context.Context, stage string, role spec.Role, pro
 		r.emit(stage, "", Skipped, "no server has role "+string(role))
 		return nil
 	}
-	return r.forEach(ctx, stage, servers, func(ctx context.Context, s spec.Server) (string, error) {
+	return r.forEach(ctx, stage, r.here(servers), func(ctx context.Context, s spec.Server) (string, error) {
 		return "", r.Nodes[s.Name].ComposeUp(ctx, project, false)
 	})
 }
 
-// etcd starts every member at once (they wait for each other to form the
-// cluster), then waits until each reports healthy.
-func (r *Rollout) etcd(ctx context.Context, changed map[string]map[string]bool, existing bool) error {
-	members := r.Cluster.With(spec.RoleEtcd)
-	if err := r.compose(ctx, "etcd", spec.RoleEtcd, "etcd"); err != nil {
-		return err
-	}
-	if existing {
+// etcd starts the members of a new cluster at once (they wait for each other
+// to form it) and those of a running one in turn, then waits until each
+// reports healthy.
+func (r *Rollout) etcd(ctx context.Context, changed map[string]map[string]bool, healthy, running bool) error {
+	members := r.here(r.Cluster.With(spec.RoleEtcd))
+	switch {
+	case healthy:
 		if err := r.etcdRolling(ctx, changed); err != nil {
+			return err
+		}
+	case running && r.etcdAway(ctx):
+		r.etcdHold(ctx, members, changed)
+	default:
+		if err := r.compose(ctx, "etcd", spec.RoleEtcd, "etcd"); err != nil {
 			return err
 		}
 	}
 	return r.forEach(ctx, "etcd-health", members, func(ctx context.Context, s spec.Server) (string, error) {
-		url := fmt.Sprintf("https://%s:%d/health", s.IP, r.Cluster.Network.Ports.EtcdClient)
-		return "healthy", r.waitFor(ctx, r.Options.EtcdTimeout, url, func(code int, body []byte) bool {
-			var h struct {
-				Health string `json:"health"`
-			}
-			return code == http.StatusOK && json.Unmarshal(body, &h) == nil && h.Health == "true"
-		})
+		return "healthy", r.waitFor(ctx, r.Options.EtcdTimeout, r.etcdURL(s, "/health"), etcdOK)
 	})
 }
 
@@ -582,7 +622,8 @@ func BootstrapNode(c *spec.Cluster) (spec.Server, error) {
 // postgres starts Patroni. A new cluster starts on the bootstrap node alone
 // until it is primary, then the replicas join one by one. On an existing
 // cluster the replicas are updated first and the primary last.
-func (r *Rollout) postgres(ctx context.Context, changed map[string]map[string]bool) (string, error) {
+// Replicas that did not work before (states of Patroni, before) do not stop it.
+func (r *Rollout) postgres(ctx context.Context, changed map[string]map[string]bool, before map[string]string) (string, error) {
 	db := r.Cluster.With(spec.RoleDB)
 	primary := r.currentPrimary(ctx)
 	existing := primary != ""
@@ -623,7 +664,15 @@ func (r *Rollout) postgres(ctx context.Context, changed map[string]map[string]bo
 		}
 		order = append(order, p)
 	}
-	for _, s := range order {
+	for _, s := range r.here(order) {
+		copying := existing && before[s.Name] == patroni.CreatingReplica
+		if copying && r.newContainer(ctx, s, changed[s.Name]) {
+			// A new container would end the copy, which may run for a day already.
+			files := slices.DeleteFunc(slices.Sorted(maps.Keys(changed[s.Name])), func(f string) bool { return !strings.HasPrefix(f, "/app/postgres/") })
+			r.hold(s.Name, WaitCopy, "", files...)
+			r.emit("postgres", s.Name, Skipped, "copies the database; it gets its new container when the copy is done")
+			continue
+		}
 		if existing && s.Name == primary {
 			p, err := r.handOver(ctx, s, changed[s.Name])
 			if err != nil {
@@ -640,11 +689,26 @@ func (r *Rollout) postgres(ctx context.Context, changed map[string]map[string]bo
 		if s.Name == primary {
 			path, role = LeaderPath(r.Cluster), "primary"
 		}
-		if err := r.waitFor(ctx, r.Options.ReplicaTimeout, r.patroniURL(s, path), statusOK); err != nil {
-			r.emit("postgres", s.Name, Failed, "not a healthy "+role+": "+err.Error())
-			return primary, fmt.Errorf("%s is not a healthy %s: %w", s.Name, role, err)
-		}
 		detail := role
+		if copying {
+			detail = "copies the database and joins by itself"
+		} else {
+			timeout, down := r.Options.ReplicaTimeout, existing && s.Name != primary && !served(before, s.Name)
+			if down {
+				timeout = min(timeout, r.Options.DownTimeout)
+			}
+			err := r.waitCopy(ctx, timeout, r.Options.CopyPatience, r.patroniURL(s, path), statusOK)
+			switch {
+			case errors.Is(err, errCopying):
+				detail = "copies the database and joins by itself"
+			case err != nil && down && ctx.Err() == nil:
+				r.emit("postgres", s.Name, Skipped, fmt.Sprintf("it did not run before this change (%s) and does not run now: %v. The change goes on without it", cmp.Or(before[s.Name], "not a member"), err))
+				continue
+			case err != nil:
+				r.emit("postgres", s.Name, Failed, "not a healthy "+role+": "+err.Error())
+				return primary, fmt.Errorf("%s is not a healthy %s: %w", s.Name, role, err)
+			}
+		}
 		if existing && changed[s.Name][patroniYML] {
 			if r.Patroni == nil {
 				detail += "; patroni.yml changed, reload pending"
@@ -711,7 +775,7 @@ func (r *Rollout) handOver(ctx context.Context, s spec.Server, changed map[strin
 // repo2 starts MinIO (backup.repo2.type minio) and makes sure repo2's
 // bucket exists, from the repository host. Turning repo2 off later leaves
 // MinIO and its data in place until they are removed by hand.
-func (r *Rollout) repo2(ctx context.Context) error {
+func (r *Rollout) repo2(ctx context.Context, changed map[string]map[string]bool) error {
 	c := r.Cluster
 	if !c.Backup.Repo2.Enabled() {
 		return nil
@@ -725,10 +789,10 @@ func (r *Rollout) repo2(ctx context.Context) error {
 	if len(repos) == 0 {
 		return nil
 	}
-	return r.forEach(ctx, "repo2", repos[:1], func(ctx context.Context, s spec.Server) (string, error) {
+	return r.forEach(ctx, "repo2", r.here(repos[:1]), func(ctx context.Context, s spec.Server) (string, error) {
 		run, err := r.Nodes[s.Name].BackupRun(ctx, agent.BackupRequest{Kind: agent.KindRepo2Init, Wait: true})
 		if running := r.doneBefore(ctx, s, err, agent.KindRepo2Init); running != "" {
-			return "was ready before; not checked again while a backup runs (" + running + ")", nil
+			return "was ready before; not checked again while a backup runs (" + running + ")" + r.checkLater(s, changed), nil
 		}
 		if err != nil {
 			return "", err
@@ -742,7 +806,7 @@ func (r *Rollout) repo2(ctx context.Context) error {
 
 // backupStanza creates the pgBackRest stanza (idempotent) and runs
 // `pgbackrest check`, which proves WAL archiving works end to end.
-func (r *Rollout) backupStanza(ctx context.Context) error {
+func (r *Rollout) backupStanza(ctx context.Context, changed map[string]map[string]bool) error {
 	repos := r.Cluster.With(spec.RoleRepo)
 	if len(repos) == 0 {
 		r.emit("backup", "", Skipped, "no backup repository in this cluster")
@@ -753,11 +817,11 @@ func (r *Rollout) backupStanza(ctx context.Context) error {
 		r.emit("backup", "", Skipped, "DR site: the stanza is created when the site is promoted")
 		return nil
 	}
-	return r.forEach(ctx, "backup", repos[:1], func(ctx context.Context, s spec.Server) (string, error) {
+	return r.forEach(ctx, "backup", r.here(repos[:1]), func(ctx context.Context, s spec.Server) (string, error) {
 		for _, kind := range []string{agent.KindStanzaCreate, agent.KindCheck} {
 			run, err := r.Nodes[s.Name].BackupRun(ctx, agent.BackupRequest{Kind: kind, Wait: true})
 			if running := r.doneBefore(ctx, s, err, kind); running != "" {
-				return "stanza " + r.Cluster.Backup.Stanza + " was ready before; not checked again while a backup runs (" + running + ")", nil
+				return "stanza " + r.Cluster.Backup.Stanza + " was ready before; not checked again while a backup runs (" + running + ")" + r.checkLater(s, changed), nil
 			}
 			if err != nil {
 				return "", fmt.Errorf("%s: %w", kind, err)
@@ -787,10 +851,25 @@ func (r *Rollout) doneBefore(ctx context.Context, s spec.Server, err error, kind
 	return cmp.Or(st.Running, st.RunningRepo2, "just ended")
 }
 
+// checkLater leaves the check of changed backup settings until no backup runs.
+func (r *Rollout) checkLater(s spec.Server, changed map[string]map[string]bool) string {
+	conf := r.Only != nil
+	for _, files := range changed {
+		for f := range files {
+			conf = conf || strings.HasSuffix(f, "/config/pgbackrest.conf")
+		}
+	}
+	if !conf {
+		return ""
+	}
+	r.hold(s.Name, WaitBackup, "")
+	return "; PGForge checks the changed settings when it is done"
+}
+
 // monitoring starts the exporters everywhere and makes the controller's
 // VictoriaMetrics, vmalert and Alertmanager pick up the rendered configuration.
 func (r *Rollout) monitoring(ctx context.Context) error {
-	if err := r.forEach(ctx, "exporters", r.Cluster.Servers, func(ctx context.Context, s spec.Server) (string, error) {
+	if err := r.forEach(ctx, "exporters", r.here(r.Cluster.Servers), func(ctx context.Context, s spec.Server) (string, error) {
 		defer lockServer(s)()
 		return "", r.Nodes[s.Name].ComposeUp(ctx, "exporters", false)
 	}); err != nil {
@@ -803,7 +882,7 @@ func (r *Rollout) monitoring(ctx context.Context) error {
 	if err := r.logs(ctx, ctrl[0]); err != nil {
 		return err
 	}
-	return r.forEach(ctx, "monitoring", ctrl[:1], func(ctx context.Context, s spec.Server) (string, error) {
+	return r.forEach(ctx, "monitoring", r.here(ctrl[:1]), func(ctx context.Context, s spec.Server) (string, error) {
 		defer lockServer(s)()
 		return "scrape jobs and alert rules reloaded", r.Nodes[s.Name].ReloadMonitoring(ctx)
 	})
@@ -816,13 +895,13 @@ func (r *Rollout) logs(ctx context.Context, ctrl spec.Server) error {
 	if !r.Cluster.Monitoring.Loki.Enabled {
 		return nil
 	}
-	if err := r.forEach(ctx, "loki", []spec.Server{ctrl}, func(ctx context.Context, s spec.Server) (string, error) {
+	if err := r.forEach(ctx, "loki", r.here([]spec.Server{ctrl}), func(ctx context.Context, s spec.Server) (string, error) {
 		defer lockServer(s)()
 		return "", r.Nodes[s.Name].ComposeUp(ctx, "loki", false)
 	}); err != nil {
 		return err
 	}
-	return r.forEach(ctx, "log-shipper", r.Cluster.Servers, func(ctx context.Context, s spec.Server) (string, error) {
+	return r.forEach(ctx, "log-shipper", r.here(r.Cluster.Servers), func(ctx context.Context, s spec.Server) (string, error) {
 		defer lockServer(s)()
 		return "", r.Nodes[s.Name].ComposeUp(ctx, "alloy", false)
 	})
@@ -844,10 +923,18 @@ func patroniState(body []byte) string {
 // waitFor polls url until ok returns true or the timeout passes. It gives up
 // early when PostgreSQL behind that url keeps failing to start.
 func (r *Rollout) waitFor(ctx context.Context, timeout time.Duration, url string, ok func(int, []byte) bool) error {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+	return r.waitCopy(ctx, timeout, 0, url, ok)
+}
+
+// waitCopy is waitFor, and the time a server needs to copy the database does
+// not count: with a patience it returns errCopying after that, without one it
+// waits as long as the copy runs.
+func (r *Rollout) waitCopy(ctx context.Context, timeout, patience time.Duration, url string, ok func(int, []byte) bool) error {
+	deadline := time.Now().Add(timeout)
 	var last string
 	var failing time.Time // when Patroni first said that PostgreSQL does not start
+	var copying time.Time // when the copy that runs was first seen
+	copies := 0           // a copy that fails starts again
 	for {
 		pctx, pcancel := context.WithTimeout(ctx, 10*time.Second)
 		code, body, err := r.Probe.Get(pctx, url)
@@ -856,7 +943,7 @@ func (r *Rollout) waitFor(ctx context.Context, timeout time.Duration, url string
 			return nil
 		}
 		if err == nil {
-			switch patroniState(body) {
+			switch st := patroniState(body); st {
 			case "start failed":
 				if failing.IsZero() {
 					failing = time.Now()
@@ -867,6 +954,20 @@ func (r *Rollout) waitFor(ctx context.Context, timeout time.Duration, url string
 			case "", "starting": // between two attempts
 			default:
 				failing = time.Time{}
+				if st != patroni.CreatingReplica {
+					copying = time.Time{}
+					break
+				}
+				if copying.IsZero() {
+					copying = time.Now()
+					copies++
+				}
+				if patience > 0 && time.Since(copying) >= patience {
+					return errCopying
+				}
+				if copies <= 5 {
+					deadline = time.Now().Add(timeout)
+				}
 			}
 		}
 		if err != nil {
@@ -874,9 +975,12 @@ func (r *Rollout) waitFor(ctx context.Context, timeout time.Duration, url string
 		} else {
 			last = fmt.Sprintf("HTTP %d %s", code, strings.TrimSpace(string(body)))
 		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("timed out after %s waiting for %s (last: %s)", timeout, url, last)
+		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("timed out after %s waiting for %s (last: %s)", timeout, url, last)
+			return fmt.Errorf("stopped waiting for %s: %w (last: %s)", url, ctx.Err(), last)
 		case <-time.After(r.Options.PollInterval):
 		}
 	}

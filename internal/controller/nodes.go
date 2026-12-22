@@ -240,7 +240,7 @@ func (s *Server) membership(w http.ResponseWriter, r *http.Request, kind string,
 		if rep.Error != "" {
 			return rep.Primary, errors.New(rep.Error + " (the new version is stored; fix the cause and run the same change again, or apply the previous version)")
 		}
-		return rep.Primary, nil
+		return rep.Primary, s.keepLate(ctx, after, version, row.Version, rep.Left, false)
 	})
 }
 

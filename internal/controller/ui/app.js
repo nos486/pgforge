@@ -134,6 +134,8 @@ async function loadStatus(again) {
     const p = st.patroni;
     tb.dataset.cluster = cluster.name;
     tb.replaceChildren();
+    $("lateNote").textContent = st.late ? lateText(st.late) : "";
+    $("lateNote").hidden = !st.late;
     say(p.pause ? "Patroni is paused (maintenance mode)." : "Live view from Patroni.", p.pause ? "warn" : "muted");
     for (const m of p.members) {
       const tr = el("tr");
@@ -168,8 +170,16 @@ async function loadStatus(again) {
   } catch (e) {
     tb.dataset.cluster = "";
     tb.replaceChildren();
+    $("lateNote").hidden = true;
     say("Status unavailable: " + e.message, "err");
   }
+}
+
+// lateText names the servers that a change went on without.
+function lateText(l) {
+  const why = { agent: "does not answer", copy: "copies the database", etcd: "waits until every etcd member is back", backup: "checks the changed backup settings when the running backup is done" };
+  return "Version " + l.version + " is not on every server yet: " + l.servers.map((s) => s.name + " " + (why[s.wait] || s.wait)).join(", ") +
+    ". PGForge finishes this by itself as soon as it can." + (l.error ? " The last attempt failed: " + l.error + ". It is tried again." : "");
 }
 
 // copyText says how far the copy of the database to a new replica is.

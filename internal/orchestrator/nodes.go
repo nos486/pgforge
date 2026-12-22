@@ -195,7 +195,7 @@ type Membership struct {
 	Certs func(c *spec.Cluster, s spec.Server) ([]render.File, error)
 
 	cur     *spec.Cluster
-	dead    map[string]bool // agents that do not answer (nodes leaving or being replaced)
+	dead    map[string]bool // agents that do not answer (nodes that leave, are replaced or are off for now)
 	fresh   map[string]bool // new nodes whose PostgreSQL has not started yet
 	reload  map[string]bool // DB nodes whose patroni.yml changed since the last Patroni reload
 	changed map[string]map[string]bool
@@ -213,6 +213,9 @@ func (m *Membership) Run(ctx context.Context) Report {
 	}
 	m.mu.Lock()
 	rep.Events = append([]Event(nil), m.events...)
+	if err == nil {
+		rep.Left = m.left
+	}
 	m.mu.Unlock()
 	return rep
 }
@@ -238,6 +241,12 @@ func (m *Membership) run(ctx context.Context) (string, error) {
 		}
 	}
 	joining := append(append([]string{}, ch.Add...), ch.Replace...)
+	// The copy of a large database takes days. What only adds servers goes on
+	// without it; a server that leaves waits until the new one can take over.
+	patience := m.Options.CopyPatience
+	if len(ch.Remove)+len(ch.EtcdRemove) > 0 {
+		patience = 0
+	}
 	for _, n := range joining {
 		if err := m.prepare(ctx, n); err != nil {
 			return "", err
@@ -250,7 +259,7 @@ func (m *Membership) run(ctx context.Context) (string, error) {
 	}
 	for _, n := range joining {
 		if s, _ := m.Cluster.Server(n); s.Has(spec.RoleDB) {
-			if err := m.replica(ctx, n); err != nil {
+			if err := m.replica(ctx, n, patience); err != nil {
 				return "", err
 			}
 		}
@@ -279,7 +288,11 @@ func (m *Membership) run(ctx context.Context) (string, error) {
 		}
 	}
 	primary := m.on(m.Cluster).currentPrimary(ctx)
-	m.emit("done", "", OK, "membership changed; primary is "+primary)
+	done := "membership changed; primary is " + primary
+	if later := Later(m.left); later != "" {
+		done += "; for later: " + later
+	}
+	m.emit("done", "", OK, done)
 	return primary, nil
 }
 
@@ -339,7 +352,7 @@ func without(c *spec.Cluster, name string) *spec.Cluster {
 // on is a Rollout over c that shares this change's connections and event log.
 func (m *Membership) on(c *spec.Cluster) *Rollout {
 	return &Rollout{Cluster: c, Nodes: m.Nodes, Probe: m.Probe, Secrets: m.Secrets, Options: m.Options,
-		Patroni: m.Patroni, HTTP: m.HTTP, Previous: m.cur, OnEvent: m.forward}
+		Patroni: m.Patroni, HTTP: m.HTTP, Previous: m.cur, OnEvent: m.forward, left: m.left}
 }
 
 func (m *Membership) forward(e Event) {
@@ -509,7 +522,13 @@ func (m *Membership) preflight(ctx context.Context, ch MembershipChange) error {
 			if slices.Contains(ch.Add, s.Name) || slices.Contains(ch.Replace, s.Name) {
 				return fail(s.Name, "the agent on %s (%s) does not answer; run pgforge bootstrap -server %s first: %v", s.Name, s.IP, s.Name, err)
 			}
-			return fail(s.Name, "the agent on %s does not answer (%v); replace the node first", s.Name, err)
+			if s.Has(spec.RoleEtcd) || s.Has(spec.RoleRepo) || s.Has(spec.RoleController) {
+				return fail(s.Name, "the agent on %s does not answer (%v); start it, or replace the node first", s.Name, err)
+			}
+			m.dead[s.Name] = true
+			m.hold(s.Name, WaitAgent, err.Error())
+			m.emit(stage, s.Name, Skipped, "does not answer: "+err.Error()+". The change goes on without it, and PGForge finishes this server by itself when it is back")
+			continue
 		}
 		if !slices.Contains(ch.Add, s.Name) && !slices.Contains(ch.Replace, s.Name) {
 			continue
@@ -568,10 +587,8 @@ func (m *Membership) preflight(ctx context.Context, ch MembershipChange) error {
 				return fail(n, "%s still holds the leader key; wait for the failover", n)
 			}
 		}
-		for _, n := range ch.Remove {
-			if leader.Name == n && m.dead[n] {
-				return fail(n, "%s is the leader but does not answer; wait for the failover", n)
-			}
+		if m.dead[leader.Name] {
+			return fail(leader.Name, "%s is the leader but its agent does not answer; start the agent, or wait for the failover when the server is off", leader.Name)
 		}
 		m.emit(stage, "", OK, "Patroni leader is "+leader.Name)
 	}
@@ -850,8 +867,9 @@ func (m *Membership) etcdLeave(ctx context.Context, name string) error {
 // ---- PostgreSQL -----------------------------------------------------------------
 
 // replica starts Patroni on a new node (pgBackRest restore, the first
-// create_replica_method) and waits until it streams with little lag.
-func (m *Membership) replica(ctx context.Context, name string) error {
+// create_replica_method) and waits until it streams with little lag. A copy
+// that takes longer than patience goes on by itself, and so does the replica.
+func (m *Membership) replica(ctx context.Context, name string, patience time.Duration) error {
 	stage := "replica"
 	s, _ := m.cur.Server(name)
 	tagged := m.Member.NoFailoverUntilSynced && !s.NoFailover
@@ -866,13 +884,28 @@ func (m *Membership) replica(ctx context.Context, name string) error {
 		m.emit(stage, name, Failed, err.Error())
 		return err
 	}
-	if err := m.on(m.cur).waitFor(ctx, m.Options.ReplicaTimeout, m.patroniURL(s, ReplicaPath(s)), statusOK); err != nil {
+	err := m.on(m.cur).waitCopy(ctx, m.Options.ReplicaTimeout, patience, m.patroniURL(s, ReplicaPath(s)), statusOK)
+	if err != nil && !errors.Is(err, errCopying) {
 		m.emit(stage, name, Failed, "not a healthy replica: "+err.Error())
 		return fmt.Errorf("%s is not a healthy replica: %w", name, err)
 	}
-	delete(m.fresh, name)
-	if err := m.waitLag(ctx, name); err != nil {
-		return err
+	if err == nil {
+		delete(m.fresh, name)
+		err = m.waitLag(ctx, name, patience)
+		if err != nil && !errors.Is(err, errCopying) {
+			return err
+		}
+	}
+	if err != nil {
+		// The final files take the nofailover tag off, and Patroni reads them
+		// when this server is finished.
+		m.hold(name, WaitCopy, "", patroniYML)
+		if err := m.node(name).ComposeUp(ctx, "pgbouncer", false); err != nil {
+			m.emit(stage, name, Failed, "pgbouncer: "+err.Error())
+			return err
+		}
+		m.emit(stage, name, OK, "the copy of the database goes on, and the replica joins by itself when it is done")
+		return nil
 	}
 	if tagged {
 		if err := m.write(ctx, "files", m.cur, []spec.Server{s}); err != nil {
@@ -893,7 +926,8 @@ func (m *Membership) replica(ctx context.Context, name string) error {
 
 // waitLag waits until a running replica has caught up. One behind a weak
 // link may trail for hours and is never promoted, so nothing waits for it.
-func (m *Membership) waitLag(ctx context.Context, name string) error {
+// With a patience it returns errCopying when that is over.
+func (m *Membership) waitLag(ctx context.Context, name string, patience time.Duration) error {
 	if s, ok := m.cur.Server(name); ok && s.WeakNetwork {
 		m.emit("catch-up", name, Skipped, "weak network: it runs and catches up on its own")
 		return nil
@@ -903,7 +937,9 @@ func (m *Membership) waitLag(ctx context.Context, name string) error {
 		return nil
 	}
 	m.emit("catch-up", name, Started, fmt.Sprintf("waiting for lag ≤ %d bytes", m.Member.MaxLagBytes))
-	deadline := time.Now().Add(m.Options.ReplicaTimeout)
+	start := time.Now()
+	deadline := start.Add(m.Options.ReplicaTimeout)
+	best := int64(-1)
 	last := "not listed yet"
 	for {
 		if cl, _, err := m.patroniCluster(ctx, m.cur, ""); err == nil {
@@ -914,13 +950,20 @@ func (m *Membership) waitLag(ctx context.Context, name string) error {
 					m.emit("catch-up", name, OK, fmt.Sprintf("streaming, lag %d bytes", lag))
 					return nil
 				}
+				if mem.Up() && lag >= 0 && (best < 0 || lag < best) { // it gets closer
+					best, deadline = lag, time.Now().Add(m.Options.ReplicaTimeout)
+				}
 			}
 		} else {
 			last = err.Error()
 		}
+		if patience > 0 && time.Since(start) >= patience {
+			m.emit("catch-up", name, Skipped, "still behind ("+last+"); it catches up by itself")
+			return errCopying
+		}
 		if time.Now().After(deadline) {
 			m.emit("catch-up", name, Failed, "did not catch up: "+last)
-			return fmt.Errorf("%s did not catch up in %s (%s)", name, m.Options.ReplicaTimeout, last)
+			return fmt.Errorf("%s did not catch up in %s (%s)", name, time.Since(start).Round(time.Second), last)
 		}
 		select {
 		case <-ctx.Done():

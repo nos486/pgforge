@@ -128,8 +128,9 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 }
 
 // rolloutJob builds the job that rolls version of cluster name out through
-// the agents: the files, the VIP certificates and the declared objects.
-func (s *Server) rolloutJob(ctx context.Context, c *spec.Cluster, name string, version int) (jobFunc, error) {
+// the agents: the files, the VIP certificates and the declared objects. With
+// only it finishes a version on the servers that were left out of it.
+func (s *Server) rolloutJob(ctx context.Context, c *spec.Cluster, name string, version int, only ...string) (jobFunc, error) {
 	secrets, err := s.Store.Secrets(ctx, name)
 	if err != nil {
 		return nil, err
@@ -139,15 +140,30 @@ func (s *Server) rolloutJob(ctx context.Context, c *spec.Cluster, name string, v
 		return nil, err
 	}
 
-	ro := &orchestrator.Rollout{Cluster: c, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets, Options: s.ApplyOptions, HTTP: conn.HTTP, Certs: conn.Certs}
+	ro := &orchestrator.Rollout{Cluster: c, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets, Options: s.ApplyOptions, HTTP: conn.HTTP, Certs: conn.Certs, Only: only}
 	ro.Patroni = conn.Patroni
 	if ro.Patroni == nil && conn.HTTP != nil {
 		ro.Patroni = &patroni.Client{HTTP: conn.HTTP, Username: "patroni", Password: secrets["patroni_rest"]}
 	}
-	// The version before decides PgBouncer restarts and is what a failed
+	// The version that runs decides PgBouncer restarts and is what a failed
 	// HAProxy reload returns to (plan §8b.7).
-	if version > 1 {
-		if pv, err := s.Store.GetVersion(ctx, name, version-1); err == nil {
+	from, err := s.appliedVersion(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if len(only) > 0 {
+		l, err := s.late(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		if from = 0; l != nil {
+			from = l.From
+		}
+	} else if from == 0 {
+		from = version - 1
+	}
+	if from > 0 {
+		if pv, err := s.Store.GetVersion(ctx, name, from); err == nil {
 			if prev, _, err := parseSpec(strings.NewReader(pv.Spec)); err == nil {
 				ro.Previous = prev
 			}
@@ -162,8 +178,19 @@ func (s *Server) rolloutJob(ctx context.Context, c *spec.Cluster, name string, v
 		if rep.Error != "" {
 			return rep.Primary, errors.New(rep.Error)
 		}
+		if len(only) > 0 {
+			err = s.finishedLate(ctx, name, only, rep.Left)
+		} else {
+			err = s.keepLate(ctx, c, version, from, rep.Left, true)
+		}
+		if err != nil {
+			return rep.Primary, err
+		}
 		if err := s.vipCerts(ctx, c, conn, ro.Patroni, emit); err != nil {
 			return rep.Primary, err
+		}
+		if len(only) > 0 {
+			return rep.Primary, nil
 		}
 		if err := s.syncEntry(ctx, c, emit); err != nil {
 			return rep.Primary, err

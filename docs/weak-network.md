@@ -109,6 +109,25 @@ good, take the mark off and apply, then rebuild the replica.
 restart of the server in the middle of a copy, press **Reinit**: the restore checks what is there and
 goes on.
 
+## Changes while a server is off
+
+**Apply** and changes of servers do not need every server at once. They go on without:
+
+- **a server that does not answer.** It keeps what it has and gets the rest later.
+- **a replica that copies the database.** Its settings are written; when its container has to be
+  replaced, that waits until the copy is done, because a new container would end the copy.
+- **a replica that did not run before the change either.** The job says so.
+
+The **Overview** page names these servers. PGForge looks every 30 seconds and finishes each one by
+itself when it is back or its copy is done, without touching the others. When an etcd member is
+off, the other members keep their old settings until it is back: restarting one more could cost the
+majority.
+
+The primary must answer, and so must every server of a cluster that does not run yet; otherwise
+nothing is changed. Adding a server is done when it is part of the cluster, after 10 minutes at
+most: a longer copy goes on by itself, and the replica joins when it is complete. A change that also
+takes a server away waits for the copy, so that the cluster is not left with too few servers.
+
 ## etcd
 
 etcd needs a majority of its members to elect a primary. If the cut leaves the main datacenter

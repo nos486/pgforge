@@ -1,0 +1,283 @@
+package controller
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/nos486/pgforge/internal/orchestrator"
+	"github.com/nos486/pgforge/internal/patroni"
+	"github.com/nos486/pgforge/internal/spec"
+)
+
+// An Apply or a membership change goes on without a server that is off or
+// copies the database (orchestrator.Left). What it left out is kept here, and
+// LateLoop finishes those servers, and only those, when they are ready.
+
+// lateServers are the servers of a cluster that do not run its version yet.
+type lateServers struct {
+	Version int `json:"version"`
+	// From is the version they ran before, 0 when it is not known. It decides
+	// whether a service restarts or only reloads.
+	From    int                          `json:"from,omitempty"`
+	Since   time.Time                    `json:"since"`
+	Servers map[string]orchestrator.Left `json:"servers"`
+	// Tries, Next and Error are about the last attempt to finish them.
+	Tries int       `json:"tries,omitempty"`
+	Next  time.Time `json:"next,omitzero"`
+	Error string    `json:"error,omitempty"`
+}
+
+func lateKey(cluster string) string { return "late_servers/" + cluster }
+
+// late returns the servers left for later, nil when there are none.
+func (s *Server) late(ctx context.Context, cluster string) (*lateServers, error) {
+	v, err := s.Store.Setting(ctx, lateKey(cluster))
+	if err != nil || v == "" {
+		return nil, err
+	}
+	var l lateServers
+	if err := json.Unmarshal([]byte(v), &l); err != nil {
+		return nil, err
+	}
+	if len(l.Servers) == 0 {
+		return nil, nil
+	}
+	return &l, nil
+}
+
+func (s *Server) setLate(ctx context.Context, cluster string, l *lateServers) error {
+	v := ""
+	if l != nil && len(l.Servers) > 0 {
+		b, err := json.Marshal(l)
+		if err != nil {
+			return err
+		}
+		v = string(b)
+	}
+	return s.Store.SetState(context.WithoutCancel(ctx), lateKey(cluster), v)
+}
+
+// keepLate records what a finished change left out. all is an apply, which
+// worked on every other server; a membership change adds to the list.
+func (s *Server) keepLate(ctx context.Context, c *spec.Cluster, version, from int, left map[string]orchestrator.Left, all bool) error {
+	old, err := s.late(ctx, c.Name)
+	if err != nil {
+		return err
+	}
+	if old == nil && len(left) == 0 {
+		return nil
+	}
+	l := &lateServers{Version: version, From: from, Since: s.now().UTC(), Servers: maps.Clone(left)}
+	if l.Servers == nil {
+		l.Servers = map[string]orchestrator.Left{}
+	}
+	if old != nil {
+		keeps := false
+		for n, x := range old.Servers {
+			_, again := l.Servers[n]
+			if _, ok := c.Server(n); !ok || all && !again {
+				continue
+			}
+			keeps = true
+			if !again {
+				l.Servers[n] = x
+			}
+		}
+		if keeps {
+			l.Since, l.From = old.Since, old.From
+		}
+	}
+	return s.setLate(ctx, c.Name, l)
+}
+
+// finishedLate takes the servers a finishing rollout worked on off the list,
+// except those it had to leave again.
+func (s *Server) finishedLate(ctx context.Context, name string, done []string, left map[string]orchestrator.Left) error {
+	l, err := s.late(ctx, name)
+	if err != nil || l == nil {
+		return err
+	}
+	for _, n := range done {
+		delete(l.Servers, n)
+	}
+	maps.Copy(l.Servers, left)
+	l.Tries, l.Next, l.Error = 0, time.Time{}, ""
+	return s.setLate(ctx, name, l)
+}
+
+// appliedVersion is the version the servers of a cluster run, 0 when none was
+// rolled out.
+func (s *Server) appliedVersion(ctx context.Context, name string) (int, error) {
+	applied, _, err := s.Store.LatestApplies(ctx)
+	return applied[name].Version, err
+}
+
+// LateLoop finishes the servers that were left out until ctx ends.
+func (s *Server) LateLoop(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			s.finishLate(ctx)
+		}
+	}
+}
+
+func (s *Server) finishLate(ctx context.Context) {
+	rows, err := s.Store.ListClusters(ctx)
+	if err != nil {
+		return
+	}
+	var wg sync.WaitGroup
+	for _, row := range rows {
+		wg.Go(func() {
+			if err := s.finishLateOf(ctx, row.Name); err != nil && ctx.Err() == nil {
+				s.Log.Warn("finish the servers that were left out", "cluster", row.Name, "err", err)
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func (s *Server) finishLateOf(ctx context.Context, name string) error {
+	l, err := s.late(ctx, name)
+	if err != nil || l == nil || s.Connect == nil || s.jobs.busy(name) || s.now().Before(l.Next) {
+		return err
+	}
+	// A job in between, such as a changed parameter, brought the others further.
+	version, err := s.appliedVersion(ctx, name)
+	if err != nil {
+		return err
+	}
+	version = max(version, l.Version)
+	v, err := s.Store.GetVersion(ctx, name, version)
+	if err != nil {
+		return err
+	}
+	c, _, err := parseSpec(strings.NewReader(v.Spec))
+	if err != nil {
+		return err
+	}
+	conn, secrets, err := s.connect(ctx, c)
+	if err != nil {
+		return err
+	}
+	ready := s.readyServers(ctx, c, conn, secrets, l)
+	if len(ready) == 0 {
+		return nil
+	}
+	run, err := s.rolloutJob(ctx, c, name, version, ready...)
+	if err != nil {
+		return err
+	}
+	reason := fmt.Sprintf("finish version %d on %s, left out since %s", version, strings.Join(ready, ", "), l.Since.Format(time.RFC3339))
+	_, err = s.launchJob(ctx, "pgforge", "finish-servers", name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+		primary, err := run(ctx, emit)
+		if err != nil {
+			return primary, errors.Join(err, s.retryLate(ctx, name, err))
+		}
+		return primary, nil
+	})
+	var busy errBusy
+	if errors.As(err, &busy) {
+		return nil // the next round
+	}
+	return err
+}
+
+// retryLate notes a failed attempt; the next one comes later each time.
+func (s *Server) retryLate(ctx context.Context, name string, cause error) error {
+	l, err := s.late(ctx, name)
+	if err != nil || l == nil {
+		return err
+	}
+	l.Tries++
+	l.Next, l.Error = s.now().Add(min(time.Hour, time.Minute<<min(l.Tries, 6))).UTC(), cause.Error()
+	return s.setLate(ctx, name, l)
+}
+
+// readyServers are the servers of l that can be finished now.
+func (s *Server) readyServers(ctx context.Context, c *spec.Cluster, conn *orchestrator.Conn, secrets map[string]string, l *lateServers) []string {
+	var api orchestrator.PatroniAPI = conn.Patroni
+	if api == nil && conn.HTTP != nil {
+		api = &patroni.Client{HTTP: conn.HTTP, Username: "patroni", Password: secrets["patroni_rest"]}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	etcd := sync.OnceValue(func() bool { return orchestrator.EtcdHealthy(ctx, c, conn.Probe) })
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	var out []string
+	for n, left := range l.Servers {
+		sv, ok := c.Server(n)
+		if !ok || conn.Nodes[n] == nil {
+			continue
+		}
+		wg.Go(func() {
+			if _, err := conn.Nodes[n].Facts(ctx); err != nil {
+				return
+			}
+			switch left.Wait {
+			case orchestrator.WaitEtcd:
+				if !etcd() {
+					return
+				}
+			case orchestrator.WaitBackup:
+				if b, err := conn.Nodes[n].BackupStatus(ctx); err != nil || b.Running != "" || b.RunningRepo2 != "" || b.Testing {
+					return
+				}
+			case orchestrator.WaitCopy:
+				if api == nil {
+					return
+				}
+				st, err := api.Node(ctx, fmt.Sprintf("https://%s:%d", sv.IP, c.Network.Ports.PatroniAPI))
+				if err != nil || !(patroni.Member{State: st.State}).Up() {
+					return
+				}
+			}
+			mu.Lock()
+			out = append(out, n)
+			mu.Unlock()
+		})
+	}
+	wg.Wait()
+	slices.Sort(out)
+	return out
+}
+
+// LateServer is one server that does not run the applied version yet.
+type LateServer struct {
+	Name string `json:"name"`
+	orchestrator.Left
+}
+
+// LateView is what the panel shows about them.
+type LateView struct {
+	Version int          `json:"version"`
+	Since   time.Time    `json:"since"`
+	Servers []LateServer `json:"servers"`
+	Error   string       `json:"error,omitempty"`
+}
+
+func (l *lateServers) view() *LateView {
+	if l == nil {
+		return nil
+	}
+	v := &LateView{Version: l.Version, Since: l.Since, Error: l.Error}
+	for n, x := range l.Servers {
+		v.Servers = append(v.Servers, LateServer{n, x})
+	}
+	slices.SortFunc(v.Servers, func(a, b LateServer) int { return cmp.Compare(a.Name, b.Name) })
+	return v
+}

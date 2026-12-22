@@ -570,7 +570,7 @@ func (u *MinorUpdate) database(ctx context.Context, s spec.Server, path string) 
 			return fmt.Errorf("%s is not healthy with the new image: %w", s.Name, err)
 		}
 		if path != "/primary" {
-			if err := u.m.waitLag(ctx, s.Name); err != nil {
+			if err := u.m.waitLag(ctx, s.Name, 0); err != nil {
 				return err
 			}
 		}
