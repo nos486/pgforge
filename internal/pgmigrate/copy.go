@@ -1,6 +1,7 @@
 package pgmigrate
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,7 @@ func (e *Engine) pass(ctx context.Context, final bool) (complete bool, err error
 
 type job struct {
 	name  string
+	table string
 	size  int64
 	first bool // no copy exists yet
 	run   func(ctx context.Context) error
@@ -88,9 +90,32 @@ func (e *Engine) passN(ctx context.Context, final, unlogged bool) (int, error) {
 		return 0, err
 	}
 	var jobs []job
-	st := Status{Tables: len(cat.units)}
+	st := Status{Tables: len(cat.units), Logical: e.run.Logical}
+	var logical *logicalState
+	pending := 0
+	if len(e.run.Logical) > 0 {
+		if logical, err = e.checkLogical(ctx); err != nil {
+			return 0, err
+		}
+		st.LogicalBehind = logical.behind
+	}
+	pause := map[string]*Pause{}
 	seen := map[pieceKey]bool{}
 	add := func(j job, r *record) {
+		if r != nil {
+			p := pause[j.table]
+			if p == nil {
+				p = &Pause{Table: j.table}
+				pause[j.table] = p
+			}
+			p.Bytes += j.size
+			// A split table used all the workers, a piece only one.
+			if j.alone {
+				p.Seconds += r.Seconds
+			} else {
+				p.Seconds += r.Seconds / float64(e.Opt.Workers)
+			}
+		}
 		if r != nil && !j.first {
 			st.Behind++
 			st.BehindBytes += j.size
@@ -101,13 +126,34 @@ func (e *Engine) passN(ctx context.Context, final, unlogged bool) (int, error) {
 		jobs = append(jobs, j)
 	}
 	for _, u := range cat.units {
+		if slices.Contains(e.run.Logical, u.key) {
+			st.Pieces++
+			st.Bytes += u.Size
+			if !logical.ready[u.key] {
+				pending++
+				continue
+			}
+			st.LogicalReady++
+			st.PiecesDone++
+			st.BytesDone += u.Size
+			if !e.run.Indexed[u.key] {
+				jobs = append(jobs, job{name: "indexes of " + u.key, run: func(ctx context.Context) error {
+					if err := e.buildIndexes(ctx, u.key); err != nil {
+						return err
+					}
+					_, err := e.Dst.Query(ctx, "ANALYZE "+u.into.SQL()+";")
+					return err
+				}})
+			}
+			continue
+		}
 		if !u.ranges {
 			k, fp := pieceKey{u.key, "", ""}, fingerprint{cat.epoch, u.fp[[2]string{}]}
 			seen[k] = true
 			r := recs[k]
 			st.count(r, u.Size)
 			if r == nil || !r.Fingerprint.same(fp) || (unlogged && u.unlogged) {
-				add(job{name: u.Rel.String(), size: u.Size, first: r == nil, alone: len(u.Pieces) > 1, run: func(ctx context.Context) error { return e.copyWhole(ctx, u, fp) }}, r)
+				add(job{name: u.Rel.String(), table: u.key, size: u.Size, first: r == nil, alone: len(u.Pieces) > 1, run: func(ctx context.Context) error { return e.copyWhole(ctx, u, fp) }}, r)
 			}
 			continue
 		}
@@ -123,10 +169,10 @@ func (e *Engine) passN(ctx context.Context, final, unlogged bool) (int, error) {
 			if r != nil && i < len(u.Pieces)-2 {
 				// An old chunk rarely gets new rows; more often it was
 				// compressed. Reading it is cheaper than copying it again.
-				add(job{name: name, size: p.Size, run: func(ctx context.Context) error { return e.recheck(ctx, u, p, fp, r) }}, r)
+				add(job{name: name, table: u.key, size: p.Size, run: func(ctx context.Context) error { return e.recheck(ctx, u, p, fp, r) }}, r)
 				continue
 			}
-			add(job{name: name, size: p.Size, first: r == nil, run: func(ctx context.Context) error { return e.copyRange(ctx, u, p, fp) }}, r)
+			add(job{name: name, table: u.key, size: p.Size, first: r == nil, run: func(ctx context.Context) error { return e.copyRange(ctx, u, p, fp) }}, r)
 		}
 	}
 	// Chunks the source dropped, usually by its retention policy.
@@ -142,12 +188,19 @@ func (e *Engine) passN(ctx context.Context, final, unlogged bool) (int, error) {
 		p := pgcopy.Piece{Rel: u.Rel, Kind: pgcopy.PieceRange, Column: u.Hyper.Dimensions[0].Column, Type: rangeTypes[u.Hyper.Dimensions[0].Type], From: k.from, To: k.to}
 		jobs = append(jobs, job{name: fmt.Sprintf("remove %s from %s", u.key, orStart(k.from)), first: true, run: func(ctx context.Context) error { return e.clearRange(ctx, u, p) }})
 	}
+	for _, p := range pause {
+		st.Pauses = append(st.Pauses, *p)
+		st.PauseSeconds += p.Seconds
+	}
+	slices.SortFunc(st.Pauses, func(a, b Pause) int { return cmp.Or(cmp.Compare(b.Seconds, a.Seconds), cmp.Compare(a.Table, b.Table)) })
+	st.Pauses = st.Pauses[:min(len(st.Pauses), 50)]
 	e.set(func(s *Status) {
+		s.Pauses, s.PauseSeconds, s.Logical, s.LogicalReady, s.LogicalBehind = st.Pauses, st.PauseSeconds, st.Logical, st.LogicalReady, st.LogicalBehind
 		s.Tables, s.Pieces, s.PiecesDone, s.Verified, s.Bytes, s.BytesDone, s.Rows, s.Behind, s.BehindBytes =
 			st.Tables, st.Pieces, st.PiecesDone, st.Verified, st.Bytes, st.BytesDone, st.Rows, st.Behind, st.BehindBytes
 	})
 	slices.SortStableFunc(jobs, func(a, b job) int { return int(min(max(b.size-a.size, -1), 1)) })
-	return len(jobs), e.runJobs(ctx, jobs, final)
+	return len(jobs) + pending, e.runJobs(ctx, jobs, final)
 }
 
 func orStart(s string) string {

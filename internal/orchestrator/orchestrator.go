@@ -100,6 +100,9 @@ type Options struct {
 	EtcdTimeout    time.Duration
 	PrimaryTimeout time.Duration
 	ReplicaTimeout time.Duration
+	// StartFailedTimeout is how long Patroni may retry a PostgreSQL that does
+	// not start before the rollout stops there. Default 3 minutes.
+	StartFailedTimeout time.Duration
 	// DCSSettle is how long Patroni gets to apply a PATCH /config before it
 	// is verified (default 2 × loop_wait + 5s).
 	DCSSettle time.Duration
@@ -120,6 +123,9 @@ func (o *Options) defaults() {
 	}
 	if o.PrimaryTimeout <= 0 {
 		o.PrimaryTimeout = 10 * time.Minute
+	}
+	if o.StartFailedTimeout <= 0 {
+		o.StartFailedTimeout = 3 * time.Minute
 	}
 	if o.ReplicaTimeout <= 0 {
 		o.ReplicaTimeout = 2 * time.Hour // a replica may restore a large backup
@@ -687,17 +693,44 @@ func (r *Rollout) logs(ctx context.Context, ctrl spec.Server) error {
 
 func statusOK(code int, _ []byte) bool { return code == http.StatusOK }
 
-// waitFor polls url until ok returns true or the timeout passes.
+// patroniState is the member state in a Patroni health answer, "" for others.
+func patroniState(body []byte) string {
+	var st struct {
+		State string `json:"state"`
+	}
+	if json.Unmarshal(body, &st) != nil {
+		return ""
+	}
+	return st.State
+}
+
+// waitFor polls url until ok returns true or the timeout passes. It gives up
+// early when PostgreSQL behind that url keeps failing to start.
 func (r *Rollout) waitFor(ctx context.Context, timeout time.Duration, url string, ok func(int, []byte) bool) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var last string
+	var failing time.Time // when Patroni first said that PostgreSQL does not start
 	for {
 		pctx, pcancel := context.WithTimeout(ctx, 10*time.Second)
 		code, body, err := r.Probe.Get(pctx, url)
 		pcancel()
 		if err == nil && ok(code, body) {
 			return nil
+		}
+		if err == nil {
+			switch patroniState(body) {
+			case "start failed":
+				if failing.IsZero() {
+					failing = time.Now()
+				}
+				if d := time.Since(failing); d >= r.Options.StartFailedTimeout {
+					return fmt.Errorf("PostgreSQL does not start (Patroni has retried for %s); the reason is in the postgres container's log on this server", d.Round(time.Second))
+				}
+			case "", "starting": // between two attempts
+			default:
+				failing = time.Time{}
+			}
 		}
 		if err != nil {
 			last = err.Error()

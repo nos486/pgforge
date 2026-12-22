@@ -97,3 +97,17 @@ func TestSmallDBNoHugepages(t *testing.T) {
 		t.Fatalf("16GB node: %+v", k)
 	}
 }
+
+func TestTinyDBKeepsOvercommit(t *testing.T) {
+	c := load(t)
+	for i := range c.Servers {
+		if c.Servers[i].Has(spec.RoleDB) {
+			c.Servers[i].RAMMB = 3 * 1024
+		}
+	}
+	s, _ := c.Server("pg-node1")
+	files, k, _ := Files(c, Host{Server: s})
+	if k.OvercommitMemory != 0 || !strings.Contains(file(files, "/etc/sysctl.d/90-pgforge.conf"), "vm.overcommit_memory = 0") {
+		t.Fatalf("3GB node: %+v", k)
+	}
+}

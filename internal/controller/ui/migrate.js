@@ -122,6 +122,13 @@ function mgEstimate(s) {
       tsRow(["Last pass at the switch, if only the newest chunks changed", bytes(e.newest_bytes), mgTime(e.switch_seconds)]),
       tsRow(["Build indexes after the copy", bytes(e.index_bytes), "not measured"]),
     ]));
+    if (e.tables && e.tables.length) {
+      const d = box.appendChild(el("details"));
+      d.append(el("summary", "Expected write stop per table"),
+        el("p", "What the switch copies of each table that changes, at the trial's speed, if it changed since its last copy. Comparing the rows comes on top. The full copy measures the real times.", "muted"),
+        tsTable(["Table", "To copy", "Write stop", "With logical replication"], e.tables.map((t) => tsRow([t.table, bytes(t.bytes) + (t.kind === "hypertable" ? " (newest chunk)" : ""), "about " + mgTime(t.seconds),
+          t.kind === "hypertable" ? "not needed" : t.logical ? "seconds" : "not possible"]))));
+    }
   }
   return box;
 }
@@ -185,18 +192,36 @@ function mgNumber(row, label, value, min, max) {
   return i;
 }
 
+// mgLogical is the choice to keep plain tables in sync.
+function mgLogical(box, s, on) {
+  const l = box.appendChild(el("label"));
+  const i = l.appendChild(el("input"));
+  i.type = "checkbox"; i.checked = !!on;
+  l.append(" Keep plain tables in sync with logical replication");
+  const d = box.appendChild(el("details"));
+  const level = s.report.source ? s.report.source.wal_level : "";
+  d.append(el("summary", "When to use it, and what the source needs"),
+    el("p", "A plain table that changed is copied again during the switch, which takes long for a large one. With logical replication its changes arrive all the time and the switch only waits seconds. PGForge then creates a replication slot on the source, and the source keeps WAL while this cluster cannot be reached: watch its disk."),
+    mgList(["wal_level = logical on the source" + (level ? " (now " + level + (level === "logical" ? ")" : "; changing it takes a restart)") : ""),
+      "A user with the REPLICATION attribute: ALTER ROLE " + s.user + " REPLICATION; and a pg_hba.conf that lets it in",
+      "A publication with the tables to keep in sync, created in that database by a superuser:"]),
+    mgSQL(s.publication_sql || "CREATE PUBLICATION pgforge_migration FOR TABLE ...;"));
+  return i;
+}
+
 function mgStartForm(s) {
   const box = el("div");
   box.dataset.need = "config.apply";
   box.appendChild(el("h4", "Full copy"));
-  box.appendChild(pfHelp("Copies every table into a new database of this cluster while the application keeps working on the source, then keeps copying what changes until you switch over. The source is only read. The new database takes no writes from others before the switch."));
+  box.appendChild(pfHelp("Copies every table into a new database of this cluster while the application keeps working on the source, then keeps copying what changes until you switch over. The source is only read; logical replication, if you choose it, adds a replication slot there. The new database takes no writes from others before the switch."));
   const row = box.appendChild(el("div", null, "row"));
   const l = row.appendChild(el("label", "New database "));
   const db = l.appendChild(el("input"));
   db.value = s.database; db.autocomplete = "off";
   const workers = mgNumber(row, "Workers", 4, 1, 16);
+  const logical = mgLogical(box, s, false);
   row.appendChild(actionButton("Start full copy", () =>
-    mgCall(s, "/copy", { database: db.value.trim(), workers: Number(workers.value) }, "The full copy of " + s.name + " started.")));
+    mgCall(s, "/copy", { database: db.value.trim(), workers: Number(workers.value), logical: logical.checked }, "The full copy of " + s.name + " started.")));
   return box;
 }
 
@@ -240,6 +265,14 @@ function mgProgress(r) {
   }
   if (st.phase === "following" && st.running) {
     box.appendChild(el("p", st.pieces_behind ? st.pieces_behind + " pieces (" + bytes(st.bytes_behind) + ") changed on the source since they were copied. The switch copies them during the pause." : "No piece is behind the source.", "muted"));
+  }
+  if (st.logical && st.logical.length) {
+    box.appendChild(el("p", st.logical.length + " plain tables use logical replication: " + (st.logical_ready || 0) + " are in sync, " + bytes(st.logical_behind || 0) + " of WAL behind the source.", "muted"));
+  }
+  if (st.phase === "following" && st.pauses && st.pauses.length) {
+    const d = box.appendChild(el("details"));
+    d.append(el("summary", "Expected write stop: about " + mgTime(st.pause_seconds) + ", and a few seconds for the checks"),
+      tsTable(["Changed since its last copy", "To copy", "Measured time"], st.pauses.map((p) => tsRow([p.table, bytes(p.bytes), mgTime(p.seconds)]))));
   }
   if (st.waiting) box.appendChild(el("p", "Waiting: " + st.waiting + ".", "err"));
   const err = st.error || r.run.error;
@@ -304,8 +337,9 @@ function mgActions(s, r) {
     const err = st.error || r.run.error || "";
     const problems = err.includes("could not be created") ? check("Accept objects that could not be created") : null;
     const schema = err.includes("tables changed since") || err.includes("still differ") ? check("The same schema change was made here") : null;
+    const logical = mgLogical(box, s, r.run.logical);
     row.appendChild(actionButton("Continue the copy", () =>
-      mgCall(s, "/copy", { accept_problems: !!(problems && problems.checked), accept_schema: !!(schema && schema.checked) }, "The copy continues.")));
+      mgCall(s, "/copy", { logical: logical.checked, accept_problems: !!(problems && problems.checked), accept_schema: !!(schema && schema.checked) }, "The copy continues.")));
     row.appendChild(actionButton("Forget the copy", () => {
       if (window.confirm("Forget this copy? Database " + r.run.database + " stays; drop it under Databases and roles before you start over.")) mgCall(s, "/copy/action", act("forget"), "The copy is forgotten.");
     }));

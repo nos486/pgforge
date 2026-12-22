@@ -132,8 +132,11 @@ func TestMigrationCopy(t *testing.T) {
 	if run, _ := s.migrationRunOf(ctx, "main", "history"); len(cs.starts) != 2 || run.Want != "stop" || run.Error == "" {
 		t.Fatalf("%+v %+v", cs.starts, run)
 	}
-	call(202, "POST", "/migration/history/copy", `{"accept_schema":true}`, why)
-	if !cs.starts[2].Options.AcceptSchema || cs.starts[2].Options.Workers != 6 {
+	call(202, "POST", "/migration/history/copy", `{"accept_schema":true,"logical":true}`, why)
+	if run, _ := s.migrationRunOf(ctx, "main", "history"); !run.Logical {
+		t.Fatal("logical replication is forgotten when the copy continues by itself")
+	}
+	if !cs.starts[2].Options.Logical || !cs.starts[2].Options.AcceptSchema || cs.starts[2].Options.Workers != 6 {
 		t.Fatalf("%+v", cs.starts[2])
 	}
 	call(400, "POST", "/migration/history/copy/action", `{"action":"explode"}`, why)

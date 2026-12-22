@@ -98,6 +98,8 @@ func (s *Server) getMigration(w http.ResponseWriter, r *http.Request) {
 		Report   *MigrationReport  `json:"report"`
 		Run      *migrationRun     `json:"run,omitempty"`
 		Estimate *migrate.Estimate `json:"estimate,omitempty"`
+		// PublicationSQL prepares the source for logical replication.
+		PublicationSQL string `json:"publication_sql,omitempty"`
 	}
 	out := []item{}
 	for _, name := range slices.Sorted(maps.Keys(src)) {
@@ -113,7 +115,7 @@ func (s *Server) getMigration(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusInternalServerError, err)
 			return
 		}
-		out = append(out, item{name, m, rep, run, migrate.Estimates(rep.Source, rep.Trial)})
+		out = append(out, item{name, m, rep, run, migrate.Estimates(rep.Source, rep.Trial), migrate.PublicationSQL(rep.Source)})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sources": out})
 }

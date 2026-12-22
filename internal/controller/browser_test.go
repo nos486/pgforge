@@ -346,3 +346,31 @@ func TestBrowserPermissions(t *testing.T) {
 		}
 	}
 }
+
+func (n browseFake) StartSchemaAccess(_ context.Context, a agent.SchemaAccess) (*agent.TableOpRun, error) {
+	n.db.log(n.name + " access " + a.Role + " " + a.Level)
+	return &agent.TableOpRun{ID: "1"}, nil
+}
+
+func TestBrowserAccess(t *testing.T) {
+	_, db, u := browserServer(t)
+	body := `{"database": "shop", "schema": "public", "role": "report", "level": "read"}`
+	if r, out := req(t, "PUT", u+"/access", []byte(body), why); r.StatusCode != 200 || !strings.Contains(db.text(), "pg-node1 access report read") {
+		t.Errorf("%d %v %s", r.StatusCode, out, db.text())
+	}
+	if r, _ := req(t, "PUT", u+"/access", []byte(body), nil); r.StatusCode != 400 {
+		t.Errorf("without a reason: %d", r.StatusCode)
+	}
+	for _, bad := range []string{`"role": "postgres"`, `"level": "all"`, `"schema": "pg_catalog"`} {
+		k := strings.SplitN(bad, ":", 2)[0]
+		i := strings.Index(body, k)
+		end := i + strings.IndexAny(body[i:], ",}")
+		if r, _ := req(t, "PUT", u+"/access", []byte(body[:i]+bad+body[end:]), why); r.StatusCode != 400 {
+			t.Errorf("%s: %d", bad, r.StatusCode)
+		}
+	}
+	out, n, err := largestTables(json.RawMessage(`{"relations": [{"name": "a", "kind": "r", "size_bytes": 1}, {"name": "v", "kind": "v"}, {"name": "b", "kind": "r", "size_bytes": 5}]}`), 1)
+	if err != nil || n != 2 || !strings.Contains(string(out), `"b"`) || strings.Contains(string(out), `"a"`) {
+		t.Errorf("%s %d %v", out, n, err)
+	}
+}
