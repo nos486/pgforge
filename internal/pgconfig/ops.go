@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nos486/pgforge/internal/agent"
 	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/patroni"
 	"github.com/nos486/pgforge/internal/spec"
@@ -96,9 +97,14 @@ func (e *Executor) RestartMember(ctx context.Context, name string) error {
 }
 
 // Reinit wipes a replica's data directory and clones it again (from the
-// backup repository or the primary). The primary is never reinitialised.
-func (e *Executor) Reinit(ctx context.Context, name string, timeout time.Duration) error {
+// backup repository or the primary). The primary is never reinitialised. The
+// copy itself has no time limit; timeout bounds everything else. began, when
+// not nil, is called when the copy runs: the rest is waiting.
+func (e *Executor) Reinit(ctx context.Context, name string, timeout time.Duration, began func()) error {
 	e.Options.defaults()
+	if timeout <= 0 {
+		timeout = e.Options.RestartTimeout
+	}
 	cl, err := e.state(ctx)
 	if err != nil {
 		return err
@@ -111,15 +117,12 @@ func (e *Executor) Reinit(ctx context.Context, name string, timeout time.Duratio
 		return fmt.Errorf("%s is the primary and cannot be reinitialised; switch over first", name)
 	}
 	s, _ := e.server(name)
-	e.emit("reinit", name, orchestrator.Started, "data directory is rebuilt")
-	if err := e.reinitialize(ctx, s); err != nil {
+	if err := e.rebuild(ctx, s, timeout, began); err != nil {
 		e.emit("reinit", name, orchestrator.Failed, err.Error())
 		return err
 	}
 	saved := e.Options.RestartTimeout
-	if timeout > 0 {
-		e.Options.RestartTimeout = timeout
-	}
+	e.Options.RestartTimeout = timeout
 	err = e.waitMember(ctx, name, false)
 	e.Options.RestartTimeout = saved
 	if err != nil {
@@ -134,6 +137,96 @@ func (e *Executor) Reinit(ctx context.Context, name string, timeout time.Duratio
 	}
 	e.emit("reinit", name, orchestrator.OK, detail)
 	return nil
+}
+
+// rebuild asks for the copy and returns when PostgreSQL runs on it. The
+// member itself is asked, not the cluster: that shows for some seconds longer
+// that the old replica runs.
+func (e *Executor) rebuild(ctx context.Context, s spec.Server, timeout time.Duration, began func()) error {
+	before, err := e.Patroni.Node(ctx, e.base(s))
+	if err != nil {
+		return fmt.Errorf("Patroni on %s does not answer: %w", s.Name, err)
+	}
+	if before.State == patroni.CreatingReplica {
+		// Asked again, Patroni would stop the copy and start from nothing.
+		e.emit("reinit", s.Name, orchestrator.Started, "a copy runs already; it goes on")
+	} else {
+		e.emit("reinit", s.Name, orchestrator.Started, "data directory is rebuilt")
+		if err := e.reinitialize(ctx, s); err != nil {
+			return err
+		}
+	}
+	started := func() {
+		if began != nil {
+			began()
+			began = nil
+		}
+	}
+	var seen cloneSeen
+	copies := false
+	end := time.Now().Add(e.Options.RestartTimeout) // to begin
+	last := ""
+	for {
+		n, err := e.Patroni.Node(ctx, e.base(s))
+		switch {
+		case err != nil:
+			last = err.Error()
+		case n.State == "running" && n.Started != before.Started:
+			started()
+			return nil
+		case n.State == "running":
+			last = "it still runs on the old data"
+		default:
+			if last = "state " + n.State; n.State == patroni.CreatingReplica {
+				started()
+				e.cloneProgress(ctx, s.Name, &seen)
+			}
+			if n.State == patroni.CreatingReplica || !copies {
+				copies, end = true, time.Now().Add(timeout)
+			}
+		}
+		if time.Now().After(end) {
+			return fmt.Errorf("the replica was not rebuilt in time (%s)", last)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(e.Options.PollInterval):
+		}
+	}
+}
+
+// cloneSeen is the progress that was reported last.
+type cloneSeen struct {
+	at    time.Time
+	part  uint64 // in steps of 10%
+	stops int
+}
+
+// cloneProgress reports how far the copy is, every tenth of it and when a
+// restore was interrupted.
+func (e *Executor) cloneProgress(ctx context.Context, name string, seen *cloneSeen) {
+	n, ok := e.Nodes[name].(interface {
+		Clone(ctx context.Context) (*agent.CloneProgress, error)
+	})
+	if !ok || time.Since(seen.at) < 20*time.Second {
+		return
+	}
+	seen.at = time.Now()
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	p, err := n.Clone(ctx)
+	if err != nil || p.Method == "" {
+		return
+	}
+	if p.Stops > seen.stops {
+		e.emit("reinit", name, orchestrator.Started, fmt.Sprintf("the restore was interrupted (%s); what is complete stays and it goes on", p.LastError))
+	}
+	seen.stops = p.Stops
+	if p.Total > 0 && p.Done*10/p.Total > seen.part {
+		seen.part = p.Done * 10 / p.Total
+		e.emit("reinit", name, orchestrator.Started, p.String())
+	}
 }
 
 // reinitialize asks again while Patroni is busy: it refuses during its own

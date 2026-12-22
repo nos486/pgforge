@@ -4,7 +4,7 @@
 # pg_wal on the WAL disk: without that, pg_basebackup and pgbackrest both make
 # pg_wal a plain directory on the data disk.
 #
-#   clone_replica.sh restore <pgbackrest options>
+#   clone_replica.sh restore [--keep-trying] <pgbackrest options>
 #   clone_replica.sh basebackup --connstring=<source> [options Patroni adds]
 set -eu
 umask 077
@@ -26,11 +26,108 @@ case "$link" in
   ;;
 esac
 
+# When Patroni cancels, the program this script waits for has to stop too: a
+# second clone must not find it still writing.
+pid=
+trap 'kill $pid 2>/dev/null; wait $pid; exit 143' TERM INT
+run() {
+  "$@" &
+  pid=$!
+  wait $pid
+}
+
+# What the panel shows about a copy (internal/agent/clone.go).
+NOTE="${PGFORGE_CLONE:-/tmp/pgforge-clone}" out=$NOTE.out stops=0
+since=$(date +%s)
+note() {
+  printf '%s %s %s\n' "$mode" "$since" "$stops" >"$NOTE"
+}
+trap 'rm -f "$NOTE" "$out" "$NOTE.err"' EXIT
+
+empty() {
+  find "$DATA" -mindepth 1 -delete
+  rm -rf "$target"
+}
+
 mode=$1
 shift
+rm -f "$NOTE.err"
+note
 case "$mode" in
 restore)
-  pgbackrest "$@" --link-map=pg_wal="$target" restore
+  # pgbackrest ends when the link is down for a minute or two. Patroni would
+  # then empty the data directory, or start the base backup, which does, and
+  # terabytes begin again from nothing. So the restore is repeated here and goes
+  # on with the files that are complete. This script fails, and leaves the rest
+  # to the base backup, when
+  #   - the repository has no backup,
+  #   - the error is not about the link, for the third time,
+  #   - nothing arrived for 15 minutes, or 24 hours with a part of the database
+  #     here already.
+  # With --keep-trying (a server behind a weak link, a DR site) only the first
+  # of these counts: a base backup cannot go on after a cut at all.
+  forever= fresh= again= tries=0 bad=0 good=$since
+  if [ "$1" = --keep-trying ]; then
+    forever=1
+    shift
+  fi
+  [ -n "$(ls -A "$DATA" 2>/dev/null)" ] || fresh=1
+  while :; do
+    rc=0 start=$(date +%s)
+    run pgbackrest "$@" $again --link-map=pg_wal="$target" restore >"$out" 2>&1 || rc=$?
+    cat "$out"
+    [ $rc -ne 0 ] || break
+    # 75 is "no backup", also when no repository answered: then a warning
+    # before it has another reason.
+    if [ $rc -eq 75 ] && ! grep -E 'repo[0-9]+: \[' "$out" | grep -qvE '\[(FileMissing|BackupSetInvalid)Error\]'; then
+      if [ -n "$again" ]; then # that backup has expired; take the newest
+        again= fresh=
+        continue
+      fi
+      echo "clone_replica.sh: the repository has no backup to restore" >&2
+      exit $rc
+    fi
+    # Directories without a file of a database: the first seconds of a restore.
+    if [ $rc -eq 40 ] && [ ! -f "$DATA/PG_VERSION" ] && [ ! -f "$DATA/backup.manifest" ]; then
+      empty
+    fi
+    now=$(date +%s) tries=$((tries + 1)) why=
+    # 49 and 75: it did not get as far as the files.
+    if [ $((now - start)) -ge 300 ] && [ -f "$DATA/backup.manifest" ] && [ $rc -ne 49 ] && [ $rc -ne 75 ]; then
+      good=$now tries=1
+    fi
+    case $rc in
+    39 | 42 | 49 | 50 | 66 | 75 | 101) cut=1 ;;
+    *) cut= ;;
+    esac
+    # A base backup would not fit either.
+    ! grep -q 'No space left on device' "$out" || cut=1
+    if [ -z "$cut" ]; then
+      bad=$((bad + 1))
+      [ $bad -lt 3 ] || why="it failed $bad times"
+    elif [ -f "$DATA/backup.manifest" ]; then
+      [ $((now - good)) -lt 86400 ] || why="nothing arrived for 24 hours"
+    else
+      [ $((now - good)) -lt 900 ] || why="nothing arrived for 15 minutes"
+    fi
+    if [ -n "$why" ] && [ -z "$forever" ]; then
+      echo "clone_replica.sh: gave up the restore: $why (pgBackRest error $rc)" >&2
+      exit $rc
+    fi
+    # The files of this run are known to be good, so size and time are enough
+    # to skip them in the same backup. Files of older data are read in full.
+    if [ -n "$fresh" ] && [ -f "$DATA/backup.manifest" ]; then
+      label=$(sed -n 's/^backup-label="\([0-9A-Z_-]*\)"$/\1/p' "$DATA/backup.manifest")
+      [ -z "$label" ] || again="--set=$label --force"
+    fi
+    stops=$((stops + 1))
+    grep -E '^ERROR: |P00 +ERROR: ' "$out" | tail -n 1 >"$NOTE.err" || true
+    note
+    pause=$((tries * 15))
+    [ $pause -le 300 ] || pause=300
+    echo "clone_replica.sh: the restore stopped (pgBackRest error $rc). What is complete stays; it goes on in $pause s" >&2
+    run sleep $pause
+  done
   ;;
 basebackup)
   source=
@@ -38,13 +135,15 @@ basebackup)
     case "$a" in --connstring=*) source=${a#--connstring=} ;; esac
   done
   [ -n "$source" ] || { echo "clone_replica.sh: no --connstring" >&2; exit 2; }
-  empty() {
-    find "$DATA" -mindepth 1 -delete
-    rm -rf "$target"
-  }
   empty
-  /usr/lib/postgresql/$MAJOR/bin/pg_basebackup --pgdata="$DATA" --waldir="$target" --wal-method=stream \
-    --checkpoint=fast --max-rate=200M --dbname="$source" || { rc=$?; empty; exit $rc; }
+  rc=0
+  run /usr/lib/postgresql/$MAJOR/bin/pg_basebackup --pgdata="$DATA" --waldir="$target" --wal-method=stream \
+    --checkpoint=fast --max-rate=200M --progress --dbname="$source" >"$out" 2>&1 || rc=$?
+  grep -v '^ *[0-9]*/[0-9]* kB (' "$out" || true
+  if [ $rc -ne 0 ]; then
+    empty
+    exit $rc
+  fi
   ;;
 *)
   echo "clone_replica.sh: unknown mode $mode" >&2

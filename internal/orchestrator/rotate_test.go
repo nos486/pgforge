@@ -106,6 +106,9 @@ func (p rotPatroni) PatchConfig(context.Context, string, map[string]any) error {
 func (p rotPatroni) Restart(context.Context, string, bool) error               { return nil }
 func (p rotPatroni) Switchover(context.Context, string, string, string) error  { return nil }
 func (p rotPatroni) Reinitialize(context.Context, string) error                { return nil }
+func (rotPatroni) Node(context.Context, string) (*patroni.Node, error) {
+	return &patroni.Node{State: "running"}, nil
+}
 func (p rotPatroni) Reload(_ context.Context, base string) error {
 	p.rw.mu.Lock()
 	defer p.rw.mu.Unlock()

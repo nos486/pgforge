@@ -174,6 +174,11 @@ func Patroni(c *spec.Cluster, s spec.Server) ([]byte, error) {
 		prio = 1
 	}
 
+	keep := "" // see clone_replica.sh
+	if s.WeakNetwork {
+		keep = " --keep-trying"
+	}
+
 	doc := omap{
 		{"scope", c.Scope()},
 		{"namespace", "/pgforge/"},
@@ -229,7 +234,7 @@ func Patroni(c *spec.Cluster, s spec.Server) ([]byte, error) {
 			{"parameters", sortedParams(local)},
 			{"create_replica_methods", replicaMethods(c)},
 			{"pgbackrest", omap{
-				{"command", fmt.Sprintf("%s restore --stanza=%s --delta --process-max=%d", cloneScript, c.Backup.Stanza, c.Backup.ProcessMax)},
+				{"command", fmt.Sprintf("%s restore%s --stanza=%s --delta --process-max=%d", cloneScript, keep, c.Backup.Stanza, c.Backup.ProcessMax)},
 				{"keep_data", true},
 				{"no_params", true},
 				{"no_leader", true},

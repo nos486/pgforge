@@ -99,6 +99,9 @@ func (w *drWorld) Reload(context.Context, string) error                     { re
 func (w *drWorld) Restart(context.Context, string, bool) error              { return nil }
 func (w *drWorld) Switchover(context.Context, string, string, string) error { return nil }
 func (w *drWorld) Reinitialize(context.Context, string) error               { return nil }
+func (w *drWorld) Node(context.Context, string) (*patroni.Node, error) {
+	return &patroni.Node{State: "running"}, nil
+}
 
 type drNode struct {
 	okNode

@@ -66,6 +66,9 @@ func (w *updWorld) PatchConfig(context.Context, string, map[string]any) error { 
 func (w *updWorld) Reload(context.Context, string) error                      { return nil }
 func (w *updWorld) Restart(context.Context, string, bool) error               { return nil }
 func (w *updWorld) Reinitialize(context.Context, string) error                { return nil }
+func (*updWorld) Node(context.Context, string) (*patroni.Node, error) {
+	return &patroni.Node{State: "running"}, nil
+}
 func (w *updWorld) Switchover(_ context.Context, _, leader, cand string) error {
 	w.mu.Lock()
 	w.leader = cand

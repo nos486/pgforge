@@ -81,7 +81,7 @@ func drReplicaMethod(c *spec.Cluster) omap {
 		return nil
 	}
 	return omap{{DRReplicaMethod, omap{
-		{"command", fmt.Sprintf("%s restore --config=%s --stanza=%s --delta --process-max=%d",
+		{"command", fmt.Sprintf("%s restore --keep-trying --config=%s --stanza=%s --delta --process-max=%d",
 			cloneScript, drSourceInContainer, c.DR.StandbyOf.Archive.Stanza, c.Backup.ProcessMax)},
 		{"keep_data", true},
 		{"no_params", true},

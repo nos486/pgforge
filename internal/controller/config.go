@@ -9,10 +9,12 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/nos486/pgforge/internal/agent"
 	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/patroni"
 	"github.com/nos486/pgforge/internal/pgconfig"
@@ -446,7 +448,33 @@ func (s *Server) clusterStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sort.Slice(st.Members, func(i, j int) bool { return st.Members[i].Name < st.Members[j].Name })
-	writeJSON(w, http.StatusOK, map[string]any{"cluster": c.Name, "version": row.Version, "patroni": st})
+	writeJSON(w, http.StatusOK, map[string]any{"cluster": c.Name, "version": row.Version, "patroni": st, "copies": copies(ctx, st, conn.Nodes)})
+}
+
+// copies asks the members whose database is being copied how far that is.
+func copies(ctx context.Context, st *patroni.Cluster, nodes map[string]orchestrator.Node) map[string]*agent.CloneProgress {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	out := map[string]*agent.CloneProgress{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, m := range st.Members {
+		n, ok := nodes[m.Name].(interface {
+			Clone(ctx context.Context) (*agent.CloneProgress, error)
+		})
+		if m.State != patroni.CreatingReplica || !ok {
+			continue
+		}
+		wg.Go(func() {
+			if p, err := n.Clone(ctx); err == nil && p.Method != "" {
+				mu.Lock()
+				out[m.Name] = p
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	return out
 }
 
 func (s *Server) connect(ctx context.Context, c *spec.Cluster) (*orchestrator.Conn, map[string]string, error) {
@@ -536,6 +564,6 @@ func (s *Server) restartMember(w http.ResponseWriter, r *http.Request) {
 func (s *Server) reinitMember(w http.ResponseWriter, r *http.Request) {
 	m := r.PathValue("member")
 	s.memberJob(w, r, "reinit", func(ctx context.Context, ex *pgconfig.Executor) (string, error) {
-		return "", ex.Reinit(ctx, m, 12*time.Hour)
+		return "", ex.Reinit(ctx, m, 12*time.Hour, func() { onlyWaits(ctx) })
 	})
 }

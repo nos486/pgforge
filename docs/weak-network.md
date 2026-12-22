@@ -70,7 +70,7 @@ point-in-time recovery, and a replica that passes the limit must be rebuilt.
 
 ## The weak-network mark
 
-`weak_network: true` on a server changes five things:
+`weak_network: true` on a server changes six things:
 
 - **Commits never wait for it.** A synchronous replica on a slow link adds its round trip to
   every commit, and a cut stops all commits until the replica is dropped from the synchronous
@@ -79,6 +79,7 @@ point-in-time recovery, and a replica that passes the limit must be rebuilt.
 - **It never becomes primary by itself.** It may be behind, and clients would be across the
   weak link.
 - **New replicas are not copied from it.**
+- **Its own copy comes from the backup repository only.** See the next section.
 - **Large jobs do not wait for it.** The first deletion of old data and the conversion of a table
   pause while another replica is more than 1 GiB behind. They do not pause for this one. Converting
   a table writes about as much WAL as the table is large, so it can push this replica past the WAL
@@ -89,6 +90,24 @@ point-in-time recovery, and a replica that passes the limit must be rebuilt.
 
 It still receives every change and can serve reads while it is within the read limit. At least
 two servers without the mark are needed for automatic failover.
+
+## Copying the database over a link that is cut
+
+A new replica, and one that is rebuilt, gets its copy from the backup repository. When the link is
+down for longer than a minute or two, the restore stops, waits and goes on by itself. What is
+complete stays on the disk and is not sent again. The **Members** table shows how much is copied,
+since when, and how often it was interrupted.
+
+A copy from a running server (`pg_basebackup`) is the other way, and it cannot go on: a cut starts it
+again from nothing. PGForge uses it when the repository has no backup. A server **without** the
+weak-network mark also gets one when nothing arrived from the repository for 15 minutes, or for 24
+hours when a part of the database is here already, or when the restore failed three times for
+another reason. A server **with** the mark and a DR site keep trying: if the repository is gone for
+good, take the mark off and apply, then rebuild the replica.
+
+**Reinit** on a server that is being copied does not start again; it follows that copy. After a
+restart of the server in the middle of a copy, press **Reinit**: the restore checks what is there and
+goes on.
 
 ## etcd
 
@@ -121,6 +140,7 @@ In a lab with PostgreSQL 16, Patroni 4.1.6 and pgBackRest 2.50 on separate netwo
 | Replica cut off, limit 512 MB, 1.2 GB written | `pg_wal` peaked at 609 MB (allowed: 768 MB) |
 | Repository unreachable, 1.6 GB written, repository limit 256 MB | `pg_wal` stayed at or below 417 MB |
 | Two-minute cut, no repository, below the limit | Continued by streaming, no rebuild |
+| Restore of a new replica cut for longer than pgBackRest waits | Went on in the same backup; only the rest was sent |
 | Past the limit, with a repository, 100 ms and 1% loss | Caught up from the archive, no rebuild |
 | Past the limit, without a repository | Stuck as expected; returned after a rebuild |
 

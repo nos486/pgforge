@@ -46,6 +46,9 @@ func (l *livePG) Restart(context.Context, string, bool) error              { ret
 func (l *livePG) Switchover(context.Context, string, string, string) error { return nil }
 
 func (l *livePG) Reinitialize(context.Context, string) error { return nil }
+func (*livePG) Node(context.Context, string) (*patroni.Node, error) {
+	return &patroni.Node{State: "running"}, nil
+}
 
 type liveNode struct {
 	okNode
@@ -142,6 +145,66 @@ func TestConfigChangeSet(t *testing.T) {
 	if resp.StatusCode != 400 {
 		t.Fatalf("bad order: %d", resp.StatusCode)
 	}
+}
+
+type copyingNode struct {
+	okNode
+	p agent.CloneProgress
+}
+
+func (n copyingNode) Clone(context.Context) (*agent.CloneProgress, error) { return &n.p, nil }
+
+func TestCopies(t *testing.T) {
+	st := &patroni.Cluster{Members: []patroni.Member{{Name: "a", State: "running"}, {Name: "b", State: patroni.CreatingReplica}, {Name: "c", State: patroni.CreatingReplica}, {Name: "d", State: patroni.CreatingReplica}}}
+	busy := agent.CloneProgress{Method: "restore", Done: 1, Total: 4}
+	got := copies(context.Background(), st, map[string]orchestrator.Node{"a": copyingNode{p: busy}, "b": copyingNode{p: busy}, "c": copyingNode{}, "d": okNode{}})
+	if len(got) != 1 || got["b"] == nil || got["b"].Total != 4 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// A job that only waits frees the cluster for a switchover, and its end does
+// not free the slot of the job that runs by then.
+func TestJobThatOnlyWaits(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	s := &Server{Store: st}
+	ctx := context.Background()
+	waits, end := make(chan bool), make(chan bool)
+	a, err := s.launchJob(ctx, "x", "reinit", "main", 1, "r", func(ctx context.Context, _ func(orchestrator.Event)) (string, error) {
+		<-waits
+		onlyWaits(ctx)
+		waits <- true
+		<-end
+		return "", nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := make(chan bool)
+	start := func() (string, error) {
+		return s.launchJob(ctx, "x", "switchover", "main", 1, "r", func(context.Context, func(orchestrator.Event)) (string, error) { <-other; return "", nil })
+	}
+	if _, err := start(); err == nil {
+		t.Fatal("two jobs at once")
+	}
+	waits <- true
+	<-waits
+	b, err := start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	end <- true
+	for j, _ := s.jobs.get(a); j.Running; j, _ = s.jobs.get(a) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if id, busy := s.jobIn("main"); !busy || id != b {
+		t.Fatalf("the slot of the second job is free: %s %v", id, busy)
+	}
+	close(other)
 }
 
 func waitJob(t *testing.T, base, id string) map[string]any {
