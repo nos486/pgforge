@@ -30,6 +30,8 @@ const (
 	PermConfigApply = "config.apply" // roll versions out, change the database
 	PermApprove     = "approve"      // second person of a four-eyes operation
 	PermAdmin       = "admin"        // users, settings
+	PermDataRead    = "data.read"    // see table rows, run read-only SQL
+	PermDataWrite   = "data.write"   // edit rows, run SQL that changes data
 	permSelf        = "self"         // any signed-in user, about themselves
 )
 
@@ -39,8 +41,8 @@ var Roles = map[string][]string{
 	"viewer":   {PermRead},
 	"auditor":  {PermRead, PermAudit},
 	"operator": {PermRead, PermOps},
-	"dba":      {PermRead, PermOps, PermConfigEdit, PermConfigApply, PermApprove},
-	"admin":    {PermRead, PermAudit, PermOps, PermConfigEdit, PermConfigApply, PermApprove, PermAdmin},
+	"dba":      {PermRead, PermOps, PermConfigEdit, PermConfigApply, PermApprove, PermDataRead, PermDataWrite},
+	"admin":    {PermRead, PermAudit, PermOps, PermConfigEdit, PermConfigApply, PermApprove, PermAdmin, PermDataRead, PermDataWrite},
 }
 
 // routePerms are the permissions of routes that are not plain reads. A GET
@@ -147,6 +149,18 @@ var routePerms = map[string]string{
 	"POST /api/v1/clusters/{name}/migration/{source}/check":   PermConfigApply,
 	"POST /api/v1/clusters/{name}/migration/{source}/trial":   PermConfigApply,
 
+	// Database browser: rows are more than a viewer may see.
+	"GET /api/v1/clusters/{name}/browser/databases":               PermDataRead,
+	"GET /api/v1/clusters/{name}/browser/tree":                    PermDataRead,
+	"GET /api/v1/clusters/{name}/browser/table":                   PermDataRead,
+	"GET /api/v1/clusters/{name}/browser/chunks":                  PermDataRead,
+	"POST /api/v1/clusters/{name}/browser/rows":                   PermDataRead,
+	"POST /api/v1/clusters/{name}/browser/query":                  PermDataRead,
+	"POST /api/v1/clusters/{name}/browser/execute":                PermDataWrite,
+	"POST /api/v1/clusters/{name}/browser/edit":                   PermDataWrite,
+	"POST /api/v1/clusters/{name}/browser/table":                  PermConfigApply,
+	"POST /api/v1/clusters/{name}/browser/compression":            PermConfigApply,
+	"POST /api/v1/clusters/{name}/browser/jobs/{job}/stop":        PermConfigApply,
 	"POST /api/v1/clusters/{name}/migration/{source}/copy":        PermConfigApply,
 	"POST /api/v1/clusters/{name}/migration/{source}/copy/action": PermConfigApply,
 

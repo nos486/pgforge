@@ -1,5 +1,7 @@
 package controller
 
+import "github.com/nos486/pgforge/internal/agent"
+
 // Route documentation of the phase 3-4 features that were built next to
 // the public API document: controller backup, rotation, rolling updates
 // and bundles, the internal registry, the major upgrade, the overview and
@@ -112,6 +114,28 @@ var featureDocs = map[string]routeDoc{
 	"GET /api/v1/clusters/{name}/drills/{id}/export": {Tag: "drills", Summary: "A drill report as a document",
 		Query: []string{"format: markdown or json"}},
 
+	// Database browser.
+	"GET /api/v1/clusters/{name}/browser/databases": {Tag: "browser", Summary: "Databases with their owner, size and connections", Query: browserNodeQuery},
+	"GET /api/v1/clusters/{name}/browser/tree": {Tag: "browser", Summary: "Schemas, tables and views of a database with estimated rows and size",
+		Query: append([]string{"db!: database"}, browserNodeQuery...)},
+	"GET /api/v1/clusters/{name}/browser/table": {Tag: "browser", Summary: "One table: columns, indexes, constraints, grants, settings, hypertable state",
+		Query: append([]string{"db!: database", "schema!: schema", "table!: table"}, browserNodeQuery...)},
+	"GET /api/v1/clusters/{name}/browser/chunks": {Tag: "browser", Summary: "The chunks of a hypertable, oldest first",
+		Query: append([]string{"db!: database", "schema!: schema", "table!: table"}, browserNodeQuery...)},
+	"POST /api/v1/clusters/{name}/browser/rows": {Tag: "browser", Summary: "One page of a table (nothing is counted; at most 20 seconds)",
+		In: BrowserRowsRequest{}, Out: agent.BrowseResult{}, Query: browserNodeQuery},
+	"POST /api/v1/clusters/{name}/browser/query": {Tag: "browser", Summary: "Run one read-only SQL statement with a time and row limit",
+		In: BrowserQueryRequest{}, Out: agent.BrowseResult{}, Query: browserNodeQuery},
+	"POST /api/v1/clusters/{name}/browser/execute": {Tag: "browser", Summary: "Run one SQL statement that may change data, on the primary, and commit it",
+		In: BrowserQueryRequest{}, Out: agent.BrowseResult{}, Reason: true},
+	"POST /api/v1/clusters/{name}/browser/edit": {Tag: "browser", Summary: "Insert, update and delete rows by primary key in one transaction",
+		In: BrowserEditRequest{}, Reason: true},
+	"POST /api/v1/clusters/{name}/browser/table": {Tag: "browser", Summary: "One table operation: rename, comment, owner, grant, revoke, settings, chunk interval, indexes, vacuum, analyze",
+		Desc: "Quick operations answer when done; vacuum, analyze and index work answer 202 with a job.", In: agent.TableOp{}, Reason: true},
+	"POST /api/v1/clusters/{name}/browser/compression": {Tag: "browser", Summary: "Compress or decompress a hypertable chunk by chunk, with a disk space check before each chunk",
+		In: BrowserCompressionRequest{}, Reason: true, Job: true},
+	"POST /api/v1/clusters/{name}/browser/jobs/{job}/stop": {Tag: "browser", Summary: "Stop a compression job after the chunk it works on"},
+
 	// DR site.
 	"GET /api/v1/clusters/{name}/dr":       {Tag: "dr", Summary: "DR state of a primary or standby cluster: role, lag, last sync and drills"},
 	"POST /api/v1/clusters/{name}/dr/sync": {Tag: "dr", Summary: "Copy the primary site's secrets and settings to the DR site now", Reason: true},
@@ -129,6 +153,8 @@ var featureDocs = map[string]routeDoc{
 	"GET /api/v1/clusters/{name}/dr/drills/{id}": {Tag: "dr", Summary: "One DR drill report",
 		Query: []string{"format: markdown or json"}},
 }
+
+var browserNodeQuery = []string{"node: a database server to read from; default the primary"}
 
 func init() {
 	for k, v := range featureDocs {

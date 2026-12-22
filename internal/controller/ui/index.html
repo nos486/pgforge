@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PGForge</title>
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="browser.css">
 </head>
 <body class="shell">
 <main id="loginWrap">
@@ -66,6 +67,7 @@
       <a data-nav="c:config">Configuration</a>
       <a data-nav="c:tuning">Server settings</a>
       <a data-nav="c:databases">Databases and users</a>
+      <a data-nav="c:browser" data-need="data.read">Database browser</a>
       <a data-nav="c:extensions">Extensions</a>
       <a data-nav="c:storage">Storage and data lifetime</a>
       <a data-nav="c:nodes" data-detail>Nodes and components</a>
@@ -1104,6 +1106,28 @@
         <p id="drMsg" class="muted"></p>
     </section>
 
+    <section data-page="c:browser" id="browser">
+      <div class="row">
+        <h2>Database browser</h2>
+        <label>Server <select id="brNode"></select></label>
+        <label>Database <select id="brDb"></select></label>
+        <span class="spacer"></span>
+        <button id="brRefresh">Refresh</button>
+      </div>
+      <p class="help">Look inside the databases of this cluster: tables, rows, indexes and permissions. Right-click a table for its actions, such as compress or rename. Queries only read until you allow changes, and everything done here is recorded in the audit log.</p>
+      <p id="brMsg" class="muted" role="status"></p>
+      <div class="br-grid">
+        <div class="br-side">
+          <input id="brFind" placeholder="Filter tables" aria-label="Filter tables" autocomplete="off">
+          <div id="brTree"></div>
+        </div>
+        <div class="br-main">
+          <div id="brTabs" class="br-tabs" role="tablist"></div>
+          <div id="brPane"></div>
+        </div>
+      </div>
+    </section>
+
     <section data-page="c:updates" data-tab="Updates" id="updates">
       <div class="row">
         <h2>Updates</h2>
@@ -1197,6 +1221,8 @@
   </form>
 </dialog>
 
+<dialog id="brDlg" aria-labelledby="brDlgTitle"></dialog>
+<div id="brMenu" class="br-menu" role="menu" hidden></div>
 <dialog id="accessDlg">
   <form method="dialog">
     <h2 id="accessWho"></h2>
@@ -1244,6 +1270,7 @@
 <script src="kit.js"></script>
 <script src="storage.js"></script>
 <script src="shell.js"></script>
+<script src="browser.js"></script>
 <script src="monitoring.js"></script>
 <script src="alertsettings.js"></script>
 <script src="alerts.js"></script>

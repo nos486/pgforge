@@ -93,6 +93,7 @@ type Server struct {
 	vault    vaultState
 	drills   drillRuns
 	gitops   gitopsState
+	browser  browserState
 
 	readiness readinessCache
 
@@ -277,6 +278,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	root.HandleFunc("GET /metrics", s.metrics)
 	root.HandleFunc("GET /runbooks/", s.runbooks)
+	s.browserRoutes(api)
 	s.registerAuthRoutes(api)
 	s.api = api
 	root.Handle("/api/", s.auth(api))
