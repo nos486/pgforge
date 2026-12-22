@@ -128,7 +128,7 @@ func TestHugePagesBeforeRestart(t *testing.T) {
 		t.Fatalf("%v\n%s", err, strings.Join(*log, "\n"))
 	}
 	// 24 GB plus 5% in 2 MB pages; the other servers did not change.
-	if h.pages["pg-node3"] != 12903 || len(h.pages) != 1 {
+	if h.pages["pg-node3"] != 12967 || len(h.pages) != 1 {
 		t.Fatalf("%v", h.pages)
 	}
 

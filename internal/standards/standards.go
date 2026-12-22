@@ -92,7 +92,10 @@ func ComputeKernel(c *spec.Cluster, h Host, params map[string]string) Kernel {
 	dedicatedDB := s.Has(spec.RoleDB) && !s.Has(spec.RoleController) && !s.Has(spec.RoleLB) && !s.Has(spec.RoleRepo)
 	if s.Has(spec.RoleDB) && params["huge_pages"] != "off" && (s.RAMMB >= 32*1024 || params["huge_pages"] == "on") {
 		if sb, err := tune.ParseBytes(params["shared_buffers"], 8192); err == nil {
-			k.NrHugepages = int(math.Ceil(float64(sb) * 1.05 / HugePageSize))
+			// Next to the buffers PostgreSQL keeps about 100 MB for WAL
+			// buffers, connections, locks and extensions, and 2-4% of the
+			// buffers' size to manage them.
+			k.NrHugepages = int(math.Ceil((float64(sb)*1.05 + 128<<20) / HugePageSize))
 		}
 	}
 	if dedicatedDB && s.RAMMB >= minStrictRAMMB {

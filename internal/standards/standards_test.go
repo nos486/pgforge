@@ -33,12 +33,12 @@ func TestDBNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 16GB × 1.05 / 2MB = 8602 pages
-	if k.NrHugepages != 8602 || k.OvercommitMemory != 2 || k.OvercommitRatio < 50 || k.OvercommitRatio > 95 {
+	// (16GB × 1.05 + 128MB) / 2MB = 8666 pages
+	if k.NrHugepages != 8666 || k.OvercommitMemory != 2 || k.OvercommitRatio < 50 || k.OvercommitRatio > 95 {
 		t.Fatalf("kernel %+v", k)
 	}
 	sys := file(files, "/etc/sysctl.d/90-pgforge.conf")
-	for _, want := range []string{"vm.overcommit_memory = 2", "vm.nr_hugepages = 8602", "vm.swappiness = 1"} {
+	for _, want := range []string{"vm.overcommit_memory = 2", "vm.nr_hugepages = 8666", "vm.swappiness = 1"} {
 		if !strings.Contains(sys, want) {
 			t.Errorf("sysctl missing %q", want)
 		}
