@@ -2,12 +2,14 @@ package orchestrator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/nos486/pgforge/internal/agent"
+	"github.com/nos486/pgforge/internal/patroni"
 	"github.com/nos486/pgforge/internal/spec"
 )
 
@@ -173,6 +175,44 @@ func TestMinorUpdateStopsWhenAPullFails(t *testing.T) {
 	for _, l := range w.log {
 		if strings.HasPrefix(l, "up ") {
 			t.Fatalf("restarted %q after a failed pull", l)
+		}
+	}
+}
+
+// A replica on a weak network that is far behind neither stops the update nor
+// is waited for; it still gets the image and never takes over.
+func TestMinorUpdateWithWeakReplicaBehind(t *testing.T) {
+	for _, st := range []patroni.Member{
+		{State: "streaming", Lag: json.RawMessage("900000000000")},
+		{State: "in archive recovery", Lag: json.RawMessage(`"unknown"`)},
+		{State: "stopped"},
+	} {
+		for _, weak := range []bool{true, false} {
+			w, before := upWorld(t)
+			for i := range before.Servers {
+				if before.Servers[i].Name == "pg-node3" {
+					before.Servers[i].WeakNetwork, before.Servers[i].NoFailover = weak, weak
+				}
+			}
+			after := clone(t, before)
+			after.Images.Postgres = "pgforge/postgres:18.9"
+			w.c = after
+			w.members = map[string]patroni.Member{"pg-node3": st}
+			u, _ := newUpdate(t, w, before, after, nil)
+			rep := u.Run(context.Background())
+			if !weak || st.State == "stopped" {
+				if !strings.Contains(rep.Error, "pg-node3") || w.index("up pg-node3 postgres") >= 0 {
+					t.Errorf("%s weak=%v: error %q", st.State, weak, rep.Error)
+				}
+				continue
+			}
+			if rep.Error != "" {
+				t.Errorf("%s: %s", st.State, rep.Error)
+				continue
+			}
+			if rep.Primary != "pg-node2" || w.index("up pg-node3 postgres") < 0 {
+				t.Errorf("%s: primary %s\n%s", st.State, rep.Primary, strings.Join(w.log, "\n"))
+			}
 		}
 	}
 }

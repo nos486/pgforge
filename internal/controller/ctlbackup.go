@@ -236,7 +236,7 @@ func (s *Server) ShipControllerBackup(ctx context.Context, name string, data []b
 func (s *Server) getControllerBackups(w http.ResponseWriter, r *http.Request) {
 	b := s.CtlBackup
 	if b == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"configured": false, "files": []any{}, "state_sync": s.vault.all()})
+		writeJSON(w, http.StatusOK, map[string]any{"configured": false, "files": []any{}, "state_sync": s.vault.all(), "extension_images": s.images.all()})
 		return
 	}
 	files, err := ctlbackup.List(b.Dir)
@@ -248,7 +248,7 @@ func (s *Server) getControllerBackups(w http.ResponseWriter, r *http.Request) {
 		files = []ctlbackup.BackupFile{}
 	}
 	out := map[string]any{"configured": b.Key() != nil, "dir": b.Dir, "at": b.At, "keep": b.Keep,
-		"last": b.Last(), "files": files, "state_sync": s.vault.all()}
+		"last": b.Last(), "files": files, "state_sync": s.vault.all(), "extension_images": s.images.all()}
 	if k := b.Key(); k != nil {
 		out["recipient"] = k.Fingerprint()
 	}

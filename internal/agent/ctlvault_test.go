@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"log/slog"
@@ -10,7 +11,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestControllerVault(t *testing.T) {
@@ -79,5 +82,79 @@ func TestVaultRoutes(t *testing.T) {
 	sts, err := c.ControllerStates(ctx)
 	if err != nil || len(sts) != 1 || sts[0].Spec != "name: main\n" {
 		t.Fatalf("%v %v", err, sts)
+	}
+}
+
+func TestVaultImages(t *testing.T) {
+	v := &ControllerVault{Dir: t.TempDir()}
+	s := &Server{Vault: v, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	mux := http.NewServeMux()
+	s.vaultRoutes(mux)
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+	c := &Client{BaseURL: ts.URL, HTTP: ts.Client()}
+	ctx := context.Background()
+	layers, reads := map[string]string{}, 0
+	digest := func(s string) string {
+		d := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(s)))
+		layers[d] = s
+		return d
+	}
+	open := func(d string) (io.ReadCloser, error) {
+		reads++
+		return io.NopCloser(strings.NewReader(layers[d])), nil
+	}
+	a, b := digest("layer a"), digest("layer b")
+	put := func(cluster string, blobs ...string) error {
+		return c.PutControllerImage(ctx, ControllerImage{Cluster: cluster, Image: []byte(`{"ref":"x"}`), Blobs: blobs}, open)
+	}
+	if err := put("main", a, b); err != nil {
+		t.Fatal(err)
+	}
+	if err := put("other", b); err != nil || reads != 2 {
+		t.Fatalf("%v, %d layers read, want 2", err, reads)
+	}
+	l, err := c.ControllerImages(ctx)
+	if err != nil || len(l) != 2 || l[0].Cluster != "main" || len(l[0].Blobs) != 2 {
+		t.Fatalf("%v %+v", err, l)
+	}
+	rc, err := c.ControllerBlob(ctx, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(rc)
+	rc.Close()
+	if string(got) != "layer a" {
+		t.Fatalf("%q", got)
+	}
+
+	// Blobs nothing names go, once they are old enough.
+	for _, d := range []string{a, b} {
+		p, _ := v.blob(d)
+		os.Chtimes(p, time.Time{}, time.Now().Add(-2*blobGrace))
+	}
+	if err := put("main"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ControllerBlob(ctx, a); err == nil {
+		t.Error("an unused layer stays")
+	}
+	if rc, err := c.ControllerBlob(ctx, b); err != nil {
+		t.Errorf("a layer of another cluster went: %v", err)
+	} else {
+		rc.Close()
+	}
+
+	layers[a] = "something else"
+	if err := put("main", a); err == nil || !strings.Contains(err.Error(), "digest") {
+		t.Errorf("wrong content: %v", err)
+	}
+	if err := v.PutImage(ControllerImage{Cluster: "main", Blobs: []string{a}}); err == nil {
+		t.Error("an image without its layers was recorded")
+	}
+	for _, d := range []string{"../../x", "sha256:zz"} {
+		if err := v.PutBlob(d, strings.NewReader("")); err == nil {
+			t.Errorf("%s accepted", d)
+		}
 	}
 }

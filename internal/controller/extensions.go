@@ -1065,17 +1065,149 @@ func (s *Server) carryPackages(ctx context.Context, p *UpdatePlan) {
 	if len(carry) == 0 {
 		return
 	}
-	for _, m := range extpkg.Missing(carry, prof.Packages) {
+	p.compose(next, prof, carry)
+	p.check("ok", "the added extensions stay in the image: %s", strings.Join(names, ", "))
+}
+
+// compose makes the target image the given one with these packages.
+func (p *UpdatePlan) compose(on *registry.PGImage, prof *extpkg.Profile, pkgs []extpkg.Package) {
+	for _, m := range extpkg.Missing(pkgs, prof.Packages) {
 		p.check("blocker", "with the new image %s", m)
 	}
-	im, err := next.Compose(carry)
+	im, err := on.Compose(pkgs)
 	if err != nil {
 		p.check("blocker", "%v", err)
 		return
 	}
 	p.composed = im
 	p.after.Images.Postgres = im.Ref()
-	p.check("ok", "the added extensions stay in the image: %s", strings.Join(names, ", "))
+}
+
+// keepUsedPackages completes the image of an earlier version with the
+// packages that were added since and are in use: a rollback of the images
+// must not take an extension away from a database that has it, nor a library
+// that PostgreSQL loads at its start. Packages nothing uses leave the image,
+// so adding an extension can be undone this way.
+func (s *Server) keepUsedPackages(ctx context.Context, p *UpdatePlan) {
+	if s.Bundles == nil || s.Bundles.Registry == nil || p.before.Images.Postgres == p.after.Images.Postgres {
+		return
+	}
+	cur, err := s.Bundles.Registry.Open(ctx, p.before.Images.Postgres)
+	if err != nil {
+		if strings.Contains(p.before.Images.Postgres, "-ext-") {
+			p.check("blocker", "cannot read which extensions were added to the running image: %v", err)
+		}
+		return
+	}
+	if len(cur.Packages) == 0 {
+		return
+	}
+	old, err := s.Bundles.Registry.Open(ctx, p.after.Images.Postgres)
+	if err != nil {
+		p.check("blocker", "the PostgreSQL image of that version: %v", err)
+		return
+	}
+
+	// What is in use: extension -> its versions in the databases.
+	used, unknown := map[string][]string{}, p.before.DR.StandbyOf != nil
+	for _, d := range p.before.Databases {
+		for _, e := range d.Extensions {
+			used[e] = append(used[e], "")
+		}
+	}
+	if !unknown {
+		_, n, _, err := s.primaryObjects(ctx, p.before)
+		var live *agent.PGObjects
+		if err == nil {
+			live, err = n.Objects(ctx)
+		}
+		if err != nil {
+			unknown = true
+			p.check("warning", "cannot read which extensions the databases use: %v", err)
+		} else {
+			for _, d := range live.Databases {
+				for _, e := range d.Extensions {
+					used[e.Name] = append(used[e.Name], e.Version)
+				}
+			}
+		}
+	}
+	preload := preloadList(p.before)
+	inUse := func(x extpkg.Package) bool {
+		return unknown && x.Requested ||
+			slices.ContainsFunc(x.Extensions, func(e extpkg.Extension) bool { _, ok := used[e.Name]; return ok }) ||
+			slices.ContainsFunc(x.Libraries, func(l string) bool { return slices.Contains(preload, l) })
+	}
+	byName := func(l []extpkg.Package, name string) int {
+		return slices.IndexFunc(l, func(x extpkg.Package) bool { return x.Name == name })
+	}
+	// ahead: a database already runs the version of the running image, which
+	// the earlier one may be unable to serve.
+	ahead := func(x, was extpkg.Package) bool {
+		return slices.ContainsFunc(x.Extensions, func(e extpkg.Extension) bool {
+			return e.Version != "" && slices.Contains(used[e.Name], e.Version) &&
+				!slices.ContainsFunc(was.Extensions, func(o extpkg.Extension) bool { return o.Name == e.Name && o.Version == e.Version })
+		})
+	}
+
+	keep := map[string]bool{}
+	for _, x := range cur.Packages {
+		if i := byName(old.Packages, x.Name); inUse(x) && (i < 0 || old.Packages[i].Digest != x.Digest && ahead(x, old.Packages[i])) {
+			keep[x.Name] = true
+		}
+	}
+	if len(keep) > 0 {
+		prof, err := s.profile(ctx, old)
+		if err != nil {
+			p.check("blocker", "the added extensions cannot be moved to the image of that version: %v", err)
+			return
+		}
+		for more := true; more; { // with what they depend on
+			more = false
+			for _, x := range cur.Packages {
+				for _, d := range cur.Packages {
+					if keep[x.Name] && !keep[d.Name] && extpkg.DependsOn(x, d) {
+						keep[d.Name], more = true, true
+					}
+				}
+			}
+		}
+		pkgs := slices.Clone(old.Packages)
+		var names []string
+		for _, x := range cur.Packages {
+			if _, ok := prof.Packages[x.Name]; ok || !keep[x.Name] {
+				continue
+			}
+			if x.Codename != "" && x.Codename != prof.Codename {
+				p.check("blocker", "%s was built for Debian %s and the image of that version is %s", x.Name, x.Codename, prof.Codename)
+			}
+			if i := byName(pkgs, x.Name); i >= 0 {
+				pkgs[i] = x
+			} else {
+				pkgs = append(pkgs, x)
+			}
+			if x.Requested {
+				names = append(names, x.Name+" "+x.Version)
+			}
+		}
+		if len(names) > 0 {
+			p.compose(old, prof, pkgs)
+			why := "in use, so it stays in the image"
+			if unknown {
+				why = "may be in use, so it stays in the image"
+			}
+			p.check("ok", "added after that version and %s: %s", why, strings.Join(names, ", "))
+		}
+	}
+	var gone []string
+	for _, x := range cur.Packages {
+		if x.Requested && !keep[x.Name] && byName(old.Packages, x.Name) < 0 {
+			gone = append(gone, x.Name+" "+x.Version)
+		}
+	}
+	if len(gone) > 0 {
+		p.check("ok", "leaves the image, no database uses it: %s", strings.Join(gone, ", "))
+	}
 }
 
 // upgradeExtensions blocks a major upgrade whose images lack extensions

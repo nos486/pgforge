@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nos486/pgforge/internal/agent"
+	"github.com/nos486/pgforge/internal/patroni"
 	"github.com/nos486/pgforge/internal/render"
 	"github.com/nos486/pgforge/internal/spec"
 )
@@ -31,6 +32,7 @@ type world struct {
 	dcs      map[string]any
 	hbaErr   bool
 	rwDown   bool
+	members  map[string]patroni.Member // state and lag Patroni reports for a replica
 }
 
 func newWorld(t *testing.T) *world {

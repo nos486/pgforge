@@ -47,6 +47,8 @@ func (p memberPatroni) Cluster(context.Context, string) (*patroni.Cluster, error
 		m := patroni.Member{Name: s.Name, Role: "quorum_standby", State: "streaming", Lag: json.RawMessage("0")}
 		if s.Name == p.w.primary {
 			m.Role, m.State, m.Lag = "leader", "running", nil
+		} else if x, ok := p.w.members[s.Name]; ok {
+			m.Role, m.State, m.Lag = "replica", x.State, x.Lag
 		}
 		cl.Members = append(cl.Members, m)
 	}

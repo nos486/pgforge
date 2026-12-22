@@ -355,9 +355,9 @@ func TestUploadedExtensionOffline(t *testing.T) {
 
 // An update of the standard image keeps the added extensions, and stops if
 // they do not work with it.
-func TestBundleUpdateCarriesExtensions(t *testing.T) {
-	e := extensionServer(t)
-	e.ok(t, "clusters/main/extensions", `{"name":"http","databases":["app"]}`)
+// release pushes a bundle with PostgreSQL 18.9.
+func (e *extServer) release(t *testing.T) string {
+	t.Helper()
 	why := map[string]string{"X-PGForge-Reason": "18.9"}
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "images"), 0o755)
@@ -376,6 +376,13 @@ func TestBundleUpdateCarriesExtensions(t *testing.T) {
 	waitBundle(t, e.URL, id, BundleVerified)
 	req(t, "POST", e.URL+"/api/v1/bundles/"+id+"/push", nil, why)
 	waitBundle(t, e.URL, id, BundlePushed)
+	return id
+}
+
+func TestBundleUpdateCarriesExtensions(t *testing.T) {
+	e := extensionServer(t)
+	e.ok(t, "clusters/main/extensions", `{"name":"http","databases":["app"]}`)
+	id := e.release(t)
 
 	before := e.spec(t).Images.Postgres
 	e.x.broken["http"] = "ABI mismatch"
@@ -390,6 +397,68 @@ func TestBundleUpdateCarriesExtensions(t *testing.T) {
 	im, err := e.reg.Open(context.Background(), e.spec(t).Images.Postgres)
 	if err != nil || !strings.HasPrefix(im.Tag, "18.9-ext-") || len(im.Packages) != 2 {
 		t.Fatalf("%v %+v", err, im)
+	}
+}
+
+// A rollback to the images of an earlier version keeps the extensions that
+// were added since and are in use, and drops the others.
+func TestImageRollbackKeepsUsedExtensions(t *testing.T) {
+	e := extensionServer(t)
+	ctx := context.Background()
+	version := func() int {
+		row, err := e.st.GetCluster(ctx, "main")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row.Version
+	}
+	plan := func(v int) (bool, string) {
+		_, out := req(t, "GET", fmt.Sprintf("%s/api/v1/clusters/main/update?to_version=%d", e.URL, v), nil, nil)
+		return out["blocked"] == true, fmt.Sprint(out["checks"])
+	}
+	first := version()
+	e.ok(t, "clusters/main/extensions", `{"name":"http","databases":["app"]}`)
+	// Only the image of the extension is newer: nothing to go back to.
+	if blocked, checks := plan(first); !blocked || !strings.Contains(checks, "stays in the image: postgresql-18-http") || !strings.Contains(checks, "already runs these images") {
+		t.Fatalf("plan: %v %s", blocked, checks)
+	}
+
+	e.ok(t, "clusters/main/update", `{"bundle":"`+e.release(t)+`"}`)
+	delete(e.x.needs, "pg_newthing") // a preloaded library would be in use
+	e.ok(t, "clusters/main/extensions", `{"name":"pg_newthing"}`)
+	if im, err := e.reg.Open(ctx, e.spec(t).Images.Postgres); err != nil || len(im.Packages) != 3 || !strings.HasPrefix(im.Tag, "18.9-") {
+		t.Fatalf("%v %+v", err, im)
+	}
+	if blocked, checks := plan(first); blocked || !strings.Contains(checks, "leaves the image, no database uses it: postgresql-18-pg-newthing") {
+		t.Fatalf("plan: %v %s", blocked, checks)
+	}
+	e.x.broken["http"] = "ABI mismatch"
+	newest := e.spec(t).Images.Postgres
+	if j := e.job(t, "clusters/main/update", fmt.Sprintf(`{"to_version":%d}`, first)); j["error"] == nil || e.spec(t).Images.Postgres != newest {
+		t.Fatalf("a rollback that breaks an extension: %v", j["error"])
+	}
+	delete(e.x.broken, "http")
+	e.ok(t, "clusters/main/update", fmt.Sprintf(`{"to_version":%d}`, first))
+	im, err := e.reg.Open(ctx, e.spec(t).Images.Postgres)
+	if err != nil || im.Base != e.base || len(im.Packages) != 2 || im.Packages[0].Name != "libcurl4t64" || im.Packages[1].Name != "postgresql-18-http" {
+		t.Fatalf("%v %+v", err, im)
+	}
+	for _, n := range []string{"pg-node1", "pg-node2", "pg-node3"} {
+		if r := e.w.running[n+"/postgres"]; len(r) == 0 || !strings.HasSuffix(r[0], im.Ref()) {
+			t.Errorf("%s runs %v", n, r)
+		}
+	}
+
+	// Once nothing uses it, the rollback is to the plain image.
+	e.ok(t, "clusters/main/extensions/remove", `{"name":"http","databases":["app"],"confirm":"http"}`)
+	if e.has("http") {
+		e.db.mu.Lock()
+		e.db.obj.Databases[0].Extensions = nil
+		e.db.mu.Unlock()
+	}
+	e.ok(t, "clusters/main/update", fmt.Sprintf(`{"to_version":%d}`, first))
+	if got := e.spec(t).Images.Postgres; got != e.base {
+		t.Fatalf("image %s", got)
 	}
 }
 

@@ -43,6 +43,11 @@ sudo rm /app/pgforge/data/recovery.pub && sudo docker restart pgforge
 | `config/` | `/app/pgforge/config` (compat.yaml, catalogs) |
 | Registry tags | Repository, tag and manifest digest of every image. Blobs are not archived: they come back by re-importing the signed bundle |
 
+Extensions that were added to a PostgreSQL image are in no bundle. Their packages are copied when they
+are added, not with the archive, to the servers that keep the archives:
+`/app/pgforge-agent/data/controller/images/`. Only the image a cluster runs now is kept. The panel
+shows the state of these copies next to the backups.
+
 The archive is a tar.gz with a manifest of SHA-256 sums, sealed with
 AES-256-GCM; the clear header (encryption mode and recipient fingerprint) is
 authenticated too.
@@ -100,7 +105,9 @@ which moves it to `<data>.pre-restore-<time>`. It verifies every checksum,
 runs `PRAGMA integrity_check`, verifies the audit chain against the head
 recorded in the manifest, and records `controller.restore` in the audit log.
 
-4. If `/app/registry/data` was lost too, re-import the signed bundle.
+4. If `/app/registry/data` was lost too, re-import the signed bundle. Images with added extensions
+   follow by themselves within a minute, from the servers that keep a copy. This also holds for a
+   restore in the panel and after `adopt`.
 5. Open the Drift page of every cluster: changes made after the archive
    (break-glass, `patronictl edit-config`) show up there to revert or adopt.
 

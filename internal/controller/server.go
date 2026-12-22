@@ -104,6 +104,7 @@ type Server struct {
 	probes   probeCache
 	pitr     pitrRequests
 	vault    vaultState
+	images   imageCopies
 	drills   drillRuns
 	gitops   gitopsState
 	browser  browserState

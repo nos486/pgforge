@@ -191,6 +191,7 @@ func (s *Server) planUpdate(ctx context.Context, name string, req UpdateRequest)
 		p.after.Images = old.Images
 		// The controller talks to the agents: they stay at its version.
 		p.after.Images.Agent = cur.Images.Agent
+		s.keepUsedPackages(ctx, p)
 		newBase, baseKnown = s.baseImage(ctx, p.after.Images.Postgres)
 	default:
 		// Resume: the running images are those of the last version before

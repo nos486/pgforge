@@ -233,7 +233,8 @@ func collect(dir, prefix string, top bool, add func(string, fs.FileMode, []byte)
 
 // RegistryTags reads the tag -> manifest digest links of a distribution
 // registry (docker/registry/v2/repositories/<repo>/_manifests/tags/<tag>/current/link).
-// Blobs are not archived: they come back from the signed bundle.
+// Blobs are not archived: they come back from the signed bundle, and added
+// extensions from the nodes that keep them (controller/extimages.go).
 func RegistryTags(dir string) ([]RegistryTag, error) {
 	root := filepath.Join(dir, "docker", "registry", "v2", "repositories")
 	if _, err := os.Stat(root); errors.Is(err, os.ErrNotExist) {
