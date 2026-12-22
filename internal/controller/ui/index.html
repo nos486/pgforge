@@ -419,6 +419,10 @@
       <p class="help">The PostgreSQL servers of this cluster as Patroni sees them right now. The leader takes the writes; replicas follow it and one of them takes over when the leader fails. Switchover moves the leader role on purpose, without losing data.</p>
       <p id="statusMsg" class="muted"></p>
       <p id="windowMsg" class="muted"></p>
+      <div id="windowSet" class="row">
+        <input id="windowInput" size="32" placeholder="sat 03:00-05:00" title="Weekly windows in the cluster time zone, separated by ;">
+        <button id="windowSetBtn" title="Store the maintenance windows; certificate renewal and scheduled restarts run only inside them">Set window</button>
+      </div>
       <table id="scheduled" hidden><thead><tr><th>Scheduled</th><th>Requested by</th><th>Reason</th><th>Status</th><th></th></tr></thead><tbody></tbody></table>
       <table id="members">
         <thead><tr><th>Member</th><th>Role</th><th>State</th><th>Timeline</th><th>Lag</th><th>Pending restart</th><th></th></tr></thead>
@@ -1466,6 +1470,7 @@
 <script src="nodes.js"></script>
 <script src="correlate.js"></script>
 <script src="rotate.js"></script>
+<script src="maintenance.js"></script>
 <script src="audit.js"></script>
 <script src="queries.js"></script>
 <script src="update.js"></script>

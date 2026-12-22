@@ -412,6 +412,10 @@ type Maintenance struct {
 	Windows []string `yaml:"windows,omitempty" json:"windows,omitempty"` // "sun 02:00-04:00", "mon-fri 23:30-01:00"
 }
 
+// DefaultMaintenanceWindow is the window the first setup proposes: a weekly
+// night that misses the Sunday full backup and the Wednesday restore test.
+const DefaultMaintenanceWindow = "sat 03:00-05:00"
+
 // DBRoleSetting is one scope of pg_db_role_setting: a database, a role, or a
 // role in a database.
 type DBRoleSetting struct {

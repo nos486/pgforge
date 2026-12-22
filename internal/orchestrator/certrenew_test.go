@@ -134,7 +134,7 @@ func TestRenewalPausesWhenTheClusterIsNotHealthy(t *testing.T) {
 	rw.stopped = db[1].Name
 	x := &CertReissue{Cluster: rw.c, Nodes: nodes, Probe: rw, CA: root, Patroni: rotPatroni{rw, ""}, HealthGate: true,
 		Options: Options{PollInterval: time.Millisecond, EtcdTimeout: time.Second}}
-	if err := x.Healthy(context.Background()); err == nil || !strings.Contains(err.Error(), db[1].Name) {
+	if err := x.Ready(context.Background()); err == nil || !strings.Contains(err.Error(), db[1].Name) {
 		t.Fatalf("health: %v", err)
 	}
 	err := x.Run(context.Background())
@@ -150,6 +150,31 @@ func TestRenewalPausesWhenTheClusterIsNotHealthy(t *testing.T) {
 	rw.stopped = ""
 	if err := x.Run(context.Background()); err != nil {
 		t.Fatalf("healthy cluster: %v", err)
+	}
+}
+
+func TestRenewalWaitsForARunningBackup(t *testing.T) {
+	rw, nodes := newRotWorld(t)
+	if len(rw.c.With(spec.RoleRepo)) == 0 {
+		t.Skip("the test cluster has no backup repository")
+	}
+	root, _ := ca.New("test CA")
+	rw.backup = "full"
+	x := &CertReissue{Cluster: rw.c, Nodes: nodes, Probe: rw, CA: root, Patroni: rotPatroni{rw, ""}, HealthGate: true,
+		Options: Options{PollInterval: time.Millisecond, EtcdTimeout: time.Second}}
+	err := x.Run(context.Background())
+	var paused *ErrPaused
+	if !errors.As(err, &paused) || !strings.Contains(err.Error(), "full backup runs") {
+		t.Fatalf("want a pause for the backup, got %v", err)
+	}
+	for _, l := range rw.log {
+		if strings.HasPrefix(l, "files ") {
+			t.Fatalf("certificates written during a backup: %v", rw.log)
+		}
+	}
+	rw.backup = ""
+	if err := x.Run(context.Background()); err != nil {
+		t.Fatalf("after the backup: %v", err)
 	}
 }
 

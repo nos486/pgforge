@@ -449,7 +449,8 @@ async function loadScheduled() {
   try {
     const r = await api("GET", base("/scheduled"));
     const w = r.windows || [];
-    $("windowMsg").textContent = w.length === 0 ? "No maintenance window: add maintenance.windows to the spec to schedule restarts." :
+    if (typeof fillWindowForm === "function") fillWindowForm(w);
+    $("windowMsg").textContent = w.length === 0 ? "No maintenance window: certificates are not renewed automatically and restarts cannot be scheduled. Set one below." :
       "Maintenance windows (" + r.timezone + "): " + w.join("; ") + ". " +
       (r.open ? "A window is open until " + new Date(r.open_until).toLocaleString() + "." : (r.next_window ? "Next: " + new Date(r.next_window).toLocaleString() + "." : ""));
     $("rollingWinBtn").disabled = w.length === 0;

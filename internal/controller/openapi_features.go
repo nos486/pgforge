@@ -55,6 +55,8 @@ var featureDocs = map[string]routeDoc{
 	"GET /api/v1/clusters/{name}/secrets": {Tag: "security", Summary: "Managed secrets (never their values): purpose, last rotation, age, state"},
 	"POST /api/v1/clusters/{name}/secrets/{secret}/rotate": {Tag: "security", Summary: "Rotate one secret, or `all` in the safe order, with a check and rollback",
 		Reason: true, Job: true},
+	"PUT /api/v1/clusters/{name}/maintenance": {Tag: "config", Summary: "Set the maintenance windows (scheduled restarts and certificate renewal run only inside them); controller-only, no rollout needed",
+		Body: "`{windows: [\"sat 03:00-05:00\"]}` (cluster time zone; empty removes them)", Reason: true},
 	"GET /api/v1/clusters/{name}/certs": {Tag: "security", Summary: "Every certificate on every node and the internal CA, with days left"},
 	"POST /api/v1/clusters/{name}/certs/reissue": {Tag: "security", Summary: "Re-issue leaf certificates one server at a time with rolling reloads",
 		Body: "`{nodes?: [...], all?: true, within_days?: 60}`", Reason: true, Job: true},

@@ -517,6 +517,10 @@ func Propose(in SetupRequest) (*Proposal, error) {
 		note("Memory settings are sized for %d GB of RAM, the smallest database server.", (minRAM+512)/1024)
 	}
 	c.ApplyDefaults()
+	if len(c.Maintenance.Windows) == 0 {
+		c.Maintenance.Windows = []string{spec.DefaultMaintenanceWindow}
+		note("Maintenance window: Saturdays 03:00-05:00 (%s). Certificate renewal and scheduled restarts run only then; change it on the Overview page.", c.Timezone)
+	}
 	if sh := in.Shared; sh != nil && sh.Roles[spec.RoleRepo] && slices.Contains(roles[ctl.IP], spec.RoleRepo) {
 		c.Backup.OwnInstance = true
 		for sh.BackupPorts[c.Network.Ports.PgBackRest] {

@@ -51,6 +51,11 @@ func TestProposeValid(t *testing.T) {
 		if len(p.Notes) == 0 {
 			t.Errorf("n=%d: no notes", n)
 		}
+		// A maintenance window, so certificates renew without anyone setting one.
+		if w := p.Spec.Maintenance.Windows; len(w) != 1 || w[0] != spec.DefaultMaintenanceWindow ||
+			!strings.Contains(strings.Join(p.Notes, " "), "Maintenance window") {
+			t.Errorf("n=%d: window %v", n, w)
+		}
 	}
 }
 

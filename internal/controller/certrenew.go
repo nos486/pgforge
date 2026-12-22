@@ -225,8 +225,8 @@ func (s *Server) RenewCerts(ctx context.Context, name string) RenewStatus {
 	api := patroniFor(conn)(secrets["patroni_rest"])
 	x := &orchestrator.CertReissue{Cluster: c, Nodes: conn.Nodes, Probe: conn.Probe, CA: s.CA, Targets: due,
 		Patroni: api, HealthGate: true, Options: s.ApplyOptions}
-	if err := x.Healthy(ctx); err != nil {
-		st.State, st.Detail = "postponed", "the cluster is not healthy: "+err.Error()
+	if err := x.Ready(ctx); err != nil {
+		st.State, st.Detail = "postponed", err.Error()
 		return st
 	}
 	reason := "automatic renewal: certificates past two thirds of their life on " + strings.Join(due, ", ")
