@@ -128,7 +128,7 @@ func (s *Server) rolloutJob(ctx context.Context, c *spec.Cluster, name string, v
 		return nil, err
 	}
 
-	ro := &orchestrator.Rollout{Cluster: c, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets, Options: s.ApplyOptions, HTTP: conn.HTTP}
+	ro := &orchestrator.Rollout{Cluster: c, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets, Options: s.ApplyOptions, HTTP: conn.HTTP, Certs: conn.Certs}
 	ro.Patroni = conn.Patroni
 	if ro.Patroni == nil && conn.HTTP != nil {
 		ro.Patroni = &patroni.Client{HTTP: conn.HTTP, Username: "patroni", Password: secrets["patroni_rest"]}
@@ -201,7 +201,8 @@ func (s *Server) launchJob(ctx context.Context, who, kind, name string, version 
 		s.jobs.mu.Unlock()
 	}
 	go func() {
-		primary, err := run(context.Background(), emit)
+		var stored storedVersions
+		primary, err := run(context.WithValue(context.Background(), storedKey{}, &stored), emit)
 		result := "ok"
 		if err != nil {
 			result = "failed: " + err.Error()
@@ -211,6 +212,9 @@ func (s *Server) launchJob(ctx context.Context, who, kind, name string, version 
 		// The identity fields never change after creation; record the
 		// annotation before the job shows as finished.
 		s.recordApply(Job{ID: job.ID, Kind: kind, Cluster: name, Version: version, Actor: job.Actor, Reason: reason, Started: job.Started}, now, err)
+		if err == nil {
+			s.linkApplied(stored)
+		}
 		s.jobs.mu.Lock()
 		job.Running, job.Finished, job.Primary = false, &now, primary
 		if err != nil {

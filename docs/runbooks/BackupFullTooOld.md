@@ -2,7 +2,7 @@
 
 > No successful full backup in the last 8 days.
 
-**Severity:** critical · **Fires when:** the newest successful full backup on a repository (`repo` label) is older than 8 days, or none exists, for 1h · **Plan:** §11.17
+**Severity:** critical · **Fires when:** the newest successful full backup on a repository (`repo` label) is older than 8 days, or none exists, for 1h; not on a DR standby site · **Plan:** §11.17
 
 ## What it means
 

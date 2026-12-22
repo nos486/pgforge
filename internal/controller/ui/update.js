@@ -179,6 +179,14 @@ async function planUpdate(query, body, title) {
   }));
 }
 
+// imageCell lists images with short digests; the full references are the title.
+function imageCell(all) {
+  const refs = [...new Set(all)];
+  const td = el("td", refs.map((r) => r.replace(/@sha256:([0-9a-f]{12})[0-9a-f]+/, "@$1…")).join(", "));
+  td.title = refs.join("\n");
+  return td;
+}
+
 async function loadServices() {
   const tb = $("updServices").querySelector("tbody");
   try {
@@ -196,7 +204,7 @@ async function loadServices() {
       const tr = el("tr");
       tr.append(el("td", s.server), el("td", s.project),
         el("td", s.state, s.state === "current" ? "ok" : (s.state === "unknown" ? "muted" : "warn")),
-        el("td", (s.running || []).join(", ") || s.error || ""), el("td", s.want.join(", ")));
+        s.running && s.running.length ? imageCell(s.running) : el("td", s.error || ""), imageCell(s.want));
       return tr;
     }));
   } catch (e) {

@@ -144,7 +144,7 @@ function toast(msg, cls) {
 // The status line lives on the cluster overview; elsewhere its news shows as a toast.
 new MutationObserver(() => {
   const m = $("statusMsg");
-  if (m.textContent && m.offsetParent === null && /\b(err|ok|warn)\b/.test(m.className)) toast(m.textContent, m.className);
+  if (m.textContent && !$("reasonDlg").open && m.offsetParent === null && /\b(err|ok|warn)\b/.test(m.className)) toast(m.textContent, m.className);
 }).observe($("statusMsg"), { childList: true, characterData: true, subtree: true });
 
 new MutationObserver(() => {
@@ -228,7 +228,18 @@ function paletteOpen() {
 $("paletteBtn").addEventListener("click", paletteOpen);
 $("paletteInput").addEventListener("input", paletteFill);
 $("paletteInput").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && $("paletteList").firstChild) $("paletteList").firstChild.click();
+  const list = [...$("paletteList").children];
+  const at = list.findIndex((li) => li.className === "on");
+  if (e.key === "Enter") {
+    // Closing the dialog gives the focus back to the last button; without
+    // this the same Enter would press it.
+    e.preventDefault();
+    if (list[at]) list[at].click();
+  } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && list.length) {
+    e.preventDefault();
+    list[at].className = "";
+    list[(at + (e.key === "ArrowDown" ? 1 : list.length - 1)) % list.length].className = "on";
+  }
 });
 document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); paletteOpen(); }
