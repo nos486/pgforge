@@ -5,7 +5,7 @@
 // selectCluster of app.js.
 
 const PAGES = {
-  "f:clusters": "Clusters", "f:alerts": "Alerts", "f:approvals": "Approvals", "f:registry": "Registry",
+  "f:clusters": "Clusters", "f:alerts": "Alerts", "f:approvals": "Approvals", "f:registry": "Registry", "f:writes": "Write distribution",
   "f:audit": "Audit log", "f:users": "Users and access", "f:account": "My account",
   "c:overview": "Overview", "c:monitoring": "Monitoring", "c:activity": "Activity and locks",
   "c:queries": "Query insights", "c:config": "Configuration", "c:tuning": "Server settings", "c:databases": "Databases and users",

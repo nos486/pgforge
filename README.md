@@ -97,6 +97,7 @@ Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer 
 | Route | Purpose |
 | --- | --- |
 | `POST /api/v1/validate` | Check a spec (YAML/JSON): topology rules, parameters, memory bar |
+| `GET /api/v1/write-load?range=24h` | Write distribution: WAL, rows and size of every database per cluster, how busy each primary is (disk, CPU) and a conclusion. In the panel under Fleet when there are two or more clusters |
 | `POST /api/v1/preview` | Wizard review: validation, spec with defaults, YAML, rendered files per node, DCS patch and ports, without storing anything |
 | `PUT /api/v1/clusters/{name}` | Store a new desired-state version; `If-Match: <base version>` and `X-PGForge-Reason` are required. Clusters may share only their controller server, and only one of them may have more roles there (such as `repo`): any other shared server, or a VIP in use by another cluster, is a blocker |
 | `GET /api/v1/clusters/{name}/plan` | Plan: rendered files per node (hash, owner, mode, required secrets) and the `PATCH /config` body |

@@ -10,6 +10,8 @@ var featureDocs = map[string]routeDoc{
 	// Overview and shared templates.
 	"GET /api/v1/overview": {Tag: "clusters", Summary: "Every cluster on one page: health, leader, lag, backups, drift, alerts, versions",
 		Query: []string{"live: 0 skips the live Patroni and agent reads and answers from the stored state only"}},
+	"GET /api/v1/write-load": {Tag: "clusters", Summary: "Write distribution: how much each database of each cluster writes, how busy each primary is, and what that suggests",
+		Query: []string{"range: 1h, 24h (default), 7d or 30d"}},
 	"GET /api/v1/templates/{tname}/sync": {Tag: "templates", Summary: "Which clusters follow a shared template and how far each one differs from it"},
 	"PUT /api/v1/templates/{tname}/shared": {Tag: "templates", Summary: "Mark a template shared (clusters may follow it) or private",
 		Body: "`{shared: true|false}`", Reason: true},
