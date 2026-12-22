@@ -43,7 +43,7 @@ groups:
         for: 24h
         labels: { severity: info, cluster: "{{ $c }}" }
         annotations: { summary: "{{ "{{ $labels.node }}" }} has waited over a day for a restart", runbook_url: "{{ $rb }}/PatroniPendingRestart" }
-{{- if ne .C.Replication.SynchronousMode "off" }}
+{{- if and (ne .C.Replication.SynchronousMode "off") (ge .C.SyncCandidates 2) }}
       - alert: PgSyncDegraded
         expr: (sum({__name__=~"patroni_(sync|quorum)_standby",cluster="{{ $c }}"}) < 1 or absent(patroni_sync_standby{cluster="{{ $c }}"})) {{ $primarySite }}
         for: 1m
@@ -59,9 +59,9 @@ groups:
         for: 30s
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "Patroni in {{ $c }} runs in failsafe mode: etcd is not reachable", runbook: "11.12", runbook_url: "{{ $rb }}/PatroniFailsafeActive" }
-{{- if gt (len .DB) 1 }}
+{{- if gt (len .Promotable) 1 }}
       - alert: PatroniNoFailoverCandidate
-        expr: count(pgforge_pg_in_recovery{cluster="{{ $c }}"} == 0) > 0 unless on () count(pgforge_pg_replica_lag_bytes{cluster="{{ $c }}",replica=~"{{ names .DB }}"} <= {{ .C.Replication.MaxLagOnFailover }}) > 0
+        expr: count(pgforge_pg_in_recovery{cluster="{{ $c }}"} == 0) > 0 unless on () count(pgforge_pg_replica_lag_bytes{cluster="{{ $c }}",replica=~"{{ names .Promotable }}"} <= {{ .C.Replication.MaxLagOnFailover }}) > 0
         for: 5m
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "No replica of {{ $c }} could take over from the primary", runbook: "11.3", runbook_url: "{{ $rb }}/PatroniNoFailoverCandidate" }
@@ -76,7 +76,7 @@ groups:
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "PostgreSQL on {{ "{{ $labels.node }}" }} is not reachable", runbook: "11.4", runbook_url: "{{ $rb }}/PgDown" }
       - alert: PgReplicationLagSeconds
-        expr: pg_replication_lag_seconds{cluster="{{ $c }}"} > 30
+        expr: pg_replication_lag_seconds{cluster="{{ $c }}"{{ if .Weak }},node!~"{{ names .Weak }}"{{ end }}} > 30
         for: 5m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "Replica {{ "{{ $labels.node }}" }} is {{ "{{ $value | humanizeDuration }}" }} behind", runbook: "11.1", runbook_url: "{{ $rb }}/PgReplicationLagSeconds" }
@@ -85,17 +85,29 @@ groups:
         for: 5m
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "Replica {{ "{{ $labels.node }}" }} is over 5 minutes behind", runbook: "11.1", runbook_url: "{{ $rb }}/PgReplicationLagSecondsCritical" }
+{{- if .C.HasArchive }}
       - alert: PgArchiveFailing
         expr: increase(pg_stat_archiver_failed_count{cluster="{{ $c }}"}[5m]) > 0
         for: 5m
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "WAL archiving fails on {{ "{{ $labels.node }}" }}", runbook: "11.9", runbook_url: "{{ $rb }}/PgArchiveFailing" }
+{{- end }}
 {{- if .SlotAlertBytes }}
       - alert: PgSlotRetainedBytes
-        expr: max by (node, slot) (pgforge_pg_replication_slot_retained_bytes{cluster="{{ $c }}"}) > {{ .SlotAlertBytes }}
+        expr: max by (node, slot) (pgforge_pg_replication_slot_retained_bytes{cluster="{{ $c }}"} unless on (node, slot) pgforge_replica_wal_left_bytes{cluster="{{ $c }}"}) > {{ .SlotAlertBytes }}
         for: 10m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "Slot {{ "{{ $labels.slot }}" }} on {{ "{{ $labels.node }}" }} keeps over 80% of max_slot_wal_keep_size", runbook: "11.24", runbook_url: "{{ $rb }}/PgSlotRetainedBytes" }
+      - alert: ReplicaWalLow
+        expr: (pgforge_replica_wal_left_bytes{cluster="{{ $c }}"} < {{ .SlotShare 40 }}) or (pgforge_replica_wal_left_seconds{cluster="{{ $c }}"} < 7200)
+        for: 5m
+        labels: { severity: warning, cluster: "{{ $c }}" }
+        annotations: { summary: "Replica {{ "{{ $labels.slot }}" }} is behind, and {{ "{{ $labels.node }}" }} removes the WAL it needs soon", runbook: "11.8", runbook_url: "{{ $rb }}/ReplicaWalLow" }
+      - alert: ReplicaWalLowCritical
+        expr: (pgforge_replica_wal_left_bytes{cluster="{{ $c }}"} < {{ .SlotShare 15 }}) or (pgforge_replica_wal_left_seconds{cluster="{{ $c }}"} < 1800)
+        for: 2m
+        labels: { severity: critical, cluster: "{{ $c }}" }
+        annotations: { summary: "Replica {{ "{{ $labels.slot }}" }} is about to lose the WAL it needs from {{ "{{ $labels.node }}" }}", runbook: "11.8", runbook_url: "{{ $rb }}/ReplicaWalLowCritical" }
 {{- end }}
       - alert: PgConnectionsUsage
         expr: sum by (node) (pg_stat_activity_count{cluster="{{ $c }}"}) / on (node) max by (node) (pg_settings_max_connections{cluster="{{ $c }}"}) > 0.8
@@ -126,8 +138,13 @@ groups:
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "PostgreSQL on {{ "{{ $labels.node }}" }} restarted outside a PGForge job", runbook: "11.4", runbook_url: "{{ $rb }}/PgUnexpectedRestart" }
 {{- if gt (len .DB) 1 }}
+      - alert: ReplicaWalMissing
+        expr: pgforge_replica_streamable{cluster="{{ $c }}"} == 0
+        for: 1m
+        labels: { severity: critical, cluster: "{{ $c }}" }
+        annotations: { summary: "Replica {{ "{{ $labels.slot }}" }} needs WAL that {{ "{{ $labels.node }}" }} has removed{{ if .C.HasArchive }}: it must catch up from the backup repository{{ else }}: it needs a rebuild{{ end }}", runbook: "11.8", runbook_url: "{{ $rb }}/ReplicaWalMissing" }
       - alert: PgReplicationLagBytes
-        expr: pgforge_pg_replica_lag_bytes{cluster="{{ $c }}",replica=~"{{ names .DB }}"} > 64 * 1024 * 1024
+        expr: pgforge_pg_replica_lag_bytes{cluster="{{ $c }}",replica=~"{{ names .Strong }}"} > 64 * 1024 * 1024
         for: 5m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "Replica {{ "{{ $labels.replica }}" }} of {{ $c }} is {{ "{{ $value | humanize1024 }}" }}B behind the primary", runbook: "11.1", runbook_url: "{{ $rb }}/PgReplicationLagBytes" }
@@ -136,11 +153,13 @@ groups:
         for: 5m
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "Replica {{ "{{ $labels.replica }}" }} of {{ $c }} is {{ "{{ $value | humanize1024 }}" }}B behind the primary", runbook: "11.1", runbook_url: "{{ $rb }}/PgReplicationLagBytesCritical" }
+{{- if gt (len .Strong) 1 }}
       - alert: PgReplicaCountLow
-        expr: (count(pgforge_pg_replica_lag_bytes{cluster="{{ $c }}",replica=~"{{ names .DB }}"}) or vector(0)) < {{ dec (len .DB) }} and on () count(pgforge_pg_in_recovery{cluster="{{ $c }}"} == 0) > 0
+        expr: (count(pgforge_pg_replica_lag_bytes{cluster="{{ $c }}",replica=~"{{ names .Strong }}"}) or vector(0)) < {{ dec (len .Strong) }} and on () count(pgforge_pg_in_recovery{cluster="{{ $c }}"} == 0) > 0
         for: 5m
         labels: { severity: warning, cluster: "{{ $c }}" }
-        annotations: { summary: "{{ $c }} has {{ "{{ $value }}" }} streaming replicas instead of {{ dec (len .DB) }}", runbook: "11.7", runbook_url: "{{ $rb }}/PgReplicaCountLow" }
+        annotations: { summary: "{{ $c }} has {{ "{{ $value }}" }} streaming replicas instead of {{ dec (len .Strong) }}", runbook: "11.7", runbook_url: "{{ $rb }}/PgReplicaCountLow" }
+{{- end }}
 {{- end }}
       - alert: PgSyncRepWaiters
         expr: pgforge_pg_sync_waiters{cluster="{{ $c }}"} > 0
@@ -153,7 +172,7 @@ groups:
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "Queries on replica {{ "{{ $labels.node }}" }} are cancelled by recovery conflicts", runbook: "11.21", runbook_url: "{{ $rb }}/PgRecoveryConflicts" }
       - alert: PgSlotInactive
-        expr: pgforge_pg_replication_slot_active{cluster="{{ $c }}"} == 0 and on (node) pgforge_pg_in_recovery{cluster="{{ $c }}"} == 0
+        expr: {{ if .Weak }}(pgforge_pg_replication_slot_active{cluster="{{ $c }}",slot!~"{{ slots .Weak }}"} == 0 or max_over_time(pgforge_pg_replication_slot_active{cluster="{{ $c }}",slot=~"{{ slots .Weak }}"}[1h]) == 0){{ else }}pgforge_pg_replication_slot_active{cluster="{{ $c }}"} == 0{{ end }} and on (node) pgforge_pg_in_recovery{cluster="{{ $c }}"} == 0
         for: 10m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "Nobody reads slot {{ "{{ $labels.slot }}" }} on {{ "{{ $labels.node }}" }}", runbook: "11.8", runbook_url: "{{ $rb }}/PgSlotInactive" }
@@ -161,11 +180,13 @@ groups:
         expr: pgforge_pg_replication_slot_lost{cluster="{{ $c }}"} == 1
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "Slot {{ "{{ $labels.slot }}" }} on {{ "{{ $labels.node }}" }} lost WAL its consumer needs", runbook: "11.8", runbook_url: "{{ $rb }}/PgSlotLost" }
+{{- if .C.HasArchive }}
       - alert: PgArchiveLagSeconds
         expr: pgforge_pg_archive_oldest_ready_seconds{cluster="{{ $c }}"} > 600
         for: 5m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "WAL on {{ "{{ $labels.node }}" }} waits {{ "{{ $value | humanizeDuration }}" }} to be archived", runbook: "11.9", runbook_url: "{{ $rb }}/PgArchiveLagSeconds" }
+{{- end }}
       - alert: PgWalDirSize
         expr: pgforge_pg_wal_dir_bytes{cluster="{{ $c }}"} / pgforge_pg_wal_fs_size_bytes{cluster="{{ $c }}"} > 0.7
         for: 5m
@@ -308,12 +329,12 @@ groups:
         for: 30s
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "Every HAProxy of {{ $c }} is down", runbook: "11.13", runbook_url: "{{ $rb }}/HaproxyAllDown" }
-{{- if gt (len .DB) 1 }}
+{{- if gt (len .Strong) 1 }}
       - alert: HaproxyRoPoolDegraded
-        expr: haproxy_backend_active_servers{cluster="{{ $c }}",proxy="pg_ro_replicas"} < {{ dec (len .DB) }}
+        expr: haproxy_backend_active_servers{cluster="{{ $c }}",proxy="pg_ro_replicas"} < {{ dec (len .Strong) }}
         for: 5m
         labels: { severity: warning, cluster: "{{ $c }}" }
-        annotations: { summary: "HAProxy on {{ "{{ $labels.node }}" }} has {{ "{{ $value }}" }} of {{ dec (len .DB) }} replicas for read-only clients", runbook: "11.13", runbook_url: "{{ $rb }}/HaproxyRoPoolDegraded" }
+        annotations: { summary: "HAProxy on {{ "{{ $labels.node }}" }} has {{ "{{ $value }}" }} of {{ dec (len .Strong) }} replicas for read-only clients", runbook: "11.13", runbook_url: "{{ $rb }}/HaproxyRoPoolDegraded" }
 {{- end }}
       - alert: HaproxySessionsHigh
         expr: haproxy_frontend_current_sessions{cluster="{{ $c }}",proxy=~"pg_rw|pg_ro"} / haproxy_frontend_limit_sessions{cluster="{{ $c }}",proxy=~"pg_rw|pg_ro"} > 0.8
@@ -578,6 +599,11 @@ groups:
   - name: {{ $c }}-config
     interval: 15s
     rules:
+      - alert: LogicalBackupFailed
+        expr: pgforge_logical_backup_last_run_ok{cluster="{{ $c }}"} == 0
+        for: 1m
+        labels: { severity: warning, cluster: "{{ $c }}" }
+        annotations: { summary: "The last table or database backup of schedule {{ "{{ $labels.schedule }}" }} failed in {{ $c }}", runbook: "11.6", runbook_url: "{{ $rb }}/LogicalBackupFailed" }
       - alert: ConfigApplyFailed
         expr: pgforge_config_last_apply_ok{cluster="{{ $c }}"} == 0
         labels: { severity: warning, cluster: "{{ $c }}" }
