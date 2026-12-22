@@ -375,7 +375,7 @@ func (s *Server) putReplication(w http.ResponseWriter, r *http.Request) {
 	}
 	view.Version = row.Version
 	plan := pgconfig.Diff(old, cur, s.Catalogs[cur.PGMajor])
-	rep := s.report(cur)
+	rep := s.report(r.Context(), cur)
 	blocked := rep.Blocked || plan.Blocked()
 	if ch.WALLimit != nil || ch.ArchiveQueue != nil {
 		// A limit that already does not fit must not stop other changes.
