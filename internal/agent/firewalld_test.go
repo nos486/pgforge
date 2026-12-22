@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -85,7 +86,7 @@ func TestFirewalldRollbackRemovesNewPolicy(t *testing.T) {
 	if err := o.ApplyFirewall(context.Background(), FirewallRequest{ConfirmSeconds: 1, Backend: "firewalld"}); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(1500 * time.Millisecond)
+	waitRollback(t, func() bool { return slices.Contains(x.lines(), "nft -f -") })
 	if _, err := os.Stat(policy); !os.IsNotExist(err) {
 		t.Fatal("unconfirmed policy is still in place")
 	}
@@ -108,6 +109,18 @@ func TestFirewalldRollbackRemovesNewPolicy(t *testing.T) {
 	}
 }
 
+// waitRollback waits for the last step of a rollback. The timer runs after one
+// second, but its writes are synced to disk, which can take seconds on a busy
+// machine.
+func waitRollback(t *testing.T, done func() bool) {
+	t.Helper()
+	for end := time.Now().Add(30 * time.Second); !done(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the rollback did not finish")
+		}
+	}
+}
+
 func TestFirewalldRollbackRestoresPreviousPolicy(t *testing.T) {
 	x := &fakeExec{out: loaded()}
 	x.fail = map[string]error{"nft list table": errors.New("no such table")}
@@ -120,7 +133,7 @@ func TestFirewalldRollbackRestoresPreviousPolicy(t *testing.T) {
 	if err := o.ApplyFirewall(context.Background(), FirewallRequest{ConfirmSeconds: 1, Backend: "firewalld"}); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(1500 * time.Millisecond)
+	waitRollback(t, func() bool { return count(x.lines(), fwCall+"reload") == 2 })
 	if b, _ := os.ReadFile(policy); string(b) != string(old) {
 		t.Fatalf("previous policy not restored: %s", b)
 	}

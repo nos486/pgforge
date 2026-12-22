@@ -157,7 +157,7 @@ func (o *Ops) MigrationCopyStart(r MigrationCopyRequest) error {
 		Src:      pgcopy.DB{Tool: sourceTool(r.Source), Name: r.Source.Database},
 		Dst:      pgcopy.DB{Tool: targetTool, Name: r.Database},
 		Admin:    pgcopy.DB{Tool: targetTool, Name: "postgres"},
-		SourceID: r.Source.migrationID(), Opt: r.Options, Pause: o.migrationPause,
+		SourceID: r.Source.migrationID(), SubConn: r.Source.conninfo() + " password=" + conninfoValue(r.Source.Password) + " keepalives_idle=30 keepalives_interval=10 keepalives_count=3", Opt: r.Options, Pause: o.migrationPause,
 	}
 	e.Init()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -228,7 +228,8 @@ func (o *Ops) MigrationCopyAction(ctx context.Context, a MigrationAction) error 
 	if running {
 		return errors.New("stop the migration first")
 	}
-	if err := pgmigrate.Forget(ctx, pgcopy.DB{Tool: targetTool, Name: a.Database}); err != nil {
+	err := pgmigrate.Forget(ctx, pgcopy.DB{Tool: targetTool, Name: a.Database})
+	if err != nil && !pgmigrate.SlotLeft(err) {
 		return err
 	}
 	migrationRunsMu.Lock()
@@ -236,7 +237,7 @@ func (o *Ops) MigrationCopyAction(ctx context.Context, a MigrationAction) error 
 	if migrationRuns[a.Database] == m {
 		delete(migrationRuns, a.Database)
 	}
-	return nil
+	return err
 }
 
 func (s *Server) migrateCopyRoutes(mux *http.ServeMux) {

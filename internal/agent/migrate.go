@@ -57,12 +57,15 @@ func (m *MigrationSource) Validate() error {
 	return nil
 }
 
+// conninfoValue quotes a value of a connection string.
+func conninfoValue(v string) string {
+	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(v) + "'"
+}
+
 // conninfo has no password: that goes over stdin, so it never shows in a
 // process list.
 func (m MigrationSource) conninfo() string {
-	q := func(v string) string {
-		return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(v) + "'"
-	}
+	q := conninfoValue
 	return fmt.Sprintf("host=%s port=%d dbname=%s user=%s sslmode=%s connect_timeout=10 application_name=pgforge-migration",
 		q(m.Host), m.Port, q(m.Database), q(m.User), m.SSLMode)
 }

@@ -81,6 +81,9 @@ func (e *Engine) lastCopy(ctx context.Context, o SwitchOptions) error {
 			return errors.New("the source keeps changing: something still writes to it")
 		}
 	}
+	if err := e.catchUp(ctx); err != nil {
+		return err
+	}
 	e.step("setting the sequences")
 	if err := e.sequences(ctx); err != nil {
 		return err
@@ -182,6 +185,12 @@ func (e *Engine) complete(ctx context.Context) error {
 		if n := what + ": " + plainErr(err); !slices.Contains(e.run.Notes, n) {
 			e.run.Notes = append(e.run.Notes, n)
 		}
+	}
+	if err := dropSubscription(ctx, e.Dst); err != nil {
+		if !SlotLeft(err) {
+			return err
+		}
+		note("logical replication", err)
 	}
 	e.step("foreign keys and triggers")
 	for _, f := range e.run.Foreign {
