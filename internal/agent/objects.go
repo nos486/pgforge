@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/nos486/pgforge/internal/spec"
 )
 
 // Databases, roles and extensions (plan §7.3 Extensions page, wizard step 8
@@ -111,7 +113,7 @@ func roleOK(n string) error {
 	if n == "" || !validName(n) || strings.HasPrefix(n, "pg_") {
 		return fmt.Errorf("invalid role name %q", n)
 	}
-	if ProtectedRoles[n] {
+	if ProtectedRoles[n] || strings.HasPrefix(n, spec.EntryRolePrefix) {
 		return fmt.Errorf("role %s is managed by PGForge", n)
 	}
 	return nil
@@ -169,6 +171,8 @@ func ObjectSQL(op ObjectOp) (db, sql string, err error) {
 		return nil
 	}
 	switch op.Op {
+	case "entry_role":
+		return entryRoleSQL(op)
 	case "create_role", "alter_role", "set_password", "drop_role":
 		if err := roleOK(op.Name); err != nil {
 			return "", "", err

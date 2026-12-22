@@ -524,6 +524,7 @@ func (x *CertReissue) server(ctx context.Context, r *Rollout, s spec.Server) err
 			}
 			return nil
 		}},
+		{"/app/" + spec.EntryProject + "/config/certs/", spec.EntryProject, "short restart", func() error { return n.RestartContainer(ctx, spec.EntryProject) }},
 		{"/app/haproxy/config/certs/", "haproxy", "validated reload", func() error { return n.ReloadHAProxy(ctx) }},
 	}
 	if p := r.Cluster.RepoProject(); r.Cluster.RepoInstance() != "" {

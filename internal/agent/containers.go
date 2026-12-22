@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/nos486/pgforge/internal/spec"
 )
 
 // Restartable are the containers the controller may restart one at a time
 // during a component rollout (plan §8b.7). PostgreSQL is restarted through
 // Patroni only.
-var Restartable = map[string]bool{"etcd": true, "pgbouncer": true, "keepalived": true, "pgbackrest": true, "pgbackrest-server": true}
+var Restartable = map[string]bool{"etcd": true, "pgbouncer": true, "keepalived": true, "pgbackrest": true, "pgbackrest-server": true, spec.EntryProject: true}
 
 // RestartContainer restarts one allow-listed container and waits until it runs.
 func (o *Ops) RestartContainer(ctx context.Context, name string) error {
@@ -39,6 +41,9 @@ func (o *Ops) RestartContainer(ctx context.Context, name string) error {
 func (o *Ops) ReloadPgBouncer(ctx context.Context) error {
 	return o.signal(ctx, "pgbouncer", "HUP")
 }
+
+// ReloadEntry is ReloadPgBouncer for the pooler of the shared address.
+func (o *Ops) ReloadEntry(ctx context.Context) error { return o.signal(ctx, spec.EntryProject, "HUP") }
 
 // RegistryGC runs the internal registry's garbage collection on the
 // controller host (plan §13b.4) and restarts the registry, whose blob

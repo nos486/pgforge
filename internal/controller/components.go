@@ -38,6 +38,8 @@ func rolloutAction(path string, prev, cur []byte) string {
 		return "PgBouncer reload (SIGHUP), one node at a time"
 	case path == "/app/pgbouncer/config/userlist.txt":
 		return "PgBouncer reload (SIGHUP)"
+	case strings.HasPrefix(path, "/app/"+spec.EntryProject+"/config/"):
+		return "the shared address loads its new routes (SIGHUP); other databases are not touched"
 	case path == "/app/haproxy/config/haproxy.cfg":
 		return "haproxy -c, hitless reload, VIP holder last; the previous file returns if pg_rw has no server UP"
 	case path == "/app/keepalived/config/keepalived.conf":

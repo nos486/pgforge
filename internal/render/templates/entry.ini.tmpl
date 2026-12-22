@@ -1,0 +1,49 @@
+; Rendered by PGForge: the shared address (entry.enabled). It sends each
+; database to the VIP of its cluster and asks that cluster for the password
+; verifier of the user, so no application password is stored here. The pool
+; modes are those of the clusters: session stays session.
+{{- $home := printf "host=%s port=%d" .C.Network.VIP .P.RW }}
+[databases]
+{{ entryAlias .C.Name }} = {{ $home }} dbname=postgres auth_user={{ entryRole .C.Name }} auth_dbname={{ entryAlias .C.Name }} pool_mode=transaction
+{{- range .C.EntryTargets }}
+{{ entryAlias .Cluster }} = host={{ .Host }} port={{ .Port }} dbname=postgres auth_user={{ entryRole .Cluster }} auth_dbname={{ entryAlias .Cluster }} pool_mode=transaction
+{{- end }}
+{{- range .C.Entry.Routes }}
+{{ .Database }} = host={{ .Host }} port={{ .Port }} auth_user={{ entryRole .Cluster }} auth_dbname={{ entryAlias .Cluster }}{{ if .PoolSize }} pool_size={{ .PoolSize }}{{ end }}{{ if .PoolMode }} pool_mode={{ .PoolMode }}{{ end }}
+{{- end }}
+{{- range .EntryOwn }}
+{{ .Name }} = {{ $home }} auth_user={{ entryRole $.C.Name }} auth_dbname={{ entryAlias $.C.Name }}{{ if .PoolSize }} pool_size={{ .PoolSize }}{{ end }}{{ if .PoolMode }} pool_mode={{ .PoolMode }}{{ end }}
+{{- end }}
+* = {{ $home }} auth_user={{ entryRole .C.Name }} auth_dbname={{ entryAlias .C.Name }}
+
+[pgbouncer]
+listen_addr = {{ .S.IP }}
+listen_port = {{ .EntryPoolPort }}
+unix_socket_dir =
+auth_type = scram-sha-256
+auth_file = /etc/pgbouncer/userlist.txt
+auth_query = SELECT usename, passwd FROM pgforge.user_lookup($1)
+pool_mode = {{ .C.PgBouncer.PoolMode }}
+max_client_conn = {{ .C.Entry.MaxClientConn }}
+default_pool_size = {{ .C.PgBouncer.DefaultPoolSize }}
+reserve_pool_size = {{ .C.PgBouncer.ReservePoolSize }}
+max_prepared_statements = {{ .C.PgBouncer.MaxPreparedStatements }}
+server_lifetime = {{ .C.PgBouncer.ServerLifetime }}
+server_idle_timeout = {{ .C.PgBouncer.ServerIdleTimeout }}
+server_login_retry = 2
+server_connect_timeout = 5
+query_wait_timeout = {{ .C.Entry.QueryWaitTimeout }}
+; notice a VIP that moved without closing its connections
+tcp_keepalive = 1
+tcp_keepidle = 10
+tcp_keepintvl = 5
+tcp_keepcnt = 3
+tcp_user_timeout = 15000
+client_tls_sslmode = require
+client_tls_cert_file = /etc/pgbouncer/certs/server.crt
+client_tls_key_file = /etc/pgbouncer/certs/server.key
+client_tls_ca_file = /etc/pgbouncer/certs/ca.crt
+server_tls_sslmode = verify-ca
+server_tls_ca_file = /etc/pgbouncer/certs/ca.crt
+ignore_startup_parameters = extra_float_digits,options
+stats_users = pgforge_monitor

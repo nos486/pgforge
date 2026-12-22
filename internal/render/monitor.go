@@ -69,6 +69,9 @@ func monitorJob(d data, files []File) ([]byte, error) {
 				}
 			}
 		}
+		if d.S.Has(spec.RoleLB) && d.C.Entry.Enabled && !slices.Contains(j.Projects, spec.EntryProject) {
+			j.Projects = append(j.Projects, spec.EntryProject)
+		}
 		if d.S.Has(spec.RoleLB) && j.VIP == "" {
 			j.VIP = d.C.Network.VIP
 		}

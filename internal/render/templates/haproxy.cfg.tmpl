@@ -24,7 +24,7 @@ listen pg_rw
     bind {{ .C.Network.VIP }}:{{ .P.RW }}
     maxconn {{ .C.HAProxy.ListenMaxConn }}
 {{- if .C.HAProxy.AllowedNetworks }}
-    tcp-request connection reject if !{ src {{ joinsp .C.HAProxy.AllowedNetworks }} {{ joinsp .Controllers }} }
+    tcp-request connection reject if !{ src {{ joinsp .C.HAProxy.AllowedNetworks }} {{ joinsp .Controllers }}{{ range .EntryFrom }} {{ . }}{{ end }}{{ if .C.Entry.Enabled }} {{ .C.Network.VIP }}{{ end }} }
 {{- end }}
     option httpchk
     http-check send meth GET uri /primary
@@ -78,6 +78,21 @@ listen pg_rw_direct
     default-server inter {{ .C.HAProxy.CheckInterval }} fall 3 rise 2 on-marked-down shutdown-sessions {{ $chk }}
 {{- range .DB }}
     server {{ .Name }} {{ .IP }}:{{ $.P.Postgres }}
+{{- end }}
+{{- end }}
+{{- if .C.Entry.Enabled }}
+
+# ---------- shared address: its PgBouncer picks the cluster by database name ----------
+listen pg_entry
+    bind {{ .C.Network.VIP }}:{{ .C.Entry.Port }}
+    maxconn {{ .C.Entry.MaxClientConn }}
+{{- if .C.HAProxy.AllowedNetworks }}
+    tcp-request connection reject if !{ src {{ joinsp .C.HAProxy.AllowedNetworks }} {{ joinsp .Controllers }} }
+{{- end }}
+    default-server inter {{ .C.HAProxy.CheckInterval }} fastinter 1s downinter 2s fall 3 rise 2 on-marked-down shutdown-sessions check
+    server {{ .S.Name }} {{ .S.IP }}:{{ .EntryPoolPort }}
+{{- range .Peers }}
+    server {{ .Name }} {{ .IP }}:{{ $.EntryPoolPort }} backup
 {{- end }}
 {{- end }}
 

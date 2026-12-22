@@ -219,6 +219,9 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/pgbouncer/reload", func(w http.ResponseWriter, r *http.Request) {
 		s.reply(w, r, "pgbouncer reloaded", map[string]bool{"reloaded": true}, s.Ops.ReloadPgBouncer(r.Context()))
 	})
+	mux.HandleFunc("POST /v1/entry/reload", func(w http.ResponseWriter, r *http.Request) {
+		s.reply(w, r, "shared address reloaded", map[string]bool{"reloaded": true}, s.Ops.ReloadEntry(r.Context()))
+	})
 	mux.HandleFunc("POST /v1/host/memory", s.setHostMemory)
 	mux.HandleFunc("POST /v1/pg/sandbox", func(w http.ResponseWriter, r *http.Request) {
 		var req SandboxRequest
@@ -538,6 +541,12 @@ func (c *Client) RegistryGC(ctx context.Context) (string, error) {
 	var out map[string]string
 	err := c.do(ctx, http.MethodPost, "/v1/registry/gc", struct{}{}, &out)
 	return out["output"], err
+}
+
+// ReloadEntry sends SIGHUP to the pooler of the shared address.
+func (c *Client) ReloadEntry(ctx context.Context) error {
+	var out map[string]bool
+	return c.do(ctx, http.MethodPost, "/v1/entry/reload", struct{}{}, &out)
 }
 
 // ReloadPgBouncer sends SIGHUP to PgBouncer on the node.
