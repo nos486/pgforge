@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"sort"
 	"strconv"
@@ -255,11 +256,45 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	for _, rep := range reps {
 		fmt.Fprintf(w, "pgforge_config_drift_checked_timestamp_seconds{cluster=%q} %d\n", rep.Cluster, rep.CheckedAt.Unix())
 	}
+	s.jobMetrics(r.Context(), w)
 	s.writeCorrelationMetrics(r.Context(), w)
 	s.auditExportMetrics(w, r)
 	s.registryMetrics(w, r)
 	s.haMetrics(w)
 	s.gitopsMetrics(w)
+}
+
+// jobMetrics tells the alert rules which clusters have a job running (its
+// restarts are expected) and whether the last rollout worked.
+func (s *Server) jobMetrics(ctx context.Context, w io.Writer) {
+	names, err := s.Store.ListClusters(ctx)
+	if err != nil {
+		return
+	}
+	fmt.Fprint(w, "# HELP pgforge_job_running 1 while a job runs on the cluster.\n# TYPE pgforge_job_running gauge\n")
+	for _, c := range names {
+		s.jobs.mu.Lock()
+		_, running := s.jobs.active[c.Name]
+		s.jobs.mu.Unlock()
+		fmt.Fprintf(w, "pgforge_job_running{cluster=%q} %d\n", c.Name, b2i(running))
+	}
+	ok, err := s.Store.LastApplyOK(ctx)
+	if err != nil {
+		return
+	}
+	fmt.Fprint(w, "# HELP pgforge_config_last_apply_ok 1 if the newest finished configuration rollout succeeded.\n# TYPE pgforge_config_last_apply_ok gauge\n")
+	for _, c := range names {
+		if v, found := ok[c.Name]; found {
+			fmt.Fprintf(w, "pgforge_config_last_apply_ok{cluster=%q} %d\n", c.Name, b2i(v))
+		}
+	}
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 func sortedKinds(m map[string]int) []string {

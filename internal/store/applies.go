@@ -125,6 +125,19 @@ func (s *Store) SetApplyReport(ctx context.Context, job, status string, report [
 	return nil
 }
 
+// LastApplyOK tells, per cluster, whether the newest finished rollout worked.
+func (s *Store) LastApplyOK(ctx context.Context) (map[string]bool, error) {
+	l, err := scanApplies(s.db.QueryContext(ctx, `SELECT `+applyCols+` FROM applies a WHERE started=(SELECT MAX(started) FROM applies b WHERE b.cluster=a.cluster)`))
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, a := range l {
+		out[a.Cluster] = a.OK
+	}
+	return out, nil
+}
+
 // LatestApplies returns, per cluster, the newest successful rollout and the
 // newest finished report (for the controller's /metrics).
 func (s *Store) LatestApplies(ctx context.Context) (applied, reported map[string]Apply, err error) {
