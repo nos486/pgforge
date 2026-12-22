@@ -103,6 +103,7 @@ type Server struct {
 	drift    driftCache
 	probes   probeCache
 	pitr     pitrRequests
+	points   sync.Mutex // the list of restore points
 	vault    vaultState
 	images   imageCopies
 	drills   drillRuns

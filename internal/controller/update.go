@@ -786,6 +786,7 @@ func (s *Server) updateExtensions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, errors.New(msg))
 		return
 	}
+	who := actor(r)
 	s.startJob(w, r, "extension-update", c.Name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		ev := func(st orchestrator.Status, node, f string, a ...any) {
 			emit(orchestrator.Event{Stage: "extensions", Node: node, Status: st, Detail: fmt.Sprintf(f, a...)})
@@ -821,7 +822,7 @@ func (s *Server) updateExtensions(w http.ResponseWriter, r *http.Request) {
 			ev(orchestrator.Failed, primary, "the primary's agent cannot create restore points; upgrade it")
 			return primary, errors.New("no restore point: the primary's agent is too old")
 		}
-		lsn, err := ag.RestorePoint(ctx, rp)
+		lsn, err := s.makeRestorePoint(ctx, ag, c.Name, rp, who)
 		if err != nil {
 			ev(orchestrator.Failed, primary, "restore point: %v", err)
 			return primary, err

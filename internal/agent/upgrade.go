@@ -472,6 +472,19 @@ func (u *Upgrade) StartRehearsal(q UpgradeRequest) (*UpgradeRun, error) {
 	if err != nil {
 		return nil, err
 	}
+	copies := int64(1)
+	if q.Mode == "copy" {
+		copies = 2 // pg_upgrade copies the files once more
+	}
+	repo := 0
+	if j.Repo2 != "" {
+		repo = 1 // no network in the rehearsal: the local repository only
+	}
+	rctx, rcancel := context.WithTimeout(context.Background(), time.Minute)
+	defer rcancel()
+	if err := u.B.roomForCopy(rctx, q.Stanza, repo, q.Set, copies); err != nil {
+		return nil, err
+	}
 	run := &UpgradeRun{Kind: "rehearse", Request: q, Status: PITRRunning, Started: time.Now().UTC(), Timings: map[string]string{}}
 	if err := u.begin(run); err != nil {
 		return nil, err
@@ -480,7 +493,13 @@ func (u *Upgrade) StartRehearsal(q UpgradeRequest) (*UpgradeRun, error) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), upgradeRunTimeout)
 		defer cancel()
+		ctx, stop := context.WithCancelCause(ctx)
+		defer stop(nil)
+		go u.B.watchRestoreDisk(ctx, stop)
 		log, summary, err := u.rehearse(ctx, q, j.RepoPath, run)
+		if cause := context.Cause(ctx); err != nil && cause != nil {
+			err = cause
+		}
 		u.mu.Lock()
 		run.Summary = summary
 		u.mu.Unlock()

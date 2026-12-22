@@ -243,7 +243,7 @@ var repoLsArchiveIDRE = regexp.MustCompile(`^[0-9]+-[0-9]+$`)
 
 // listWALRemote lists an archive id of a repository that is not on this
 // host's disk (repo2) with `pgbackrest repo-ls`, in the format listWAL uses.
-func (p *PITR) listWALRemote(ctx context.Context, repo int, stanza, archiveID string) ([]walSeg, []string, error) {
+func (p *PITR) listWALRemote(ctx context.Context, repo int, stanza, archiveID string) ([]walSeg, []historyFile, error) {
 	if !stanzaRE.MatchString(stanza) || !repoLsArchiveIDRE.MatchString(archiveID) {
 		return nil, nil, fmt.Errorf("invalid stanza %q or archive id %q", stanza, archiveID)
 	}
@@ -255,13 +255,13 @@ func (p *PITR) listWALRemote(ctx context.Context, repo int, stanza, archiveID st
 	return parseRepoLs([]byte(strings.TrimSpace(out)))
 }
 
-func parseRepoLs(raw []byte) ([]walSeg, []string, error) {
+func parseRepoLs(raw []byte) ([]walSeg, []historyFile, error) {
 	var ents map[string]repoLsEntry
 	if err := json.Unmarshal(raw, &ents); err != nil {
 		return nil, nil, fmt.Errorf("pgbackrest repo-ls: %w", err)
 	}
 	var segs []walSeg
-	var timelines []string
+	var timelines []historyFile
 	for name, e := range ents {
 		if e.Type != "file" {
 			continue
@@ -269,7 +269,7 @@ func parseRepoLs(raw []byte) ([]walSeg, []string, error) {
 		base := path.Base(name)
 		if !strings.Contains(name, "/") {
 			if strings.HasSuffix(base, ".history") {
-				timelines = append(timelines, strings.TrimSuffix(base, ".history"))
+				timelines = append(timelines, historyFile{strings.TrimSuffix(base, ".history"), time.Unix(e.Time, 0).UTC()})
 			}
 			continue
 		}
@@ -284,6 +284,5 @@ func parseRepoLs(raw []byte) ([]walSeg, []string, error) {
 		segs = append(segs, walSeg{tl: tl, index: idx, mtime: time.Unix(e.Time, 0).UTC(), size: e.Size})
 	}
 	sort.Slice(segs, func(i, j int) bool { return segs[i].index < segs[j].index })
-	sort.Strings(timelines)
 	return segs, timelines, nil
 }

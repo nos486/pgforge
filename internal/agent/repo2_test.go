@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/pem"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -88,6 +89,58 @@ func TestBackupBothRepositories(t *testing.T) {
 		if !strings.Contains(sb.String(), want) {
 			t.Errorf("metrics lack %s", want)
 		}
+	}
+}
+
+// slowExec holds every backup on repo2 until it is released.
+type slowExec struct {
+	*fakeExec
+	started, release chan struct{}
+}
+
+func (s slowExec) Exec(ctx context.Context, name string, args ...string) (string, error) {
+	out, err := s.fakeExec.Exec(ctx, name, args...)
+	if l := strings.Join(args, " "); strings.Contains(l, "--repo=2") && strings.HasSuffix(l, " backup") {
+		s.started <- struct{}{}
+		<-s.release
+	}
+	return out, err
+}
+
+func TestSlowRepo2DoesNotStopRepo1(t *testing.T) {
+	x := slowExec{&fakeExec{}, make(chan struct{}), make(chan struct{})}
+	b := newBackupRepo2(t, x.fakeExec)
+	b.X = x
+	ctx := context.Background()
+	if _, err := b.Start(ctx, BackupRequest{Kind: KindFull}, "schedule"); err != nil {
+		t.Fatal(err)
+	}
+	<-x.started // repo1 is done, repo2 takes long
+	if st := b.Status(time.Now()); st.Running != "" || st.RunningRepo2 != KindFull {
+		t.Fatalf("%+v", st)
+	}
+	x.calls = nil
+	if run, err := b.Start(ctx, BackupRequest{Kind: KindDiff, Wait: true}, "schedule"); err != nil || !run.OK {
+		t.Fatalf("%+v %v", run, err)
+	}
+	if l := x.lines(); len(l) != 1 || !strings.Contains(l[0], "--repo=1 --type=diff") {
+		t.Fatal(l)
+	}
+	for _, r := range []BackupRequest{{Kind: KindIncr, Repo: 2}, {Kind: KindStanzaUpgrade}} {
+		if _, err := b.Start(ctx, r, "controller"); !errors.Is(err, ErrBusy) {
+			t.Fatalf("%+v: %v", r, err)
+		}
+	}
+	close(x.release)
+	for b.Status(time.Now()).RunningRepo2 != "" {
+		time.Sleep(time.Millisecond)
+	}
+	go func() { <-x.started }()
+	if _, err := b.Start(ctx, BackupRequest{Kind: KindIncr, Wait: true}, "schedule"); err != nil {
+		t.Fatal(err)
+	}
+	if st := b.Status(time.Now()); st.Running != "" || st.RunningRepo2 != "" || !st.Repo2[KindFull].OK || !st.Repo2[KindIncr].OK || st.Repo2[KindDiff] != nil {
+		t.Fatalf("%+v", st)
 	}
 }
 
@@ -198,7 +251,7 @@ func TestParseRepoLs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(segs) != 2 || segs[0].index != 1 || segs[1].index != 2 || segs[1].mtime.Unix() != 1766300200 || len(tls) != 1 || tls[0] != "00000002" {
+	if len(segs) != 2 || segs[0].index != 1 || segs[1].index != 2 || segs[1].mtime.Unix() != 1766300200 || len(tls) != 1 || tls[0].tl != "00000002" || tls[0].mtime.Unix() != 1766300000 {
 		t.Fatalf("%+v %v", segs, tls)
 	}
 	if _, _, err := parseRepoLs([]byte("not json")); err == nil {

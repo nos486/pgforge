@@ -427,6 +427,12 @@ func (s *Server) upgradeJob(uc *upgradeCtx, next *spec.Cluster, text string, b u
 			}
 		}
 		ev("pre-check", "", orchestrator.OK, "primary %s, %d database node(s), images on every node", leader.Name, len(dbs))
+		// The servers stop later on, and stanza-upgrade needs both repositories.
+		if st, err := uc.conn.Nodes[uc.repo.Name].BackupStatus(ctx); err != nil {
+			return fail("pre-check", uc.repo.Name, err, "nothing was changed")
+		} else if st != nil && st.RunningRepo2 != "" {
+			return fail("pre-check", uc.repo.Name, fmt.Errorf("a %s backup is still running on repo2; wait until it is done", st.RunningRepo2), "nothing was changed")
+		}
 		kept := b.KeepReplica
 		if kept == "" {
 			for _, sv := range dbs {
@@ -445,7 +451,7 @@ func (s *Server) upgradeJob(uc *upgradeCtx, next *spec.Cluster, text string, b u
 			return fail("backup", uc.repo.Name, err, "nothing was changed")
 		}
 		rp := "pgforge_before_upgrade_" + time.Now().UTC().Format("20060102_150405")
-		if lsn, err := uc.agents[leader.Name].RestorePoint(ctx, rp); err == nil {
+		if lsn, err := s.makeRestorePoint(ctx, uc.agents[leader.Name], uc.c.Name, rp, who); err == nil {
 			ev("restore-point", leader.Name, orchestrator.OK, "%s at %s", rp, lsn)
 		} else {
 			ev("restore-point", leader.Name, orchestrator.Skipped, "%v", err)

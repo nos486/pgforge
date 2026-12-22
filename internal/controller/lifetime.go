@@ -182,6 +182,7 @@ func (s *Server) setLifetime(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	table := b.Schema + "." + b.Table + " in " + b.Database
+	who := actor(r)
 	s.startJob(w, r, "timescaledb.lifetime", c.Name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		primary, node, _, err := s.primaryNode(ctx, c)
 		if err != nil {
@@ -203,7 +204,7 @@ func (s *Server) setLifetime(w http.ResponseWriter, r *http.Request) {
 				RestorePoint(ctx context.Context, name string) (string, error)
 			}); ok {
 				name := "before_delete_" + time.Now().UTC().Format("20060102_150405")
-				if _, err := rp.RestorePoint(ctx, name); err != nil {
+				if _, err := s.makeRestorePoint(ctx, rp, c.Name, name, who); err != nil {
 					return fail("restore-point", err)
 				}
 				ev("restore-point", orchestrator.OK, "%s", name)

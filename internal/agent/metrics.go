@@ -66,7 +66,7 @@ func (s *Server) writeMetrics(w io.Writer, root string, now time.Time, backups b
 			}
 		}
 		running := 0
-		if st.Running != "" {
+		if st.Running != "" || st.RunningRepo2 != "" {
 			running = 1
 		}
 		fmt.Fprintf(w, "# HELP pgforge_backup_running 1 while a pgBackRest operation runs.\n# TYPE pgforge_backup_running gauge\npgforge_backup_running %d\n", running)

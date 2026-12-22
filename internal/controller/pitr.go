@@ -172,7 +172,69 @@ func (s *Server) pitrStatus(w http.ResponseWriter, r *http.Request) {
 	} else {
 		out["side_error"] = err.Error()
 	}
+	if points, err := s.restorePoints(r.Context(), pc.c.Name); err == nil {
+		out["restore_points"] = points
+	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// Restore points, by name. The repository does not know when a point was
+// made, and a restore needs a backup from before it.
+const restorePointsKept = 200
+
+func (s *Server) restorePoints(ctx context.Context, cluster string) (map[string]time.Time, error) {
+	out := map[string]time.Time{}
+	v, err := s.Store.Setting(ctx, "restore-points/"+cluster)
+	if err != nil || v == "" {
+		return out, err
+	}
+	return out, json.Unmarshal([]byte(v), &out)
+}
+
+// makeRestorePoint creates a restore point on the primary and remembers when.
+func (s *Server) makeRestorePoint(ctx context.Context, primary interface {
+	RestorePoint(ctx context.Context, name string) (string, error)
+}, cluster, name, who string) (string, error) {
+	at := s.now().UTC().Truncate(time.Second)
+	lsn, err := primary.RestorePoint(ctx, name)
+	if err != nil {
+		return lsn, err
+	}
+	s.points.Lock()
+	defer s.points.Unlock()
+	all, err := s.restorePoints(ctx, cluster)
+	if err == nil {
+		all[name] = at
+		if len(all) > restorePointsKept {
+			oldest := name
+			for n, t := range all {
+				if t.Before(all[oldest]) {
+					oldest = n
+				}
+			}
+			delete(all, oldest)
+		}
+		b, _ := json.Marshal(all)
+		err = s.Store.PutSetting(ctx, "restore-points/"+cluster, string(b), who)
+	}
+	if err != nil && s.Log != nil {
+		s.Log.Warn("the time of a restore point was not stored", "cluster", cluster, "name", name, "err", err)
+	}
+	return lsn, nil
+}
+
+// pitrTarget completes a target: its repository, and when its restore point was made.
+func (s *Server) pitrTarget(ctx context.Context, c *spec.Cluster, t *agent.PITRTarget) error {
+	if t.Type == agent.TargetName && t.NamedAt == "" {
+		all, err := s.restorePoints(ctx, c.Name)
+		if err != nil {
+			return err
+		}
+		if at, ok := all[t.Name]; ok {
+			t.NamedAt = at.Format(time.RFC3339)
+		}
+	}
+	return pitrRepo(c, t)
 }
 
 // pitrRepo resolves the repository of a target: repo2 must be configured,
@@ -204,7 +266,7 @@ func (s *Server) pitrCheck(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, code, err)
 		return
 	}
-	if err := pitrRepo(pc.c, &t); err != nil {
+	if err := s.pitrTarget(r.Context(), pc.c, &t); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
@@ -241,7 +303,7 @@ func (s *Server) pitrSide(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, code, err)
 		return
 	}
-	if err := pitrRepo(pc.c, &body.Target); err != nil {
+	if err := s.pitrTarget(r.Context(), pc.c, &body.Target); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
@@ -254,6 +316,7 @@ func (s *Server) pitrSide(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "pre-check failed: " + strings.Join(chk.Problems, "; "), "check": chk})
 		return
 	}
+	body.Target.Timeline = chk.Target.Timeline
 	set, repo, ag, poll := chk.Backup.Label, pc.repo.Name, pc.repoAg, s.pitrPoll()
 	s.startJob(w, r, "pitr-side", pc.c.Name, pc.version, reason+" ("+body.Target.String()+")", func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		emit(orchestrator.Event{Stage: "pre-check", Node: repo, Status: orchestrator.OK, Detail: "backup " + set + ", " + fmt.Sprint(chk.WAL.Segments) + " WAL segment(s) to replay"})
@@ -347,7 +410,7 @@ func (s *Server) pitrInPlaceRequest(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, code, err)
 		return
 	}
-	if err := pitrRepo(pc.c, &body.Target); err != nil {
+	if err := s.pitrTarget(r.Context(), pc.c, &body.Target); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
@@ -368,6 +431,7 @@ func (s *Server) pitrInPlaceRequest(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "pre-check failed: " + strings.Join(chk.Problems, "; "), "check": chk})
 		return
 	}
+	body.Target.Timeline = chk.Target.Timeline
 	now := s.now().UTC()
 	req := &PITRRequest{ID: newID(), Cluster: pc.c.Name, Node: body.Node, Target: body.Target, Set: chk.Backup.Label,
 		Actor: actor(r), Reason: reason, Created: now, Expires: now.Add(pitrRequestTTL)}
@@ -503,7 +567,7 @@ func (s *Server) inPlaceJob(pc *pitrCtx, req *PITRRequest) jobFunc {
 		}
 		if leader != "" {
 			rp := "pgforge_before_pitr_" + time.Now().UTC().Format("20060102_150405")
-			if lsn, err := agents[leader].RestorePoint(ctx, rp); err == nil {
+			if lsn, err := s.makeRestorePoint(ctx, agents[leader], pc.c.Name, rp, req.Actor); err == nil {
 				ev("restore-point", leader, orchestrator.OK, "%s at %s: restore to it to undo this operation", rp, lsn)
 			} else {
 				ev("restore-point", leader, orchestrator.Skipped, "%v", err)
@@ -650,7 +714,7 @@ func runBackupAndWait(ctx context.Context, node orchestrator.Node, host string, 
 		if err != nil {
 			continue // the repository host may be busy; keep waiting
 		}
-		if st.Running == kind || kind == agent.KindRestoreTest && st.Testing {
+		if repo != 2 && st.Running == kind || repo != 1 && st.RunningRepo2 == kind || kind == agent.KindRestoreTest && st.Testing {
 			continue
 		}
 		// The runs of this request: repo1's (or the only one) and repo2's.
@@ -817,7 +881,7 @@ func (s *Server) restorePoint(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotImplemented, errors.New("the primary's agent does not support restore points; upgrade it"))
 		return
 	}
-	lsn, err := ag.RestorePoint(r.Context(), body.Name)
+	lsn, err := s.makeRestorePoint(r.Context(), ag, c.Name, body.Name, actor(r))
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return

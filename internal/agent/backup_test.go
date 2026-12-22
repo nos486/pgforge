@@ -78,7 +78,7 @@ func waitIdle(t *testing.T, b *Backup) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if b.Status(time.Now()).Running == "" {
+		if st := b.Status(time.Now()); st.Running == "" && st.RunningRepo2 == "" {
 			return
 		}
 		time.Sleep(5 * time.Millisecond)

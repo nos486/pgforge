@@ -35,6 +35,9 @@ type Backup struct {
 
 	mu      sync.Mutex
 	running string
+	// running2 is the backup on repo2. pgBackRest locks each repository on its
+	// own, so a slow upload there does not keep the next backup on repo1 waiting.
+	running2 string
 	// testing: a restore test runs. It has its own slot, because it only
 	// reads the repository and must not keep a backup from starting.
 	testing bool
@@ -43,6 +46,7 @@ type Backup struct {
 
 	archiveMu sync.Mutex             // one archive check at a time
 	archive   map[int]*archiveStatus // by repository
+	histories map[string]string      // timeline history files, see PITR.history
 
 	// Statfs replaces syscall.Statfs in tests.
 	Statfs func(path string) (FSUsage, error)
@@ -79,6 +83,8 @@ type BackupRun struct {
 // BackupState is what /v1/backup/status reports.
 type BackupState struct {
 	Running string `json:"running,omitempty"`
+	// RunningRepo2 is the backup on repo2, which can run next to one on repo1.
+	RunningRepo2 string `json:"running_repo2,omitempty"`
 	// Testing: a restore test runs, next to a backup or alone.
 	Testing bool                  `json:"testing,omitempty"`
 	Last    map[string]*BackupRun `json:"last"`
@@ -160,7 +166,7 @@ func (b *Backup) loadState() {
 	if b.state.Repo2 == nil {
 		b.state.Repo2 = map[string]*BackupRun{}
 	}
-	b.state.Running = ""
+	b.state.Running, b.state.RunningRepo2 = "", ""
 }
 
 func (b *Backup) saveState() {
@@ -178,7 +184,7 @@ func (b *Backup) Status(now time.Time) BackupState {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.loadState()
-	st := BackupState{Running: b.running, Testing: b.testing, Last: map[string]*BackupRun{}, Next: map[string]time.Time{}}
+	st := BackupState{Running: b.running, RunningRepo2: b.running2, Testing: b.testing, Last: map[string]*BackupRun{}, Next: map[string]time.Time{}}
 	for k, v := range b.state.Last {
 		c := *v
 		st.Last[k] = &c
@@ -237,7 +243,8 @@ func scheduleOf(j *render.BackupJobSpec) map[string]string {
 // Start runs an operation; with Wait it blocks until done. A backup with a
 // second repository runs on repo1 and then on repo2 (each repository keeps
 // its own result, and repo2 runs even when repo1 failed); the returned run
-// is the first repository's.
+// is the first repository's. While an earlier backup still runs on repo2, only
+// repo1 gets this one.
 func (b *Backup) Start(ctx context.Context, r BackupRequest, trigger string) (*BackupRun, error) {
 	switch r.Kind {
 	case KindFull, KindDiff, KindIncr, KindStanzaCreate, KindStanzaUpgrade, KindCheck, KindRestoreTest, KindRepo2Init:
@@ -261,15 +268,31 @@ func (b *Backup) Start(ctx context.Context, r BackupRequest, trigger string) (*B
 	b.mu.Lock()
 	b.loadState()
 	test := r.Kind == KindRestoreTest
+	only2 := repos[0] == 2
+	busy := ""
 	switch {
 	case test && b.testing:
+		busy = r.Kind
+	case test:
+	case !only2 && b.running != "":
+		busy = b.running
+	case (only2 || r.Kind == KindStanzaUpgrade) && b.running2 != "":
+		busy = b.running2 + " on repo2"
+	}
+	if busy != "" {
 		b.mu.Unlock()
-		return nil, fmt.Errorf("%w: %s", ErrBusy, r.Kind)
-	case !test && b.running != "":
-		b.mu.Unlock()
-		return nil, fmt.Errorf("%w: %s", ErrBusy, b.running)
+		return nil, fmt.Errorf("%w: %s", ErrBusy, busy)
+	}
+	skipped := ""
+	if len(repos) == 2 && b.running2 != "" {
+		skipped = "repo2 was left out: a " + b.running2 + " backup is still running there"
+		repos = repos[:1]
+	}
+	switch {
 	case test:
 		b.testing = true
+	case only2:
+		b.running2 = r.Kind
 	default:
 		b.running = r.Kind
 	}
@@ -286,6 +309,20 @@ func (b *Backup) Start(ctx context.Context, r BackupRequest, trigger string) (*B
 			run := runs[i]
 			if i > 0 {
 				run.Started = time.Now().UTC()
+			}
+			if i > 0 { // repo1 is free for the next backup from here on
+				b.mu.Lock()
+				b.running = ""
+				if b.running2 != "" {
+					skipped = "repo2 was left out: a " + b.running2 + " backup is still running there"
+				} else {
+					b.running2 = r.Kind
+				}
+				stop := skipped != ""
+				b.mu.Unlock()
+				if stop {
+					break
+				}
 			}
 			var out, mode string
 			var err error
@@ -306,18 +343,22 @@ func (b *Backup) Start(ctx context.Context, r BackupRequest, trigger string) (*B
 			} else {
 				b.state.Last[r.Kind] = run
 			}
-			if i == len(repos)-1 {
-				if test {
-					b.testing = false
-				} else {
-					b.running = ""
-				}
+			switch {
+			case test:
+				b.testing = false
+			case repo == 2:
+				b.running2 = ""
+			case i == len(repos)-1:
+				b.running = ""
 			}
 			b.saveState()
 			b.mu.Unlock()
 			if b.Log != nil {
 				b.Log.Info("backup operation finished", "kind", r.Kind, "repo", max(repo, 1), "trigger", trigger, "ok", run.OK, "err", run.Error)
 			}
+		}
+		if skipped != "" && b.Log != nil {
+			b.Log.Warn("backup on one repository only", "kind", r.Kind, "trigger", trigger, "reason", skipped)
 		}
 		b.mu.Lock()
 		defer b.mu.Unlock()

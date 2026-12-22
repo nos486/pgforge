@@ -53,26 +53,45 @@ const TriggerGap = "wal-gap"
 
 // archiveGap compares the archive with the newest backup. ok is false when
 // there is no backup to restore from.
-func archiveGap(stanza string, info []infoStanza, now time.Time, listWAL func(stanza, archiveID string) ([]walSeg, []string, error)) (gap ArchiveGap, ok bool, err error) {
+func archiveGap(stanza string, info []infoStanza, now time.Time, listWAL func(stanza, archiveID string) ([]walSeg, []historyFile, error), history historyReader) (gap ArchiveGap, ok bool, err error) {
 	gap.Checked = now.UTC()
 	for _, st := range info {
 		if st.Name != stanza || len(st.Backup) == 0 {
 			continue
 		}
 		last := st.newest()
-		_, from, valid := parseSegName(last.Archive.Start)
 		archive := ""
 		for _, a := range st.Archive {
 			if a.Database.ID == last.Database.ID {
 				archive = a.ID
 			}
 		}
-		if !valid || archive == "" {
+		if archive == "" {
 			return gap, false, nil
 		}
-		segs, _, err := listWAL(stanza, archive)
+		segs, files, err := listWAL(stanza, archive)
 		if err != nil {
 			return gap, false, err
+		}
+		gap.Newest, gap.BytesPerDay = archiveGrowth(segs, now)
+		// Only the newest timeline counts: WAL that a restore left behind would
+		// hide what is missing. Without the history, every segment counts.
+		if all, err := readTimelines(archive, segs, files, history); err == nil {
+			tl := all[len(all)-1]
+			segs = tl.only(segs)
+			found := false
+			for _, b := range st.Backup {
+				if b.Database.ID == last.Database.ID && tl.holdsBackup(b.Archive.Start, b.LSN.Stop) && (!found || b.Timestamp.Stop > last.Timestamp.Stop) {
+					last, found = b, true
+				}
+			}
+			if !found {
+				return gap, false, nil
+			}
+		}
+		_, from, valid := parseSegName(last.Archive.Start)
+		if !valid {
+			return gap, false, nil
 		}
 		arrived := map[uint64]time.Time{}
 		to := from
@@ -96,7 +115,6 @@ func archiveGap(stanza string, info []infoStanza, now time.Time, listWAL func(st
 			}
 			gap.Missing++
 		}
-		gap.Newest, gap.BytesPerDay = archiveGrowth(segs, now)
 		return gap, true, nil
 	}
 	return gap, false, nil
@@ -217,7 +235,7 @@ func (b *Backup) checkArchive(repo int, two bool, stanza string, now time.Time) 
 	p := &PITR{B: b}
 	list := p.listWAL
 	if repo == 2 {
-		list = func(stanza, archiveID string) ([]walSeg, []string, error) {
+		list = func(stanza, archiveID string) ([]walSeg, []historyFile, error) {
 			return p.listWALRemote(ctx, 2, stanza, archiveID)
 		}
 	}
@@ -231,7 +249,7 @@ func (b *Backup) checkArchive(repo int, two bool, stanza string, now time.Time) 
 	if err == nil {
 		var info []infoStanza
 		if err = json.Unmarshal(raw, &info); err == nil {
-			gap, ok, err = archiveGap(stanza, info, now, list)
+			gap, ok, err = archiveGap(stanza, info, now, list, p.history(ctx, repo, stanza))
 		}
 	}
 	b.mu.Lock()
@@ -263,7 +281,11 @@ func (b *Backup) wantsGapBackup(repo int, now time.Time) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	a := b.archive[repo]
-	if a == nil || a.gap == nil || a.gap.Missing == 0 || b.running != "" || b.Hold != nil && b.Hold() {
+	running := b.running
+	if repo == 2 {
+		running = b.running2
+	}
+	if a == nil || a.gap == nil || a.gap.Missing == 0 || running != "" || b.Hold != nil && b.Hold() {
 		return false
 	}
 	for _, r := range b.backupRuns(repo) {
