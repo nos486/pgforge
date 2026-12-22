@@ -647,6 +647,9 @@ func (t *browserTarget) checkSpace(ctx context.Context, need uint64) error {
 			return err
 		}
 		u, err := n.DataSpace(ctx)
+		if err != nil && weakReplica(t.c, name) {
+			continue // its link may be down for a while; the work does not wait for it
+		}
 		if err != nil {
 			return fmt.Errorf("the free space on %s could not be read: %w", name, err)
 		}
@@ -742,14 +745,14 @@ func (t *browserTarget) compression(ctx context.Context, ts timescaleNode, req B
 	}
 	policy := agent.TSOp{Database: req.Database, Schema: req.Schema, Table: req.Table}
 	if req.Action == "compress" && !table.Hypertable.Enabled {
-		if err := ts.TimescaleOp(ctx, enable); err != nil {
+		if err := retryLock(ctx, "the table", ev, func() error { return ts.TimescaleOp(ctx, enable) }); err != nil {
 			return err
 		}
 		ev(orchestrator.OK, "compression set up (segment by %q, order by %q)", strings.Join(req.SegmentBy, ", "), req.OrderBy)
 	}
 	if req.Action == "decompress" && req.RemovePolicy {
 		policy.Op = "remove_compression_policy"
-		if err := ts.TimescaleOp(ctx, policy); err != nil {
+		if err := retryLock(ctx, "the table", ev, func() error { return ts.TimescaleOp(ctx, policy) }); err != nil {
 			return err
 		}
 		ev(orchestrator.OK, "automatic compression removed")
@@ -768,23 +771,14 @@ func (t *browserTarget) compression(ctx context.Context, ts timescaleNode, req B
 		if err := t.checkSpace(ctx, k.needBytes()); err != nil {
 			return err
 		}
+		if err := t.waitWAL(ctx, stopped, ev); err != nil {
+			return fmt.Errorf("%w; %d of %d chunks are done", err, i, len(todo))
+		}
 		if i%every == 0 {
 			ev(orchestrator.Started, "chunk %d of %d: %s", i+1, len(todo), k.Name)
 		}
 		op := agent.TableOp{Database: req.Database, Schema: req.Schema, Table: req.Table, Op: req.Action + "_chunk", ChunkIn: k.Schema, Chunk: k.Name}
-		var err error
-		for try := 1; ; try++ {
-			if err = t.waitTableOp(ctx, op); err == nil || !strings.Contains(err.Error(), "lock timeout") || try == 5 {
-				break
-			}
-			ev(orchestrator.Started, "%s is in use, trying again (%d of 5)", k.Name, try+1)
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(10 * time.Second):
-			}
-		}
-		if err != nil {
+		if err := retryLock(ctx, k.Name, ev, func() error { return t.waitTableOp(ctx, op) }); err != nil {
 			return fmt.Errorf("%s (%d of %d chunks are done): %w", k.Name, i, len(todo), err)
 		}
 	}

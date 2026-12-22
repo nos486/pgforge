@@ -56,11 +56,20 @@ only to people who may see all data of the cluster.
 - Compression goes chunk by chunk and leaves the chunk that receives new rows
   alone. Before each chunk the free space of every database server is checked,
   and the job can be stopped between chunks without losing what is done.
+- Compression and conversions wait between their parts while too much WAL is on
+  its way: more than half of `archive-push-queue-max` queued for the backup
+  repository, less than a tenth of the WAL disk free, a replica more than 1 GiB
+  behind, or more than half of the slot limit kept for a disconnected one. The
+  job then says what it waits for. It goes on waiting while the queue shrinks,
+  and ends after 15 minutes without progress. Replicas marked `weak_network`
+  are not waited for, also when they do not answer.
 - Indexes of plain tables are built with `CONCURRENTLY`. On a hypertable they
   are built chunk by chunk; a unique index there blocks writes meanwhile.
 - A new chunk interval applies to new chunks only.
 - Table actions wait at most 5 seconds for a lock, so they do not hold up the
-  application's queries behind them.
+  application's queries behind them. Building or removing an index with
+  `CONCURRENTLY` waits as long as old transactions run, because it stops nobody.
+- A new index on a natively partitioned table blocks writes while it is built.
 
 ## Convert a table to TimescaleDB, and back
 
@@ -72,18 +81,23 @@ way back. Both work the same:
 1. A new table is created, and a trigger logs every change to the old one. The
    final exchange is rehearsed now, so problems show before the copy.
 2. The rows are copied one time range after another. Before each range the
-   free space of every server is checked, and the job waits when a replica is
-   more than 1 GiB behind. It does not wait for a replica marked
+   free space of every server is checked, and the job waits while too much WAL
+   is queued (see Large tables). It does not wait for a replica marked
    `weak_network`; see [Replicas on a weak network](weak-network.md).
-3. Indexes are built and the logged changes are repeated.
+3. Indexes are built one at a time and the logged changes are repeated.
 4. The table is locked, the last changes are applied, and the two tables
    exchange their names. Owner, permissions, views, triggers, foreign keys,
-   comments and sequences move along.
+   comments and sequences move along. The old copy loses its foreign keys and
+   triggers, so nothing acts on it any more. If the table, one of its views or
+   a table it refers to is in use for long, the exchange is given up and tried
+   again up to 12 times.
+5. The rows are checked against the foreign keys while the table is in use.
 
 Applications keep reading and writing the whole time; writes are somewhat
 slower because of the log. The table is locked only when the trigger is
 created and for the exchange. The old copy stays as `<table>_old` until you
-choose **Delete old copy** in its menu.
+choose **Delete old copy** in its menu. With two or more people who can
+approve, that deletion needs the approval of a second one.
 
 A conversion can be stopped. Open the menu entry again to continue or cancel
 it. Do not leave it unfinished: the log keeps growing. The overview of all
@@ -98,6 +112,12 @@ Good to know:
   `(id)` then becomes `(id, time)`: `ON CONFLICT (id)` stops working.
 - A hypertable refuses an UPDATE that moves a row into another chunk.
 - Not converted: tables that other tables reference with foreign keys, tables
-  with row security, rules, exclusion constraints or publications, tables read
+  with row security, rules, exclusion constraints, publications (also `FOR ALL
+  TABLES`) or a subscription, any table while a migration writes to the
+  database, tables read
   by materialized views, and hypertables with continuous aggregates.
-- Columns and indexes must not change while a conversion runs.
+- Columns and indexes must not change while a conversion runs. The lifetime and
+  the TimescaleDB jobs of the table cannot be changed meanwhile.
+- If the table is dropped during its conversion, the copy appears in the list
+  as `pgforge_new_...`. Its menu entry **Convert** deletes it.
+- The TimescaleDB wizard opens this same conversion.

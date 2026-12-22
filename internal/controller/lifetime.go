@@ -220,7 +220,8 @@ func (s *Server) setLifetime(w http.ResponseWriter, r *http.Request) {
 				req.Chunks = append(req.Chunks, x.Name)
 				freed += x.Bytes
 			}
-			if err := n.DropChunks(ctx, req); err != nil {
+			say := func(st orchestrator.Status, f string, a ...any) { ev("delete", st, f, a...) }
+			if err := retryLock(ctx, "the table", say, func() error { return n.DropChunks(ctx, req) }); err != nil {
 				return fail("delete", fmt.Errorf("%w; %d of %d chunks are deleted and no policy is set", err, done, len(drops)))
 			}
 			done += len(batch)

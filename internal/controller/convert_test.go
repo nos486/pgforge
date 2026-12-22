@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nos486/pgforge/internal/agent"
+	"github.com/nos486/pgforge/internal/spec"
 )
 
 // convertDB is a conversion of two ranges behind the fake agents.
@@ -16,6 +18,8 @@ type convertDB struct {
 	copies  int
 	applied []int // changes each apply round finds
 	locks   int   // swaps that fail with a lock timeout
+	indexes int   // index steps before the last one
+	parents bool  // the table has foreign keys
 	fail    string
 	blocked bool
 }
@@ -25,6 +29,9 @@ func (n browseFake) ConvertPlan(_ context.Context, r agent.ConvertRequest) (*age
 	defer n.db.mu.Unlock()
 	p := &agent.ConvertPlan{NeedBytes: 10 << 30, Chunks: 2, Ranges: true, Blocked: n.db.conv.blocked}
 	p.Facts.Rows = 100
+	if n.db.conv.parents {
+		p.Facts.ForeignKeys = []agent.ConvertDef{{Name: "fk"}}
+	}
 	if n.db.conv.phase != "" {
 		p.Facts.State = &agent.ConvertState{Phase: n.db.conv.phase}
 	}
@@ -49,16 +56,19 @@ func (n browseFake) StartConvertStep(_ context.Context, r agent.ConvertRequest) 
 		}
 		out = fmt.Sprintf(`{"copied_to": "2026-01-0%d", "rows": %d, "phase": %q}`, c.copies, c.copies*30, c.phase)
 	case "index":
-		c.phase = "apply"
+		if out = fmt.Sprint(c.indexes); c.indexes == 0 {
+			c.phase = "apply"
+		}
+		c.indexes--
 	case "apply":
 		out = "0"
 		if len(c.applied) > 0 {
-			out, c.applied = fmt.Sprint(c.applied[0]), c.applied[1:]
+			out, c.applied = fmt.Sprint(c.applied[0], "\n", c.applied[0]), c.applied[1:]
 		}
 	case "swap":
 		if c.locks > 0 {
 			c.locks--
-			return &agent.TableOpRun{Error: "canceling statement due to lock timeout"}, nil
+			return &agent.TableOpRun{Error: []string{"canceling statement due to lock timeout", "deadlock detected"}[c.locks%2]}, nil
 		}
 		c.phase, out = "", "12\nm_old"
 	case "cancel":
@@ -68,10 +78,11 @@ func (n browseFake) StartConvertStep(_ context.Context, r agent.ConvertRequest) 
 }
 
 func TestBrowserConvert(t *testing.T) {
-	old := convertRetry
-	convertRetry = 0
-	t.Cleanup(func() { convertRetry = old })
+	old := lockRetry
+	lockRetry = 0
+	t.Cleanup(func() { lockRetry = old })
 	s, db, u := browserServer(t)
+	s.BackupPoll = time.Millisecond
 	send := func(action string, want int) Job {
 		t.Helper()
 		r, out := req(t, "POST", u+"/convert", []byte(`{"database": "shop", "schema": "public", "table": "m", "time_column": "at", "interval": "7 days", "action": "`+action+`"}`), why)
@@ -101,8 +112,24 @@ func TestBrowserConvert(t *testing.T) {
 	if j := send("start", 202); j.Error != "" {
 		t.Fatal(j.Error)
 	}
-	if got := steps(); got != "start copy copy copy index apply apply swap swap swap" {
+	if got := steps(); got != "start copy copy copy index apply apply swap apply swap apply swap" {
 		t.Errorf("steps: %s", got)
+	}
+
+	// The archive falls behind while the indexes are built: the next one waits.
+	db.conv = convertDB{phase: "index", indexes: 2, parents: true}
+	db.queue = []int64{1 << 30, 15 << 30, 12 << 30, 2 << 30}
+	if j := send("continue", 202); j.Error != "" || steps() != "index index index apply swap validate" || !strings.Contains(fmt.Sprint(j.Events), "waiting: 15.0 GB of WAL are queued") {
+		t.Errorf("with a full archive queue: %q %v", j.Error, j.Events)
+	}
+
+	// Changes that never end stop the job, not the table.
+	db.conv = convertDB{phase: "apply"}
+	for range convertRounds + 2 {
+		db.conv.applied = append(db.conv.applied, 20000)
+	}
+	if j := send("continue", 202); !strings.Contains(j.Error, "quieter time") || strings.Contains(steps(), "swap") {
+		t.Errorf("endless changes: %q", j.Error)
 	}
 
 	// A failure keeps the state; continuing starts where it was.
@@ -133,4 +160,34 @@ func TestBrowserConvert(t *testing.T) {
 	}
 	db.conv = convertDB{blocked: true}
 	send("start", 422)
+}
+
+func TestWALHeld(t *testing.T) {
+	c, err := spec.Load("../../examples/standard.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := agent.WALQueue{ArchiveMax: 20 << 30, SlotLimit: 50 << 30}
+	full, disk := q, q
+	full.Archive = 11 << 30
+	disk.Disk = agent.FSUsage{SizeBytes: 100 << 30, AvailBytes: 5 << 30}
+	gone := []agent.ReplicaState{{Name: "pg_node2", Slot: true, LagBytes: 30 << 30}}
+	slow := []agent.ReplicaState{{Name: "pg-node2", Active: true, LagBytes: 2 << 30}}
+	for _, x := range []struct {
+		q    agent.WALQueue
+		rs   []agent.ReplicaState
+		weak bool
+		want string
+	}{
+		{q: q}, {q: full, want: "11.0 GB of WAL"}, {q: disk, want: "only 5.0 GB are free"},
+		{q: q, rs: gone, want: "pg_node2 is not connected"}, {q: q, rs: slow, want: "pg-node2 is 2.0 GB behind"},
+		{q: q, rs: gone, weak: true}, {q: q, rs: slow, weak: true},
+	} {
+		for i := range c.Servers {
+			c.Servers[i].WeakNetwork = x.weak && c.Servers[i].Name == "pg-node2"
+		}
+		if why, _ := walHeld(c, &x.q, x.rs); (why == "") != (x.want == "") || !strings.Contains(why, x.want) {
+			t.Errorf("%+v: %q", x, why)
+		}
+	}
 }

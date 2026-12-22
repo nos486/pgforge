@@ -86,8 +86,8 @@ func (s *Server) timescaleJob(w http.ResponseWriter, r *http.Request) {
 }
 
 // timescaleOp runs one wizard step (create hypertable, enable
-// compression, a refresh policy) on the primary as a job: migrating the rows
-// of a large table into chunks takes a while.
+// compression, a refresh policy) on the primary as a job. Only an empty table
+// becomes a hypertable here; one with rows is converted by the browser.
 func (s *Server) timescaleOp(w http.ResponseWriter, r *http.Request) {
 	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
 	var op agent.TSOp
@@ -122,7 +122,10 @@ func (s *Server) timescaleOp(w http.ResponseWriter, r *http.Request) {
 		}
 		d := op.Op + " on " + op.Schema + "." + op.Table + " in " + op.Database
 		emit(orchestrator.Event{Stage: "timescaledb", Node: primary, Status: orchestrator.Started, Detail: d})
-		if err := n.TimescaleOp(ctx, op); err != nil {
+		say := func(st orchestrator.Status, f string, a ...any) {
+			emit(orchestrator.Event{Stage: "timescaledb", Node: primary, Status: st, Detail: fmt.Sprintf(f, a...)})
+		}
+		if err := retryLock(ctx, "the table", say, func() error { return n.TimescaleOp(ctx, op) }); err != nil {
 			emit(orchestrator.Event{Stage: "timescaledb", Node: primary, Status: orchestrator.Failed, Detail: err.Error()})
 			return primary, err
 		}

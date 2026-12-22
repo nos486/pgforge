@@ -34,7 +34,7 @@ func browseTreeSQL(ts string) string {
      coalesce(`+size+`, (c.relpages + coalesce(t.relpages, 0) + coalesce((SELECT sum(ic.relpages) FROM pg_index i JOIN pg_class ic ON ic.oid = i.indexrelid
        WHERE i.indrelid = c.oid), 0)) * current_setting('block_size')::bigint) AS size_bytes
    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace LEFT JOIN pg_class t ON t.oid = c.reltoastrelid
-   WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND NOT c.relispartition AND c.relname !~ '^pgforge_new_[0-9]+$' AND `+browseHidden+`
+   WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND NOT c.relispartition AND NOT (c.relname ~ '^pgforge_new_[0-9]{1,10}$' AND EXISTS (SELECT 1 FROM pg_class src WHERE src.oid::text = substr(c.relname, 13))) AND `+browseHidden+`
    ORDER BY n.nspname, c.relname LIMIT 5000) r))`, "{ts}", ts)
 }
 

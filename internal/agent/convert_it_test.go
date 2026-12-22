@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -81,7 +82,9 @@ func TestBrowserITConvert(t *testing.T) {
 		for phase := `"copy"`; strings.Contains(phase, `"copy"`); n++ {
 			phase = must(r, "copy")
 		}
-		must(r, "index")
+		for out := "1"; out != "0"; {
+			out = must(r, "index")
+		}
 		for i := 0; i < 3; i++ {
 			must(r, "apply")
 		}
@@ -91,6 +94,9 @@ func TestBrowserITConvert(t *testing.T) {
 		}
 		close(stop)
 		wg.Wait()
+		if e == "" {
+			_, e = step(r, "validate")
+		}
 		if e != "" || failed != nil || out == "" {
 			t.Fatalf("swap: %q %q, writer: %v", out, e, failed)
 		}
@@ -219,6 +225,129 @@ CREATE TRIGGER mirror AFTER INSERT OR UPDATE OR DELETE ON m FOR EACH ROW EXECUTE
 		must(h, "cancel")
 		if got := sql("SELECT (SELECT count(*) FROM pgforge_convert.jobs) + (SELECT count(*) FROM pg_class WHERE relname LIKE 'pgforge_new%' OR relname LIKE 'log\\_%') + (SELECT count(*) FROM pg_trigger WHERE tgrelid = 'holes'::regclass) + (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'pgforge_convert');"); got != "0" {
 			t.Errorf("cancel left %s things behind", got)
+		}
+	})
+
+	t.Run("foreign keys, views, sessions in replica mode", func(t *testing.T) {
+		sql(`CREATE TABLE site (id int PRIMARY KEY); INSERT INTO site SELECT generate_series(1, 400); CREATE TABLE kind (id int PRIMARY KEY); INSERT INTO kind SELECT generate_series(1, 400);
+CREATE TABLE ev (lo int, hi int, "t@" timestamptz NOT NULL, first int, ids int DEFAULT 0, site int REFERENCES site ON DELETE CASCADE, kind int REFERENCES kind ON DELETE SET NULL, id bigserial, PRIMARY KEY (id, "t@"));
+CREATE INDEX ON ev ("t@"); CREATE INDEX ev_site ON ev (site); CREATE INDEX ev_kind ON ev (kind);
+INSERT INTO ev (lo, hi, "t@", first, site, kind) SELECT 1, 1, now() - i * interval '1 minute', 1, 1 + i % 400, 1 + i % 400 FROM generate_series(1, 40000) i;
+CREATE VIEW evv AS SELECT e.*, s.id AS sid FROM ev e JOIN site s ON s.id = e.site; ALTER VIEW evv OWNER TO conv_owner;
+CREATE TABLE seen (n int); CREATE FUNCTION note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO public.seen VALUES (1); RETURN NULL; END $$; CREATE TRIGGER note AFTER INSERT ON ev FOR EACH STATEMENT EXECUTE FUNCTION note();
+ALTER TABLE ev OWNER TO conv_owner; ALTER TABLE site OWNER TO conv_owner; ALTER TABLE kind OWNER TO conv_owner; ALTER TABLE seen OWNER TO conv_owner;`)
+		r := ConvertRequest{Database: "conv", Schema: "public", Table: "ev", TimeColumn: "t@", Interval: "7 days"}
+		must(r, "start")
+		must(r, "copy")
+		must(r, "copy")
+		sql(`SET session_replication_role = replica; INSERT INTO ev (lo, hi, "t@", site, kind) SELECT 7, 7, now() - i * interval '1 hour', 5, 5 FROM generate_series(1, 600) i; UPDATE ev SET lo = 8 WHERE lo = 7;`)
+		if _, err := o.psqlInput(ctx, "conv", "SET session_replication_role = replica; TRUNCATE ev;"); err == nil {
+			t.Error("TRUNCATE in replica mode went through")
+		}
+		// The parents go while the copy still has the rows.
+		sql(`SET ROLE conv_owner; DELETE FROM site WHERE id BETWEEN 10 AND 19; DELETE FROM kind WHERE id BETWEEN 100 AND 109; INSERT INTO site VALUES (900); INSERT INTO ev (lo, "t@", site) VALUES (9, now(), 900); DELETE FROM ev WHERE site = 900; DELETE FROM site WHERE id = 900;`)
+		must(r, "cancel")
+		steps := 0
+		before := sql(`SELECT md5(string_agg(e::text, ';' ORDER BY id)) FROM ev e WHERE site NOT BETWEEN 30 AND 49;`)
+		must(r, "start")
+		// Queries through the view and transactions that lock a parent first.
+		stop := make(chan struct{})
+		var wg sync.WaitGroup
+		var errs sync.Map
+		for _, q := range []string{`BEGIN; SELECT count(*) FROM evv WHERE "t@" > now() - interval '1 hour'; SELECT count(*) FROM ev WHERE id < 100; SELECT count(*) FROM evv WHERE id < 100; COMMIT;`,
+			`BEGIN; SELECT nextval('ev_id_seq'); SELECT * FROM kind LIMIT 1 FOR UPDATE; INSERT INTO ev (lo, "t@", site) VALUES (77, now(), 1); COMMIT;`} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for {
+					select {
+					case <-stop:
+						return
+					default:
+					}
+					if _, err := o.psqlInput(ctx, "conv", "SET ROLE conv_owner; "+q); err != nil {
+						errs.Store(err.Error(), true)
+					}
+				}
+			}()
+		}
+		for phase := `"copy"`; strings.Contains(phase, `"copy"`); {
+			phase = must(r, "copy")
+			sql(fmt.Sprintf(`SET ROLE conv_owner; DELETE FROM site WHERE id = %d;`, 30+steps%20))
+			steps++
+		}
+		for i := range 20 {
+			sql(fmt.Sprintf(`SET ROLE conv_owner; DELETE FROM site WHERE id = %d;`, 30+i))
+		}
+		n := 1
+		for must(r, "index") != "0" {
+			n++
+		}
+		must(r, "apply")
+		_, e := step(r, "swap")
+		for try := 0; e != "" && try < 30; try++ {
+			t.Log("swap:", e)
+			_, e = step(r, "swap")
+		}
+		close(stop)
+		wg.Wait()
+		errs.Range(func(k, _ any) bool { t.Errorf("a session of the application failed: %s", k); return true })
+		if e != "" || n != 3 {
+			t.Fatalf("swap: %q after %d index steps", e, n)
+		}
+		must(r, "validate")
+		for q, want := range map[string]string{
+			`SELECT md5(string_agg(e::text, ';' ORDER BY id)) FROM ev e WHERE lo IS DISTINCT FROM 77;`:                                                                                  before,
+			`SELECT count(*) FROM pg_constraint WHERE conrelid = 'ev'::regclass AND contype = 'f' AND convalidated;`:                                                                    "2",
+			`SELECT (SELECT count(*) FROM pg_constraint WHERE conrelid = 'ev_old'::regclass AND contype = 'f') + (SELECT count(*) FROM pg_trigger WHERE tgrelid = 'ev_old'::regclass);`: "0",
+			`SELECT count(*) > 0 FROM ev WHERE lo = 8;`: "t",
+		} {
+			if got := sql(q); got != want {
+				t.Errorf("%s\n = %q, want %q", q, got, want)
+			}
+		}
+		old := sql("SELECT count(*) FROM ev_old;")
+		sql("SET ROLE conv_owner; DELETE FROM site WHERE id = 60;")
+		if got := sql("SELECT count(*) FROM ev WHERE site = 60;"); got != "0" || sql("SELECT count(*) FROM ev_old;") != old {
+			t.Errorf("after the deletion of a parent: %s rows left, or the old copy changed", got)
+		}
+
+		// A table dropped in the middle leaves a copy that can be cancelled.
+		sql(`CREATE TABLE gone (at timestamptz NOT NULL); INSERT INTO gone VALUES (now()); CREATE INDEX ON gone (at); ALTER TABLE gone OWNER TO conv_owner;`)
+		g := ConvertRequest{Database: "conv", Schema: "public", Table: "gone", TimeColumn: "at", Interval: "1 day"}
+		must(g, "start")
+		if err := o.notConverting(ctx, "conv", convertingTable("public", "gone")); err == nil {
+			t.Error("the open conversion was not seen")
+		}
+		if err := o.notConverting(ctx, "conv", convertingTable("public", "ev")); err != nil {
+			t.Error(err)
+		}
+		sql(`DROP TABLE gone;`)
+		l, err := o.OpenConversions(ctx)
+		if err != nil || len(l) != 1 || !strings.HasPrefix(l[0].Table, "pgforge_new_") {
+			t.Fatalf("orphan: %v %+v", err, l)
+		}
+		g.Table = l[0].Table
+		if p, err := o.ConvertPlan(ctx, g); err != nil || p.Facts.State == nil || !p.Facts.State.Orphan {
+			t.Errorf("plan of the orphan: %v %+v", err, p)
+		}
+		must(g, "cancel")
+		if l, err = o.OpenConversions(ctx); err != nil || len(l) != 0 || sql("SELECT count(*) FROM pg_class WHERE relname ~ '^(pgforge_new|log)_';") != "0" {
+			t.Errorf("the orphan is still there: %v %+v", err, l)
+		}
+
+		// A list of conversions that someone else made is not read.
+		if _, err := o.psqlInput(ctx, "postgres", "CREATE DATABASE trap OWNER conv_owner;"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := o.psqlInput(ctx, "trap", "SET ROLE conv_owner; CREATE SCHEMA pgforge_convert; CREATE VIEW pgforge_convert.jobs AS SELECT 1 AS src; CREATE TABLE x (at timestamptz);"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := o.ConvertPlan(ctx, ConvertRequest{Database: "trap", Schema: "public", Table: "x", TimeColumn: "at", Interval: "1 day"}); err == nil || !strings.Contains(err.Error(), "not made by PGForge") {
+			t.Errorf("foreign schema: %v", err)
+		}
+		if _, err := o.psqlInput(ctx, "postgres", "DROP DATABASE trap;"); err != nil {
+			t.Fatal(err)
 		}
 	})
 

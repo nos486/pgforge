@@ -226,7 +226,7 @@ var routeDocs = map[string]routeDoc{
 	"POST /api/v1/clusters/{name}/timescale/jobs/{id}": {Tag: "objects", Summary: "Run, pause or resume a TimescaleDB job",
 		Body: "`{database, action: run | pause | resume}`", Reason: true},
 	"POST /api/v1/clusters/{name}/timescale/ops": {Tag: "objects", Summary: "Run a TimescaleDB wizard step as a job", Reason: true, Job: true,
-		Body: "`{op: create_hypertable | enable_compression | add_refresh_policy | remove_*_policy, database, ...}`. Compression and retention policies are set with `timescale/lifetime`, which previews them."},
+		Body: "`{op: create_hypertable | enable_compression | add_refresh_policy | remove_*_policy, database, ...}`. `create_hypertable` takes an empty table only; convert one with rows with `browser/convert`. Compression and retention policies are set with `timescale/lifetime`, which previews them."},
 	"GET /api/v1/clusters/{name}/storage": {Tag: "objects", Summary: "Data disk forecast per server, growth of every hypertable and what compression would free"},
 	"POST /api/v1/clusters/{name}/timescale/lifetime/preview": {Tag: "objects", Summary: "What a data lifetime would delete and compress now; changes nothing",
 		In: agent.LifetimeRequest{}, Out: agent.LifetimePreview{}},
