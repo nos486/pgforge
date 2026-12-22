@@ -36,6 +36,7 @@ type updWorld struct {
 	mu       sync.Mutex
 	disk     map[string]string   // node+path -> content
 	running  map[string][]string // node/project -> refs
+	ids      map[string]string   // ref -> image ID
 	leader   string
 	log      []string
 	restored []string
@@ -108,7 +109,7 @@ func (n updNode) RunningImages(context.Context) ([]agent.RunningImage, error) {
 			continue
 		}
 		for _, r := range refs {
-			out = append(out, agent.RunningImage{Container: project, Project: project, Ref: r, State: "running"})
+			out = append(out, agent.RunningImage{Container: project, Project: project, Ref: r, ID: n.w.ids[r], State: "running"})
 		}
 	}
 	return out, nil
@@ -166,7 +167,7 @@ func imageArchive(t *testing.T, path, tag, layer string) {
 	lw.Write([]byte(layer))
 	lw.Close()
 	add("blobs/sha256/l1", lb.Bytes())
-	add("blobs/sha256/c1", []byte(`{"architecture":"amd64","os":"linux"}`))
+	add("blobs/sha256/c1", []byte(`{"architecture":"amd64","os":"linux","rootfs":{"type":"layers","diff_ids":["sha256:l1"]}}`))
 	add("manifest.json", []byte(fmt.Sprintf(`[{"Config":"blobs/sha256/c1","RepoTags":[%q],"Layers":["blobs/sha256/l1"]}]`, tag)))
 	tw.Close()
 	os.MkdirAll(filepath.Dir(path), 0o755)
@@ -199,6 +200,9 @@ func makeBundle(t *testing.T, priv ed25519.PrivateKey, pg, base string) string {
 	return out
 }
 
+// serverBundles is the bundle directory of each test server.
+var serverBundles = map[string]string{}
+
 func updateServer(t *testing.T, pub ed25519.PublicKey) (*httptest.Server, *store.Store, *updWorld, *registry.Memory) {
 	t.Helper()
 	st, err := store.Open(t.TempDir())
@@ -217,7 +221,7 @@ func updateServer(t *testing.T, pub ed25519.PublicKey) (*httptest.Server, *store
 	close(open)
 	pg := &livePG{dcs: map[string]string{}}
 	s := &Server{Store: st, Compat: cf, Token: "t0ken", Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		ApplyOptions: orchestrator.Options{PollInterval: time.Millisecond, SkipFirewall: true, EtcdTimeout: time.Second, PrimaryTimeout: time.Second, ReplicaTimeout: time.Second},
+		ApplyOptions: orchestrator.Options{PollInterval: time.Millisecond, SkipFirewall: true, EtcdTimeout: time.Second, PrimaryTimeout: time.Second, ReplicaTimeout: time.Second, SyncTimeout: 10 * time.Millisecond},
 		Bundles:      &Bundles{Dir: t.TempDir(), Keys: []ed25519.PublicKey{pub}, Registry: &registry.Client{Base: rs.URL, HTTP: rs.Client()}},
 		Connect: func(c *spec.Cluster) (*orchestrator.Conn, error) {
 			nodes := map[string]orchestrator.Node{}
@@ -228,6 +232,7 @@ func updateServer(t *testing.T, pub ed25519.PublicKey) (*httptest.Server, *store
 		}}
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
+	serverBundles[ts.URL] = s.Bundles.Dir
 	body, _ := os.ReadFile("../../examples/standard.yaml")
 	if resp, _ := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"}); resp.StatusCode != 200 {
 		t.Fatalf("put: %d", resp.StatusCode)
@@ -424,5 +429,63 @@ func TestUpdateBlockers(t *testing.T) {
 	}
 	if resp, _ := req(t, "GET", ts.URL+"/api/v1/clusters/main/update?bundle="+glibc+"&resume=1", nil, nil); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("two modes: %d", resp.StatusCode)
+	}
+}
+
+// A bundle that brings a running image again under a name with a digest must
+// not restart its service.
+func TestUpdateKeepsTheSameImages(t *testing.T) {
+	pub, priv, _ := bundle.GenerateKey()
+	ts, _, w, _ := updateServer(t, pub)
+	reason := map[string]string{"X-PGForge-Reason": "test"}
+	push := func(pg string) (string, map[string]string) {
+		id := upload(t, ts.URL, makeBundle(t, priv, pg, "debian:13.1"))
+		req(t, "POST", ts.URL+"/api/v1/bundles/"+id+"/verify", nil, reason)
+		waitBundle(t, ts.URL, id, BundleVerified)
+		req(t, "POST", ts.URL+"/api/v1/bundles/"+id+"/push", nil, reason)
+		digests := map[string]string{}
+		for _, im := range waitBundle(t, ts.URL, id, BundlePushed)["images"].([]any) {
+			p := im.(map[string]any)["pushed"].(map[string]any)
+			digests[p["repo"].(string)] = p["digest"].(string)
+		}
+		return id, digests
+	}
+	first, digests := push("18.9")
+	// The cluster runs the bundle's images by their tags, as after the setup.
+	body, _ := os.ReadFile("../../examples/standard.yaml")
+	body = append(body, "\nimages:\n  postgres: pgforge/postgres:18.9\n  etcd: pgforge/etcd:3.6.9\n"...)
+	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "1", "X-PGForge-Reason": "tags"}); resp.StatusCode != 200 {
+		t.Fatalf("put: %d %v", resp.StatusCode, out)
+	}
+	const pg, etcd = "registry.pgforge.local:5000/pgforge/postgres:18.9", "registry.pgforge.local:5000/pgforge/etcd:3.6.9"
+	run := func(pgID, etcdID string) {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.running["pg-node1/postgres"], w.running["pg-node1/etcd"] = []string{pg}, []string{etcd}
+		w.ids = map[string]string{pg: pgID, etcd: etcdID}
+	}
+	changed := func(id string) string {
+		_, plan := req(t, "GET", ts.URL+"/api/v1/clusters/main/update?bundle="+id, nil, nil)
+		var l []string
+		for _, x := range plan["images"].([]any) {
+			l = append(l, x.(map[string]any)["field"].(string))
+		}
+		if (len(l) == 0) != strings.Contains(fmt.Sprint(plan["checks"]), "already runs these images") {
+			t.Errorf("%v: %v", l, plan["checks"])
+		}
+		return strings.Join(l, ",")
+	}
+	run(digests["pgforge/postgres"], digests["pgforge/etcd"])
+	if l := changed(first); l != "" {
+		t.Errorf("the same images: %s", l)
+	}
+	next, _ := push("18.10")
+	if l := changed(next); l != "postgres" {
+		t.Errorf("only PostgreSQL is new: %s", l)
+	}
+	// The tag moved after the server had pulled it: another image runs.
+	run("sha256:other", digests["pgforge/etcd"])
+	if l := changed(first); l != "postgres" {
+		t.Errorf("another image behind the tag: %s", l)
 	}
 }

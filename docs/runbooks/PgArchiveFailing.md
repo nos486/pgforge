@@ -15,7 +15,8 @@ first failed segment.
 - PITR is not possible past the last archived WAL; new backups cannot complete.
 - `pg_wal` grows until the disk is full, and then PostgreSQL stops (PANIC).
 - If `archive-push-queue-max` is set and reached, pgBackRest **drops** WAL to keep the database
-  up: the PITR chain breaks for good and a new full backup is needed.
+  up: a restore to a later moment is not possible until the next backup. While that goes on,
+  [WalArchiveStalled](WalArchiveStalled.md) fires instead of this alert.
 
 ## Diagnose
 
@@ -40,8 +41,8 @@ first failed segment.
    renew certificates, free space on the repo disk).
 2. Stanza mismatch after a major upgrade: run `pgbackrest stanza-upgrade` on the primary.
 3. Once `check` passes, the asynchronous archiver catches up on its own. Watch the `.ready` count go down.
-4. If WAL was dropped (queue max reached), take a backup from the panel as soon as archiving works.
-   [WalArchiveGap](WalArchiveGap.md) fires within minutes in that case.
+4. If WAL was dropped (queue max reached), PGForge takes a backup by itself when archiving works again.
+   [WalArchiveGap](WalArchiveGap.md) fires until it is finished.
 
 **Never delete files from `pg_wal` by hand.** That corrupts the cluster or breaks the replicas.
 

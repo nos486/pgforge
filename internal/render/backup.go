@@ -28,6 +28,8 @@ type BackupJobSpec struct {
 	Diff        string `json:"diff"`
 	Incr        string `json:"incr,omitempty"`
 	RestoreTest string `json:"restore_test,omitempty"`
+	// RestoreTestMode is auto (also when empty), full or sample.
+	RestoreTestMode string `json:"restore_test_mode,omitempty"`
 	// Image runs the restore test (the same PostgreSQL image as the cluster).
 	Image    string `json:"image"`
 	PGBin    string `json:"pg_bin"`
@@ -54,8 +56,9 @@ func BackupJob(c *spec.Cluster) ([]byte, error) {
 	j := BackupJobSpec{
 		Stanza: c.Backup.Stanza, Timezone: c.Timezone,
 		Full: off(c.Backup.FullSchedule), Diff: off(c.Backup.DiffSchedule), Incr: off(c.Backup.IncrSchedule),
-		RestoreTest: off(c.Backup.RestoreTestSchedule),
-		Image:       c.Images.Registry + "/" + c.Images.Postgres, RepoPath: c.Backup.RepoPath,
+		RestoreTest:     off(c.Backup.RestoreTestSchedule),
+		RestoreTestMode: c.Backup.RestoreTestMode,
+		Image:           c.Images.Registry + "/" + c.Images.Postgres, RepoPath: c.Backup.RepoPath,
 		PGBin: fmt.Sprintf("/usr/lib/postgresql/%d/bin", c.PGMajor),
 		Repo2: c.Backup.Repo2.Type,
 	}

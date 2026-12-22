@@ -35,9 +35,17 @@ type Backup struct {
 
 	mu      sync.Mutex
 	running string
+	// testing: a restore test runs. It has its own slot, because it only
+	// reads the repository and must not keep a backup from starting.
+	testing bool
 	state   BackupState
 	loaded  bool
-	gap     *ArchiveGap // nil: not checked, or no backup yet
+
+	archiveMu sync.Mutex             // one archive check at a time
+	archive   map[int]*archiveStatus // by repository
+
+	// Statfs replaces syscall.Statfs in tests.
+	Statfs func(path string) (FSUsage, error)
 }
 
 // Backup kinds.
@@ -53,10 +61,7 @@ const (
 	KindRepo2Init = "repo2-init"
 )
 
-const (
-	restoreContainer = "pgforge-restore-test"
-	backupStatePath  = "/app/pgforge-agent/data/backup-state.json"
-)
+const backupStatePath = "/app/pgforge-agent/data/backup-state.json"
 
 // BackupRun is the outcome of one run.
 type BackupRun struct {
@@ -67,17 +72,25 @@ type BackupRun struct {
 	OK       bool       `json:"ok"`
 	Error    string     `json:"error,omitempty"`
 	Output   string     `json:"output,omitempty"`
+	// Mode is how a restore test ran: full or sample.
+	Mode string `json:"mode,omitempty"`
 }
 
 // BackupState is what /v1/backup/status reports.
 type BackupState struct {
-	Running string                `json:"running,omitempty"`
+	Running string `json:"running,omitempty"`
+	// Testing: a restore test runs, next to a backup or alone.
+	Testing bool                  `json:"testing,omitempty"`
 	Last    map[string]*BackupRun `json:"last"`
 	// Repo2 holds the last backup runs on the second repository; Last
 	// holds repo1's (and the operations that are not per repository).
 	Repo2 map[string]*BackupRun `json:"repo2,omitempty"`
 	// Next is the next scheduled time per kind, in the cluster's time zone.
 	Next map[string]time.Time `json:"next,omitempty"`
+	// Archive is the state of the archived WAL per repository ("1", "2").
+	Archive map[string]*ArchiveGap `json:"archive,omitempty"`
+	// Disk is the filesystem that holds repo1.
+	Disk *FSUsage `json:"disk,omitempty"`
 }
 
 // BackupRequest starts an operation.
@@ -89,6 +102,9 @@ type BackupRequest struct {
 	// Repo limits a backup to one repository (1 or 2); 0 backs up to every
 	// configured repository, repo1 first.
 	Repo int `json:"repo,omitempty"`
+	// Mode of a restore test: auto, full or sample; empty is the
+	// cluster's setting (backup.restore_test_mode).
+	Mode string `json:"mode,omitempty"`
 }
 
 // ErrNoRepo2 means the request names repo2 but none is configured.
@@ -162,7 +178,7 @@ func (b *Backup) Status(now time.Time) BackupState {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.loadState()
-	st := BackupState{Running: b.running, Last: map[string]*BackupRun{}, Next: map[string]time.Time{}}
+	st := BackupState{Running: b.running, Testing: b.testing, Last: map[string]*BackupRun{}, Next: map[string]time.Time{}}
 	for k, v := range b.state.Last {
 		c := *v
 		st.Last[k] = &c
@@ -173,6 +189,19 @@ func (b *Backup) Status(now time.Time) BackupState {
 		}
 		c := *v
 		st.Repo2[k] = &c
+	}
+	for repo, a := range b.archive {
+		if a.gap == nil {
+			continue
+		}
+		if st.Archive == nil {
+			st.Archive = map[string]*ArchiveGap{}
+		}
+		c := *a.gap
+		st.Archive[strconv.Itoa(repo)] = &c
+	}
+	if u, err := b.statfs(b.path(b.dir() + "/data")); err == nil {
+		st.Disk = &u
 	}
 	if j, err := b.job(); err == nil {
 		loc := location(j.Timezone)
@@ -215,9 +244,15 @@ func (b *Backup) Start(ctx context.Context, r BackupRequest, trigger string) (*B
 	default:
 		return nil, fmt.Errorf("unknown backup operation %q", r.Kind)
 	}
+	if r.Mode != "" && (r.Kind != KindRestoreTest || !spec.ValidRestoreTestMode(r.Mode)) {
+		return nil, fmt.Errorf("mode is for a restore test: auto, full or sample, not %q", r.Mode)
+	}
 	j, err := b.job()
 	if err != nil {
 		return nil, err
+	}
+	if r.Mode == "" {
+		r.Mode = j.RestoreTestMode
 	}
 	repos, err := backupRepos(j, r)
 	if err != nil {
@@ -225,11 +260,19 @@ func (b *Backup) Start(ctx context.Context, r BackupRequest, trigger string) (*B
 	}
 	b.mu.Lock()
 	b.loadState()
-	if b.running != "" {
+	test := r.Kind == KindRestoreTest
+	switch {
+	case test && b.testing:
+		b.mu.Unlock()
+		return nil, fmt.Errorf("%w: %s", ErrBusy, r.Kind)
+	case !test && b.running != "":
 		b.mu.Unlock()
 		return nil, fmt.Errorf("%w: %s", ErrBusy, b.running)
+	case test:
+		b.testing = true
+	default:
+		b.running = r.Kind
 	}
-	b.running = r.Kind
 	now := time.Now().UTC()
 	runs := make([]*BackupRun, len(repos))
 	for i := range repos {
@@ -244,9 +287,16 @@ func (b *Backup) Start(ctx context.Context, r BackupRequest, trigger string) (*B
 			if i > 0 {
 				run.Started = time.Now().UTC()
 			}
-			out, err := b.do(ctx, j, r.Kind, repo)
+			var out, mode string
+			var err error
+			if test {
+				out, mode, err = b.restoreTest(ctx, j, r.Mode)
+			} else {
+				out, err = b.do(ctx, j, r.Kind, repo)
+			}
 			fin := time.Now().UTC()
 			b.mu.Lock()
+			run.Mode = mode
 			run.Finished, run.OK, run.Output = &fin, err == nil, tail(out, 4096)
 			if err != nil {
 				run.Error = err.Error()
@@ -257,7 +307,11 @@ func (b *Backup) Start(ctx context.Context, r BackupRequest, trigger string) (*B
 				b.state.Last[r.Kind] = run
 			}
 			if i == len(repos)-1 {
-				b.running = ""
+				if test {
+					b.testing = false
+				} else {
+					b.running = ""
+				}
 			}
 			b.saveState()
 			b.mu.Unlock()
@@ -353,8 +407,6 @@ func (b *Backup) do(ctx context.Context, j *render.BackupJobSpec, kind string, r
 		return pgbr("check")
 	case KindFull, KindDiff, KindIncr:
 		return pgbr("--type="+kind, "backup")
-	case KindRestoreTest:
-		return b.restoreTest(ctx, j)
 	case KindRepo2Init:
 		return b.repo2Init(ctx)
 	}
@@ -407,88 +459,6 @@ func (b *Backup) InfoRepo(ctx context.Context, repo int) (json.RawMessage, error
 		return nil, errors.New("pgbackrest info did not return JSON")
 	}
 	return json.RawMessage(out), nil
-}
-
-// restoreTest restores the latest backup into a throwaway directory on the
-// repository host, starts PostgreSQL on it until recovery finishes and
-// promotion succeeds, runs a sanity query, and removes everything again.
-func (b *Backup) restoreTest(ctx context.Context, j *render.BackupJobSpec) (string, error) {
-	var log strings.Builder
-	step := func(format string, a ...any) { fmt.Fprintf(&log, format+"\n", a...) }
-	restoreDir, restoreContainer := b.dir()+"/data/restore-test", b.own(restoreContainer)
-	dir := b.path(restoreDir)
-	cleanup := func() {
-		_, _ = b.X.Exec(context.Background(), "docker", "rm", "-f", restoreContainer)
-		_ = os.RemoveAll(dir)
-	}
-	cleanup()
-	defer cleanup()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return log.String(), err
-	}
-	hba := filepath.Join(dir, "pg_hba.conf")
-	if err := os.WriteFile(hba, []byte("local all all trust\n"), 0o600); err != nil {
-		return log.String(), err
-	}
-	for _, p := range []string{dir, hba} {
-		_ = os.Chown(p, 999, 999)
-	}
-	mounts := []string{
-		"-v", b.dir() + "/config/restore-test.conf:/etc/pgbackrest/pgbackrest.conf:ro",
-		"-v", b.dir() + "/data/repo:" + j.RepoPath + ":ro",
-		"-v", restoreDir + ":/restore",
-	}
-	repo := []string{}
-	if j.Repo2 != "" {
-		repo = []string{"--repo=1"} // no network here: the local repository only
-	}
-	started := time.Now()
-	args := append([]string{"run", "--rm", "--network", "none", "--user", "999:999"}, mounts...)
-	args = append(args, j.Image, "pgbackrest", "--stanza="+j.Stanza)
-	args = append(append(args, repo...), "--link-map=pg_wal=/restore/wal", "--log-level-console=info", "restore")
-	out, err := b.X.Exec(ctx, "docker", args...)
-	step("restore: %s", strings.TrimSpace(tail(out, 1500)))
-	if err != nil {
-		return log.String(), fmt.Errorf("pgbackrest restore failed: %w", err)
-	}
-	step("restore took %s", time.Since(started).Round(time.Second))
-
-	args = append([]string{"run", "-d", "--name", restoreContainer, "--network", "none", "--user", "999:999"}, mounts...)
-	args = append(args, j.Image, j.PGBin+"/postgres", "-D", "/restore/pgdata",
-		"-c", "hba_file=/restore/pg_hba.conf", "-c", "listen_addresses=", "-c", "unix_socket_directories=/restore",
-		"-c", "ssl=off", "-c", "archive_mode=off", "-c", "hot_standby=off", "-c", "shared_buffers=128MB",
-		"-c", "huge_pages=off", "-c", "logging_collector=off", "-c", "cluster_name=pgforge-restore-test",
-		"-c", "primary_conninfo=", "-c", "primary_slot_name=")
-	if _, err := b.X.Exec(ctx, "docker", args...); err != nil {
-		return log.String(), fmt.Errorf("could not start PostgreSQL on the restored data: %w", err)
-	}
-	psql := func(q string) (string, error) {
-		return b.X.Exec(ctx, "docker", "exec", restoreContainer, j.PGBin+"/psql", "-h", "/restore", "-U", "postgres", "-d", "postgres", "-X", "-A", "-t", "-c", q)
-	}
-	deadline := time.Now().Add(4 * time.Hour)
-	for {
-		out, err := psql("SELECT pg_is_in_recovery()")
-		if err == nil && strings.TrimSpace(out) == "f" {
-			break
-		}
-		running, _ := b.X.Exec(ctx, "docker", "inspect", "-f", "{{.State.Running}}", restoreContainer)
-		if strings.TrimSpace(running) == "false" || time.Now().After(deadline) {
-			logs, _ := b.X.Exec(ctx, "docker", "logs", "--tail", "40", restoreContainer)
-			step("postgres log:\n%s", logs)
-			return log.String(), errors.New("restored PostgreSQL did not finish recovery")
-		}
-		select {
-		case <-ctx.Done():
-			return log.String(), ctx.Err()
-		case <-time.After(5 * time.Second):
-		}
-	}
-	out, err = psql("SELECT count(*) || ' databases, ' || pg_size_pretty(sum(pg_database_size(oid))) FROM pg_database")
-	if err != nil {
-		return log.String(), fmt.Errorf("sanity query failed: %w", err)
-	}
-	step("recovered and promoted after %s: %s", time.Since(started).Round(time.Second), strings.TrimSpace(out))
-	return log.String(), nil
 }
 
 // Tick runs whatever is scheduled for t's minute: at most one backup

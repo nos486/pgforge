@@ -6,9 +6,18 @@
 
 ## What it means
 
-PGForge issues one-year leaf certificates from its internal CA when a node is bootstrapped. The
-plan (§11.16) renews them at two thirds of their life; a certificate this close to expiry means
-it was not renewed in time.
+PGForge issues two-year leaf certificates from its internal CA when a node is bootstrapped. The
+controller renews them automatically once two thirds of their life have passed (about eight months
+before they expire). It checks every 6 hours (`-cert-renew-interval`) and renews only inside the
+cluster's maintenance window (`maintenance.windows`), one server at a time and only while etcd and
+every Patroni member are healthy. A certificate this close to expiry means the renewal did not run:
+the cluster has no maintenance window, the controller was down, the cluster stayed unhealthy, or a
+node was unreachable.
+
+What a renewal touches: PostgreSQL and Patroni only reload (no restart, no switchover), PgBouncer
+and HAProxy reload without dropping connections, each etcd member restarts in turn (quorum stays).
+The entry PgBouncer and pgBackRest restart briefly: clients of the entry server reconnect, and a
+backup running at that moment fails. That is why it waits for the maintenance window.
 
 ## Impact
 
@@ -27,19 +36,29 @@ exporters (monitoring) or the agent (the controller cannot manage the node).
 
 ## Fix
 
-1. Re-issue the certificate set of the node from the controller host. The certificates step of
-   bootstrap is idempotent and keeps the private keys on the node and the CA:
+1. Panel, cluster page, "Credentials and certificates": the line under Certificates shows the last
+   automatic check and why it was postponed or failed. Fix that cause (an unhealthy member, an
+   unreachable agent), then press "Re-issue expiring", or call
+   `POST /api/v1/clusters/{name}/certs/reissue` with `{"within_days": 30}`. It renews one server at a
+   time, etcd leader and primary last, and reloads every service.
+2. Already expired? Automatic renewal and Re-issue stop then, because the services cannot talk to
+   each other. Press "Rescue expired certificates" (`POST .../certs/rescue`): the controller reaches
+   the agents even with their expired certificates (only certificates of its own CA for the right
+   address are accepted), writes new certificates to every server, restarts every etcd member
+   together and reloads Patroni, PostgreSQL, PgBouncer, pgBackRest and HAProxy.
+3. An agent that does not answer at all (its container stopped, or the node was rebuilt): place its
+   certificates over SSH from the controller host, then run the rescue again for the reloads:
    ```sh
    pgforge bootstrap -f cluster.yaml -server <node> -ca /app/pgforge/data/ca -skip-standards
    ```
-   It works over SSH, so it also works when the agent certificate itself has expired.
-2. Reload the services that use the new files, one node at a time: PostgreSQL (`patronictl reload`),
-   Patroni (SIGHUP), HAProxy (reload), PgBouncer (`RELOAD`), and etcd with a rolling restart, one
-   member at a time, waiting for health in between.
-3. Check the new expiry with `openssl x509 -noout -enddate -in <path>`; the alert clears at the
+4. Check the new expiry with `openssl x509 -noout -enddate -in <path>`; the alert clears at the
    next scrape of the agent metrics.
 
 ## Prevent
 
+- Give every cluster a maintenance window (`maintenance.windows`); without one, automatic renewal
+  only reports that certificates are due.
+- Keep the controller running: renewal happens there. After a long controller outage, check the
+  Certificates section first.
 - Act on [CertExpiresSoonWarning](CertExpiresSoonWarning.md) at 30 days instead of waiting for this one.
 - Keep clocks synced: a wrong clock makes valid certificates fail too.

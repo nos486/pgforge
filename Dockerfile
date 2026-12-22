@@ -1,16 +1,24 @@
 # pgforge/pgforge and pgforge/pgforge-agent images (plan §1b.3).
 # Build: docker build --target controller -t pgforge/pgforge:<ver> .
 #        docker build --target agent      -t pgforge/pgforge-agent:<ver> .
-FROM golang:1.26-trixie AS build
+# Compiled on the build machine's own platform for the target platform, so a
+# Mac with Apple silicon does not emulate the compiler.
+FROM --platform=$BUILDPLATFORM golang:1.26-trixie AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 ARG VERSION=0.1.0-dev
 ARG COMMIT=unknown
-RUN CGO_ENABLED=0 go build -trimpath \
+ARG TARGETOS TARGETARCH
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath \
       -ldflags "-s -w -X github.com/nos486/pgforge/internal/version.Version=${VERSION} -X github.com/nos486/pgforge/internal/version.Commit=${COMMIT}" \
       -o /out/ ./cmd/...
+
+# The programs alone, for scripts/offline-bundle.sh:
+#   docker build --target bin --platform darwin/arm64 --output bin .
+FROM scratch AS bin
+COPY --from=build /out/ /
 
 FROM debian:trixie-slim AS controller
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tzdata \

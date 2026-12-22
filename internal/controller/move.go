@@ -899,30 +899,8 @@ func (r *moveRun) finish(ctx context.Context) error {
 		return err
 	}
 	r.event(orchestrator.OK, "old-copy", "closed on cluster %s", m.From)
-	dn, err := s.moveAgent(ctx, to)
-	if err != nil {
+	if err := r.settleCopy(ctx, to); err != nil {
 		return err
-	}
-	for {
-		st, err := dn.MigrationCopyStatus(ctx, m.Database)
-		if err != nil {
-			return err
-		}
-		if st == nil {
-			break // done by an earlier attempt
-		}
-		if !st.Running {
-			m.Notes = st.Problems
-			if err := dn.MigrationCopyAction(ctx, agent.MigrationAction{Database: m.Database, Action: "forget"}); err != nil {
-				return err
-			}
-			break
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(movePoll * 4): // foreign keys are validated
-		}
 	}
 	if err := sn.MoveSource(ctx, agent.MoveSourceRequest{Database: m.Database, Action: "close"}); err != nil {
 		return err
@@ -938,6 +916,52 @@ func (r *moveRun) finish(ctx context.Context) error {
 	}
 	r.event(orchestrator.OK, "finish", "take a full backup of cluster %s", m.To)
 	return nil
+}
+
+// settleCopy waits until the engine has checked the foreign keys and refreshed
+// the large materialized views, and removes its records. An agent that
+// restarts in that time, or a new primary, starts this work again.
+func (r *moveRun) settleCopy(ctx context.Context, to *spec.Cluster) error {
+	m := r.m
+	step := func() (done bool, err error) {
+		dn, err := r.s.moveAgent(ctx, to)
+		if err != nil {
+			return false, err
+		}
+		st, err := dn.MigrationCopyStatus(ctx, m.Database)
+		switch {
+		case err != nil:
+			return false, err
+		case st == nil:
+			return true, nil // done by an earlier attempt
+		case st.Running:
+			return false, nil
+		case !st.Settled && st.Error == "":
+			return false, r.s.startMoveCopy(ctx, m, false)
+		}
+		m.Notes = st.Problems
+		if !st.Settled {
+			m.Notes = append(m.Notes, "checking the foreign keys and refreshing the materialized views stopped: "+st.Error)
+		}
+		err = dn.MigrationCopyAction(ctx, agent.MigrationAction{Database: m.Database, Action: "forget"})
+		return err == nil, err
+	}
+	for failures := 0; ; {
+		done, err := step()
+		if done {
+			return nil
+		}
+		if err == nil {
+			failures = 0
+		} else if failures++; failures > 150 { // about five minutes
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(movePoll * 4):
+		}
+	}
 }
 
 // moveDeclaration moves the database's entries from one spec to the other and

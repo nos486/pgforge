@@ -95,6 +95,31 @@ function renderCerts(data) {
   if (worst) parts.push(worst + " certificate(s) expire within " + data.warn_days + " days.");
   if (errors.length) parts.push("Not reachable: " + errors.join("; "));
   rotMsg("certMsg", parts.join(" ") || "Every certificate is valid for more than " + data.warn_days + " days.", errors.length || worst ? "warn" : "ok");
+  renderRenew(data.auto_renew || {});
+}
+
+// Automatic renewal: certificates are renewed past two thirds of their life,
+// in the maintenance window, one server at a time, while the cluster is healthy.
+function renderRenew(a) {
+  $("certRescue").hidden = !a.rescue_needed;
+  const bits = [];
+  if (a.rescue_needed) {
+    rotMsg("certRenew", "Certificates have expired, so automatic renewal cannot run. Use Rescue: it replaces every certificate at once (etcd restarts on every member). An agent that does not answer at all needs pgforge bootstrap -skip-standards over SSH first.", "err");
+    return;
+  }
+  if (a.last) {
+    const when = new Date(a.last.checked).toLocaleString();
+    const what = { ok: "nothing due", waiting: "due, waiting for the maintenance window", started: "renewal started", renewed: "renewed " + (a.last.servers || []).join(", "),
+      postponed: "postponed", failed: "failed", expired: "expired certificates found" }[a.last.state] || a.last.state;
+    bits.push("Automatic renewal, last check " + when + ": " + what + (a.last.detail ? " (" + a.last.detail + ")" : "") + ".");
+  } else {
+    bits.push("Automatic renewal checks every few hours; certificates past two thirds of their life are renewed in the maintenance window.");
+  }
+  if (a.due && a.due.length) bits.push("Due now: " + a.due.join(", ") + ".");
+  else if (a.next_due) bits.push("Next renewal from " + rotDate(a.next_due) + ".");
+  const bad = a.last && (a.last.state === "failed" || a.last.state === "postponed" ||
+    (a.last.state === "waiting" && /no maintenance window/.test(a.last.detail || "")));
+  rotMsg("certRenew", bits.join(" "), bad ? "warn" : "muted");
 }
 
 async function loadRotation() {
@@ -112,5 +137,7 @@ $("certExpiring").addEventListener("click", () => {
   const days = parseInt($("certWithin").value, 10) || 60;
   rotStart("POST", "/certs/reissue", { within_days: days }, "Re-issue the certificates of every node with one expiring within " + days + " days?", "certMsg");
 });
+$("certRescue").addEventListener("click", () => rotStart("POST", "/certs/rescue", undefined,
+  "Replace every certificate of " + cluster.name + " at once?\n\nUse this only when certificates have expired: etcd restarts on every member together.", "certMsg"));
 $("certAll").addEventListener("click", () => rotStart("POST", "/certs/reissue", { all: true },
   "Re-issue every certificate of every node? Services reload one node at a time, the primary last.", "certMsg"));

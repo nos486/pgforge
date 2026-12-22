@@ -13,8 +13,10 @@ import (
 // file and its counts of inserted, updated and deleted rows, for a chunk also
 // those of its compressed rows.
 type fingerprint struct {
-	// Epoch changes when the server starts or its statistics are reset. After
-	// a crash the counters start at zero again and prove nothing.
+	// Epoch changes when the server loses or resets its statistics. After a
+	// crash, also of a single backend, the counters start at zero again and can
+	// reach the same values with other rows. The start time of the server does
+	// not show that: it stays the same when only the backends restart.
 	Epoch    string `json:"epoch"`
 	Counters string `json:"counters"`
 }
@@ -69,7 +71,9 @@ type relStat struct {
 	Unlogged   bool   `json:"unlogged"`
 }
 
-const epochSQL = `SELECT pg_catalog.concat(pg_catalog.date_part('epoch', pg_catalog.pg_postmaster_start_time()), '/', pg_catalog.date_part('epoch', stats_reset)) FROM pg_catalog.pg_stat_database WHERE datname = pg_catalog.current_database();`
+// The reset time of the background writer's statistics is set whenever the
+// server starts without its saved statistics, and kept over a clean restart.
+const epochSQL = `SELECT pg_catalog.concat(pg_catalog.date_part('epoch', (SELECT stats_reset FROM pg_catalog.pg_stat_bgwriter)), '/', pg_catalog.date_part('epoch', stats_reset)) FROM pg_catalog.pg_stat_database WHERE datname = pg_catalog.current_database();`
 
 const statSQL = `pg_catalog.concat_ws(':', %[1]s::pg_catalog.oid, pg_catalog.pg_relation_filenode(%[1]s), pg_catalog.pg_stat_get_tuples_inserted(%[1]s), pg_catalog.pg_stat_get_tuples_updated(%[1]s), pg_catalog.pg_stat_get_tuples_deleted(%[1]s))`
 
@@ -262,6 +266,35 @@ func shapes(ctx context.Context, d pgcopy.DB, columnsOnly bool) (map[string]stri
 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 WHERE c.relkind IN ('r', 'p') AND c.relpersistence <> 't' AND `+notUser+` AND `+notExtension+`;`, &out)
 	return out, err
+}
+
+// missingValues reads what the rows from before an ADD COLUMN ... DEFAULT show
+// in the new column. PostgreSQL keeps it in the catalog and does not touch
+// the rows, so no counter tells about it. Keys are table and column.
+func missingValues(ctx context.Context, d pgcopy.DB) (map[string]string, error) {
+	out := map[string]string{}
+	err := d.QueryJSON(ctx, `SELECT coalesce(pg_catalog.jsonb_object_agg(`+relName+` || '.' || pg_catalog.quote_ident(a.attname), a.attmissingval::text), '{}')
+FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid = a.attrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+WHERE a.atthasmissing AND a.attnum > 0 AND NOT a.attisdropped AND c.relkind = 'r' AND `+notUser+` AND `+notExtension+`;`, &out)
+	return out, err
+}
+
+// changedMissing lists the columns added since old was read whose existing
+// rows show another value on the target than on the source.
+func changedMissing(old, src, dst map[string]string) []string {
+	var out []string
+	for k, v := range src {
+		if o, ok := old[k]; (!ok || o != v) && dst[k] != v {
+			out = append(out, fmt.Sprintf("%s (existing rows have %s on the source)", k, v))
+		}
+	}
+	for k, v := range dst {
+		if _, ok := src[k]; !ok {
+			out = append(out, fmt.Sprintf("%s (existing rows have %s only on the target)", k, v))
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // changedShapes lists the tables whose definition differs.

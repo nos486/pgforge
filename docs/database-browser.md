@@ -73,7 +73,8 @@ way back. Both work the same:
    final exchange is rehearsed now, so problems show before the copy.
 2. The rows are copied one time range after another. Before each range the
    free space of every server is checked, and the job waits when a replica is
-   more than 1 GiB behind.
+   more than 1 GiB behind. It does not wait for a replica marked
+   `weak_network`; see [Replicas on a weak network](weak-network.md).
 3. Indexes are built and the logged changes are repeated.
 4. The table is locked, the last changes are applied, and the two tables
    exchange their names. Owner, permissions, views, triggers, foreign keys,
@@ -85,7 +86,9 @@ created and for the exchange. The old copy stays as `<table>_old` until you
 choose **Delete old copy** in its menu.
 
 A conversion can be stopped. Open the menu entry again to continue or cancel
-it. Do not leave it unfinished: the log keeps growing.
+it. Do not leave it unfinished: the log keeps growing. The overview of all
+clusters and the readiness list show an unfinished conversion, and the alert
+`TableConversionUnfinished` fires when nobody has worked on it for 40 minutes.
 
 Good to know:
 

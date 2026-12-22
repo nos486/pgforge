@@ -144,3 +144,57 @@ func TestOpenArchiveRejects(t *testing.T) {
 		t.Fatal("archive without manifest.json accepted")
 	}
 }
+
+func TestPushKeeping(t *testing.T) {
+	reg := NewMemory()
+	srv := httptest.NewServer(reg)
+	defer srv.Close()
+	c := &Client{Base: srv.URL, HTTP: srv.Client()}
+	ctx := context.Background()
+	push := func(config, suffix string) Pushed {
+		t.Helper()
+		dir := t.TempDir()
+		a, err := OpenArchive(saveArchive(t, dir, "pgforge/postgres:18", config), dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer a.Close()
+		// A real config names the layers, so two images never share one.
+		p, _ := a.file(a.manifest[0].Config)
+		if err := os.WriteFile(p, []byte(`{"architecture":"amd64","v":"`+config+`"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := c.PushKeeping(ctx, a, "", "pgforge/postgres", "18", suffix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d, _ := c.ManifestDigest(ctx, "pgforge/postgres", got.Tag); d != got.Digest {
+			t.Fatalf("%s holds %s, reported %s", got.Tag, d, got.Digest)
+		}
+		return got
+	}
+	first := push("one", "1.0")
+	if first.Tag != "18" {
+		t.Fatalf("a free tag was not used: %+v", first)
+	}
+	if again := push("one", "1.1"); again.Tag != "18" || again.Digest != first.Digest {
+		t.Fatalf("the same image got another tag: %+v", again)
+	}
+	next := push("two", "1.1")
+	if next.Tag != "18-1.1" {
+		t.Fatalf("tag %q", next.Tag)
+	}
+	if d, _ := c.ManifestDigest(ctx, "pgforge/postgres", "18"); d != first.Digest {
+		t.Fatal("the old tag moved")
+	}
+	if again := push("two", "1.1"); again.Tag != "18-1.1" || again.Digest != next.Digest {
+		t.Fatalf("not idempotent: %+v", again)
+	}
+	third := push("three", "1.1")
+	if third.Tag == "18" || third.Tag == "18-1.1" {
+		t.Fatalf("a taken tag was reused: %+v", third)
+	}
+	if again := push("three", "1.1"); again.Tag != third.Tag {
+		t.Fatalf("not idempotent: %+v", again)
+	}
+}

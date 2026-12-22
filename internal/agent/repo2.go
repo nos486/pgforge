@@ -281,7 +281,7 @@ func parseRepoLs(raw []byte) ([]walSeg, []string, error) {
 		if !ok {
 			continue
 		}
-		segs = append(segs, walSeg{tl: tl, index: idx, mtime: time.Unix(e.Time, 0).UTC()})
+		segs = append(segs, walSeg{tl: tl, index: idx, mtime: time.Unix(e.Time, 0).UTC(), size: e.Size})
 	}
 	sort.Slice(segs, func(i, j int) bool { return segs[i].index < segs[j].index })
 	sort.Strings(timelines)

@@ -76,14 +76,10 @@ docker compose version >/dev/null 2>&1 || die "docker compose plugin is missing"
 
 # ---- 3. images ----
 say "loading images"
-LOADED=$(mktemp)
 for img in "$BUNDLE_DIR"/images/*.tar.zst; do
   [ -e "$img" ] || continue
-  zstd -dc "$img" | docker load | tee -a "$LOADED.log"
+  zstd -dc "$img" | docker load
 done
-
-sed -n 's/^Loaded image: //p' "$LOADED.log" > "$LOADED"
-rm -f "$LOADED.log"
 
 # ---- 4. /app layout (plan §4.2) ----
 say "creating $APP layout"
@@ -102,8 +98,10 @@ install -m 0644 "$BUNDLE_DIR/compat.yaml" "$APP/pgforge/config/compat.yaml"
 # The first setup from the panel installs Docker and the base tools on new
 # servers from here.
 if [ -d "$BUNDLE_DIR/packages" ]; then
-  rm -rf "$APP/pgforge/packages"
-  cp -r "$BUNDLE_DIR/packages" "$APP/pgforge/packages"
+  # Inside the folder: the running controller has it mounted.
+  install -d -m 0755 "$APP/pgforge/packages"
+  find "$APP/pgforge/packages" -mindepth 1 -delete
+  cp -r "$BUNDLE_DIR/packages/." "$APP/pgforge/packages/"
   chmod -R a+rX "$APP/pgforge/packages"
 fi
 cp "$BUNDLE_DIR"/catalog/*.json "$APP/pgforge/config/catalog/" 2>/dev/null || true
@@ -111,9 +109,18 @@ install -m 0640 "$BUNDLE_DIR/deploy/controller/docker-compose.yml" "$APP/pgforge
 [ -f "$APP/alertmanager/config/alertmanager.yml" ] || printf 'route:\n  receiver: default\nreceivers:\n  - name: default\n' > "$APP/alertmanager/config/alertmanager.yml"
 VERSION=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$BUNDLE_DIR/manifest.json" | head -n1)
 # The registry gateway listens on this address: the nodes pull their images from it.
-MGMT_IP=${MGMT_IP:-$(hostname -I 2>/dev/null | awk '{print $1}')}
+# An update keeps the address and every other setting of the first installation.
+ENV_FILE="$APP/pgforge/.env"
+UPDATE=
+OLD_VERSION=$(sed -n 's/^PGFORGE_VERSION=//p' "$ENV_FILE" 2>/dev/null || true)
+if [ -s "$APP/pgforge/data/pgforge.db" ] && [ "$OLD_VERSION" != "$VERSION" ]; then UPDATE=1; fi
+OLD_IP=$(sed -n 's/^MGMT_IP=//p' "$ENV_FILE" 2>/dev/null || true)
+# An installation from one file (deploy/docker) keeps it here.
+[ -n "$OLD_IP" ] || OLD_IP=$(cut -d, -f1 "$APP/pgforge/host/address" 2>/dev/null || true)
+MGMT_IP=${MGMT_IP:-${OLD_IP:-$(hostname -I 2>/dev/null | awk '{print $1}')}}
 [ -n "$MGMT_IP" ] || die "cannot find this server's address; run again with MGMT_IP=<cluster network address>"
-printf 'PGFORGE_VERSION=%s\nMGMT_IP=%s\n' "$VERSION" "$MGMT_IP" > "$APP/pgforge/.env"
+OTHER=$(grep -v -e '^PGFORGE_VERSION=' -e '^MGMT_IP=' "$ENV_FILE" 2>/dev/null || true)
+printf 'PGFORGE_VERSION=%s\nMGMT_IP=%s\n%s\n' "$VERSION" "$MGMT_IP" "$OTHER" > "$ENV_FILE"
 chmod 0600 "$APP/pgforge/.env"
 
 # Keys whose bundles the panel accepts: BUNDLE_PUB=/path/key.pub sh deploy/install.sh
@@ -136,18 +143,16 @@ say "starting the controller"
 (cd "$APP/pgforge" && docker compose up -d)
 
 # ---- 6. the bundle's images in the internal registry: new servers pull them ----
+# Tags that clusters use are never moved, and the bundle is listed in the panel
+# under Updates, ready for the clusters (docs/offline.md).
 say "filling the internal registry"
-for ref in $(sort -u "$LOADED"); do
-  docker tag "$ref" "127.0.0.1:5001/$ref"
-  i=0
-  until docker push -q "127.0.0.1:5001/$ref"; do
-    i=$((i+1))
-    [ $i -lt 10 ] || die "the internal registry did not take $ref; see: docker logs registry"
-    sleep 2
-  done
-  docker rmi "127.0.0.1:5001/$ref" >/dev/null
-done
-rm -f "$LOADED"
+/usr/bin/pgforge bundle install-images -data "$APP/pgforge/data" "$BUNDLE_DIR"
+
+if [ -n "$UPDATE" ]; then
+  say "the controller runs version $VERSION: https://$MGMT_IP/"
+  say "next, for every cluster: Updates in the panel, bundle $VERSION, Update agents only; then Plan update for PostgreSQL and the rest"
+  exit 0
+fi
 
 # ---- 7. one-time admin token ----
 i=0

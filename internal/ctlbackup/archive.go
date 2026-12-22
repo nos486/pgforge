@@ -37,6 +37,7 @@ const dbFile = "pgforge.db"
 var skipTop = map[string]bool{
 	dbFile: true, dbFile + "-wal": true, dbFile + "-shm": true, dbFile + "-journal": true,
 	"bundles": true, "backups": true, "controller-backups": true, "tmp": true,
+	store.CopiesDir: true, restoreDir: true,
 }
 
 // Options says what to archive.
@@ -200,7 +201,7 @@ func collect(dir, prefix string, top bool, add func(string, fs.FileMode, []byte)
 			return nil
 		}
 		rel = filepath.ToSlash(rel)
-		if top && !strings.Contains(rel, "/") && skipTop[rel] {
+		if top && !strings.Contains(rel, "/") && (skipTop[rel] || strings.HasPrefix(rel, asidePrefix)) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -437,6 +438,12 @@ func Restore(ctx context.Context, sealed []byte, k Key, o RestoreOptions) (*Rest
 	}
 
 	st, err := store.Open(o.DataDir)
+	if errors.Is(err, store.ErrSealed) {
+		// Only the passphrase of the old controller opens the keys; the
+		// restored controller asks for it at its start. The files are those
+		// of the manifest, so check that the database is whole.
+		return res, store.CheckDatabase(ctx, o.DataDir)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("ctlbackup: restored state does not open: %w", err)
 	}

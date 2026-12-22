@@ -63,8 +63,9 @@ type Pushed struct {
 func (p Pushed) Ref() string { return p.Repo + ":" + p.Tag + "@" + p.Digest }
 
 var (
-	repoRE = regexp.MustCompile(`^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$`)
-	tagRE  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
+	repoRE   = regexp.MustCompile(`^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$`)
+	notTagRE = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+	tagRE    = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
 )
 
 // SplitRef turns an image reference into repository and tag. A registry
@@ -241,6 +242,21 @@ type ociManifest struct {
 // Push uploads the image of the archive as repo:tag. When the archive holds
 // several images, source picks the one whose RepoTags contain it.
 func (c *Client) Push(ctx context.Context, a *Archive, source, repo, tag string) (Pushed, error) {
+	return c.push(ctx, a, source, repo, tag, "")
+}
+
+// PushKeeping is Push that never moves a tag. Clusters may name an image by
+// its tag alone, so a tag that already holds another image keeps it and the
+// new image gets the tag "<tag>-<suffix>". The same image is not stored twice.
+func (c *Client) PushKeeping(ctx context.Context, a *Archive, source, repo, tag, suffix string) (Pushed, error) {
+	suffix = strings.Trim(notTagRE.ReplaceAllString(suffix, "-"), "-.")
+	if suffix == "" {
+		return Pushed{}, errors.New("a suffix is needed to keep the tags of the registry")
+	}
+	return c.push(ctx, a, source, repo, tag, suffix)
+}
+
+func (c *Client) push(ctx context.Context, a *Archive, source, repo, tag, suffix string) (Pushed, error) {
 	if !repoRE.MatchString(repo) || !tagRE.MatchString(tag) {
 		return Pushed{}, fmt.Errorf("invalid target %s:%s", repo, tag)
 	}
@@ -270,6 +286,32 @@ func (c *Client) Push(ctx context.Context, a *Archive, source, repo, tag string)
 	mf := ociManifest{SchemaVersion: 2, MediaType: MediaManifest, Layers: []descriptor{}}
 	mf.Config = descriptor{MediaType: MediaConfig, Digest: digestOf(cfg), Size: int64(len(cfg))}
 	out.ConfigDigest = mf.Config.Digest
+	if suffix != "" {
+		for _, t := range []string{tag, tag + "-" + suffix} {
+			digest, config, err := c.tagged(ctx, repo, t)
+			if err != nil {
+				return out, err
+			}
+			out.Tag = t
+			if config == out.ConfigDigest {
+				out.Digest = digest
+				return out, nil
+			}
+			if digest == "" {
+				break
+			}
+		}
+		// Both tags taken by other images: a bundle built again under the
+		// same version. Its own first digits tell it apart.
+		if d, _, err := c.tagged(ctx, repo, out.Tag); err != nil {
+			return out, err
+		} else if d != "" {
+			out.Tag = tag + "-" + suffix + "-" + strings.TrimPrefix(out.ConfigDigest, "sha256:")[:12]
+		}
+		if tag = out.Tag; !tagRE.MatchString(tag) {
+			return out, fmt.Errorf("invalid target %s:%s", repo, tag)
+		}
+	}
 	for _, l := range m.Layers {
 		lp, err := a.file(l)
 		if err != nil {
@@ -519,4 +561,21 @@ func (c *Client) ManifestDigest(ctx context.Context, repo, tag string) (string, 
 		return "", nil
 	}
 	return "", fmt.Errorf("HEAD manifest: HTTP %d", resp.StatusCode)
+}
+
+// tagged returns the manifest and config digests of repo:tag, both empty when
+// the tag does not exist. An image index has no config digest.
+func (c *Client) tagged(ctx context.Context, repo, tag string) (digest, config string, err error) {
+	if digest, err = c.ManifestDigest(ctx, repo, tag); err != nil || digest == "" {
+		return "", "", err
+	}
+	b, _, _, err := c.manifest(ctx, repo, digest)
+	if err != nil {
+		return digest, "", nil // an index: another image, as far as this archive goes
+	}
+	var m ociManifest
+	if err := json.Unmarshal(b, &m); err != nil {
+		return "", "", fmt.Errorf("manifest of %s:%s: %w", repo, tag, err)
+	}
+	return digest, m.Config.Digest, nil
 }

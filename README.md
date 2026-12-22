@@ -51,11 +51,9 @@ bin/pgforge serve -listen :8443 -data ./data -compat compat.yaml -catalog catalo
 # Later starts need -unseal-passphrase-file, PGFORGE_UNSEAL_PASSPHRASE, or the unseal page.
 read -rs P && printf '%s\n' "$P" | bin/pgforge keys seal -data ./data
 
-# Images, catalog and bundle (on an internet-connected build machine)
-make images catalog
-bin/pgforge bundle keygen -out pgforge-signing
-make bundle
-bin/pgforge bundle verify -pub pgforge-signing.pub pgforge-bundle-*.tar.zst
+# The controller and everything for servers without internet, in one file, see docs/offline.md
+KIT=docker make offline                      # needs only Docker
+docker load -i pgforge-VERSION.tar.gz && docker compose up -d     # on the controller server
 
 # Controller backup (nightly once data/recovery.pub exists) and recovery, see docs/controller-recovery.md
 bin/pgforge backup-controller keygen -out recovery        # keep recovery.key offline
@@ -181,6 +179,7 @@ Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer 
 | `POST /api/v1/clusters/{name}/secrets/{secret}/rotate`, `.../secrets/all/rotate` | Rotate one secret, or every automatic one in the safe order, as a job (reason required): new password in PostgreSQL on the primary (SCRAM verifier), files rolled out and reloaded replicas first and the primary last (Patroni reload, PgBouncer `RELOAD`, exporters recreated, HAProxy validated reload), the new value checked from every DB node (TLS login, a replication connection for `replicator`, replicas streaming again), and only then stored with the old value dropped. A failed step puts the old value back; if that fails too the rotation stays pending and the next run resumes it |
 | `GET /api/v1/clusters/{name}/certs` | Every certificate under `/app/*/config/certs` on every node (subject, serial, expiry, days left; warning under 30 days, critical under 7) and the internal CA (warning under 180 days) |
 | `POST /api/v1/clusters/{name}/certs/reissue` | `{nodes?: [...], all?: true, within_days?: 60}`: re-issue leaf certificates from the internal CA as a job, one server at a time (the etcd leader and the PostgreSQL primary last): etcd restarted with a health wait, Patroni/PostgreSQL reloaded, PgBouncer reloaded, pgBackRest restarted, HAProxy reloaded; the agent, exporters and VictoriaMetrics pick the new files up on the next connection. Serials are read back from each node |
+| `POST /api/v1/clusters/{name}/certs/rescue` | When certificates have already expired: reaches the agents, Patroni and etcd with a connection that accepts expired certificates as long as the internal CA signed them for that address, writes new certificates to every server, restarts every etcd member together, then reloads the other services. Refused (409) while nothing has expired. An agent that does not answer at all gets its certificates over SSH first with `pgforge bootstrap -server NAME -skip-standards` |
 | `POST /api/v1/unseal`, `GET /api/v1/seal` | Only while the master key is sealed (no token): `{passphrase}` opens the store and starts the controller; wrong guesses are slowed down and logged. The panel shows an unseal page instead of the login |
 | `POST /api/v1/bundles` | `{"file_name", "size", "kind"}`: start a bundle upload (`kind` `image` takes a plain `docker save` archive, `.tar`/`.tar.gz`/`.tar.zst`, whose images are pushed under `unverified/`); `PUT /api/v1/bundles/{id}/data?offset=N` appends a chunk (a wrong offset answers 409 with `received`, so uploads resume) |
 | `GET /api/v1/bundles`, `GET .../{id}` | Uploaded bundles: status (uploading, verifying, verified, rejected, pushing, pushed, push-failed), manifest, images and their registry digests |
@@ -194,7 +193,7 @@ Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer 
 | `POST /api/v1/registry/gc` | Admin: garbage collection through the controller host's agent; the gateway refuses pushes meanwhile, then the registry restarts (reason required) |
 | `GET /api/v1/registry/consumers`, `PUT`/`DELETE .../{consumer}` | Admin: servers outside the clusters with a pull-only `pgfr_` token limited to `{"cidrs": [...]}`; the token is shown once |
 | `GET /api/v1/clusters/{name}/update?bundle=ID` | Plan a rolling image update (or `?to_version=N` to roll back to that version's images, `?resume=1` to finish a stopped one): images that change, steps, checks (same PostgreSQL major, pushed bundle, node architecture, recent backup, base image change needs `ack_collation=1`) |
-| `POST /api/v1/clusters/{name}/update` | `{"bundle"\|"to_version"\|"resume", "ack_collation"?, "max_lag_bytes"?}`: store the version pinned to the new digests and roll it out as a job: pre-pull everywhere, etcd (leader last), repository, replicas one at a time with a lag wait, switchover, old primary, load balancers (VIP holder last), exporters; every container is checked to run the new image |
+| `POST /api/v1/clusters/{name}/update` | `{"bundle"\|"to_version"\|"resume", "agents_only"?, "ack_collation"?, "max_lag_bytes"?}`: store the version pinned to the new digests and roll it out as a job: the agents, pre-pull everywhere, etcd (leader last), repository, replicas one at a time with a lag wait, switchover, old primary, load balancers (VIP holder last), exporters; every container is checked to run the new image |
 | `GET /api/v1/clusters/{name}/update/status` | Per server and service: wanted and running images (current, outdated, stopped) |
 | `GET`/`POST /api/v1/clusters/{name}/update/extensions` | Extensions with a newer default version; POST (`{"restore_point"?, "only"?}`, reason required) refuses while a database server runs another image, creates a restore point and runs `ALTER EXTENSION ... UPDATE` on the primary (the point of no return) |
 | `GET /api/v1/jobs/{id}` | Progress and result of an apply, config or restart job |

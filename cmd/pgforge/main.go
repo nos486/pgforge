@@ -44,6 +44,7 @@ import (
 	"github.com/nos486/pgforge/internal/catalog"
 	"github.com/nos486/pgforge/internal/compat"
 	"github.com/nos486/pgforge/internal/controller"
+	"github.com/nos486/pgforge/internal/ctlbackup"
 	"github.com/nos486/pgforge/internal/ctlha"
 	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/render"
@@ -120,6 +121,8 @@ func main() {
 		err = cmdBackupController(args)
 	case "restore":
 		err = cmdRestore(args)
+	case "undo-update":
+		err = cmdUndoUpdate(args)
 	case "adopt":
 		err = cmdAdopt(args)
 	case "gitops":
@@ -205,12 +208,14 @@ Commands:
   catalog build -dump FILE -o FILE   build the catalog from a pg_settings dump
   bundle keygen -out PREFIX
   bundle build -key FILE -o FILE [flags]
-  bundle verify -pub FILE[,FILE] [-extract DIR] BUNDLE
+  bundle verify -pub FILE[,FILE] [-extract DIR] BUNDLE|PARTS...
+  bundle install-images [-data DIR] [-registry URL] BUNDLE_DIR   (the installer uses it)
   backup-controller keygen -out PREFIX    recovery key pair (keep PREFIX.key offline)
   backup-controller [-data DIR] [-recipient PUB | -passphrase-file F] [-o FILE]
                             encrypted archive of the controller state, keys, CA and config
   backup-controller list [-dir DIR] | verify -key KEY ARCHIVE
   restore [-data DIR] [-config DIR] -key KEY|-passphrase-file F [-force] ARCHIVE
+  undo-update [-data DIR] [-to VERSION] [-yes]   put back the database copy from before the last update
                             rebuild the controller state from an archive (controller stopped)
   adopt -hosts IP[,IP] -ssh-key KEY -reason TEXT [-dry-run] [-cluster C] [-from NODE]
                             rebuild a cluster's desired state and secrets from its nodes
@@ -227,7 +232,7 @@ Commands:
   extension fetch -profile FILE -o FILE EXTENSION ...   file to a machine that has it, fetch, upload
   extension build -base IMAGE -pg MAJOR -reason TEXT EXTENSION ...   an image for a major upgrade
   extension sources [-off | -on] [-proxy URL] [-mirror NAME=URL,...]
-  update plan|run -cluster NAME -bundle ID | -to-version N | -resume [-ack-collation] [-reason TEXT]
+  update plan|run -cluster NAME -bundle ID [-agents-only] | -to-version N | -resume [-ack-collation] [-reason TEXT]
                             rolling image update: replicas, switchover, old primary (plan §11.22)
   update status -cluster NAME        which service on which node runs an older image
   update extensions -cluster NAME [-run -reason TEXT] [-restore-point NAME]
@@ -267,7 +272,7 @@ Commands:
     approval list|show|approve|reject|cancel
     me [password|totp|totp-confirm|sessions|token|revoke]   logout
     user list|set|delete|reset-totp   session list|revoke   setting get|set|ldap-test
-    overview                  template sync|share|plan   controller backups|backup-now
+    overview                  template sync|share|plan   controller backups|backup-now|backup-get|recovery-key
     secret list|rotate        cert list|reissue          backup repo2-credentials
     bundle show|delete        registry images|trust|delete|retention|gc|consumers|consumer-set|consumer-delete
     drill list|start|stop|show|export
@@ -284,6 +289,7 @@ func cmdServe(args []string) error {
 	catalogDir := fs.String("catalog", "/app/pgforge/config/catalog", "directory of pg<major>.json catalogs")
 	tlsCert := fs.String("tls-cert", "", "TLS certificate (default: issued from the internal CA)")
 	tlsKey := fs.String("tls-key", "", "TLS key")
+	certRenewEvery := fs.Duration("cert-renew-interval", 6*time.Hour, "how often certificates are checked; due ones (past two thirds of their life) are renewed in the maintenance window (0 disables)")
 	driftEvery := fs.Duration("drift-interval", 5*time.Minute, "how often every cluster is checked for configuration drift (0 disables)")
 	cbf := ctlBackupFlags(fs)
 	unsealFile := fs.String("unseal-passphrase-file", "", "passphrase of sealed keys (default $PGFORGE_UNSEAL_PASSPHRASE; without either, a sealed controller waits for an unseal in the panel)")
@@ -298,6 +304,7 @@ func cmdServe(args []string) error {
 	packages := fs.String("packages", "", "directory with the bundle's offline host packages (the first setup installs them on new servers)")
 	registryUser := fs.String("registry-user", "", "registry user for pushes")
 	registryPass := fs.String("registry-password-file", "", "file with the registry password")
+	addressFile := fs.String("address-file", "", "file with this server's address, then other names of the panel (written by the setup service of deploy/docker): the registry gateway listens on that address and the panel's certificate names all of them")
 	var rg registryGatewayFlags
 	rg.register(fs)
 	standbyEvery := fs.Duration("standby-interval", 5*time.Minute, "on a standby controller: how often the active controller's state is pulled")
@@ -305,6 +312,12 @@ func cmdServe(args []string) error {
 	fs.Parse(args)
 
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	// A backup that was uploaded in the panel of a new controller.
+	if old, err := ctlbackup.FinishRestore(*dataDir, time.Now()); err != nil {
+		return fmt.Errorf("finish the restore: %w", err)
+	} else if old != "" {
+		log.Warn("the controller backup is in place", "previous_state", old)
+	}
 	role, err := ctlha.LoadRole(*dataDir)
 	if err != nil {
 		return err
@@ -330,11 +343,21 @@ func cmdServe(args []string) error {
 	if err := os.MkdirAll(*dataDir, 0o700); err != nil {
 		return err
 	}
+	if c, err := store.CopyBeforeUpdate(context.Background(), *dataDir, version.Version, time.Now()); err != nil {
+		return err
+	} else if c != nil {
+		log.Info("another version used this state; the database was copied first (way back: pgforge undo-update)", "previous", c.Version, "version", version.Version, "copy", c.Path)
+	}
+	ip, names, err := serverAddress(*addressFile)
+	if err != nil {
+		return err
+	}
+	rg.listen = onAddress(rg.listen, ip)
 	token, err := bootstrapToken(*dataDir, log)
 	if err != nil {
 		return err
 	}
-	cert, key, err := serverCert(*dataDir, *tlsCert, *tlsKey)
+	cert, key, err := serverCert(*dataDir, *tlsCert, *tlsKey, append(names, split(os.Getenv("PGFORGE_PANEL_HOSTS"))...))
 	if err != nil {
 		return err
 	}
@@ -348,7 +371,11 @@ func cmdServe(args []string) error {
 		srv := &controller.Server{Store: st, Compat: cf, Catalogs: cats, Token: token, Version: version.Version, Log: log, CA: root,
 			Connect: func(c *spec.Cluster) (*orchestrator.Conn, error) {
 				return orchestrator.Connect(c, root)
+			},
+			ConnectRescue: func(c *spec.Cluster) (*orchestrator.Conn, error) {
+				return orchestrator.ConnectRescue(c, root)
 			}}
+		srv.Restart = stop // docker starts it again
 		render.SameController = srv.SameController
 		if *gitopsRepo != "" {
 			srv.GitOps = &controller.GitOpsConfig{Repo: *gitopsRepo, Ref: *gitopsRef, Interval: *gitopsEvery, Store: *gitopsStore}
@@ -398,6 +425,10 @@ func cmdServe(args []string) error {
 		}
 		go srv.DriftLoop(wctx, *driftEvery)
 		go srv.SchedulerLoop(wctx, 30*time.Second)
+		if v := os.Getenv(ca.LabLeafValidityEnv); v != "" {
+			log.Warn("lab setting: new leaf certificates are short-lived", ca.LabLeafValidityEnv, v, "validity", ca.DefaultLeafValidity().String())
+		}
+		go srv.CertRenewLoop(wctx, *certRenewEvery)
 		go srv.MigrationLoop(wctx, 30*time.Second)
 		go srv.MoveLoop(wctx, 30*time.Second)
 		go srv.ReadinessLoop(wctx, *driftEvery+time.Minute, 15*time.Minute)
@@ -462,15 +493,15 @@ func bootstrapToken(dir string, log *slog.Logger) (string, error) {
 
 // serverCert returns explicit cert/key paths, or issues a panel certificate
 // from the internal CA (created on first start) under dir/ca.
-func serverCert(dir, cert, key string) (string, string, error) {
+func serverCert(dir, cert, key string, hosts []string) (string, string, error) {
 	if cert != "" && key != "" {
 		return cert, key, nil
 	}
 	host, _ := os.Hostname()
 	req := ca.Request{CommonName: "pgforge-panel", DNSNames: []string{host, "localhost"}, IPs: []string{"127.0.0.1"}, Usage: ca.Server}
 	// In a container the host name is the container's: the addresses that
-	// people open come from the installer (deploy/install.sh).
-	for _, h := range split(os.Getenv("PGFORGE_PANEL_HOSTS")) {
+	// people open come from the installer (deploy/install.sh, deploy/docker).
+	for _, h := range hosts {
 		if net.ParseIP(h) != nil {
 			req.IPs = append(req.IPs, h)
 		} else {
@@ -499,6 +530,9 @@ func issuedCert(dir, name string, req ca.Request) (string, string, error) {
 		if soon, _, _ := ca.ExpiresWithin(b, 30*24*time.Hour); !soon && covers(b, req) {
 			return cert, key, nil
 		}
+	}
+	if req.Validity == 0 {
+		req.Validity = ca.LeafValidity // not shortened by the lab setting
 	}
 	leaf, err := root.Issue(req)
 	if err != nil {

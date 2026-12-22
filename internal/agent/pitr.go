@@ -187,6 +187,7 @@ type walSeg struct {
 	tl    string
 	index uint64
 	mtime time.Time
+	size  int64
 }
 
 func segIndex(log, seg uint64) uint64 { return log*segsPerLog + seg }
@@ -250,28 +251,46 @@ type infoStanza struct {
 		Min string `json:"min"`
 		Max string `json:"max"`
 	} `json:"archive"`
-	Backup []struct {
-		Label    string `json:"label"`
-		Type     string `json:"type"`
-		Database struct {
-			ID int `json:"id"`
-		} `json:"database"`
-		Archive struct {
-			Start string `json:"start"`
-			Stop  string `json:"stop"`
-		} `json:"archive"`
-		LSN struct {
-			Start string `json:"start"`
-			Stop  string `json:"stop"`
-		} `json:"lsn"`
-		Timestamp struct {
-			Start int64 `json:"start"`
-			Stop  int64 `json:"stop"`
-		} `json:"timestamp"`
-		Info struct {
-			Size int64 `json:"size"`
-		} `json:"info"`
-	} `json:"backup"`
+	Backup []infoBackup `json:"backup"`
+}
+
+type infoBackup struct {
+	Label    string `json:"label"`
+	Type     string `json:"type"`
+	Database struct {
+		ID int `json:"id"`
+	} `json:"database"`
+	Archive struct {
+		Start string `json:"start"`
+		Stop  string `json:"stop"`
+	} `json:"archive"`
+	LSN struct {
+		Start string `json:"start"`
+		Stop  string `json:"stop"`
+	} `json:"lsn"`
+	Timestamp struct {
+		Start int64 `json:"start"`
+		Stop  int64 `json:"stop"`
+	} `json:"timestamp"`
+	// DatabaseRef lists the databases, only when one set is asked for.
+	DatabaseRef []struct {
+		Name string `json:"name"`
+		OID  int64  `json:"oid"`
+	} `json:"database-ref"`
+	Info struct {
+		Size int64 `json:"size"`
+	} `json:"info"`
+}
+
+// newest is the backup that finished last; the stanza has at least one.
+func (s infoStanza) newest() infoBackup {
+	last := s.Backup[0]
+	for _, b := range s.Backup {
+		if b.Timestamp.Stop > last.Timestamp.Stop {
+			last = b
+		}
+	}
+	return last
 }
 
 // archiveDir is where the repository host keeps the stanza's WAL.
@@ -312,7 +331,7 @@ func (p *PITR) listWAL(stanza, archiveID string) ([]walSeg, []string, error) {
 			if err != nil {
 				continue
 			}
-			segs = append(segs, walSeg{tl: tl, index: idx, mtime: fi.ModTime().UTC()})
+			segs = append(segs, walSeg{tl: tl, index: idx, mtime: fi.ModTime().UTC(), size: fi.Size()})
 		}
 	}
 	sort.Slice(segs, func(i, j int) bool { return segs[i].index < segs[j].index })

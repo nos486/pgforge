@@ -49,6 +49,7 @@ func good(t *testing.T) *Evidence {
 		ClientProbe:      Got(ClientProbe{At: before(10 * time.Second), OK: true}),
 		DRSites:          Got([]string{"dr"}),
 		ControllerBackup: Got(ControllerBackup{Configured: true, Last: before(10 * time.Hour), Copies: 2}),
+		Conversions:      Got([]string{}),
 	}
 	for _, s := range c.Servers {
 		e.Disks[s.Name] = Got(&agent.DiskGuardState{Paths: []agent.FSUsage{{Path: "/app", UsedRatio: .4}}})
@@ -122,6 +123,24 @@ func TestChecks(t *testing.T) {
 			f := before(time.Second)
 			w.Archiver.FailedCount, w.Archiver.LastFailedTime = 3, &f
 		}, Fail, "fails"},
+		{"wal gap", "backup.archiving", func(e *Evidence) {
+			st, _ := e.BackupState.Get()
+			until := before(5 * time.Hour)
+			st.Archive = map[string]*agent.ArchiveGap{"1": {Missing: 7, Until: &until}}
+		}, Fail, "7 change log files are missing on the backup server since the last backup, because it was away for too long. A restore works up to 5 hours ago"},
+		{"wal dropped now", "backup.archiving", func(e *Evidence) {
+			st, _ := e.BackupState.Get()
+			at := before(3 * time.Hour)
+			st.Archive = map[string]*agent.ArchiveGap{"1": {Newest: &at}}
+		}, Fail, "3 hours ago"},
+		{"wal gap in repo2", "backup.second_copy", func(e *Evidence) {
+			st, _ := e.BackupState.Get()
+			st.Archive = map[string]*agent.ArchiveGap{"1": {}, "2": {Missing: 2}}
+		}, Fail, "2 change log files are missing on s3.example"},
+		{"sample restored", "backup.restore_tested", func(e *Evidence) {
+			st, _ := e.BackupState.Get()
+			st.Last[agent.KindRestoreTest].Mode = spec.RestoreTestSample
+		}, Pass, "A sample"},
 		{"archive unproven", "backup.archiving", func(e *Evidence) { w, _ := e.WAL.Get(); w.Archiver = agent.WALArchiver{} }, Unknown, "no proof"},
 		{"no repo2", "backup.second_copy", func(e *Evidence) { e.Cluster.Backup.Repo2 = spec.Repo2{} }, Fail, "No backup outside this server: every backup is only on repo"},
 		{"empty repo2", "backup.second_copy", func(e *Evidence) { e.Backups = Got([]BackupSet{old(1, "full", time.Hour)}) }, Fail, "s3.example"},

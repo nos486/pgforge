@@ -11,6 +11,7 @@ import (
 
 	"github.com/nos486/pgforge/internal/agent"
 	"github.com/nos486/pgforge/internal/orchestrator"
+	"github.com/nos486/pgforge/internal/spec"
 )
 
 // convertNode is the part of the agent API conversions need.
@@ -60,7 +61,28 @@ func (s *Server) browseConvertPlan(w http.ResponseWriter, r *http.Request) {
 			p.Findings = append(p.Findings, agent.LifetimeFinding{Level: "blocker", Message: "The second copy does not fit: " + err.Error() + "."})
 		}
 	}
+	if f := weakConvertFinding(t.c); f != nil && p.Facts.State == nil {
+		p.Findings = append(p.Findings, *f)
+	}
 	writeJSON(w, http.StatusOK, p)
+}
+
+// weakConvertFinding warns about replicas the copy does not wait for.
+func weakConvertFinding(c *spec.Cluster) *agent.LifetimeFinding {
+	var weak []string
+	for _, sv := range c.With(spec.RoleDB) {
+		if sv.WeakNetwork {
+			weak = append(weak, sv.Name)
+		}
+	}
+	if len(weak) == 0 {
+		return nil
+	}
+	then := "it then catches up from the backup repository."
+	if c.Backup.WithoutRepository {
+		then = "there is no backup repository, so it then needs a rebuild."
+	}
+	return &agent.LifetimeFinding{Level: "warning", Message: fmt.Sprintf("The copy does not wait for %s (weak network). A large table can push such a replica past the WAL limit; %s", strings.Join(weak, ", "), then)}
 }
 
 func (s *Server) browseConvert(w http.ResponseWriter, r *http.Request) {
@@ -190,7 +212,7 @@ func (s *Server) convert(ctx context.Context, t *browserTarget, n convertNode, b
 			return unfinished(err)
 		}
 		if lt != nil {
-			if err := s.waitReplicas(ctx, lt, func(_ string, st orchestrator.Status, f string, a ...any) { ev(st, f, a...) }); err != nil {
+			if err := s.waitReplicas(ctx, t.c, lt, func(_ string, st orchestrator.Status, f string, a ...any) { ev(st, f, a...) }); err != nil {
 				return unfinished(err)
 			}
 		}

@@ -1034,7 +1034,48 @@ func (m *Membership) switchAway(ctx context.Context, cl *patroni.Cluster, base, 
 		return err
 	}
 	m.emit("switchover", name, OK, cand+" is the primary")
+	m.waitSync(ctx, name)
 	return nil
+}
+
+// waitSync gives the new primary time to accept a synchronous standby other
+// than old, the server that is about to stop. Right after a switchover old is
+// often the only one it waits for, so stopping it at once holds every commit
+// until it is back or Patroni's next round. It never fails: this only
+// shortens the write pause.
+func (m *Membership) waitSync(ctx context.Context, old string) {
+	if m.Cluster.Replication.SynchronousMode == "" || m.Cluster.Replication.SynchronousMode == "off" {
+		return
+	}
+	wait := m.Options.SyncTimeout
+	if wait <= 0 {
+		wait = time.Minute
+	}
+	deadline := time.Now().Add(wait)
+	for time.Now().Before(deadline) {
+		if cl, _, err := m.patroniCluster(ctx, m.cur, ""); err == nil {
+			others, ready := 0, false
+			for _, mem := range cl.Members {
+				if s, ok := m.Cluster.Server(mem.Name); mem.IsLeader() || ok && s.WeakNetwork {
+					continue
+				}
+				if mem.Name == old {
+					ready = ready || others == 0 && mem.State == "streaming" && len(cl.Members) == 2
+					continue
+				}
+				others++
+				ready = ready || mem.State == "streaming" && (mem.Role == "sync_standby" || mem.Role == "quorum_standby")
+			}
+			if ready {
+				return
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(m.Options.PollInterval):
+		}
+	}
 }
 
 func (m *Membership) waitGone(ctx context.Context, name string) error {

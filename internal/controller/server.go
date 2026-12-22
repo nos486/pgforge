@@ -58,12 +58,17 @@ type Server struct {
 	BackupPoll time.Duration
 	// CA is the internal CA; certificate re-issue needs it.
 	CA *ca.CA
+	// ConnectRescue reaches agents whose certificates expired (certs/rescue).
+	ConnectRescue Connector
 	// AuditExport ships the audit log to syslog/SIEM; nil disables it.
 	AuditExport *siem.Shipper
 	// Clock replaces time.Now in tests of maintenance windows.
 	Clock func() time.Time
 	// CtlBackup writes the controller's own nightly backup (nil: not configured).
 	CtlBackup *ctlbackup.Scheduler
+	// Restart ends the process so that it starts again on a restored state
+	// (docker restarts it); nil refuses a restore from the panel.
+	Restart func()
 	// HA is the controller's role, its standbys and fencing (nil: always active).
 	HA *ControllerHA
 	// ChaosEnv replaces the live failover drill environment in tests.
@@ -89,6 +94,7 @@ type Server struct {
 	MonitoringURLs MonitoringURLs
 
 	jobs     jobs
+	renew    renewState
 	registry registryState
 	drift    driftCache
 	probes   probeCache
@@ -128,6 +134,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/clusters/{name}/status", s.clusterStatus)
 	api.HandleFunc("POST /api/v1/clusters/{name}/switchover", s.switchover)
 	api.HandleFunc("GET /api/v1/clusters/{name}/backups", s.backupStatus)
+	api.HandleFunc("GET /api/v1/clusters/{name}/backups/space", s.backupSpace)
 	api.HandleFunc("POST /api/v1/clusters/{name}/backups", s.backupRun)
 	api.HandleFunc("PUT /api/v1/clusters/{name}/backups/repo2/credentials", s.putRepo2Credentials)
 	api.HandleFunc("GET /api/v1/clusters/{name}/logical", s.logicalList)
@@ -230,6 +237,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/v1/clusters/{name}/secrets/{secret}/rotate", s.rotateSecret)
 	api.HandleFunc("GET /api/v1/clusters/{name}/certs", s.getCerts)
 	api.HandleFunc("POST /api/v1/clusters/{name}/certs/reissue", s.reissueCerts)
+	api.HandleFunc("POST /api/v1/clusters/{name}/certs/rescue", s.rescueCerts)
 	api.HandleFunc("GET /api/v1/clusters/{name}/queries", s.getQueries)
 	api.HandleFunc("POST /api/v1/clusters/{name}/queries/reset", s.resetQueries)
 	api.HandleFunc("GET /api/v1/clusters/{name}/update", s.updatePlan)
@@ -279,6 +287,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/audit", s.audit)
 	api.HandleFunc("GET /api/v1/controller/backups", s.getControllerBackups)
 	api.HandleFunc("POST /api/v1/controller/backups", s.runControllerBackup)
+	api.HandleFunc("GET /api/v1/controller/backups/{file}", s.downloadControllerBackup)
+	api.HandleFunc("POST /api/v1/controller/recovery-key", s.createRecoveryKey)
+	api.HandleFunc("POST /api/v1/controller/restore", s.restoreController)
 	api.HandleFunc("GET /api/v1/audit/export", s.getAuditExport)
 	api.HandleFunc("GET /api/v1/controller/ha", s.getControllerHA)
 	api.HandleFunc("POST /api/v1/controller/standbys", s.addStandby)

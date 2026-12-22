@@ -2,7 +2,7 @@
 
 > WAL is missing in the backup repository since the newest backup.
 
-**Severity:** critical · **Fires when:** the repository host finds a missing WAL file between the newest backup and the newest archived WAL (checked every 5 minutes) · **Plan:** §11.9
+**Severity:** critical · **Fires when:** the repository host finds a missing WAL file between the newest backup and the newest archived WAL (checked every 5 minutes, and every 30 minutes in the second location) · **Plan:** §11.9
 
 ## What it means
 
@@ -18,9 +18,15 @@ reports success to PostgreSQL, so `PgArchiveFailing` goes away by itself, but th
 
 ## Fix
 
-1. Check that archiving works again: panel **Backups and restore**, button **Check archiving**.
-2. Press **Diff** or **Full backup**. The alert clears within 10 minutes after it, because
-   restores start from the new backup.
+PGForge does it by itself: the gap is found about 10 minutes after WAL arrives again, and the
+agent on the repository host then takes an incremental backup. The alert clears within minutes
+after it, because restores start from the new backup. A failed backup is tried again after an
+hour, and there is at most one such backup in 6 hours. Nothing is taken while the disk guard is
+engaged on the repository host, or when every backup schedule is off.
+
+1. If the alert stays, look at the last **incr** run in panel **Backups and restore**, and press
+   **Check archiving**.
+2. To close the gap at once, press **Incr**.
 3. To see which files are missing: tab **Point-in-time restore**, target *Latest*, step **Pre-check**.
 
 ## Prevent
