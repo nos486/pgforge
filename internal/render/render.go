@@ -288,6 +288,11 @@ func Server(c *spec.Cluster, s spec.Server) ([]File, error) {
 		return nil, err
 	}
 	files = append(files, rf...)
+	df, err := drFiles(d)
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, df...)
 	lf, err := lokiFiles(d)
 	if err != nil {
 		return nil, err

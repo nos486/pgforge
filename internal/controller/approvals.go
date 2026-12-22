@@ -96,6 +96,18 @@ var fourEyesRules = map[string]fourEyesRule{
 		_ = json.Unmarshal(body, &req)
 		return true, "register standby controller " + req.Name + " (it receives a copy of every secret and the CA)"
 	},
+	"POST /api/v1/clusters/{name}/dr/promote":    always("promote the DR site (the primary site is given up; unreceived writes are lost)"),
+	"POST /api/v1/clusters/{name}/dr/failback":   always("fail back (set aside the data and rebuild as a standby of the new primary site)"),
+	"POST /api/v1/clusters/{name}/dr/rebuild":    always("rebuild the DR site from its primary site (local data is set aside)"),
+	"POST /api/v1/clusters/{name}/dr/switchover": always("switch the primary to the DR site (planned; writes stop during the switch)"),
+	"POST /api/v1/clusters/{name}/dr/drills": func(s *Server, r *http.Request, body []byte) (bool, string) {
+		var b drillBody
+		_ = json.Unmarshal(body, &b)
+		if b.Mode == "switchover" {
+			return true, "run a switchover DR drill on " + r.PathValue("name") + " (switch to the DR site and back; writes stop twice)"
+		}
+		return false, ""
+	},
 	"POST /api/v1/clusters/{name}/members/{member}/reinit": func(s *Server, r *http.Request, _ []byte) (bool, string) {
 		return true, "reinitialize " + r.PathValue("member") + " of " + r.PathValue("name") + " from the primary"
 	},

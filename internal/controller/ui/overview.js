@@ -14,13 +14,13 @@ function badge(text, cls, title) {
   return b;
 }
 
-function cell(...nodes) {
+function ovCell(...nodes) {
   const td = el("td");
   for (const n of nodes) if (n) td.appendChild(typeof n === "string" ? document.createTextNode(n) : n);
   return td;
 }
 
-function ago(t) {
+function ovAgo(t) {
   if (!t) return "";
   const s = Math.max(0, (Date.now() - new Date(t).getTime()) / 1000);
   if (s < 90) return Math.round(s) + " s ago";
@@ -42,11 +42,11 @@ function healthCell(h) {
   } else if (h.error) {
     parts.push(el("div", h.error, "muted small"));
   }
-  return cell(...parts);
+  return ovCell(...parts);
 }
 
 function versionCell(o) {
-  const td = cell("v" + o.version);
+  const td = ovCell("v" + o.version);
   if (o.applied_version === 0) td.appendChild(el("div", "no rollout recorded", "muted small"));
   else if (o.applied_version < o.version) td.appendChild(el("div", "applied v" + o.applied_version, "warn small"));
   else td.appendChild(el("div", "applied", "ok small"));
@@ -54,18 +54,18 @@ function versionCell(o) {
 }
 
 function driftCell(d) {
-  if (!d) return cell(el("span", "not checked", "muted"));
+  if (!d) return ovCell(el("span", "not checked", "muted"));
   const n = d.items;
-  const td = cell(n === 0 ? badge("none", "ok") : badge(n + (n === 1 ? " item" : " items"), "differs"));
-  td.appendChild(el("div", "checked " + ago(d.checked_at) + (d.errors ? ", " + d.errors + " unreadable" : ""), "muted small"));
+  const td = ovCell(n === 0 ? badge("none", "ok") : badge(n + (n === 1 ? " item" : " items"), "differs"));
+  td.appendChild(el("div", "checked " + ovAgo(d.checked_at) + (d.errors ? ", " + d.errors + " unreadable" : ""), "muted small"));
   return td;
 }
 
 function alertsCell(a) {
-  if (!a) return cell(el("span", "-", "muted"));
-  if (a.error) return cell(badge("unknown", "h-unknown", a.error));
-  if (a.firing === 0) return cell(badge("none", "ok"));
-  const td = cell(badge(a.firing + " firing", a.critical ? "sev-critical" : "sev-warning"));
+  if (!a) return ovCell(el("span", "-", "muted"));
+  if (a.error) return ovCell(badge("unknown", "h-unknown", a.error));
+  if (a.firing === 0) return ovCell(badge("none", "ok"));
+  const td = ovCell(badge(a.firing + " firing", a.critical ? "sev-critical" : "sev-warning"));
   if (a.critical) td.appendChild(el("div", a.critical + " critical", "err small"));
   return td;
 }
@@ -75,7 +75,7 @@ function jobsCell(j) {
   if (j.running) td.appendChild(badge(j.running.kind + " running", "update", "by " + j.running.actor + " since " + new Date(j.running.started).toLocaleString()));
   else if (j.last) {
     const ok = !j.last.error;
-    td.appendChild(el("div", "last " + j.last.kind + " " + (ok ? "ok" : "failed") + ", " + ago(j.last.finished || j.last.started), ok ? "muted small" : "err small"));
+    td.appendChild(el("div", "last " + j.last.kind + " " + (ok ? "ok" : "failed") + ", " + ovAgo(j.last.finished || j.last.started), ok ? "muted small" : "err small"));
   }
   if (j.scheduled) td.appendChild(el("div", j.scheduled + " scheduled", "small"));
   if (j.approvals) td.appendChild(el("div", j.approvals + " awaiting approval", "warn small"));
@@ -129,7 +129,7 @@ function renderOverview(res) {
       return tr;
     }
     tr.appendChild(healthCell(o.health));
-    tr.appendChild(cell(String(o.pg_major), el("div", o.servers + " servers", "muted small")));
+    tr.appendChild(ovCell(String(o.pg_major), el("div", o.servers + " servers", "muted small")));
     tr.appendChild(versionCell(o));
     tr.appendChild(driftCell(o.drift));
     tr.appendChild(alertsCell(o.alerts));
@@ -221,9 +221,9 @@ async function showSync(name) {
       pick.dataset.cluster = c.cluster;
       pick.checked = c.status === "differs";
       pick.disabled = c.status === "in_sync";
-      tr.appendChild(cell(pick));
+      tr.appendChild(ovCell(pick));
       tr.appendChild(el("td", c.cluster + " v" + c.base_version));
-      tr.appendChild(cell(badge(c.status.replace("_", " "), "s-" + c.status)));
+      tr.appendChild(ovCell(badge(c.status.replace("_", " "), "s-" + c.status)));
       const diff = el("td", c.error || changesText(c.changes) || "-", "note");
       for (const p of c.problems || []) diff.appendChild(el("div", p, "problem small"));
       tr.appendChild(diff);
@@ -257,7 +257,7 @@ async function bulkPlan(name, clusters) {
     for (const p of r.plans) {
       const tr = el("tr");
       tr.appendChild(el("td", p.cluster + (p.base_version ? " v" + p.base_version : "")));
-      tr.appendChild(cell(badge(p.status.replace("_", " "), "s-" + p.status)));
+      tr.appendChild(ovCell(badge(p.status.replace("_", " "), "s-" + p.status)));
       const plan = p.plan || { changes: [], problems: [], warnings: [] };
       tr.appendChild(el("td", p.error || changesText(plan.changes) || "nothing"));
       tr.appendChild(el("td", plan.restart ? "yes (" + plan.order + ")" : "", plan.restart ? "warn" : ""));

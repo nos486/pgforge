@@ -125,6 +125,7 @@ func (s *Server) SchedulerLoop(ctx context.Context, every time.Duration) {
 			return
 		case <-t.C:
 			s.RunScheduled(ctx)
+			s.RunDueDrills(ctx)
 		}
 	}
 }

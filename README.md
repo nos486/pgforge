@@ -134,6 +134,10 @@ Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer 
 | `GET /api/v1/clusters/{name}/queries` | Query insights on one DB node (`?node=`, default the primary): top `pg_stat_statements` entries filtered by `database` and `role`, ranked by `order=total\|mean\|calls\|io\|temp\|rows`, `limit` (default 50, at most 500); with totals, evictions, `stats_reset` and the `pg_wait_sampling` profile (wait events and samples per statement) when the extension is created |
 | `POST /api/v1/clusters/{name}/queries/reset?node=` | `{database?, role?, queryid?, wait_sampling?}`: reset the statistics of everything, a database, a role or one statement (a `queryid` needs its database and role) on that node, optionally with the wait profile; unknown names are refused, never widened to a full reset (reason required, audited) |
 | `GET /api/v1/clusters/{name}/nodes` | Membership view: every server with its agent, Patroni member and etcd member (learner or voting, healthy), plus etcd members the spec does not know |
+| `GET /api/v1/clusters/{name}/dr` | DR site / standby cluster (plan §11.24): role, standby_leader, lag (the real RPO), slot, parameter and secret differences with the primary site, promotion checklist, events |
+| `POST /api/v1/clusters/{name}/dr/sync` | `{parameters: "required"\|"all", secrets}`: copy parameters (new version) and the shared secrets from the primary site |
+| `POST /api/v1/clusters/{name}/dr/promote`, `.../dr/failback`, `.../dr/switchover`, `.../dr/rebuild` | Promote a DR site with the checklist (optionally fencing the primary site); turn the old primary site into a standby of the new one; planned switchover without data loss; re-clone a DR site. All four-eyes, `config.apply`, `?dry_run=1` |
+| `POST /api/v1/clusters/{name}/dr/drills`, `GET .../dr/drills[/{id}?format=md]` | DR drill: `check` (readiness and lag, scheduled quarterly by `dr.drill_schedule`) or `switchover` (to the DR site and back, measured RTO; four-eyes); stored reports, Markdown export |
 | `GET /api/v1/clusters/{name}/upgrade[?to=N&bridge_image=&image=]` | Major upgrade (plan §11.23b): state, and for `to` the parameter migration (renamed and removed parameters, values checked against the new catalog) with blockers |
 | `POST /api/v1/clusters/{name}/upgrade/rehearse` | `{to, bridge_image?, set?}`: restore the newest backup on the repository host, recover it, run `pg_upgrade --check` and `pg_upgrade --link` on the copy, start the new major and run smoke queries; required within 14 days before the cut-over |
 | `POST /api/v1/clusters/{name}/upgrade` | `{to, bridge_image?, image?, keep_replica?, mode?}` with `If-Match`: four-eyes. Full backup and restore point, clean stop (replicas first), pg_upgrade on the primary (the old directory goes back if it fails), new version stored, DCS cleared, primary started on the new major, `stanza-upgrade` and a full backup, replicas rebuilt from it; one replica stays stopped on the old major |
@@ -223,6 +227,14 @@ scheduled backups run on both with their own retention, PITR can restore from ei
 backup:
   repo2: { type: minio, retention_full: 4 }   # plus a server with roles: [minio]
 ```
+
+### DR site (optional)
+
+A second cluster in another location, with its own etcd, follows the primary site as a Patroni
+standby cluster through the permanent slot `dr_site` and, with repo2, the WAL archive.
+Promotion is manual, from the panel with a checklist and a second approver; failback, planned
+switchover and quarterly DR drills with a report are in the same place. See
+[docs/dr-site.md](docs/dr-site.md) and [examples/dr-site.yaml](examples/dr-site.yaml).
 
 ## Development and testing
 

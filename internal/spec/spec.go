@@ -257,6 +257,8 @@ type Cluster struct {
 	// Chaos marks a non-production cluster and holds the SLA a failover
 	// drill is compared with (chaos.go).
 	Chaos Chaos `yaml:"chaos,omitempty" json:"chaos,omitempty"`
+	// DR is the standby cluster / DR site configuration (plan §11.24).
+	DR DR `yaml:"dr,omitempty" json:"dr,omitzero"`
 }
 
 // User is an application role. A login role gets a generated password,
@@ -486,6 +488,7 @@ func (c *Cluster) ApplyDefaults() {
 	}
 	c.lokiDefaults()
 	c.repo2Defaults()
+	c.drDefaults()
 	if b.CompressType == "" {
 		b.CompressType = "zst"
 	}
@@ -841,6 +844,7 @@ func (c *Cluster) Validate() []Finding {
 		}
 	}
 	fs = append(fs, c.validateLoki()...)
+	fs = append(fs, c.validateDR()...)
 	return append(fs, c.validateRepo2()...)
 }
 

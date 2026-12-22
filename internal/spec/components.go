@@ -213,6 +213,13 @@ func (c *Cluster) HBA() []string {
 		"hostssl all             all          127.0.0.1/32         scram-sha-256",
 	}
 	hba = append(hba, c.ExtraHBA...)
+	// The DR site's standby_leader streams from this site and, on failback,
+	// rewinds against it (plan §11.24).
+	for _, n := range c.DR.SiteNets {
+		hba = append(hba,
+			fmt.Sprintf("hostssl replication     replicator   %-20s scram-sha-256", n),
+			fmt.Sprintf("hostssl all             rewind_user  %-20s scram-sha-256", n))
+	}
 	return append(hba, fmt.Sprintf("hostssl all             all          %-20s scram-sha-256", c.Network.ClusterCIDR))
 }
 

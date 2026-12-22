@@ -133,7 +133,8 @@ func firewallServices(d data) []fwService {
 			add("tcp", p.RO, net.VIP, net.ClientNets)
 		}
 		if net.EnableRWDirect {
-			add("tcp", p.RWDirect, net.VIP, net.AdminNets)
+			// The DR site's standby_leader streams through rw_direct (plan §11.24).
+			add("tcp", p.RWDirect, net.VIP, net.AdminNets, d.C.DR.SiteNets)
 		}
 		add("tcp", p.HAStats, "", ctrl)
 		add("vrrp", 0, "", ips(d.LB))
@@ -155,7 +156,7 @@ func firewallServices(d data) []fwService {
 		add("tcp", p.PgBackRest, "", ips(d.DB))
 	}
 	if d.S.Has(spec.RoleMinIO) {
-		add("tcp", spec.MinIOPort, "", ips(d.DB), repo)
+		add("tcp", spec.MinIOPort, "", ips(d.DB), repo, d.C.DR.SiteNets)
 	}
 	if d.S.Has(spec.RoleController) {
 		add("tcp", 443, "", net.AdminNets)

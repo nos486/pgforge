@@ -1,0 +1,107 @@
+# DR site (standby cluster) and DR drill
+
+Plan §3.2 (profile DR) and §11.24. A DR site is a second PGForge cluster in another location
+with its **own etcd**: etcd is never stretched across sites. It follows the primary site as a
+Patroni *standby cluster*: its `standby_leader` streams from the primary site's VIP and its own
+replicas cascade from the `standby_leader`. Both sites are clusters of the same controller.
+
+Promotion is **always manual**. Two sites without a third arbiter cannot tell a dead site from
+a cut link, so an automatic promotion would risk two primaries (split-brain).
+
+## Configuration
+
+Primary site (`main`):
+
+```yaml
+network:
+  enable_rw_direct: true          # the DR site replicates through VIP:rw_direct (no PgBouncer)
+dr:
+  site_slot: true                 # permanent physical slot dr_site (Patroni keeps it across failovers)
+  site_nets: [10.30.0.0/24]       # the DR site's network: pg_hba (replication, rewind_user) and firewall
+backup:
+  repo2: { type: minio }          # optional, recommended: the DR site can replay the WAL archive
+```
+
+`max_slot_wal_keep_size` (default 50GB) bounds the WAL the slot may keep. The alert
+[PgSlotRetainedBytes](runbooks/PgSlotRetainedBytes.md) fires at 80% of it; at 100% PostgreSQL
+invalidates the slot. With `site_nets` set, the database servers' certificates also carry the
+VIP, because the other site connects to it with `sslmode=verify-full`.
+
+DR site (`dr`):
+
+```yaml
+network:
+  enable_rw_direct: true          # needed for failback and a planned switchover
+dr:
+  standby_of:
+    cluster: main                 # host, port and the archive are filled from main
+    # source: stream              # stream (default; archive as fallback) or archive (weak link: replay only)
+  site_nets: [10.10.0.0/24]       # the primary site's network, for the reverse direction
+  drill_schedule: "0 3 1 1,4,7,10 *"   # default: quarterly; "off" disables
+  rto_target: 15m
+  rpo_target: 16MB                # a size, or a duration compared with the replay delay
+```
+
+When the DR site is stored, the controller:
+
+- fills `standby_of.host`/`port` with the primary's VIP and rw_direct port, and
+  `standby_of.archive` from the primary's `backup.repo2` (refreshed on every save);
+- copies the secrets the two sites must share: the data is a physical copy, so the roles'
+  passwords (`pg_superuser`, `pg_replication`, `pg_rewind`, `pg_monitor`, `pgbouncer_auth`,
+  `user_*`) are the primary's, plus the archive's S3 keys and cipher passphrase. Site-local
+  secrets (Patroni REST, VRRP, the DR site's own repository cipher) stay separate;
+- checks: same PostgreSQL major, the primary has `site_slot`, the DR site's servers are in the
+  primary's `site_nets`, and the parameters a hot standby needs at least as high as its primary
+  (`max_connections`, `max_worker_processes`, `max_wal_senders`, `max_prepared_transactions`,
+  `max_locks_per_transaction`). The DR site keeps its own desired state; **Sync parameters**
+  raises the required ones (or copies all), **Sync secrets** copies the shared secrets again
+  (after a password rotation on the primary site). Apply the DR site afterwards.
+
+The DR site's `patroni.yml` gets a `standby_cluster` block (`host`, `port`,
+`primary_slot_name`, `create_replica_methods`, `restore_command`). With an archive, an extra
+pgBackRest configuration `/app/pgbackrest/config/dr-source.conf` reads the primary site's repo2
+as its repo1; `restore_command` and the `dr_pgbackrest` replica method use it. The DR site's
+own stanza takes no scheduled backups while it is a standby: the promotion creates it.
+
+`dr.standby_of` cannot be added to or removed from a stored cluster with a plain edit: that
+would demote or promote a running site. Use the operations below.
+
+## Operations
+
+All of them are under **DR site** in the panel and need `config.apply` and a second approver
+(four-eyes); each takes `?dry_run=1`, which is never held for approval.
+
+| Operation | Where | What happens |
+| --- | --- | --- |
+| Promote | DR site | Checklist: the primary site is dead, fenced, or to be fenced now (`fence_primary` stops PostgreSQL on its servers, replicas first); the shown lag is accepted as the real RPO; clients will be redirected. Refused while the primary still runs a primary and is not fenced. Then `standby_cluster` is removed from the DCS, the time to a running leader is the RTO, the site is stored as a primary site with the slot for the old one, its files are rewritten, its stanza created and a full backup started. |
+| Failback | old primary site | After a promotion: the old site is stored as a standby of the new primary site, its data is **set aside** (kept as `pgdata.dr-rebuild-<time>`, never deleted), its DCS state removed and it is cloned again. Its data may hold writes the new site never received, so it is not rewound. |
+| Planned switchover | DR site | Both sites healthy and the DR site streaming within 16MB: the primary site is demoted to a standby cluster of the DR site (writes stop), the DR site must receive its last WAL (otherwise the primary site is promoted again and nothing changes), then the DR site is promoted and the old site follows it. No data is lost. Use it after a failback to move the primary home. |
+| Rebuild | DR site | Re-clone a DR site (its slot was invalidated and it has no archive, or its data is damaged). |
+
+Before the old primary site's servers start again after a promotion, run Failback: Docker
+would otherwise start its PostgreSQL as a primary of its own etcd.
+
+## DR drill
+
+`POST .../dr/drills` stores a report; **Report (.md)** exports it for auditors and change
+records.
+
+- `check` (default, and what `drill_schedule` runs): standby_leader and members healthy,
+  streaming, the slot active and not lost, required parameters, shared secrets, configuration,
+  and the lag: the RPO a promotion would have right now. Not disruptive.
+- `switchover`: a planned switchover to the DR site and back. Measures the RTO in both
+  directions and proves RPO 0. Writes stop twice; needs `config.apply` and a second approver.
+
+The report compares the measured values with `rto_target` and `rpo_target`.
+
+## API
+
+| Route | |
+| --- | --- |
+| `GET /api/v1/clusters/{name}/dr` | Role, standby_leader, lag, slot, parameter differences, secrets that differ, findings, the promotion checklist, events, next and last drill |
+| `POST .../dr/sync` | `{parameters: "required"\|"all", secrets: bool}` |
+| `POST .../dr/promote` | `{confirm, primary_site_down, primary_site_fenced, fence_primary, accept_rpo_bytes, clients_redirect_planned}` |
+| `POST .../dr/failback` | `{confirm, primary}` on the old primary site |
+| `POST .../dr/switchover` | `{confirm, max_lag_bytes?}` on the DR site |
+| `POST .../dr/rebuild` | `{confirm}` on a DR site |
+| `POST .../dr/drills`, `GET .../dr/drills`, `GET .../dr/drills/{id}[?format=md]` | `{mode: "check"\|"switchover", confirm?}` |
