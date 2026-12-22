@@ -15,17 +15,21 @@ table inet pgforge {
 {{- if .MinIO.IP }}
   set minio_nodes   { type ipv4_addr; elements = { {{ .MinIO.IP }} } }
 {{- end }}
+{{- if .Others }}
+  # servers of the other clusters of this controller
+  set other_nodes   { type ipv4_addr; elements = { {{ join .Others }} } }
+{{- end }}
 {{- if .C.Network.AdminNets }}
-  set admin_nets    { type ipv4_addr; flags interval; elements = { {{ join .C.Network.AdminNets }} } }
+  set admin_nets    { type ipv4_addr; flags interval; auto-merge; elements = { {{ join .C.Network.AdminNets }} } }
 {{- end }}
 {{- if and (.S.Has "controller") .C.Network.RegistryConsumerNets }}
-  set registry_consumers { type ipv4_addr; flags interval; elements = { {{ join .C.Network.RegistryConsumerNets }} } }
+  set registry_consumers { type ipv4_addr; flags interval; auto-merge; elements = { {{ join .C.Network.RegistryConsumerNets }} } }
 {{- end }}
 {{- if .C.DR.SiteNets }}
-  set dr_site_nets  { type ipv4_addr; flags interval; elements = { {{ join .C.DR.SiteNets }} } }
+  set dr_site_nets  { type ipv4_addr; flags interval; auto-merge; elements = { {{ join .C.DR.SiteNets }} } }
 {{- end }}
 {{- if .C.Network.ClientNets }}
-  set client_nets   { type ipv4_addr; flags interval; elements = { {{ join .C.Network.ClientNets }} } }
+  set client_nets   { type ipv4_addr; flags interval; auto-merge; elements = { {{ join .C.Network.ClientNets }} } }
 {{- end }}
 
   chain input {

@@ -333,6 +333,7 @@ func cmdServe(args []string) error {
 			Connect: func(c *spec.Cluster) (*orchestrator.Conn, error) {
 				return orchestrator.Connect(c, root)
 			}}
+		render.SameController = srv.SameController
 		if *gitopsRepo != "" {
 			srv.GitOps = &controller.GitOpsConfig{Repo: *gitopsRepo, Ref: *gitopsRef, Interval: *gitopsEvery, Store: *gitopsStore}
 		}

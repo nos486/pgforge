@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io/fs"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"text/template"
@@ -101,6 +102,42 @@ type data struct {
 	MinIO    spec.Server
 	Ctrl     spec.Server
 	Priority int
+	// Others are the servers of the other clusters of this controller, set
+	// for the controller server only.
+	Others []string
+}
+
+// SameController returns the other clusters that name the same controller
+// server as c. The controller host has one firewall for all of them, so the
+// controller sets this at start; without it a cluster is rendered alone.
+var SameController func(c *spec.Cluster) []*spec.Cluster
+
+// addOthers opens the controller server for the clusters it also serves.
+func (d *data) addOthers() {
+	if SameController == nil || !d.S.Has(spec.RoleController) {
+		return
+	}
+	c := *d.C
+	merge := func(l *[]string, add []string) {
+		out := slices.Clone(*l)
+		for _, a := range add {
+			if !slices.Contains(out, a) {
+				out = append(out, a)
+			}
+		}
+		*l = out
+	}
+	for _, o := range SameController(d.C) {
+		for _, s := range o.Servers {
+			if s.IP != d.S.IP {
+				merge(&d.Others, []string{s.IP})
+			}
+		}
+		merge(&c.Network.AdminNets, o.Network.AdminNets)
+		merge(&c.Network.RegistryConsumerNets, o.Network.RegistryConsumerNets)
+		merge(&c.Network.StandbyControllers, o.Network.StandbyControllers)
+	}
+	d.C = &c
 }
 
 // Controllers are the addresses of the controller and of its standbys.
@@ -123,6 +160,9 @@ func (d data) NodeSets() []string {
 	}
 	if d.MinIO.IP != "" && d.MinIO.IP != d.Repo.IP {
 		out = append(out, "minio_nodes")
+	}
+	if len(d.Others) > 0 {
+		out = append(out, "other_nodes")
 	}
 	return out
 }
@@ -182,6 +222,7 @@ func newData(c *spec.Cluster, s spec.Server) data {
 	if r := c.With(spec.RoleMinIO); len(r) > 0 {
 		d.MinIO = r[0]
 	}
+	d.addOthers()
 	return d
 }
 

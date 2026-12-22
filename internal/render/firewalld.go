@@ -168,7 +168,7 @@ func firewallServices(d data) []fwService {
 		if d.MinIO.IP == d.Repo.IP {
 			minio = nil // already in the list as the repository host
 		}
-		nodes := ips(d.DB, d.Etcd, d.LB, one(d.Repo), minio)
+		nodes := append(ips(d.DB, d.Etcd, d.LB, one(d.Repo), minio), d.Others...)
 		add("tcp", p.Registry, "", nodes)
 		add("tcp", p.Registry, "", net.RegistryConsumerNets)
 		add("udp", 123, "", nodes)
