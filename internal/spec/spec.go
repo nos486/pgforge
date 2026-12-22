@@ -230,8 +230,17 @@ type Monitoring struct {
 	SMTPSmarthost string   `yaml:"smtp_smarthost,omitempty" json:"smtp_smarthost,omitempty"`
 	SMTPFrom      string   `yaml:"smtp_from,omitempty" json:"smtp_from,omitempty"`
 	EmailTo       []string `yaml:"email_to,omitempty" json:"email_to,omitempty"`
+	// SMTPUsername logs in to the relay; the password is a stored secret.
+	SMTPUsername string `yaml:"smtp_username,omitempty" json:"smtp_username,omitempty"`
+	// SMTPTLS is none (default), verify (a certificate the controller
+	// trusts) or skip-verify (encrypted, any certificate).
+	SMTPTLS string `yaml:"smtp_tls,omitempty" json:"smtp_tls,omitempty"`
+	// Telegram sends to a chat through a bot; the token is a stored secret.
+	Telegram Telegram `yaml:"telegram,omitempty" json:"telegram,omitzero"`
 	// Loki is the optional central log store (off by default).
 	Loki LokiSettings `yaml:"loki,omitempty" json:"loki,omitzero"`
+	// Alerts changes single alert rules by name.
+	Alerts map[string]AlertOverride `yaml:"alerts,omitempty" json:"alerts,omitempty"`
 }
 
 // SendsEmail reports whether the e-mail settings are complete. Alertmanager
@@ -878,8 +887,12 @@ func (c *Cluster) Validate() []Finding {
 			}
 		}
 	}
+	fs = append(fs, c.validateReceivers()...)
 	if m := c.Monitoring; len(m.EmailTo) > 0 && !m.SendsEmail() {
 		fs = append(fs, Finding{Warning, "monitoring", "email_to needs smtp_smarthost and smtp_from; without them no alert e-mail is sent"})
+	}
+	if CheckAlerts != nil {
+		fs = append(fs, CheckAlerts(c)...)
 	}
 	fs = append(fs, c.validateLoki()...)
 	fs = append(fs, c.validateDR()...)

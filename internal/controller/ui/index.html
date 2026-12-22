@@ -362,6 +362,62 @@
       <div id="monServers"></div>
     </section>
 
+    <section data-page="c:monitoring" data-tab="Alert history">
+      <div class="row"><h2>Alert history</h2><span class="spacer"></span><span id="alHistRange"></span></div>
+      <p class="help">Every alert that fired in the chosen time, when it started and how long it lasted. Use it to see what happened at night, or which problem keeps coming back.</p>
+      <p id="alHistMsg" class="muted"></p>
+      <div id="alHistory"></div>
+    </section>
+
+    <section data-page="c:monitoring" data-tab="Alert settings" id="alertReceivers">
+      <div class="row"><h2>Where alerts are sent</h2><span class="spacer"></span>
+        <button id="alTest" data-need="ops" title="Sends one harmless alert to every receiver below">Send a test alert</button>
+        <button id="alSave" class="primary" data-need="config.apply">Save</button>
+      </div>
+      <p class="help">Choose who is told when something goes wrong. Fill in one or more of the ways below, save, then send a test alert to see that it arrives. Saving loads the settings at once and does not touch the databases.</p>
+      <p id="alMsg" class="muted"></p>
+      <h3>Webhook</h3>
+      <div class="grid2">
+        <label for="alWebhook">Address</label><input id="alWebhook" placeholder="https://chat.internal/hooks/alerts" autocomplete="off">
+      </div>
+      <h3>E-mail</h3>
+      <div class="grid2">
+        <label for="alTo">Send to</label><input id="alTo" placeholder="ops@example.com, dba@example.com" autocomplete="off">
+        <label for="alHost">Mail server and port</label><input id="alHost" placeholder="mail.internal:587" autocomplete="off">
+        <label for="alFrom">From address</label><input id="alFrom" placeholder="pgforge@example.com" autocomplete="off">
+        <label for="alTLS">Encryption</label><select id="alTLS">
+          <option value="none">None (a relay in your own network)</option>
+          <option value="verify">TLS, check the certificate</option>
+          <option value="skip-verify">TLS, accept any certificate</option></select>
+        <label for="alUser">User name</label><input id="alUser" placeholder="empty: no login" autocomplete="off">
+        <label for="alPass">Password</label><input id="alPass" type="password" autocomplete="new-password">
+      </div>
+      <h3>Messenger bot</h3>
+      <p class="muted">Telegram, or a messenger with the same bot API at its own address. The controller must be able to reach that address.</p>
+      <div class="grid2">
+        <label for="alChat">Chat id</label><input id="alChat" placeholder="-1001234567890" inputmode="numeric" autocomplete="off">
+        <label for="alToken">Bot token</label><input id="alToken" type="password" autocomplete="new-password">
+        <label for="alAPI">API address</label><input id="alAPI" placeholder="empty: https://api.telegram.org" autocomplete="off">
+      </div>
+    </section>
+
+    <section data-page="c:monitoring" data-tab="Alert settings">
+      <h2>Silenced alerts</h2>
+      <p class="help">A silenced alert is not sent, but the panel still shows it. Silence one with its button in the Services tab, for example during planned work. While PGForge itself changes the cluster, warnings are silenced on their own and critical alerts are still sent.</p>
+      <p id="alSilMsg" class="muted"></p>
+      <div id="alSilences"></div>
+    </section>
+
+    <section data-detail data-page="c:monitoring" data-tab="Alert settings">
+      <div class="row"><h2>Alert rules</h2><span class="spacer"></span>
+        <input id="alFilter" placeholder="Filter rules" autocomplete="off">
+        <button id="alRulesSave" class="primary" data-need="config.apply" disabled>Save changes</button>
+      </div>
+      <p class="help">Every rule that is checked for this cluster. Change its limit, how long it must last, or how serious it is; clear a field to return to the default. Turn a rule off only when you are sure that nobody needs it.</p>
+      <p id="alRulesMsg" class="muted"></p>
+      <div id="alRules"></div>
+    </section>
+
     <section data-detail data-page="c:monitoring" data-tab="Changes" id="correlation">
       <div class="row">
         <h2>Changes and metrics</h2>
@@ -1072,6 +1128,7 @@
 <script src="storage.js"></script>
 <script src="shell.js"></script>
 <script src="monitoring.js"></script>
+<script src="alertsettings.js"></script>
 <script src="alerts.js"></script>
 </body>
 </html>
