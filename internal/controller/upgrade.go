@@ -112,7 +112,7 @@ func (b *upgradeBody) defaults(c *spec.Cluster) error {
 }
 
 // upgradePlan migrates the stored parameters to the target major.
-func (s *Server) upgradePlan(c *spec.Cluster, b upgradeBody) (*spec.Cluster, []pgupgrade.ParamChange, []pgupgrade.Finding) {
+func (s *Server) upgradePlan(ctx context.Context, c *spec.Cluster, b upgradeBody) (*spec.Cluster, []pgupgrade.ParamChange, []pgupgrade.Finding) {
 	next, pcs, fs := pgupgrade.Migrate(c, b.To, s.Catalogs[b.To])
 	next.Images.Postgres = b.Image
 	if s.Catalogs[b.To] == nil {
@@ -127,6 +127,7 @@ func (s *Server) upgradePlan(c *spec.Cluster, b upgradeBody) (*spec.Cluster, []p
 			}
 		}
 	}
+	fs = append(fs, s.upgradeExtensions(ctx, c, b)...)
 	if len(c.With(spec.RoleRepo)) == 0 {
 		fs = append(fs, pgupgrade.Finding{Severity: pgupgrade.Blocker, Code: "backup.repo", Message: "a backup repository is required: the upgrade is rehearsed on a restored backup"})
 	}
@@ -165,7 +166,7 @@ func (s *Server) getUpgrade(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
-		next, pcs, fs := s.upgradePlan(c, b)
+		next, pcs, fs := s.upgradePlan(r.Context(), c, b)
 		if st.Rehearsal == nil || st.Rehearsal.To != to || st.Rehearsal.Bridge != b.Bridge || time.Since(st.Rehearsal.At) > RehearsalMaxAge {
 			fs = append(fs, pgupgrade.Finding{Severity: pgupgrade.Blocker, Code: "rehearsal",
 				Message: "no successful rehearsal with this bridge image in the last 14 days", Fix: "run the rehearsal (it restores the newest backup and upgrades the copy)"})
@@ -259,7 +260,7 @@ func (s *Server) upgradeRehearse(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	next, _, _ := s.upgradePlan(uc.c, b)
+	next, _, _ := s.upgradePlan(r.Context(), uc.c, b)
 	req := agent.UpgradeRequest{Image: uc.c.Images.Registry + "/" + b.Bridge, OldMajor: uc.c.PGMajor, NewMajor: b.To, Mode: "link",
 		Preload: preloadOf(next), InitDB: render.InitDBArgs(), Stanza: uc.c.Backup.Stanza, Set: b.Set}
 	who := actor(r)
@@ -352,7 +353,7 @@ func (s *Server) upgradeRun(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, errors.New("an upgrade waits for finalize or rollback"))
 		return
 	}
-	next, pcs, fs := s.upgradePlan(uc.c, b)
+	next, pcs, fs := s.upgradePlan(r.Context(), uc.c, b)
 	if st.Rehearsal == nil || st.Rehearsal.To != b.To || st.Rehearsal.Bridge != b.Bridge || time.Since(st.Rehearsal.At) > RehearsalMaxAge {
 		fs = append(fs, pgupgrade.Finding{Severity: pgupgrade.Blocker, Code: "rehearsal", Message: "no successful rehearsal with this bridge image in the last 14 days"})
 	}

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nos486/pgforge/internal/bundle"
+	"github.com/nos486/pgforge/internal/extpkg"
 	"github.com/nos486/pgforge/internal/registry"
 )
 
@@ -63,8 +64,9 @@ type BundleImage struct {
 // BundleState is what the controller knows about one bundle.
 type BundleState struct {
 	ID string `json:"id"`
-	// Kind is bundle (signed, default) or image (a plain `docker save`
-	// archive; its images go to the unverified namespace, plan §13b.3).
+	// Kind is bundle (signed, default), image (a plain `docker save`
+	// archive; its images go to the unverified namespace, plan §13b.3) or
+	// extension (a .deb or an archive of an extension's files).
 	Kind     string           `json:"kind,omitempty"`
 	FileName string           `json:"file_name"`
 	Size     int64            `json:"size"`
@@ -73,6 +75,10 @@ type BundleState struct {
 	Error    string           `json:"error,omitempty"`
 	Manifest *bundle.Manifest `json:"manifest,omitempty"`
 	Images   []BundleImage    `json:"images,omitempty"`
+	// PGMajor and Packages belong to extension uploads: the major that
+	// plain extension files were built for, and what the file held.
+	PGMajor  int              `json:"pg_major,omitempty"`
+	Packages []extpkg.Package `json:"packages,omitempty"`
 	Actor    string           `json:"actor"`
 	Created  time.Time        `json:"created"`
 	Updated  time.Time        `json:"updated"`
@@ -256,6 +262,7 @@ func (s *Server) createBundle(w http.ResponseWriter, r *http.Request) {
 		FileName string `json:"file_name"`
 		Size     int64  `json:"size"`
 		Kind     string `json:"kind"`
+		PGMajor  int    `json:"pg_major"`
 	}
 	if err := decodeBody(w, r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -273,14 +280,17 @@ func (s *Server) createBundle(w http.ResponseWriter, r *http.Request) {
 	if name == "." || name == "/" || len(name) > 200 {
 		name = "bundle.tar.zst"
 	}
-	if req.Kind != "" && req.Kind != "bundle" && req.Kind != "image" {
-		writeErr(w, http.StatusBadRequest, errors.New("kind must be bundle or image"))
+	if req.Kind != "" && req.Kind != "bundle" && req.Kind != "image" && req.Kind != "extension" {
+		writeErr(w, http.StatusBadRequest, errors.New("kind must be bundle, image or extension"))
+		return
+	}
+	if req.Kind == "extension" && !extensionUploadAllowed(w, r) {
 		return
 	}
 	if req.Kind == "bundle" {
 		req.Kind = ""
 	}
-	st := &BundleState{ID: newID(), Kind: req.Kind, FileName: name, Size: req.Size, Status: BundleUploading, Actor: actor(r), Created: time.Now().UTC()}
+	st := &BundleState{ID: newID(), Kind: req.Kind, PGMajor: req.PGMajor, FileName: name, Size: req.Size, Status: BundleUploading, Actor: actor(r), Created: time.Now().UTC()}
 	if err := os.MkdirAll(b.path(st.ID), 0o700); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -388,6 +398,10 @@ func (s *Server) verifyBundle(w http.ResponseWriter, r *http.Request) {
 	}
 	if st.Kind == "image" {
 		s.verifyImageArchive(w, b, st, actor(r), reason)
+		return
+	}
+	if st.Kind == "extension" {
+		s.importExtension(w, r, b, st, reason)
 		return
 	}
 	if len(b.Keys) == 0 {

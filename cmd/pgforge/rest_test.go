@@ -38,7 +38,7 @@ func TestCLICoversEveryRoute(t *testing.T) {
 	hand := []string{"config plan", "config set", "config rollback", "template list", "template save", "template export",
 		"template import", "template delete", "catalog gen", "catalog build", "node list", "node add", "node remove",
 		"node replace", "etcd set", "gitops plan", "gitops apply", "compat check", "ca init", "ca issue",
-		"bundle upload", "bundle list", "update plan", "update run", "update status", "update extensions", "upgrade plan", "upgrade rehearse",
+		"bundle upload", "bundle list", "extension list", "extension add", "extension remove", "extension search", "extension upload", "extension fetch", "update plan", "update run", "update status", "update extensions", "upgrade plan", "upgrade rehearse",
 		"upgrade run", "upgrade finalize", "upgrade rollback", "controller status", "controller standby", "controller promote", "controller demote"}
 	uses := map[string]bool{}
 	for _, rc := range restCmds {

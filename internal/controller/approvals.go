@@ -126,6 +126,8 @@ var fourEyesRules = map[string]fourEyesRule{
 		}
 		return false, ""
 	},
+	"POST /api/v1/clusters/{name}/extensions":        addExtensionFourEyes,
+	"POST /api/v1/clusters/{name}/extensions/remove": removeExtensionFourEyes,
 	"POST /api/v1/clusters/{name}/config/apply": func(s *Server, r *http.Request, body []byte) (bool, string) {
 		var cs ChangeSet
 		if json.Unmarshal(body, &cs) != nil {
