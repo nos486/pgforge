@@ -78,6 +78,10 @@ type Server struct {
 	// RegistryDataDir is the registry storage directory, for disk usage.
 	RegistryDataDir string
 
+	// ExtensionHTTP reaches the APT repositories; nil uses the default client.
+	ExtensionHTTP *http.Client
+
+	exts extensionState
 	// MonitoringURLs are VictoriaMetrics and vmalert on this host.
 	MonitoringURLs MonitoringURLs
 
@@ -89,6 +93,7 @@ type Server struct {
 	vault    vaultState
 	drills   drillRuns
 	gitops   gitopsState
+	browser  browserState
 
 	readiness readinessCache
 
@@ -122,6 +127,13 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/clusters/{name}/backups", s.backupStatus)
 	api.HandleFunc("POST /api/v1/clusters/{name}/backups", s.backupRun)
 	api.HandleFunc("PUT /api/v1/clusters/{name}/backups/repo2/credentials", s.putRepo2Credentials)
+	api.HandleFunc("GET /api/v1/clusters/{name}/logical", s.logicalList)
+	api.HandleFunc("GET /api/v1/clusters/{name}/logical/catalog", s.logicalCatalog)
+	api.HandleFunc("POST /api/v1/clusters/{name}/logical", s.logicalBackup)
+	api.HandleFunc("POST /api/v1/clusters/{name}/logical/{server}/cancel", s.logicalCancel)
+	api.HandleFunc("POST /api/v1/clusters/{name}/logical/{server}/{id}/test", s.logicalTest)
+	api.HandleFunc("POST /api/v1/clusters/{name}/logical/{server}/{id}/restore", s.logicalRestore)
+	api.HandleFunc("DELETE /api/v1/clusters/{name}/logical/{server}/{id}", s.logicalDelete)
 	api.HandleFunc("GET /api/v1/clusters/{name}/pitr", s.pitrStatus)
 	api.HandleFunc("POST /api/v1/clusters/{name}/pitr/check", s.pitrCheck)
 	api.HandleFunc("POST /api/v1/clusters/{name}/pitr/side", s.pitrSide)
@@ -161,6 +173,14 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/clusters/{name}/objects", s.getObjects)
 	api.HandleFunc("POST /api/v1/clusters/{name}/objects/sync", s.objectsSync)
 	api.HandleFunc("POST /api/v1/clusters/{name}/objects/drop", s.objectsDrop)
+	api.HandleFunc("GET /api/v1/clusters/{name}/extensions", s.listExtensions)
+	api.HandleFunc("POST /api/v1/clusters/{name}/extensions", s.addExtension)
+	api.HandleFunc("POST /api/v1/clusters/{name}/extensions/remove", s.removeExtension)
+	api.HandleFunc("GET /api/v1/clusters/{name}/extensions/search", s.searchExtensions)
+	api.HandleFunc("GET /api/v1/clusters/{name}/extensions/profile", s.extensionProfile)
+	api.HandleFunc("POST /api/v1/extensions/images", s.buildExtensionImage)
+	api.HandleFunc("GET /api/v1/extensions/sources", s.getExtensionSources)
+	api.HandleFunc("PUT /api/v1/extensions/sources", s.putExtensionSources)
 	api.HandleFunc("GET /api/v1/clusters/{name}/extensions/deps", s.extensionDeps)
 	api.HandleFunc("POST /api/v1/clusters/{name}/extensions/update", s.extensionUpdate)
 	api.HandleFunc("POST /api/v1/clusters/{name}/users/{user}/password", s.rotatePassword)
@@ -265,6 +285,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	root.HandleFunc("GET /metrics", s.metrics)
 	root.HandleFunc("GET /runbooks/", s.runbooks)
+	s.browserRoutes(api)
 	s.registerAuthRoutes(api)
 	s.api = api
 	root.Handle("/api/", s.auth(api))
@@ -327,11 +348,13 @@ func (s *Server) report(ctx context.Context, c *spec.Cluster) ValidationReport {
 	} else {
 		for lib, dbs := range c.PreloadNeeded(params["shared_preload_libraries"]) {
 			rep.Findings = append(rep.Findings, spec.Finding{Severity: spec.Blocker, Rule: "extensions",
-				Message: fmt.Sprintf("%s (databases %s) needs %s in shared_preload_libraries: add it under Configuration first (rolling restart)", lib, strings.Join(dbs, ", "), lib)})
+				Message: fmt.Sprintf("%s (databases %s) needs %s in shared_preload_libraries: enable it from the Extensions page, or add it under Configuration first (rolling restart)", lib, strings.Join(dbs, ", "), lib)})
 		}
 		if cat := s.Catalogs[c.PGMajor]; cat != nil {
 			for k, v := range c.Parameters {
-				if err := cat.Check(k, v); err != nil {
+				if foreignParameter(cat, k) {
+					rep.Params = append(rep.Params, tune.Issue{Level: tune.Warn, Param: k, Message: "belongs to an extension outside the parameter catalog; checked by PostgreSQL only"})
+				} else if err := cat.Check(k, v); err != nil {
 					rep.Params = append(rep.Params, tune.Issue{Level: tune.Blocker, Param: k, Message: err.Error()})
 				}
 			}

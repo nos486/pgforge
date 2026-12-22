@@ -30,6 +30,8 @@ const (
 	PermConfigApply = "config.apply" // roll versions out, change the database
 	PermApprove     = "approve"      // second person of a four-eyes operation
 	PermAdmin       = "admin"        // users, settings
+	PermDataRead    = "data.read"    // see table rows, run read-only SQL
+	PermDataWrite   = "data.write"   // edit rows, run SQL that changes data
 	permSelf        = "self"         // any signed-in user, about themselves
 )
 
@@ -39,8 +41,8 @@ var Roles = map[string][]string{
 	"viewer":   {PermRead},
 	"auditor":  {PermRead, PermAudit},
 	"operator": {PermRead, PermOps},
-	"dba":      {PermRead, PermOps, PermConfigEdit, PermConfigApply, PermApprove},
-	"admin":    {PermRead, PermAudit, PermOps, PermConfigEdit, PermConfigApply, PermApprove, PermAdmin},
+	"dba":      {PermRead, PermOps, PermConfigEdit, PermConfigApply, PermApprove, PermDataRead, PermDataWrite},
+	"admin":    {PermRead, PermAudit, PermOps, PermConfigEdit, PermConfigApply, PermApprove, PermAdmin, PermDataRead, PermDataWrite},
 }
 
 // routePerms are the permissions of routes that are not plain reads. A GET
@@ -93,6 +95,8 @@ var routePerms = map[string]string{
 	"POST /api/v1/clusters/{name}/members/{member}/restart": PermOps,
 	"POST /api/v1/clusters/{name}/members/{member}/reinit":  PermOps,
 	"POST /api/v1/clusters/{name}/backups":                  PermOps,
+	"POST /api/v1/clusters/{name}/logical":                  PermOps,
+	"POST /api/v1/clusters/{name}/logical/{server}/cancel":  PermOps,
 	"DELETE /api/v1/clusters/{name}/scheduled/{id}":         PermOps,
 	"POST /api/v1/clusters/{name}/activity/{pid}/{action}":  PermOps,
 	"POST /api/v1/clusters/{name}/queries/reset":            PermOps,
@@ -115,6 +119,10 @@ var routePerms = map[string]string{
 	"POST /api/v1/clusters/{name}/drift/resolve":              PermConfigApply,
 	"POST /api/v1/clusters/{name}/objects/sync":               PermConfigApply,
 	"POST /api/v1/clusters/{name}/objects/drop":               PermConfigApply,
+	"POST /api/v1/clusters/{name}/extensions":                 PermConfigApply,
+	"POST /api/v1/clusters/{name}/extensions/remove":          PermConfigApply,
+	"POST /api/v1/extensions/images":                          PermConfigApply,
+	"PUT /api/v1/extensions/sources":                          PermAdmin,
 	"POST /api/v1/clusters/{name}/extensions/update":          PermConfigApply,
 	"POST /api/v1/clusters/{name}/timescale/ops":              PermConfigApply,
 	"POST /api/v1/clusters/{name}/timescale/lifetime":         PermConfigApply,
@@ -143,6 +151,23 @@ var routePerms = map[string]string{
 	"POST /api/v1/clusters/{name}/migration/{source}/check":   PermConfigApply,
 	"POST /api/v1/clusters/{name}/migration/{source}/trial":   PermConfigApply,
 
+	// Backups of tables and databases.
+	"POST /api/v1/clusters/{name}/logical/{server}/{id}/test":    PermOps,
+	"POST /api/v1/clusters/{name}/logical/{server}/{id}/restore": PermConfigApply,
+	"DELETE /api/v1/clusters/{name}/logical/{server}/{id}":       PermConfigApply,
+
+	// Database browser: rows are more than a viewer may see.
+	"GET /api/v1/clusters/{name}/browser/databases":               PermDataRead,
+	"GET /api/v1/clusters/{name}/browser/tree":                    PermDataRead,
+	"GET /api/v1/clusters/{name}/browser/table":                   PermDataRead,
+	"GET /api/v1/clusters/{name}/browser/chunks":                  PermDataRead,
+	"POST /api/v1/clusters/{name}/browser/rows":                   PermDataRead,
+	"POST /api/v1/clusters/{name}/browser/query":                  PermDataRead,
+	"POST /api/v1/clusters/{name}/browser/execute":                PermDataWrite,
+	"POST /api/v1/clusters/{name}/browser/edit":                   PermDataWrite,
+	"POST /api/v1/clusters/{name}/browser/table":                  PermConfigApply,
+	"POST /api/v1/clusters/{name}/browser/compression":            PermConfigApply,
+	"POST /api/v1/clusters/{name}/browser/jobs/{job}/stop":        PermConfigApply,
 	"POST /api/v1/clusters/{name}/migration/{source}/copy":        PermConfigApply,
 	"POST /api/v1/clusters/{name}/migration/{source}/copy/action": PermConfigApply,
 

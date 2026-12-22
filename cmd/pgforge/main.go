@@ -96,6 +96,8 @@ func main() {
 		err = cmdUpgrade(args)
 	case "admin":
 		err = cmdAdmin(args)
+	case "extension":
+		err = cmdExtension(args)
 	case "update":
 		err = cmdUpdate(args)
 	case "controller":
@@ -215,6 +217,16 @@ Commands:
   bundle upload -reason TEXT [-push] [-id ID] BUNDLE
                             upload to the controller in chunks (resumable), verify, push the images
   bundle list               bundles stored on the controller
+  extension list|search -cluster NAME [TEXT]
+  extension add -cluster NAME -reason TEXT [-db DB,DB] [-dry-run] [-package P] [-preload LIB] [-upgrade] EXTENSION
+                            enable an extension: finds, downloads and rolls out what the
+                            image lacks, preloads its library, and creates it
+  extension remove -cluster NAME -reason TEXT [-db DB,DB] [-cascade] [-purge] EXTENSION
+  extension upload -reason TEXT [-pg MAJOR] FILE    a .deb, or an archive of .deb or extension files
+  extension profile -cluster NAME -o FILE           without internet on the controller: take this
+  extension fetch -profile FILE -o FILE EXTENSION ...   file to a machine that has it, fetch, upload
+  extension build -base IMAGE -pg MAJOR -reason TEXT EXTENSION ...   an image for a major upgrade
+  extension sources [-off | -on] [-proxy URL] [-mirror NAME=URL,...]
   update plan|run -cluster NAME -bundle ID | -to-version N | -resume [-ack-collation] [-reason TEXT]
                             rolling image update: replicas, switchover, old primary (plan §11.22)
   update status -cluster NAME        which service on which node runs an older image
@@ -248,6 +260,7 @@ Commands:
     activity list|cancel|terminate   wal   diskguard   metrics
     queries list|reset        correlation list|show
     backup list|run           pitr status|check|side|side-drop|in-place|approve|cancel
+    logical list|catalog|backup|test|restore|delete|cancel   (tables and databases)
     restore-point             objects list|sync|drop   extension deps|update
     dbuser password           timescale show|job|op    template show
     catalog show|check        audit list|export-status

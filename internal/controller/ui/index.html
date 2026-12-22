@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PGForge</title>
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="browser.css">
 </head>
 <body class="shell">
 <main id="loginWrap">
@@ -66,6 +67,8 @@
       <a data-nav="c:config">Configuration</a>
       <a data-nav="c:tuning">Server settings</a>
       <a data-nav="c:databases">Databases and users</a>
+      <a data-nav="c:browser" data-need="data.read">Database browser</a>
+      <a data-nav="c:extensions">Extensions</a>
       <a data-nav="c:storage">Storage and data lifetime</a>
       <a data-nav="c:nodes" data-detail>Nodes and components</a>
       <a data-nav="c:security" data-detail>Credentials and certificates</a>
@@ -707,6 +710,49 @@
       </details>
     </section>
 
+    <section data-page="c:extensions" id="extBox">
+      <div class="row">
+        <h2>Extensions</h2>
+        <span class="spacer"></span>
+        <button id="extRefresh">Refresh</button>
+      </div>
+      <p class="help">Extensions add features to PostgreSQL, such as maps, vector search or HTTP calls. Find one and press Add: PGForge shows the steps first, downloads the package if the servers lack it, tries it on the side, and gives every server the same files. Extensions marked "at once" need no restart; the others restart one server at a time.</p>
+      <div class="row">
+        <input id="extQ" type="search" placeholder="Name or what it does, for example http or vector" size="44">
+        <button id="extFind" class="primary">Search the repositories</button>
+        <label data-detail><input type="checkbox" id="extAll"> show helper extensions</label>
+      </div>
+      <p id="extMsg" class="muted"></p>
+      <div id="extPanel" class="extpanel" hidden></div>
+      <table id="extRows"><thead><tr><th>Extension</th><th>Version</th><th>Databases</th><th>To add it</th><th></th></tr></thead><tbody></tbody></table>
+      <div id="extMore" hidden>
+        <h3>In the repositories, not on the servers yet</h3>
+        <table id="extOffers"><thead><tr><th>Extension</th><th>Version</th><th>Description</th><th></th></tr></thead><tbody></tbody></table>
+      </div>
+    </section>
+
+    <section data-page="c:extensions" data-need-all="admin">
+      <h2>Add from a file</h2>
+      <p class="help">For servers without internet, or for an extension you wrote. Choose a .deb package, a .tar.gz or .zip with the extension's files, or an archive made with "pgforge extension fetch" on a computer that has internet. The file only goes to the library; then press Add above. Its code runs inside PostgreSQL, so use files you trust.</p>
+      <div class="row">
+        <label class="filebtn primary">Choose a file<input type="file" id="extFile" accept=".deb,.zip,.tar,.gz,.tgz,.xz,.zst"></label>
+        <span id="extFileMsg" class="muted"></span>
+      </div>
+      <details data-detail>
+        <summary>Fetch packages on another computer</summary>
+        <p class="muted">Download the image description, copy it to a computer with internet and the pgforge program, run the command, and upload the archive here. It holds the extension and every library the servers lack.</p>
+        <button id="extProfile">Download the image description</button>
+        <pre id="extFetchCmd"></pre>
+      </details>
+    </section>
+
+    <section data-detail data-page="c:extensions" data-need-all="admin">
+      <h2>Where packages come from</h2>
+      <p class="help">Packages are downloaded from the PostgreSQL, Timescale and Debian repositories, and their signatures are checked with the keys inside the PostgreSQL image. Use a proxy or your own mirrors if the controller cannot reach them. The settings hold for all clusters.</p>
+      <div class="grid" id="extSources"></div>
+      <div class="row"><button id="extSourcesSave">Save</button> <span id="extSourcesMsg" class="muted"></span></div>
+    </section>
+
     <section data-page="c:storage" id="storageBox">
       <div class="row">
         <h2>Disk forecast</h2>
@@ -890,21 +936,102 @@
         <button data-backup="incr">Incr</button>
         <button data-backup="check">Check archiving</button>
         <button data-backup="restore-test">Restore test</button>
-        <button data-backup="repo2-init" id="repo2Init" hidden title="Create the bucket of repo2 if it does not exist">Prepare repo2</button>
       </div>
-      <p class="help">Backups run on a schedule to the backup repository. Here you see the last runs, start one by hand, and run a restore test, which proves that a backup can really be restored.</p>
+      <p class="help">These backups hold the whole server: every database, all roles and settings. They run on a schedule to the backup repository; here you see the last runs, start one by hand, and run a restore test, which proves that a backup can really be restored. For one table or one database, use the next tab.</p>
       <p id="backupMsg" class="muted"></p>
-      <div id="repo2Box" hidden>
-        <p id="repo2Info" class="muted"></p>
-        <div class="row" id="repo2Creds" hidden>
-          <span>S3 credentials of repo2:</span>
-          <input id="repo2Key" placeholder="access key" size="20" autocomplete="off">
-          <input id="repo2Secret" type="password" placeholder="secret key" size="28" autocomplete="new-password">
-          <button id="repo2Save">Save credentials</button>
-        </div>
-      </div>
       <table id="backupRuns"><thead><tr><th>Operation</th><th>Last run</th><th>Result</th><th>Next scheduled</th></tr></thead><tbody></tbody></table>
       <table id="backupSets"><thead><tr><th>Backup</th><th>Repo</th><th>Type</th><th>Started</th><th>Finished</th><th>Size</th><th>In repository</th></tr></thead><tbody></tbody></table>
+    </section>
+
+    <section data-page="c:backups" data-tab="Tables and databases" id="logical">
+      <div class="row">
+        <h2>Tables and databases</h2>
+        <span class="spacer"></span>
+        <button id="lbApply" data-need="config.apply" hidden>Apply now</button>
+        <button id="lbRefresh">Refresh</button>
+      </div>
+      <p class="help">Back up only some tables, or one database, so you can bring them back without touching the rest. Every backup is checked at once: it is restored into a separate PostgreSQL and compared row by row. Tables of TimescaleDB are backed up completely, with all their chunks.</p>
+      <p id="lbMsg" class="muted"></p>
+      <div id="lbRun"></div>
+      <div data-need="ops">
+        <h3>New backup</h3>
+        <div class="grid2">
+          <label for="lbLevel">What</label>
+          <select id="lbLevel"><option value="table">Some tables</option><option value="database">One whole database</option></select>
+          <label for="lbDB">Database</label><select id="lbDB"></select>
+          <label for="lbFind" data-lb="table">Tables</label>
+          <div data-lb="table">
+            <div class="row"><input id="lbFind" type="search" placeholder="Find a table" size="28"><span id="lbPicked" class="muted"></span></div>
+            <div id="lbTables" class="lb-tables"></div>
+          </div>
+          <label for="lbStore">Keep it on</label>
+          <div><select id="lbStore"></select><p id="lbStoreNote" class="muted"></p></div>
+          <label for="lbWhen">When</label>
+          <div class="row">
+            <select id="lbWhen"><option value="now">Now</option><option value="daily">Every day</option><option value="weekly">Every week</option><option value="cron">Cron expression</option></select>
+            <span class="row" data-lb="schedule">
+              <select id="lbDay" aria-label="Day of the week"><option value="5">Friday</option><option value="6">Saturday</option><option value="0">Sunday</option><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option></select>
+              <input id="lbTime" type="time" value="03:00" aria-label="Time">
+              <input id="lbCron" placeholder="0 3 * * *" size="14" aria-label="Cron expression">
+              <span id="lbTZ" class="muted"></span>
+            </span>
+          </div>
+          <label for="lbName" data-lb="schedule">Schedule name</label><input id="lbName" data-lb="schedule" placeholder="orders-daily">
+          <label for="lbKeep" data-lb="schedule">Keep the last</label><input id="lbKeep" data-lb="schedule" type="number" min="1" max="999" value="7">
+        </div>
+        <details data-detail>
+          <summary>More options</summary>
+          <div class="grid2">
+            <label for="lbWorkers">Parallel copies</label><input id="lbWorkers" type="number" min="1" max="32" placeholder="4">
+            <label for="lbTestLimit">Data loaded in the restore test (GB)</label>
+            <div class="row"><input id="lbTestLimit" type="number" min="1" placeholder="20"><label><input id="lbTestAll" type="checkbox"> everything</label>
+              <span class="muted">A random sample is loaded beyond this; the rest is read and its checksums are compared.</span></div>
+            <label for="lbSide" data-lb="now">Source</label>
+            <label data-lb="now"><input id="lbSide" type="checkbox"> read the side copy of a point-in-time restore instead of the live cluster (no load on production)</label>
+          </div>
+        </details>
+        <button id="lbStart">Back up now</button>
+        <button id="lbSaveSchedule" data-need="config.edit">Save schedule</button>
+      </div>
+      <h3>Schedules</h3>
+      <div id="lbSchedules"></div>
+      <h3>Stored backups</h3>
+      <div id="lbRestore"></div>
+      <div id="lbBackups"></div>
+    </section>
+
+    <section data-page="c:backups" data-tab="Second location" id="repo2Page">
+      <div class="row">
+        <h2>Second location</h2>
+        <span class="spacer"></span>
+        <button data-backup="repo2-init" id="repo2Init" hidden title="Create the bucket if it does not exist">Prepare storage</button>
+      </div>
+      <p class="help">Keep every whole-server backup in a second place too, so that losing the backup server does not lose the backups. It can be any S3 storage, or MinIO, which PGForge installs on a server you choose. Until you have such a place, leave this off.</p>
+      <p id="repo2Msg" class="muted"></p>
+      <div id="repo2Box" hidden><p id="repo2Info" class="muted"></p></div>
+      <div class="grid2" data-need="config.edit">
+        <label for="r2Type">Kind</label>
+        <select id="r2Type"><option value="">No second location</option><option value="s3">S3 storage I already have</option><option value="minio">MinIO on one of my servers</option></select>
+        <label for="r2Server" data-r2="minio">Server</label>
+        <div data-r2="minio"><select id="r2Server"></select><p id="r2ServerNote" class="muted"></p></div>
+        <label for="r2Endpoint" data-r2="s3">Address</label><input id="r2Endpoint" data-r2="s3" placeholder="s3.example.internal:9443 (no https://)">
+        <label for="r2Bucket" data-r2="s3">Bucket</label><input id="r2Bucket" data-r2="s3" placeholder="pgbackrest">
+        <label for="r2Region" data-r2="s3">Region</label><input id="r2Region" data-r2="s3" placeholder="us-east-1">
+        <label for="r2Style" data-r2="s3">Bucket in the address</label>
+        <select id="r2Style" data-r2="s3"><option value="host">as a host name (bucket.address, Amazon S3)</option><option value="path">as a path (address/bucket, most own servers)</option></select>
+        <label for="r2Full" data-r2="s3 minio">Full backups to keep</label><input id="r2Full" data-r2="s3 minio" type="number" min="1" max="999">
+        <label for="r2Diff" data-r2="s3 minio">Differential backups to keep</label><input id="r2Diff" data-r2="s3 minio" type="number" min="1" max="999">
+      </div>
+      <button id="r2Save" data-need="config.edit">Save</button>
+      <button id="r2Apply" data-need="config.apply" hidden>Apply now</button>
+      <div id="repo2Creds" data-need="config.apply" hidden>
+        <h3>Access key</h3>
+        <div class="row">
+          <input id="repo2Key" placeholder="access key" size="20" autocomplete="off">
+          <input id="repo2Secret" type="password" placeholder="secret key" size="28" autocomplete="new-password">
+          <button id="repo2Save">Save access key</button>
+        </div>
+      </div>
     </section>
 
     <section data-page="c:backups" data-tab="Point-in-time restore" id="pitr">
@@ -1060,6 +1187,28 @@
         <p id="drMsg" class="muted"></p>
     </section>
 
+    <section data-page="c:browser" id="browser">
+      <div class="row">
+        <h2>Database browser</h2>
+        <label>Server <select id="brNode"></select></label>
+        <label>Database <select id="brDb"></select></label>
+        <span class="spacer"></span>
+        <button id="brRefresh">Refresh</button>
+      </div>
+      <p class="help">Look inside the databases of this cluster: tables, rows, indexes and permissions. Right-click a table for its actions, such as compress or rename. Queries only read until you allow changes, and everything done here is recorded in the audit log.</p>
+      <p id="brMsg" class="muted" role="status"></p>
+      <div class="br-grid">
+        <div class="br-side">
+          <input id="brFind" placeholder="Filter tables" aria-label="Filter tables" autocomplete="off">
+          <div id="brTree"></div>
+        </div>
+        <div class="br-main">
+          <div id="brTabs" class="br-tabs" role="tablist"></div>
+          <div id="brPane"></div>
+        </div>
+      </div>
+    </section>
+
     <section data-page="c:updates" data-tab="Updates" id="updates">
       <div class="row">
         <h2>Updates</h2>
@@ -1153,6 +1302,8 @@
   </form>
 </dialog>
 
+<dialog id="brDlg" aria-labelledby="brDlgTitle"></dialog>
+<div id="brMenu" class="br-menu" role="menu" hidden></div>
 <dialog id="accessDlg">
   <form method="dialog">
     <h2 id="accessWho"></h2>
@@ -1174,8 +1325,10 @@
 <script src="components.js"></script>
 <script src="templates.js"></script>
 <script src="objects.js"></script>
+<script src="extensions.js"></script>
 <script src="timescale.js"></script>
 <script src="migrate.js"></script>
+<script src="logical.js"></script>
 <script src="advisor.js"></script>
 <script src="tuning.js"></script>
 <script src="runbooks.js"></script>
@@ -1199,6 +1352,7 @@
 <script src="kit.js"></script>
 <script src="storage.js"></script>
 <script src="shell.js"></script>
+<script src="browser.js"></script>
 <script src="monitoring.js"></script>
 <script src="alertsettings.js"></script>
 <script src="alerts.js"></script>

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"encoding/pem"
+	"flag"
 	"io"
 	"log/slog"
 	"net/http/httptest"
@@ -38,7 +39,7 @@ func TestCLICoversEveryRoute(t *testing.T) {
 	hand := []string{"config plan", "config set", "config rollback", "template list", "template save", "template export",
 		"template import", "template delete", "catalog gen", "catalog build", "node list", "node add", "node remove",
 		"node replace", "etcd set", "gitops plan", "gitops apply", "compat check", "ca init", "ca issue",
-		"bundle upload", "bundle list", "update plan", "update run", "update status", "update extensions", "upgrade plan", "upgrade rehearse",
+		"bundle upload", "bundle list", "extension list", "extension add", "extension remove", "extension search", "extension upload", "extension fetch", "update plan", "update run", "update status", "update extensions", "upgrade plan", "upgrade rehearse",
 		"upgrade run", "upgrade finalize", "upgrade rollback", "controller status", "controller standby", "controller promote", "controller demote"}
 	uses := map[string]bool{}
 	for _, rc := range restCmds {
@@ -205,5 +206,26 @@ func TestCLIAgainstController(t *testing.T) {
 	readJSON(remote, &r)
 	if len(a["paths"].(map[string]any)) != len(r["paths"].(map[string]any)) {
 		t.Error("local and served documents differ")
+	}
+}
+
+// A path or query parameter must not take the name of a common flag such as
+// -server: the flag package panics.
+func TestRestFlagNames(t *testing.T) {
+	common := flag.NewFlagSet("", flag.ContinueOnError)
+	newAPIFlags(common)
+	for _, n := range []string{"reason", "if-match", "dry-run", "f", "d", "o", "no-follow"} {
+		common.String(n, "", "")
+	}
+	for _, rc := range restCmds {
+		for _, m := range pathVar.FindAllStringSubmatch(rc.Route, -1) {
+			n := m[1]
+			if f, ok := pathFlag[n]; ok {
+				n = f
+			}
+			if common.Lookup(n) != nil {
+				t.Errorf("%s: path parameter %s uses the common flag -%s", rc.Use, m[1], n)
+			}
+		}
 	}
 }

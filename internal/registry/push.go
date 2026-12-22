@@ -477,11 +477,15 @@ func (c *Client) upload(ctx context.Context, repo string, d blobDigest, open fun
 }
 
 func (c *Client) putManifest(ctx context.Context, repo, tag string, body []byte) error {
+	return c.putManifestAs(ctx, repo, tag, MediaManifest, body)
+}
+
+func (c *Client) putManifestAs(ctx context.Context, repo, tag, media string, body []byte) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.url("/v2/"+repo+"/manifests/"+tag), bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", MediaManifest)
+	req.Header.Set("Content-Type", media)
 	resp, err := c.do(req)
 	if err != nil {
 		return err
