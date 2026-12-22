@@ -49,7 +49,7 @@ var featureDocs = map[string]routeDoc{
 	// Bundles and rolling updates.
 	"GET /api/v1/bundles": {Tag: "updates", Summary: "Uploaded bundles and image archives with their status and images"},
 	"POST /api/v1/bundles": {Tag: "updates", Summary: "Start a resumable upload",
-		Body: "`{file_name, size, kind?}`; `kind: image` takes a plain `docker save` archive whose images are pushed under `unverified/`"},
+		Body: "`{file_name, size, kind?}`; `kind: image` takes a plain `docker save` archive whose images are pushed under `unverified/`; `kind: extension` (admin) takes a `.deb` or an archive of an extension's files (with `pg_major` for plain files)"},
 	"GET /api/v1/bundles/{id}": {Tag: "updates", Summary: "One upload: status, bytes received, manifest, images and digests"},
 	"PUT /api/v1/bundles/{id}/data": {Tag: "updates", Summary: "Append a chunk (application/octet-stream); a wrong offset answers 409 with `received`",
 		Query: []string{"offset!: the byte offset of this chunk"}, Body: "the raw bytes of the chunk"},

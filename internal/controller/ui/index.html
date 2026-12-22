@@ -66,6 +66,7 @@
       <a data-nav="c:config">Configuration</a>
       <a data-nav="c:tuning">Server settings</a>
       <a data-nav="c:databases">Databases and users</a>
+      <a data-nav="c:extensions">Extensions</a>
       <a data-nav="c:storage">Storage and data lifetime</a>
       <a data-nav="c:nodes" data-detail>Nodes and components</a>
       <a data-nav="c:security" data-detail>Credentials and certificates</a>
@@ -707,6 +708,49 @@
       </details>
     </section>
 
+    <section data-page="c:extensions" id="extBox">
+      <div class="row">
+        <h2>Extensions</h2>
+        <span class="spacer"></span>
+        <button id="extRefresh">Refresh</button>
+      </div>
+      <p class="help">Extensions add features to PostgreSQL, such as maps, vector search or HTTP calls. Find one and press Add: PGForge shows the steps first, downloads the package if the servers lack it, tries it on the side, and gives every server the same files. Extensions marked "at once" need no restart; the others restart one server at a time.</p>
+      <div class="row">
+        <input id="extQ" type="search" placeholder="Name or what it does, for example http or vector" size="44">
+        <button id="extFind" class="primary">Search the repositories</button>
+        <label data-detail><input type="checkbox" id="extAll"> show helper extensions</label>
+      </div>
+      <p id="extMsg" class="muted"></p>
+      <div id="extPanel" class="extpanel" hidden></div>
+      <table id="extRows"><thead><tr><th>Extension</th><th>Version</th><th>Databases</th><th>To add it</th><th></th></tr></thead><tbody></tbody></table>
+      <div id="extMore" hidden>
+        <h3>In the repositories, not on the servers yet</h3>
+        <table id="extOffers"><thead><tr><th>Extension</th><th>Version</th><th>Description</th><th></th></tr></thead><tbody></tbody></table>
+      </div>
+    </section>
+
+    <section data-page="c:extensions" data-need-all="admin">
+      <h2>Add from a file</h2>
+      <p class="help">For servers without internet, or for an extension you wrote. Choose a .deb package, a .tar.gz or .zip with the extension's files, or an archive made with "pgforge extension fetch" on a computer that has internet. The file only goes to the library; then press Add above. Its code runs inside PostgreSQL, so use files you trust.</p>
+      <div class="row">
+        <label class="filebtn primary">Choose a file<input type="file" id="extFile" accept=".deb,.zip,.tar,.gz,.tgz,.xz,.zst"></label>
+        <span id="extFileMsg" class="muted"></span>
+      </div>
+      <details data-detail>
+        <summary>Fetch packages on another computer</summary>
+        <p class="muted">Download the image description, copy it to a computer with internet and the pgforge program, run the command, and upload the archive here. It holds the extension and every library the servers lack.</p>
+        <button id="extProfile">Download the image description</button>
+        <pre id="extFetchCmd"></pre>
+      </details>
+    </section>
+
+    <section data-detail data-page="c:extensions" data-need-all="admin">
+      <h2>Where packages come from</h2>
+      <p class="help">Packages are downloaded from the PostgreSQL, Timescale and Debian repositories, and their signatures are checked with the keys inside the PostgreSQL image. Use a proxy or your own mirrors if the controller cannot reach them. The settings hold for all clusters.</p>
+      <div class="grid" id="extSources"></div>
+      <div class="row"><button id="extSourcesSave">Save</button> <span id="extSourcesMsg" class="muted"></span></div>
+    </section>
+
     <section data-page="c:storage" id="storageBox">
       <div class="row">
         <h2>Disk forecast</h2>
@@ -1174,6 +1218,7 @@
 <script src="components.js"></script>
 <script src="templates.js"></script>
 <script src="objects.js"></script>
+<script src="extensions.js"></script>
 <script src="timescale.js"></script>
 <script src="migrate.js"></script>
 <script src="advisor.js"></script>
