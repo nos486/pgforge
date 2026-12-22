@@ -186,7 +186,12 @@ func (s *Server) startJob(w http.ResponseWriter, r *http.Request, kind, name str
 // startJobIn is startJob in a slot of its own: the job runs next to the
 // cluster's other jobs, and only one job per slot runs at a time.
 func (s *Server) startJobIn(w http.ResponseWriter, r *http.Request, slot, kind, name string, version int, reason string, run jobFunc) {
-	id, err := s.launchJobIn(r.Context(), slot, actor(r), kind, name, version, reason, run)
+	s.startJobOn(w, r, []string{slot}, kind, name, version, reason, run)
+}
+
+// startJobOn is startJob for a job that works on more than one cluster.
+func (s *Server) startJobOn(w http.ResponseWriter, r *http.Request, slots []string, kind, name string, version int, reason string, run jobFunc) {
+	id, err := s.launchJobOn(r.Context(), slots, actor(r), kind, name, version, reason, run)
 	var busy errBusy
 	if errors.As(err, &busy) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "job": busy.job})

@@ -320,7 +320,7 @@ func (s *Server) drillStart(w http.ResponseWriter, r *http.Request) {
 	}
 	who := actor(r)
 	rep := newDrill(d.c, "switchover", who, reason, s.now())
-	s.startJob(w, r, "dr-drill", name, d.version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+	s.startJobOn(w, r, []string{name, p.c.Name}, "dr-drill", name, d.version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		ev := evFunc(emit)
 		withEmit(d, emit)
 		withEmit(p, emit)

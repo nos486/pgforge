@@ -78,6 +78,9 @@ All of them are under **DR site** in the panel and need `config.apply` and a sec
 | Planned switchover | DR site | Both sites healthy and the DR site streaming within 16MB: the primary site is demoted to a standby cluster of the DR site (writes stop), the DR site must receive its last WAL (otherwise the primary site is promoted again and nothing changes), then the DR site is promoted and the old site follows it. No data is lost. Use it after a failback to move the primary home. |
 | Rebuild | DR site | Re-clone a DR site (its slot was invalidated and it has no archive, or its data is damaged). |
 
+The shared address and a database move do not follow a role change by themselves; the dry run and the
+job say what is left to do. See [Shared address](shared-address.md#with-a-dr-site).
+
 Run Failback before the old primary site's servers start again after a promotion: Docker
 would otherwise start its PostgreSQL as a primary of its own etcd, on its own VIP. Failback
 waits up to 30 minutes for the servers and stops PostgreSQL on each one as soon as its agent

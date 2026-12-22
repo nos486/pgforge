@@ -152,6 +152,10 @@ function mvCard(m) {
     if (!m.running && m.error) act("Try again", () => ({ action: "continue" }), "", "primary");
     if (!m.running && m.phase === "prepare") cancel();
   }
+  if (m.lost && m.phase !== "moved") {
+    box.appendChild(el("p", "A cluster of this move does not work: " + m.lost + ". When it works again, the move can go on. Otherwise abandon it.", "err"));
+    act("Abandon the move", () => ({ action: "abandon" }), "Abandon the move of " + m.database + "? PGForge undoes what it can reach and lists the rest in the job. The shared address stays as it is, and no database is dropped.");
+  }
   box.appendChild(row);
   return box;
 }
