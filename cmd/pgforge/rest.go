@@ -81,6 +81,7 @@ var restCmds = []restCmd{
 	{Use: "correlation list", Route: "GET /api/v1/clusters/{name}/correlation"},
 	{Use: "correlation show", Route: "GET /api/v1/clusters/{name}/correlation/{job}"},
 	{Use: "backup list", Route: "GET /api/v1/clusters/{name}/backups"},
+	{Use: "backup space", Route: "GET /api/v1/clusters/{name}/backups/space"},
 	{Use: "backup run", Route: "POST /api/v1/clusters/{name}/backups"},
 	{Use: "logical list", Route: "GET /api/v1/clusters/{name}/logical"},
 	{Use: "logical catalog", Route: "GET /api/v1/clusters/{name}/logical/catalog"},

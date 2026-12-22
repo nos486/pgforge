@@ -341,9 +341,11 @@ async function loadBackups() {
     const b = await api("GET", base("/backups"));
     $("repoName").textContent = "repository: " + b.repository;
     const st = b.status;
-    $("backupMsg").textContent = st.running ? "Running now: " + st.running : (b.info_error ? "pgbackrest info: " + b.info_error : "");
+    $("backupMsg").textContent = st.running || st.testing ? "Running now: " + [st.running, st.testing && "restore-test"].filter(Boolean).join(" and ") : (b.info_error ? "pgbackrest info: " + b.info_error : "");
     $("backupMsg").className = b.info_error ? "warn" : "muted";
     if (typeof showRepo2 === "function") showRepo2(b);
+    showArchiveGap(b);
+    loadBackupSpace();
     const rows = ["full", "diff", "incr", "check", "restore-test", "stanza-create", "repo2-init"].map((k) => [k, k, st.last[k], st.next && st.next[k]]);
     for (const k of ["full", "diff", "incr"]) if (st.repo2 && st.repo2[k]) rows.push([k + " (repo2)", k, st.repo2[k], null]);
     for (const [label, , last, next] of rows) {
@@ -351,7 +353,7 @@ async function loadBackups() {
       const tr = el("tr");
       tr.appendChild(el("td", label));
       tr.appendChild(el("td", last ? new Date(last.started).toLocaleString() + " (" + last.trigger + ")" : ""));
-      const res = el("td", last ? (last.ok ? "ok" : "failed: " + last.error) : "", last ? (last.ok ? "ok" : "err") : "");
+      const res = el("td", last ? (last.ok ? "ok" + (last.mode ? " (" + last.mode + ")" : "") : "failed: " + last.error) : "", last ? (last.ok ? "ok" : "err") : "");
       if (last && last.output) res.title = last.output;
       tr.appendChild(res);
       tr.appendChild(el("td", next ? new Date(next).toLocaleString() : ""));
@@ -373,12 +375,50 @@ async function loadBackups() {
   }
 }
 
+// showArchiveGap says when changes are missing in a backup location, and
+// what that means for a restore.
+function showArchiveGap(b) {
+  const st = b.status;
+  $("backupGap").replaceChildren(...Object.entries(st.archive || {}).filter(([, a]) => a.missing > 0).map(([repo, a]) => {
+    const where = b.repo2 ? (repo === "2" ? "the second location" : "the first location, " + b.repository) : b.repository;
+    return el("p", a.missing + " change log (WAL) files are missing on " + where + ", because it could not be reached for too long. " +
+      (a.until ? "You can restore up to " + new Date(a.until).toLocaleString() + ", but not to a later moment. " : "Restoring to a later moment is not possible. ") +
+      (st.running ? "A backup is running; when it finishes, this is solved from that moment on."
+        : "The next backup solves this from that moment on. PGForge takes one by itself, or press Incr to do it now."), "err");
+  }));
+}
+
+async function loadBackupSpace() {
+  const body = $("spaceParts").querySelector("tbody");
+  const say = (t, cls) => { $("spaceMsg").textContent = t; $("spaceMsg").className = cls || "muted"; };
+  try {
+    const data = $("spaceData").value.trim();
+    const s = await api("GET", base("/backups/space" + (data ? "?data=" + encodeURIComponent(data) : "")));
+    $("spaceParts").hidden = !s.parts;
+    if (!s.parts) return say("There is no full backup to measure yet. Enter the size of your data.");
+    body.replaceChildren(...s.parts.map((p) => {
+      const tr = el("tr");
+      for (const v of [p.what, bytes(p.bytes), p.how, p.measured ? "your settings and backups" : "a guess, until there are backups to measure"]) tr.appendChild(el("td", v));
+      return tr;
+    }));
+    const small = s.disk_bytes && s.disk_bytes < s.need_bytes;
+    say("For " + bytes(s.data_bytes) + " of data, " + s.server + " should have a disk of about " + bytes(s.need_bytes) + ", with a quarter kept free." +
+      (s.disk_bytes ? " It has " + bytes(s.disk_bytes) + (small ? ", which is too small." : ".") : ""), small ? "warn" : "muted");
+  } catch (e) {
+    $("spaceParts").hidden = true;
+    say(e.message, "err");
+  }
+}
+$("spaceCalc").addEventListener("click", loadBackupSpace);
+$("spaceData").addEventListener("keydown", (e) => { if (e.key === "Enter") loadBackupSpace(); });
+
 for (const btn of document.querySelectorAll("[data-backup]")) {
   btn.addEventListener("click", () => {
     const k = btn.dataset.backup;
     const repo = ["full", "diff", "incr"].includes(k) && !$("backupRepo").hidden ? $("backupRepo").value : "";
     const where = repo ? " on repo" + repo : "";
-    return run("POST", base("/backups?kind=" + k + (repo ? "&repo=" + repo : "")), "Start " + k + where + " on the repository host?");
+    const mode = k === "restore-test" ? $("restoreMode").value : "";
+    return run("POST", base("/backups?kind=" + k + (repo ? "&repo=" + repo : "") + (mode ? "&mode=" + mode : "")), "Start " + k + where + " on the repository host?");
   });
 }
 

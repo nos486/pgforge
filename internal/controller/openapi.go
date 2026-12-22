@@ -171,8 +171,10 @@ var routeDocs = map[string]routeDoc{
 
 	// Backups and restore.
 	"GET /api/v1/clusters/{name}/backups": {Tag: "backups", Summary: "Backup schedule state and pgbackrest info"},
+	"GET /api/v1/clusters/{name}/backups/space": {Tag: "backups", Summary: "Estimate of the disk space the backup server needs for the data size, the schedule and the retention", Out: BackupSpace{},
+		Query: []string{"data: data size to plan for, like 4TB (default: the size of the newest full backup)"}},
 	"POST /api/v1/clusters/{name}/backups": {Tag: "backups", Summary: "Start a backup, check or restore test", Reason: true,
-		Query: []string{"kind!: full | diff | incr | check | restore-test"}},
+		Query: []string{"kind!: full | diff | incr | check | restore-test", "repo: 1, 2 or all, for a backup", "mode: auto | full | sample, for a restore test (default: the cluster's setting)"}},
 	"GET /api/v1/clusters/{name}/pitr": {Tag: "backups", Summary: "Side instance state and in-place requests waiting for approval"},
 	"POST /api/v1/clusters/{name}/pitr/check": {Tag: "backups", Summary: "Pre-check a restore target: covering backup set, restorable window, WAL gaps",
 		Body: "`{type: time | name | lsn | latest, time?, name?, lsn?, set?}`"},

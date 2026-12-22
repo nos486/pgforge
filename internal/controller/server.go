@@ -128,6 +128,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/clusters/{name}/status", s.clusterStatus)
 	api.HandleFunc("POST /api/v1/clusters/{name}/switchover", s.switchover)
 	api.HandleFunc("GET /api/v1/clusters/{name}/backups", s.backupStatus)
+	api.HandleFunc("GET /api/v1/clusters/{name}/backups/space", s.backupSpace)
 	api.HandleFunc("POST /api/v1/clusters/{name}/backups", s.backupRun)
 	api.HandleFunc("PUT /api/v1/clusters/{name}/backups/repo2/credentials", s.putRepo2Credentials)
 	api.HandleFunc("GET /api/v1/clusters/{name}/logical", s.logicalList)

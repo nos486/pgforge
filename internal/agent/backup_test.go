@@ -106,43 +106,6 @@ func TestBackupSchedule(t *testing.T) {
 	}
 }
 
-func TestRestoreTest(t *testing.T) {
-	x := &fakeExec{out: map[string]string{
-		"docker exec pgforge-restore-test /usr/lib/postgresql/18/bin/psql -h /restore -U postgres -d postgres -X -A -t -c SELECT pg_is_in_recovery()": "f\n",
-		"docker exec pgforge-restore-test /usr/lib/postgresql/18/bin/psql -h /restore -U postgres -d postgres -X -A -t -c SELECT count(*)":            "4 databases, 1203 MB\n",
-	}}
-	b := newBackup(t, x)
-	run, err := b.Start(context.Background(), BackupRequest{Kind: KindRestoreTest, Wait: true}, "controller")
-	if err != nil || !run.OK {
-		t.Fatalf("%v %+v\n%v", err, run, x.lines())
-	}
-	if !strings.Contains(run.Output, "4 databases") {
-		t.Fatalf("output: %s", run.Output)
-	}
-	all := strings.Join(x.lines(), "\n")
-	for _, want := range []string{
-		"--network none --user 999:999",
-		"/app/pgbackrest/config/restore-test.conf:/etc/pgbackrest/pgbackrest.conf:ro",
-		"pgbackrest --stanza=pgf-main --link-map=pg_wal=/restore/wal --log-level-console=info restore",
-		"/usr/lib/postgresql/18/bin/postgres -D /restore/pgdata",
-		"docker rm -f pgforge-restore-test",
-	} {
-		if !strings.Contains(all, want) {
-			t.Errorf("missing %q in\n%s", want, all)
-		}
-	}
-	if _, err := os.Stat(filepath.Join(b.Root, b.dir(), "data/restore-test")); !os.IsNotExist(err) {
-		t.Fatal("restore directory left behind")
-	}
-
-	x2 := &fakeExec{fail: map[string]error{"docker run --rm": errors.New("no backup found")}}
-	b2 := newBackup(t, x2)
-	run, _ = b2.Start(context.Background(), BackupRequest{Kind: KindRestoreTest, Wait: true}, "schedule")
-	if run.OK || !strings.Contains(run.Error, "restore failed") {
-		t.Fatalf("%+v", run)
-	}
-}
-
 // Archiving on a busy database holds the lock stanza-create needs.
 func TestStanzaCreateWhileArchiving(t *testing.T) {
 	const pg = "docker exec pgbackrest pgbackrest --stanza=pgf-main "

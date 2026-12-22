@@ -516,9 +516,14 @@ groups:
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "The last {{ "{{ $labels.kind }}" }} backup of {{ $c }} on repo{{ "{{ $labels.repo }}" }} failed", runbook: "11.17", runbook_url: "{{ $rb }}/BackupFailed" }
       - alert: WalArchiveGap
-        expr: (max(pgforge_archive_missing_segments{cluster="{{ $c }}"}) > 0) {{ $primarySite }}
+        expr: (max by (repo) (pgforge_archive_missing_segments{cluster="{{ $c }}"}) > 0) {{ $primarySite }}
         labels: { severity: critical, cluster: "{{ $c }}" }
-        annotations: { summary: "{{ "{{ $value }}" }} WAL files of {{ $c }} are missing in the backup repository since the newest backup: a restore to a later moment fails. Take a backup now", runbook: "11.9", runbook_url: "{{ $rb }}/WalArchiveGap" }
+        annotations: { summary: "{{ "{{ $value }}" }} WAL files of {{ $c }} are missing in backup repo{{ "{{ $labels.repo }}" }} since the newest backup: a restore to a later moment fails until the next backup. PGForge takes one by itself when WAL arrives again", runbook: "11.9", runbook_url: "{{ $rb }}/WalArchiveGap" }
+      - alert: WalArchiveStalled
+        expr: (time() - max by (repo) (pgforge_archive_newest_timestamp_seconds{cluster="{{ $c }}"}) > 1800 and on () max(increase(pg_stat_archiver_archived_count{cluster="{{ $c }}"}[30m])) > 0) {{ $primarySite }}
+        for: 35m
+        labels: { severity: critical, cluster: "{{ $c }}" }
+        annotations: { summary: "No WAL of {{ $c }} reached backup repo{{ "{{ $labels.repo }}" }} for {{ "{{ $value | humanizeDuration }}" }}, although the primary reports it as archived: pgBackRest drops it", runbook: "11.9", runbook_url: "{{ $rb }}/WalArchiveStalled" }
       - alert: RestoreTestStale
         expr: (time() - max(pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind="restore-test"}) > 14 * 86400) {{ $primarySite }}
         for: 1h

@@ -81,6 +81,11 @@ func (s *Server) backupRun(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("repo must be 1, 2 or all"))
 		return
 	}
+	mode := r.URL.Query().Get("mode")
+	if mode != "" && (kind != agent.KindRestoreTest || !spec.ValidRestoreTestMode(mode)) {
+		writeErr(w, http.StatusBadRequest, errors.New("mode is for a restore test: auto, full or sample"))
+		return
+	}
 	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
 	if reason == "" {
 		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
@@ -111,7 +116,7 @@ func (s *Server) backupRun(w http.ResponseWriter, r *http.Request) {
 		reason += repoLabel(repo)
 	}
 	s.startJob(w, r, "backup", c.Name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
-		return "", runBackupAndWait(ctx, node, host.Name, kind, repo, poll, emit)
+		return "", runBackupAndWait(ctx, node, host.Name, agent.BackupRequest{Kind: kind, Repo: repo, Mode: mode}, poll, emit)
 	})
 }
 
