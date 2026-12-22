@@ -170,7 +170,11 @@ type Network struct {
 	StandbyControllers []string `yaml:"standby_controllers,omitempty" json:"standby_controllers,omitempty"`
 	// EntrySources are the load balancers of the cluster whose shared address
 	// (entry) leads to databases of this one. They may use the VIP.
-	EntrySources   []string `yaml:"entry_sources,omitempty" json:"entry_sources,omitempty"`
+	EntrySources []string `yaml:"entry_sources,omitempty" json:"entry_sources,omitempty"`
+	// MoveReaders are the database servers of another cluster that copy a
+	// database of this one while it moves there. They may use PostgreSQL as
+	// MoveRole. PGForge sets it for the time of the move.
+	MoveReaders    []string `yaml:"move_readers,omitempty" json:"move_readers,omitempty"`
 	EnableRWDirect bool     `yaml:"enable_rw_direct" json:"enable_rw_direct"`
 	Ports          Ports    `yaml:"ports" json:"ports"`
 	// Firewall is the host firewall backend: "nftables" (default, the inet

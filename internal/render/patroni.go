@@ -83,6 +83,10 @@ func dcsSection(c *spec.Cluster, params map[string]string) omap {
 		// primary and on the replicas, so it survives a failover (§11.24).
 		m = append(m, kv{"slots", omap{{slot, omap{{"type", "physical"}}}}})
 	}
+	if len(c.Network.MoveReaders) > 0 {
+		// Patroni drops slots it does not know, also the one of the copy.
+		m = append(m, kv{"ignore_slots", []any{omap{{"type", "logical"}, {"plugin", "pgoutput"}}}})
+	}
 	if sc := standbyCluster(c); sc != nil {
 		m = append(m, kv{"standby_cluster", sc})
 	}

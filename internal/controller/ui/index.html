@@ -185,6 +185,18 @@
           </div>
         </div>
         <div id="saApply"></div>
+        <div id="mvBox" hidden>
+          <h3>Move a database</h3>
+          <p class="help">Moves a database of the shared address to another cluster. The application keeps working while the database is copied. For the switch its queries wait, usually for some seconds, and go on at the new cluster. If anything goes wrong before that, the application stays where it is.</p>
+          <div id="mvList"></div>
+          <div id="mvNew" class="row">
+            <label for="mvDB">Database</label> <input id="mvDB" list="mvDbs" autocomplete="off"><datalist id="mvDbs"></datalist>
+            <label for="mvTo">to cluster</label> <select id="mvTo"></select>
+            <button id="mvCheck" type="button" data-need="config.apply">Check</button>
+          </div>
+          <p id="mvMsg" class="muted" aria-live="polite"></p>
+          <div id="mvResult"></div>
+        </div>
       </details>
     </section>
 
@@ -1422,5 +1434,6 @@
 <script src="alerts.js"></script>
 <script src="writes.js"></script>
 <script src="sharedaddress.js"></script>
+<script src="move.js"></script>
 </body>
 </html>

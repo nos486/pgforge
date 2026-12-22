@@ -141,6 +141,7 @@ func TestFirewalldMatchesNftables(t *testing.T) {
 	c.ApplyDefaults()
 	other := *c
 	other.Entry, other.Network.EntrySources = spec.Entry{}, []string{"10.99.0.21"}
+	other.Network.MoveReaders = []string{"10.99.0.11"}
 	other.Servers = []spec.Server{{Name: "x1", IP: "10.60.0.11", Roles: []spec.Role{spec.RoleDB}}}
 	other.Network.AdminNets = []string{"10.60.9.0/24"}
 	ctl := c.With(spec.RoleController)[0]

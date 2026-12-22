@@ -75,6 +75,7 @@ async function loadWrites() {
       li.append(el("b", a.cluster), " " + a.text);
       return li;
     }));
+    $("mvDbs").replaceChildren(...[...new Set(r.clusters.flatMap((c) => (c.databases || []).map((d) => d.name)))].filter((n) => n !== "postgres").map((n) => { const o = el("option"); o.value = n; return o; }));
     $("wrClusters").replaceChildren(...r.clusters.map(wrCluster));
   } catch (e) {
     if (seq !== wrSeq) return;

@@ -306,6 +306,7 @@ func (s *Server) handler() http.Handler {
 	s.chaosRoutes(mux)
 	s.migrateRoutes(mux)
 	s.migrateCopyRoutes(mux)
+	s.moveRoutes(mux)
 	if s.Epoch != nil {
 		s.epochRoutes(mux)
 		return requireController(s.Epoch.wrap(mux, s.Log))
@@ -409,6 +410,9 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 		var e map[string]string
 		_ = json.NewDecoder(resp.Body).Decode(&e)
 		return fmt.Errorf("agent %s %s: %s: %s", method, path, resp.Status, e["error"])
+	}
+	if out == nil {
+		return nil
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
 }
