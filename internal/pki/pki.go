@@ -152,6 +152,19 @@ func Server(root *ca.CA, c *spec.Cluster, s spec.Server) ([]render.File, error) 
 			return i.pair("/app/registry/config/certs", "registry", 1003, ca.Request{CommonName: host, DNSNames: []string{host}, IPs: []string{s.IP}, Usage: ca.Server})
 		})
 	}
+	if s.Has(spec.RoleMinIO) {
+		// MinIO reads public.crt and private.key from its --certs-dir.
+		steps = append(steps, func() error {
+			l, err := i.ca.Issue(host(s, ca.Server))
+			if err != nil {
+				return fmt.Errorf("minio: %w", err)
+			}
+			d := render.MinIOCertsDir
+			i.put(d+"/public.crt", render.UIDMinIO, 0o644, l.CertPEM)
+			i.put(d+"/private.key", render.UIDMinIO, 0o600, l.KeyPEM)
+			return nil
+		})
+	}
 	if c.Monitoring.Loki.Enabled {
 		steps = append(steps, func() error {
 			d := "/app/alloy/config/certs"

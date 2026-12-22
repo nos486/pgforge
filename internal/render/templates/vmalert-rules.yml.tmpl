@@ -197,24 +197,42 @@ groups:
   - name: {{ $c }}-backup
     rules:
       - alert: BackupFullTooOld
-        expr: time() - max(pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind="full"}) > 8 * 86400 or absent(pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind="full"})
+        expr: time() - max by (repo) (pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind="full"}) > 8 * 86400 or absent(pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind="full",repo="1"}){{ if .C.Backup.Repo2.Enabled }} or absent(pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind="full",repo="2"}){{ end }}
         for: 1h
         labels: { severity: critical, cluster: "{{ $c }}" }
-        annotations: { summary: "No successful full backup of {{ $c }} in 8 days", runbook: "11.17", runbook_url: "{{ $rb }}/BackupFullTooOld" }
+        annotations: { summary: "No successful full backup of {{ $c }} in 8 days on repo{{ "{{ $labels.repo }}" }}", runbook: "11.17", runbook_url: "{{ $rb }}/BackupFullTooOld" }
       - alert: BackupAnyTooOld
-        expr: time() - max(pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind=~"full|diff|incr"}) > 26 * 3600
+        expr: time() - max by (repo) (pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind=~"full|diff|incr"}) > 26 * 3600
         for: 30m
         labels: { severity: critical, cluster: "{{ $c }}" }
-        annotations: { summary: "No successful backup of {{ $c }} in 26 hours", runbook: "11.17", runbook_url: "{{ $rb }}/BackupAnyTooOld" }
+        annotations: { summary: "No successful backup of {{ $c }} in 26 hours on repo{{ "{{ $labels.repo }}" }}", runbook: "11.17", runbook_url: "{{ $rb }}/BackupAnyTooOld" }
       - alert: BackupFailed
         expr: pgforge_backup_last_run_ok{cluster="{{ $c }}",kind=~"full|diff|incr"} == 0
         labels: { severity: warning, cluster: "{{ $c }}" }
-        annotations: { summary: "The last {{ "{{ $labels.kind }}" }} backup of {{ $c }} failed", runbook: "11.17", runbook_url: "{{ $rb }}/BackupFailed" }
+        annotations: { summary: "The last {{ "{{ $labels.kind }}" }} backup of {{ $c }} on repo{{ "{{ $labels.repo }}" }} failed", runbook: "11.17", runbook_url: "{{ $rb }}/BackupFailed" }
       - alert: RestoreTestStale
         expr: time() - max(pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind="restore-test"}) > 14 * 86400
         for: 1h
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "No successful restore test of {{ $c }} in 14 days", runbook: "11.17", runbook_url: "{{ $rb }}/RestoreTestStale" }
+
+  - name: {{ $c }}-backup-repo
+    rules:
+      - alert: RepoDiskUsage
+        expr: 1 - max by (node, repo) (pgforge_repo_fs_avail_bytes{cluster="{{ $c }}"}) / max by (node, repo) (pgforge_repo_fs_size_bytes{cluster="{{ $c }}"}) > 0.75
+        for: 15m
+        labels: { severity: warning, cluster: "{{ $c }}" }
+        annotations: { summary: "Backup repo{{ "{{ $labels.repo }}" }} of {{ $c }} on {{ "{{ $labels.node }}" }} is more than 75% full", runbook: "11.18", runbook_url: "{{ $rb }}/RepoDiskUsage" }
+      - alert: RepoDiskUsageCritical
+        expr: 1 - max by (node, repo) (pgforge_repo_fs_avail_bytes{cluster="{{ $c }}"}) / max by (node, repo) (pgforge_repo_fs_size_bytes{cluster="{{ $c }}"}) > 0.85
+        for: 5m
+        labels: { severity: critical, cluster: "{{ $c }}" }
+        annotations: { summary: "Backup repo{{ "{{ $labels.repo }}" }} of {{ $c }} on {{ "{{ $labels.node }}" }} is more than 85% full: backups and WAL archiving will fail soon", runbook: "11.18", runbook_url: "{{ $rb }}/RepoDiskUsageCritical" }
+      - alert: RepoDiskWillFill
+        expr: predict_linear(max by (node, repo) (pgforge_repo_fs_avail_bytes{cluster="{{ $c }}"})[2d:1h], 7 * 86400) < 0
+        for: 2h
+        labels: { severity: warning, cluster: "{{ $c }}" }
+        annotations: { summary: "Backup repo{{ "{{ $labels.repo }}" }} of {{ $c }} on {{ "{{ $labels.node }}" }} will be full within 7 days at the current rate", runbook: "11.18", runbook_url: "{{ $rb }}/RepoDiskWillFill" }
 {{- end }}
 
   - name: {{ $c }}-diskguard

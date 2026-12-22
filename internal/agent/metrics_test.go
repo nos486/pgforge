@@ -34,9 +34,9 @@ func TestMetrics(t *testing.T) {
 	out := sb.String()
 	for _, want := range []string{
 		`pgforge_agent_info{version="1.2.3"} 1`,
-		`pgforge_backup_last_run_ok{kind="full"} 1`,
-		`pgforge_backup_last_run_ok{kind="diff"} 0`,
-		`pgforge_backup_last_success_timestamp_seconds{kind="full"}`,
+		`pgforge_backup_last_run_ok{kind="full",repo="1"} 1`,
+		`pgforge_backup_last_run_ok{kind="diff",repo="1"} 0`,
+		`pgforge_backup_last_success_timestamp_seconds{kind="full",repo="1"}`,
 		`pgforge_cert_expiry_timestamp_seconds{path="/app/exporters/config/certs/exporter.crt"}`,
 		"pgforge_backup_running 0",
 	} {

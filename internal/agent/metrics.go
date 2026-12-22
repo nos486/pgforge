@@ -22,27 +22,42 @@ func (s *Server) WriteMetrics(w io.Writer, root string, now time.Time) {
 
 	if s.Backup != nil {
 		st := s.Backup.Status(now)
-		kinds := make([]string, 0, len(st.Last))
-		for k := range st.Last {
-			kinds = append(kinds, k)
+		// repo="1" holds repo1's backups and the operations that are not
+		// per repository; repo="2" the backups on backup.repo2.
+		type series struct {
+			kind, repo string
+			run        *BackupRun
 		}
-		sort.Strings(kinds)
-		fmt.Fprint(w, "# HELP pgforge_backup_last_run_timestamp_seconds Start of the last run per operation.\n# TYPE pgforge_backup_last_run_timestamp_seconds gauge\n")
-		for _, k := range kinds {
-			fmt.Fprintf(w, "pgforge_backup_last_run_timestamp_seconds{kind=%q} %d\n", k, st.Last[k].Started.Unix())
+		var all []series
+		for _, m := range []struct {
+			repo string
+			runs map[string]*BackupRun
+		}{{"1", st.Last}, {"2", st.Repo2}} {
+			kinds := make([]string, 0, len(m.runs))
+			for k := range m.runs {
+				kinds = append(kinds, k)
+			}
+			sort.Strings(kinds)
+			for _, k := range kinds {
+				all = append(all, series{k, m.repo, m.runs[k]})
+			}
 		}
-		fmt.Fprint(w, "# HELP pgforge_backup_last_run_ok 1 if the last run per operation succeeded.\n# TYPE pgforge_backup_last_run_ok gauge\n")
-		for _, k := range kinds {
+		fmt.Fprint(w, "# HELP pgforge_backup_last_run_timestamp_seconds Start of the last run per operation and repository.\n# TYPE pgforge_backup_last_run_timestamp_seconds gauge\n")
+		for _, x := range all {
+			fmt.Fprintf(w, "pgforge_backup_last_run_timestamp_seconds{kind=%q,repo=%q} %d\n", x.kind, x.repo, x.run.Started.Unix())
+		}
+		fmt.Fprint(w, "# HELP pgforge_backup_last_run_ok 1 if the last run per operation and repository succeeded.\n# TYPE pgforge_backup_last_run_ok gauge\n")
+		for _, x := range all {
 			ok := 0
-			if st.Last[k].OK {
+			if x.run.OK {
 				ok = 1
 			}
-			fmt.Fprintf(w, "pgforge_backup_last_run_ok{kind=%q} %d\n", k, ok)
+			fmt.Fprintf(w, "pgforge_backup_last_run_ok{kind=%q,repo=%q} %d\n", x.kind, x.repo, ok)
 		}
-		fmt.Fprint(w, "# HELP pgforge_backup_last_success_timestamp_seconds End of the last successful run per operation.\n# TYPE pgforge_backup_last_success_timestamp_seconds gauge\n")
-		for _, k := range kinds {
-			if r := st.Last[k]; r.OK && r.Finished != nil {
-				fmt.Fprintf(w, "pgforge_backup_last_success_timestamp_seconds{kind=%q} %d\n", k, r.Finished.Unix())
+		fmt.Fprint(w, "# HELP pgforge_backup_last_success_timestamp_seconds End of the last successful run per operation and repository.\n# TYPE pgforge_backup_last_success_timestamp_seconds gauge\n")
+		for _, x := range all {
+			if x.run.OK && x.run.Finished != nil {
+				fmt.Fprintf(w, "pgforge_backup_last_success_timestamp_seconds{kind=%q,repo=%q} %d\n", x.kind, x.repo, x.run.Finished.Unix())
 			}
 		}
 		running := 0
@@ -51,6 +66,7 @@ func (s *Server) WriteMetrics(w io.Writer, root string, now time.Time) {
 		}
 		fmt.Fprintf(w, "# HELP pgforge_backup_running 1 while a pgBackRest operation runs.\n# TYPE pgforge_backup_running gauge\npgforge_backup_running %d\n", running)
 	}
+	writeRepoFS(w, root, statfs)
 
 	if s.Guard != nil {
 		s.Guard.WriteMetrics(w)
@@ -116,4 +132,41 @@ func (o *Ops) ReloadMonitoring(ctx context.Context) ([]string, error) {
 		done = append(done, c)
 	}
 	return done, nil
+}
+
+// repoDirs are the repository data directories by repository: repo1 on the
+// repository host, MinIO's data (repo2) on the minio server.
+var repoDirs = []struct{ repo, dir string }{
+	{"1", "/app/pgbackrest/data/repo"},
+	{"2", "/app/minio/data"},
+}
+
+// writeRepoFS reports the filesystem of each repository directory on this
+// host, for the RepoDiskUsage alerts (plan §11.18).
+func writeRepoFS(w io.Writer, root string, stat func(string) (FSUsage, error)) {
+	type row struct {
+		repo string
+		u    FSUsage
+	}
+	var rows []row
+	for _, d := range repoDirs {
+		p := filepath.Join(root, d.dir)
+		if fi, err := os.Stat(p); err != nil || !fi.IsDir() {
+			continue
+		}
+		if u, err := stat(p); err == nil {
+			rows = append(rows, row{d.repo, u})
+		}
+	}
+	if len(rows) == 0 {
+		return
+	}
+	fmt.Fprint(w, "# HELP pgforge_repo_fs_size_bytes Size of the filesystem holding a backup repository.\n# TYPE pgforge_repo_fs_size_bytes gauge\n")
+	for _, r := range rows {
+		fmt.Fprintf(w, "pgforge_repo_fs_size_bytes{repo=%q} %d\n", r.repo, r.u.SizeBytes)
+	}
+	fmt.Fprint(w, "# HELP pgforge_repo_fs_avail_bytes Free space for the repository on its filesystem.\n# TYPE pgforge_repo_fs_avail_bytes gauge\n")
+	for _, r := range rows {
+		fmt.Fprintf(w, "pgforge_repo_fs_avail_bytes{repo=%q} %d\n", r.repo, r.u.AvailBytes)
+	}
 }

@@ -46,6 +46,9 @@ type PITRTarget struct {
 	LSN string `json:"lsn,omitempty"`
 	// Set pins the backup set; empty picks the newest one before the target.
 	Set string `json:"set,omitempty"`
+	// Repo is the repository to restore from: 1, or 2 for backup.repo2. 0
+	// means repo1.
+	Repo int `json:"repo,omitempty"`
 }
 
 var (
@@ -80,11 +83,18 @@ func (t PITRTarget) Validate() (time.Time, error) {
 	if t.Set != "" && !backupLabelRE.MatchString(t.Set) {
 		return at, fmt.Errorf("invalid backup set label %q", t.Set)
 	}
+	if t.Repo < 0 || t.Repo > 2 {
+		return at, fmt.Errorf("repo must be 1 or 2, not %d", t.Repo)
+	}
 	return at, nil
 }
 
 // String describes the target for logs and the audit trail.
 func (t PITRTarget) String() string {
+	if t.Repo == 2 {
+		t.Repo = 0
+		return t.String() + " from repo2"
+	}
 	switch t.Type {
 	case TargetTime:
 		return "time " + t.Time
@@ -101,6 +111,9 @@ func (t PITRTarget) String() string {
 // deterministic and matches what the panel showed).
 func (t PITRTarget) restoreArgs(set string) []string {
 	var a []string
+	if t.Repo > 0 {
+		a = append(a, "--repo="+strconv.Itoa(t.Repo))
+	}
 	if set != "" {
 		a = append(a, "--set="+set)
 	}
@@ -317,7 +330,14 @@ func (p *PITR) Check(ctx context.Context, t PITRTarget, now time.Time) (*PITRChe
 	if err != nil {
 		return nil, err
 	}
-	raw, err := p.B.Info(ctx)
+	if t.Repo == 2 && j.Repo2 == "" {
+		return nil, ErrNoRepo2
+	}
+	repo := t.Repo
+	if repo == 0 && j.Repo2 != "" {
+		repo = 1 // never mix both repositories' backups in one answer
+	}
+	raw, err := p.B.InfoRepo(ctx, repo)
 	if err != nil {
 		return nil, err
 	}
@@ -325,10 +345,21 @@ func (p *PITR) Check(ctx context.Context, t PITRTarget, now time.Time) (*PITRChe
 	if err := json.Unmarshal(raw, &info); err != nil {
 		return nil, fmt.Errorf("pgbackrest info: %w", err)
 	}
-	return p.check(t, at, j.Stanza, info, now), nil
+	list := p.listWAL
+	if repo == 2 {
+		list = func(stanza, archiveID string) ([]walSeg, []string, error) {
+			return p.listWALRemote(ctx, 2, stanza, archiveID)
+		}
+	}
+	return p.checkWith(t, at, j.Stanza, info, now, list), nil
 }
 
 func (p *PITR) check(t PITRTarget, at time.Time, stanza string, info []infoStanza, now time.Time) *PITRCheck {
+	return p.checkWith(t, at, stanza, info, now, p.listWAL)
+}
+
+func (p *PITR) checkWith(t PITRTarget, at time.Time, stanza string, info []infoStanza, now time.Time,
+	listWAL func(stanza, archiveID string) ([]walSeg, []string, error)) *PITRCheck {
 	res := &PITRCheck{Target: t, Problems: []string{}, Warnings: []string{}, Backups: []PITRBackup{}}
 	problem := func(f string, a ...any) { res.Problems = append(res.Problems, fmt.Sprintf(f, a...)) }
 	warn := func(f string, a ...any) { res.Warnings = append(res.Warnings, fmt.Sprintf(f, a...)) }
@@ -412,7 +443,7 @@ func (p *PITR) check(t PITRTarget, at time.Time, stanza string, info []infoStanz
 		warn("PostgreSQL finds a named restore point only while replaying; if %q does not exist after this backup, recovery stops with an error and nothing is promoted", t.Name)
 	}
 
-	segs, timelines, err := p.listWAL(stanza, pick.ArchiveID)
+	segs, timelines, err := listWAL(stanza, pick.ArchiveID)
 	if err != nil {
 		problem("cannot read the WAL archive %s: %v", pick.ArchiveID, err)
 		return res
@@ -681,6 +712,12 @@ func (p *PITR) StartSide(req PITRSideRequest) (*PITRRun, error) {
 	if err != nil {
 		return nil, err
 	}
+	if req.Target.Repo == 2 && j.Repo2 == "" {
+		return nil, ErrNoRepo2
+	}
+	if req.Target.Repo == 0 && j.Repo2 != "" {
+		req.Target.Repo = 1
+	}
 	run := &PITRRun{Kind: "side", Target: req.Target, Set: req.Set, Status: PITRRunning, Started: time.Now().UTC(), Port: req.Port, Container: pitrContainer}
 	if err := p.begin(&p.side, run); err != nil {
 		return nil, err
@@ -730,9 +767,15 @@ func (p *PITR) runSide(ctx context.Context, req PITRSideRequest, stanza, image, 
 		"-v", "/app/pgbackrest/config/restore-test.conf:/etc/pgbackrest/pgbackrest.conf:ro",
 		"-v", "/app/pgbackrest/data/repo:" + repoPath + ":ro",
 		"-v", pitrDir + ":/restore",
+		"-v", "/app/pgbackrest/config/certs:/etc/pgbackrest/certs:ro",
+	}
+	// The local repo1 needs no network; repo2 is reached over S3.
+	network := "none"
+	if req.Target.Repo == 2 {
+		network = "host"
 	}
 	started := time.Now()
-	args := append([]string{"run", "--rm", "--network", "none", "--user", "999:999"}, mounts...)
+	args := append([]string{"run", "--rm", "--network", network, "--user", "999:999"}, mounts...)
 	args = append(args, image, "pgbackrest", "--stanza="+stanza, "--link-map=pg_wal=/restore/wal", "--log-level-console=info")
 	args = append(args, req.Target.restoreArgs(req.Set)...)
 	args = append(args, "restore")

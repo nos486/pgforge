@@ -440,7 +440,7 @@ func (s *Server) upgradeJob(uc *upgradeCtx, next *spec.Cluster, text string, b u
 		}
 
 		// 2. full backup and restore point
-		if err := runBackupAndWait(ctx, uc.conn.Nodes[uc.repo.Name], uc.repo.Name, agent.KindFull, poll, emit); err != nil {
+		if err := runBackupAndWait(ctx, uc.conn.Nodes[uc.repo.Name], uc.repo.Name, agent.KindFull, 0, poll, emit); err != nil {
 			return fail("backup", uc.repo.Name, err, "nothing was changed")
 		}
 		rp := "pgforge_before_upgrade_" + time.Now().UTC().Format("20060102_150405")
@@ -551,7 +551,7 @@ func (s *Server) upgradeJob(uc *upgradeCtx, next *spec.Cluster, text string, b u
 			return fail("stanza-upgrade", uc.repo.Name, err, upgraded)
 		}
 		ev("stanza-upgrade", uc.repo.Name, orchestrator.OK, "the repository accepts PostgreSQL %d", b.To)
-		if err := runBackupAndWait(ctx, repoNode, uc.repo.Name, agent.KindFull, poll, emit); err != nil {
+		if err := runBackupAndWait(ctx, repoNode, uc.repo.Name, agent.KindFull, 0, poll, emit); err != nil {
 			return fail("backup", uc.repo.Name, err, upgraded+"; the replicas wait for a full backup")
 		}
 
@@ -715,7 +715,7 @@ func (s *Server) upgradeRollback(w http.ResponseWriter, r *http.Request) {
 		if _, err := repoNode.BackupRun(ctx, agent.BackupRequest{Kind: agent.KindStanzaUpgrade, Wait: true}); err != nil {
 			return fail("stanza-upgrade", uc.repo.Name, err)
 		}
-		if err := runBackupAndWait(ctx, repoNode, uc.repo.Name, agent.KindFull, s.pitrPoll(), emit); err != nil {
+		if err := runBackupAndWait(ctx, repoNode, uc.repo.Name, agent.KindFull, 0, s.pitrPoll(), emit); err != nil {
 			return fail("backup", uc.repo.Name, err)
 		}
 		for _, sv := range uc.c.With(spec.RoleDB) {

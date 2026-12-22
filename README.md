@@ -104,7 +104,8 @@ Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer 
 | `GET /api/v1/clusters/{name}/status` | Live Patroni view: roles, state, lag, pending restarts |
 | `POST /api/v1/clusters/{name}/switchover` | Switchover to `?candidate=` or the best healthy replica (the synchronous standby first) |
 | `POST /api/v1/clusters/{name}/members/{member}/restart`, `.../reinit` | Restart one member in place; rebuild a replica |
-| `GET /api/v1/clusters/{name}/backups`, `POST .../backups?kind=` | Backup schedule state and `pgbackrest info`; start full, diff, incr, check or restore-test |
+| `GET /api/v1/clusters/{name}/backups`, `POST .../backups?kind=[&repo=1\|2]` | Backup schedule state per repository and `pgbackrest info`; start full, diff, incr (both repositories, or one), check, restore-test or repo2-init |
+| `PUT /api/v1/clusters/{name}/backups/repo2/credentials` | S3 access key of an external repo2 store (`{key, secret}`, reason required, `config.apply`) |
 | `GET /api/v1/clusters/{name}/pitr`, `POST .../pitr/check` | Point-in-time restore: side instance state and in-place requests waiting for approval; pre-check a target `{type: time\|name\|lsn\|latest, time?, name?, lsn?, set?}` (backup set that covers it, restorable window, WAL chain gaps) |
 | `POST /api/v1/clusters/{name}/pitr/side`, `DELETE .../pitr/side` | Restore `{target, port?}` into a side instance on the repository host (127.0.0.1 only, archiving off; production untouched) as a job; drop it |
 | `POST /api/v1/clusters/{name}/pitr/in-place`, `POST .../pitr/in-place/{id}/approve`, `DELETE .../pitr/in-place/{id}` | In-place restore `{target, node, confirm}` (`confirm` repeats the cluster name): recorded for one hour until a different `X-PGForge-Actor` approves it; the job takes a restore point, stops every member (replicas first), restores and promotes `node`, clears the DCS, starts it as the primary, takes a full backup and rebuilds the other members |
@@ -210,6 +211,18 @@ Apply renders and starts:
 - On every server, `/app/alloy` (`alloy` compose project): Grafana Alloy tails the role's `/app/*/logs` directories and the containers' json-file logs (read-only mounts, `DAC_READ_SEARCH` only) and pushes to Loki with a `log-shipper` client certificate. Labels: `cluster`, `host`, `component` (the `/app` directory, or `docker` with `container_id`), `filename`, and `level` for PostgreSQL.
 
 Each compose file carries a hash of its configuration, so a configuration change recreates the container. Turning Loki off again stops rendering the files but leaves the containers running until they are removed by hand. Query Loki with any client that presents a certificate from the internal CA (for example Grafana).
+
+### Second backup repository (optional)
+
+`backup.repo2` adds a second pgBackRest repository on MinIO (`type: minio`, on a server with the
+`minio` role) or on an existing S3 store (`type: s3`). WAL is archived to both repositories,
+scheduled backups run on both with their own retention, PITR can restore from either, and the
+`RepoDiskUsage` alerts watch both disks. See [docs/backup-repo2.md](docs/backup-repo2.md).
+
+```yaml
+backup:
+  repo2: { type: minio, retention_full: 4 }   # plus a server with roles: [minio]
+```
 
 ## Development and testing
 

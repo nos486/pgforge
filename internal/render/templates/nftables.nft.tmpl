@@ -12,6 +12,9 @@ table inet pgforge {
 {{- if .Repo.IP }}
   set repo_nodes    { type ipv4_addr; elements = { {{ .Repo.IP }} } }
 {{- end }}
+{{- if .MinIO.IP }}
+  set minio_nodes   { type ipv4_addr; elements = { {{ .MinIO.IP }} } }
+{{- end }}
 {{- if .C.Network.AdminNets }}
   set admin_nets    { type ipv4_addr; flags interval; elements = { {{ join .C.Network.AdminNets }} } }
 {{- end }}
@@ -76,6 +79,14 @@ table inet pgforge {
 
     # ---- backup repository ----
     tcp dport {{ .P.PgBackRest }} ip saddr @cluster_nodes accept
+{{- end }}
+{{- if .S.Has "minio" }}
+
+    # ---- MinIO (backup repo2): database nodes archive WAL, the repository host backs up ----
+    tcp dport {{ .MinIOPort }} ip saddr @cluster_nodes accept
+{{- if .Repo.IP }}
+    tcp dport {{ .MinIOPort }} ip saddr @repo_nodes accept
+{{- end }}
 {{- end }}
 {{- if .S.Has "controller" }}
 

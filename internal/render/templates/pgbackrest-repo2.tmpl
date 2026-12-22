@@ -1,0 +1,23 @@
+{{- define "pgbackrest-repo2" }}
+{{- with .C.Backup.Repo2 }}{{ if .Enabled }}
+; Second repository (backup.repo2, {{ .Type }}): WAL is archived to both.
+repo2-type=s3
+repo2-s3-endpoint={{ $.Repo2Host }}
+repo2-storage-port={{ $.Repo2Port }}
+repo2-s3-bucket={{ .Bucket }}
+repo2-s3-region={{ .Region }}
+repo2-s3-uri-style={{ .URIStyle }}
+repo2-s3-key={{ secret "repo2_s3_key" }}
+repo2-s3-key-secret={{ secret "repo2_s3_key_secret" }}
+{{- if eq .Type "minio" }}
+repo2-storage-ca-file=/etc/pgbackrest/certs/ca.crt
+{{- end }}
+repo2-path={{ .Path }}
+repo2-retention-full={{ .RetentionFull }}
+repo2-retention-diff={{ .RetentionDiff }}
+{{- if $.C.Backup.CipherRequired }}
+repo2-cipher-type=aes-256-cbc
+repo2-cipher-pass={{ $.Repo2Cipher }}
+{{- end }}
+{{- end }}{{ end }}
+{{- end }}

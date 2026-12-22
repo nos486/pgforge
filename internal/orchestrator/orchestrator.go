@@ -217,6 +217,10 @@ func (r *Rollout) run(ctx context.Context) (string, error) {
 	if err := r.compose(ctx, "repository", spec.RoleRepo, "pgbackrest"); err != nil {
 		return "", err
 	}
+	// repo2 before PostgreSQL: WAL archiving pushes to both repositories.
+	if err := r.repo2(ctx); err != nil {
+		return "", err
+	}
 	existed := r.currentPrimary(ctx) != ""
 	primary, err := r.postgres(ctx, changed)
 	if err != nil {
@@ -297,6 +301,9 @@ func applyFiles(ctx context.Context, n Node, files []render.File, secrets map[st
 		for _, name := range render.SecretNames(f.Content) {
 			v, ok := secrets[name]
 			if !ok {
+				if strings.HasPrefix(name, "repo2_s3_") {
+					return nil, fmt.Errorf("secret %q is not set: set the S3 credentials of repo2 (PUT /api/v1/clusters/{name}/backups/repo2/credentials) and apply again", name)
+				}
 				return nil, fmt.Errorf("secret %q is not set", name)
 			}
 			req.Secrets[name] = v
@@ -361,6 +368,9 @@ func Images(c *spec.Cluster, s spec.Server) []string {
 	}
 	if s.Has(spec.RoleRepo) {
 		add(c.Images.Postgres)
+	}
+	if s.Has(spec.RoleMinIO) && c.Backup.Repo2.Type == spec.Repo2MinIO {
+		add(c.Images.MinIO)
 	}
 	if c.Monitoring.Loki.Enabled {
 		add(c.Images.Alloy)
@@ -534,6 +544,35 @@ func (r *Rollout) postgres(ctx context.Context, changed map[string]map[string]bo
 		r.emit("postgres", s.Name, OK, detail)
 	}
 	return primary, nil
+}
+
+// repo2 starts MinIO (backup.repo2.type minio) and makes sure repo2's
+// bucket exists, from the repository host. Turning repo2 off later leaves
+// MinIO and its data in place until they are removed by hand.
+func (r *Rollout) repo2(ctx context.Context) error {
+	c := r.Cluster
+	if !c.Backup.Repo2.Enabled() {
+		return nil
+	}
+	if c.Backup.Repo2.Type == spec.Repo2MinIO {
+		if err := r.compose(ctx, "minio", spec.RoleMinIO, "minio"); err != nil {
+			return err
+		}
+	}
+	repos := c.With(spec.RoleRepo)
+	if len(repos) == 0 {
+		return nil
+	}
+	return r.forEach(ctx, "repo2", repos[:1], func(ctx context.Context, s spec.Server) (string, error) {
+		run, err := r.Nodes[s.Name].BackupRun(ctx, agent.BackupRequest{Kind: agent.KindRepo2Init, Wait: true})
+		if err != nil {
+			return "", err
+		}
+		if !run.OK {
+			return "", errors.New(run.Error)
+		}
+		return strings.TrimSpace(run.Output), nil
+	})
 }
 
 // backupStanza creates the pgBackRest stanza (idempotent) and runs

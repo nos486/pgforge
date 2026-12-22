@@ -105,6 +105,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/v1/clusters/{name}/switchover", s.switchover)
 	api.HandleFunc("GET /api/v1/clusters/{name}/backups", s.backupStatus)
 	api.HandleFunc("POST /api/v1/clusters/{name}/backups", s.backupRun)
+	api.HandleFunc("PUT /api/v1/clusters/{name}/backups/repo2/credentials", s.putRepo2Credentials)
 	api.HandleFunc("GET /api/v1/clusters/{name}/pitr", s.pitrStatus)
 	api.HandleFunc("POST /api/v1/clusters/{name}/pitr/check", s.pitrCheck)
 	api.HandleFunc("POST /api/v1/clusters/{name}/pitr/side", s.pitrSide)
@@ -392,6 +393,9 @@ func (s *Server) putCluster(w http.ResponseWriter, r *http.Request) {
 	files, err := render.Cluster(c)
 	if err == nil {
 		seen := map[string]bool{}
+		for _, n := range c.OperatorSecrets() {
+			seen[n] = true // set by an operator, never generated
+		}
 		for _, fl := range files {
 			for _, f := range fl {
 				for _, n := range render.SecretNames(f.Content) {

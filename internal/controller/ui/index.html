@@ -309,15 +309,28 @@
         <h2>Backups</h2>
         <span id="repoName" class="muted"></span>
         <span class="spacer"></span>
+        <select id="backupRepo" hidden title="Repository of the next full, diff or incr backup">
+          <option value="">both repositories</option><option value="1">repo1 only</option><option value="2">repo2 only</option>
+        </select>
         <button data-backup="full">Full backup</button>
         <button data-backup="diff">Diff</button>
         <button data-backup="incr">Incr</button>
         <button data-backup="check">Check archiving</button>
         <button data-backup="restore-test">Restore test</button>
+        <button data-backup="repo2-init" id="repo2Init" hidden title="Create the bucket of repo2 if it does not exist">Prepare repo2</button>
       </div>
       <p id="backupMsg" class="muted"></p>
+      <div id="repo2Box" hidden>
+        <p id="repo2Info" class="muted"></p>
+        <div class="row" id="repo2Creds" hidden>
+          <span>S3 credentials of repo2:</span>
+          <input id="repo2Key" placeholder="access key" size="20" autocomplete="off">
+          <input id="repo2Secret" type="password" placeholder="secret key" size="28" autocomplete="new-password">
+          <button id="repo2Save">Save credentials</button>
+        </div>
+      </div>
       <table id="backupRuns"><thead><tr><th>Operation</th><th>Last run</th><th>Result</th><th>Next scheduled</th></tr></thead><tbody></tbody></table>
-      <table id="backupSets"><thead><tr><th>Backup</th><th>Type</th><th>Started</th><th>Finished</th><th>Size</th><th>In repository</th></tr></thead><tbody></tbody></table>
+      <table id="backupSets"><thead><tr><th>Backup</th><th>Repo</th><th>Type</th><th>Started</th><th>Finished</th><th>Size</th><th>In repository</th></tr></thead><tbody></tbody></table>
     </section>
 
     <section id="pitr">
@@ -339,6 +352,7 @@
         <label><input type="radio" name="pitrType" value="lsn"> LSN</label>
         <input id="pitrLSN" placeholder="0/3000100" size="12">
         <label><input type="radio" name="pitrType" value="latest"> Latest</label>
+        <label id="pitrRepoLabel" hidden>Repository <select id="pitrRepo"><option value="1">repo1</option><option value="2">repo2</option></select></label>
         <label>Backup set <select id="pitrSet"><option value="">newest before the target</option></select></label>
         <button id="pitrCheck">Pre-check</button>
       </div>
@@ -721,6 +735,7 @@
 <script src="runbooks.js"></script>
 <script src="activity.js"></script>
 <script src="pitr.js"></script>
+<script src="repo2.js"></script>
 <script src="nodes.js"></script>
 <script src="correlate.js"></script>
 <script src="rotate.js"></script>

@@ -154,9 +154,16 @@ func firewallServices(d data) []fwService {
 	if d.S.Has(spec.RoleRepo) {
 		add("tcp", p.PgBackRest, "", ips(d.DB))
 	}
+	if d.S.Has(spec.RoleMinIO) {
+		add("tcp", spec.MinIOPort, "", ips(d.DB), repo)
+	}
 	if d.S.Has(spec.RoleController) {
 		add("tcp", 443, "", net.AdminNets)
-		nodes := ips(d.DB, d.Etcd, d.LB, one(d.Repo))
+		minio := one(d.MinIO)
+		if d.MinIO.IP == d.Repo.IP {
+			minio = nil // already in the list as the repository host
+		}
+		nodes := ips(d.DB, d.Etcd, d.LB, one(d.Repo), minio)
 		add("tcp", p.Registry, "", nodes)
 		add("tcp", p.Registry, "", net.RegistryConsumerNets)
 		add("udp", 123, "", nodes)

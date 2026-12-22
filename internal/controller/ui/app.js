@@ -328,12 +328,13 @@ async function loadBackups() {
     const st = b.status;
     $("backupMsg").textContent = st.running ? "Running now: " + st.running : (b.info_error ? "pgbackrest info: " + b.info_error : "");
     $("backupMsg").className = b.info_error ? "warn" : "muted";
-    for (const k of ["full", "diff", "incr", "check", "restore-test", "stanza-create"]) {
-      const last = st.last[k];
-      const next = st.next && st.next[k];
+    if (typeof showRepo2 === "function") showRepo2(b);
+    const rows = ["full", "diff", "incr", "check", "restore-test", "stanza-create", "repo2-init"].map((k) => [k, k, st.last[k], st.next && st.next[k]]);
+    for (const k of ["full", "diff", "incr"]) if (st.repo2 && st.repo2[k]) rows.push([k + " (repo2)", k, st.repo2[k], null]);
+    for (const [label, , last, next] of rows) {
       if (!last && !next) continue;
       const tr = el("tr");
-      tr.appendChild(el("td", k));
+      tr.appendChild(el("td", label));
       tr.appendChild(el("td", last ? new Date(last.started).toLocaleString() + " (" + last.trigger + ")" : ""));
       const res = el("td", last ? (last.ok ? "ok" : "failed: " + last.error) : "", last ? (last.ok ? "ok" : "err") : "");
       if (last && last.output) res.title = last.output;
@@ -346,7 +347,8 @@ async function loadBackups() {
         const tr = el("tr");
         const ts = bk.timestamp || {};
         const info = bk.info || {};
-        for (const v of [bk.label, bk.type, ts.start ? new Date(ts.start * 1000).toLocaleString() : "", ts.stop ? new Date(ts.stop * 1000).toLocaleString() : "", bytes(info.size), bytes(info.repository && info.repository.delta)]) tr.appendChild(el("td", v));
+        const repoKey = bk.database && bk.database["repo-key"];
+        for (const v of [bk.label, repoKey ? "repo" + repoKey : "", bk.type, ts.start ? new Date(ts.start * 1000).toLocaleString() : "", ts.stop ? new Date(ts.stop * 1000).toLocaleString() : "", bytes(info.size), bytes(info.repository && info.repository.delta)]) tr.appendChild(el("td", v));
         sets.appendChild(tr);
       }
     }
@@ -357,7 +359,12 @@ async function loadBackups() {
 }
 
 for (const btn of document.querySelectorAll("[data-backup]")) {
-  btn.addEventListener("click", () => run("POST", base("/backups?kind=" + btn.dataset.backup), "Start " + btn.dataset.backup + " on the repository host?"));
+  btn.addEventListener("click", () => {
+    const k = btn.dataset.backup;
+    const repo = ["full", "diff", "incr"].includes(k) && !$("backupRepo").hidden ? $("backupRepo").value : "";
+    const where = repo ? " on repo" + repo : "";
+    return run("POST", base("/backups?kind=" + k + (repo ? "&repo=" + repo : "")), "Start " + k + where + " on the repository host?");
+  });
 }
 
 // ---- history ---------------------------------------------------------------

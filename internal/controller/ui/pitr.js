@@ -29,14 +29,16 @@ function pitrTarget() {
     t.lsn = $("pitrLSN").value.trim();
   }
   if ($("pitrSet").value) t.set = $("pitrSet").value;
+  if (!$("pitrRepoLabel").hidden) t.repo = Number($("pitrRepo").value);
   return t;
 }
 
 function describe(t) {
-  if (t.type === "time") return "time " + new Date(t.time).toLocaleString();
-  if (t.type === "name") return "restore point " + t.name;
-  if (t.type === "lsn") return "LSN " + t.lsn;
-  return "end of the archived WAL";
+  const from = t.repo === 2 ? " from repo2" : "";
+  if (t.type === "lsn") return "LSN " + t.lsn + from;
+  if (t.type === "time") return "time " + new Date(t.time).toLocaleString() + from;
+  if (t.type === "name") return "restore point " + t.name + from;
+  return "end of the archived WAL" + from;
 }
 
 // datetime-local wants local time without a zone.
@@ -97,7 +99,9 @@ async function loadPITR() {
   pitrStep(1);
   pitrMsg("");
   try {
-    const chk = await api("POST", base("/pitr/check"), { type: "latest" });
+    const t = { type: "latest" };
+    if (!$("pitrRepoLabel").hidden) t.repo = Number($("pitrRepo").value);
+    const chk = await api("POST", base("/pitr/check"), t);
     drawTimeline(chk);
     const sel = $("pitrSet");
     sel.replaceChildren(el("option", "newest before the target"));
