@@ -13,9 +13,9 @@ import (
 
 // overlap checks c against the other stored clusters. A server has one
 // /app/postgres, one /app/haproxy, one pgBackRest repository and one firewall,
-// so a second cluster on it would overwrite the files of the first. Only a
-// server that is nothing but the controller in both clusters can be shared
-// (SameController).
+// so a second cluster on it would overwrite the files of the first. Only the
+// controller server can be shared (SameController), and only one of its
+// clusters can have more roles on it, such as the backup repository.
 //
 // An overlap that is already stored must not lock the cluster that was there
 // first out of its own changes: it gets a warning, and so does a stored
@@ -98,12 +98,12 @@ func clashes(c, o *spec.Cluster) []clash {
 	}
 	for _, s := range c.Servers {
 		t, ok := theirs[addr(s.IP)]
-		if !ok || onlyController(s) && onlyController(t) {
+		if !ok || canShare(s, t) {
 			continue
 		}
 		x := clash{key: "server " + addr(s.IP), rule: "server.shared", controller: s.Has(spec.RoleController) && t.Has(spec.RoleController)}
 		if x.controller {
-			x.msg = fmt.Sprintf("server %q (%s) is the controller of cluster %q too, but it also runs %s; clusters can share a controller only when it has no other role", s.Name, s.IP, o.Name, extraRoles(s, t))
+			x.msg = fmt.Sprintf("server %q (%s) is the controller of cluster %q too, and only one of them can use it for more than that (%s); move that role to another server", s.Name, s.IP, o.Name, extraRoles(s, t))
 		} else {
 			x.msg = fmt.Sprintf("server %q (%s) already belongs to cluster %q; installing a second cluster there would overwrite it", s.Name, s.IP, o.Name)
 		}
@@ -125,6 +125,16 @@ func clashes(c, o *spec.Cluster) []clash {
 		}
 	}
 	return out
+}
+
+// canShare reports whether two clusters can have this server: it is the
+// controller of both, and at most one of them runs more there. A database
+// always needs its own server (its exporters use the controller's file).
+func canShare(a, b spec.Server) bool {
+	if !a.Has(spec.RoleController) || !b.Has(spec.RoleController) || a.Has(spec.RoleDB) || b.Has(spec.RoleDB) {
+		return false
+	}
+	return onlyController(a) || onlyController(b)
 }
 
 func onlyController(s spec.Server) bool {

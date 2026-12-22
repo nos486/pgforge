@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -36,8 +37,6 @@ func TestClustersDoNotShareServers(t *testing.T) {
 		"same VIP":            {strings.Replace(good, "10.50.0.101", "10.50.0.100", 1), "already the VIP"},
 		"VIP is their server": {strings.Replace(good, "10.50.0.101", "10.10.0.11", 1), "is the address of server"},
 		"server is their VIP": {strings.Replace(good, "10.10.0.111", "10.50.0.100", 1), "is the VIP of cluster"},
-		"repository on shared controller": {strings.Replace(strings.Replace(good, "roles: [controller]", "roles: [controller, repo]", 1),
-			"  - {name: repo, ip: 10.10.0.16, roles: [repo], ram_mb: 8192, cpus: 4}\n", "", 1), "only when it has no other role"},
 	} {
 		if code, out := put("second", c.text, "0"); code != 422 || !strings.Contains(out, c.want) {
 			t.Errorf("%s: %d %s", name, code, out)
@@ -54,6 +53,41 @@ func TestClustersDoNotShareServers(t *testing.T) {
 		t.Fatalf("an edit moved onto another cluster: %d", code)
 	}
 
+	// One cluster may keep its backups on the shared controller, not two.
+	onController := func(text, repo string) string {
+		return strings.Replace(strings.Replace(text, "roles: [controller]", "roles: [controller, repo]", 1),
+			"  - {name: repo, ip: "+repo+", roles: [repo], ram_mb: 8192, cpus: 4}\n", "", 1)
+	}
+	mainRepo, secondRepo := onController(string(b), "10.10.0.6"), onController(good, "10.10.0.16")
+	if code, out := put("main", mainRepo, "2"); code != 200 {
+		t.Fatalf("repository on the shared controller: %d %s", code, out)
+	}
+	if code, out := put("second", good, "1"); code != 200 {
+		t.Fatalf("second next to it: %d %s", code, out)
+	}
+	if code, out := put("second", secondRepo, "2"); code != 422 || !strings.Contains(out, "only one of them can use it") {
+		t.Fatalf("two repositories on one server: %d %s", code, out)
+	}
+	// Two that an older version stored can both still be changed and applied.
+	if _, err := s.Store.PutCluster(context.Background(), "second", secondRepo, 2, "t", "old version"); err != nil {
+		t.Fatal(err)
+	}
+	for text := range map[string]bool{mainRepo: true, secondRepo: true} {
+		c, _, err := parseSpec(strings.NewReader(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep := s.report(c); rep.Blocked || !strings.Contains(fmt.Sprint(rep.Findings), "only one of them can use it") {
+			t.Errorf("%s: want a warning only: %+v", c.Name, rep.Findings)
+		}
+	}
+	if code, out := put("main", mainRepo, "3"); code != 200 {
+		t.Fatalf("main is locked out: %d %s", code, out)
+	}
+	if code, out := put("second", secondRepo, "3"); code != 200 {
+		t.Fatalf("second is locked out: %d %s", code, out)
+	}
+
 	// An overlap stored by an older version: the first cluster keeps working
 	// with a warning, the later one is refused until it moves away.
 	ctx := context.Background()
@@ -61,7 +95,7 @@ func TestClustersDoNotShareServers(t *testing.T) {
 	if _, err := s.Store.PutCluster(ctx, "third", bad, 0, "t", "old version"); err != nil {
 		t.Fatal(err)
 	}
-	for text, blocked := range map[string]bool{string(b): false, bad: true} {
+	for text, blocked := range map[string]bool{mainRepo: false, bad: true} {
 		c, _, err := parseSpec(strings.NewReader(text))
 		if err != nil {
 			t.Fatal(err)

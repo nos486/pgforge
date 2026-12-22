@@ -19,6 +19,9 @@ table inet pgforge {
   # servers of the other clusters of this controller
   set other_nodes   { type ipv4_addr; elements = { {{ join .Others }} } }
 {{- end }}
+{{- range .SharedPorts }}
+  set {{ .Set }} { type ipv4_addr; flags interval; auto-merge; elements = { {{ .From }} } }
+{{- end }}
 {{- if .C.Network.AdminNets }}
   set admin_nets    { type ipv4_addr; flags interval; auto-merge; elements = { {{ join .C.Network.AdminNets }} } }
 {{- end }}
@@ -133,6 +136,13 @@ table inet pgforge {
 {{- range $set := .NodeSets }}
     tcp dport {{ $.LokiPort }} ip saddr @{{ $set }} accept
 {{- end }}
+{{- end }}
+{{- end }}
+{{- if .SharedPorts }}
+
+    # ---- roles of the other clusters of this controller on this server ----
+{{- range .SharedPorts }}
+    {{ .Match }} ip saddr @{{ .Set }} accept
 {{- end }}
 {{- end }}
 
