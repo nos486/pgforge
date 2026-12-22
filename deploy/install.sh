@@ -131,3 +131,7 @@ say "PGForge is running: https://$MGMT_IP/"
 if [ -s "$APP/pgforge/data/admin.token" ]; then
   say "one-time admin token: $(cat "$APP/pgforge/data/admin.token")"
 fi
+if [ "$(systemctl is-active firewalld 2>/dev/null || true)" = active ]; then
+  say "firewalld is running and may block the panel. Until this server is bootstrapped, open it for your admin network:"
+  echo "    firewall-cmd --add-rich-rule='rule family=ipv4 source address=ADMIN_NETWORK/CIDR port port=443 protocol=tcp accept'"
+fi

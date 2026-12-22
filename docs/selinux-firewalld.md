@@ -50,6 +50,10 @@ instead of `nftables.nft`. It is a firewalld **policy** named `pgforge`
 (§6.2) and then drops and logs (5/s) everything else on PGForge's own ports.
 SSH, ICMP and every other port stay with the organization's zones.
 
+On the controller, open the panel (443) for the admin network by hand until that
+server is bootstrapped; the installer prints the command. The policy then does
+it for `admin_nets`.
+
 The bootstrap loads the first policy (unless there is one), because the zones
 would block the agent's port. After that, Apply works like the nftables backend:
 
