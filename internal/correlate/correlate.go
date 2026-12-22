@@ -71,7 +71,7 @@ var Catalog = []Series{
 		Query: `3600 * (sum(rate(pg_stat_checkpointer_num_timed_total$C[5m])) or sum(rate(pg_stat_bgwriter_checkpoints_timed_total$C[5m])))`},
 }
 
-// Status lists series that the panel overview reads but that are not
+// Status lists series that the panel overview and the storage page read but that are not
 // charted or compared after a change: the alerts vmalert writes back to
 // VictoriaMetrics as ALERTS. $L stands for the bare cluster matcher
 // (cluster="name") inside a selector that has other matchers.
@@ -80,6 +80,8 @@ var Status = []Series{
 		Query: `count(ALERTS{alertstate="firing",$L})`},
 	{Name: "alerts_critical", Title: "Firing critical alerts", Unit: "alerts",
 		Query: `count(ALERTS{alertstate="firing",severity="critical",$L})`},
+	{Name: "disk_data", Title: "Used space of the data disk", Unit: "ratio",
+		Query: `max(pgforge_diskguard_used_ratio{path="/app/postgres/data/pgdata",$L})`},
 }
 
 // Find returns a catalog or status series by name.
@@ -97,7 +99,10 @@ func Find(name string) (Series, bool) {
 var clusterName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$`)
 
 // Query builds the PromQL of a series for one cluster.
-func Query(series, cluster string) (string, error) {
+func Query(series, cluster string) (string, error) { return nodeQuery(series, cluster, "") }
+
+// nodeQuery is Query for one server of the cluster; node "" means all.
+func nodeQuery(series, cluster, node string) (string, error) {
 	s, ok := Find(series)
 	if !ok {
 		return "", fmt.Errorf("unknown series %q", series)
@@ -105,15 +110,23 @@ func Query(series, cluster string) (string, error) {
 	if !clusterName.MatchString(cluster) {
 		return "", fmt.Errorf("invalid cluster name %q", cluster)
 	}
-	q := strings.ReplaceAll(s.Query, "$C", `{cluster="`+cluster+`"}`)
-	return strings.ReplaceAll(q, "$L", `cluster="`+cluster+`"`), nil
+	match := `cluster="` + cluster + `"`
+	if node != "" {
+		if !clusterName.MatchString(node) {
+			return "", fmt.Errorf("invalid node name %q", node)
+		}
+		match += `,node="` + node + `"`
+	}
+	q := strings.ReplaceAll(s.Query, "$C", `{`+match+`}`)
+	return strings.ReplaceAll(q, "$L", match), nil
 }
 
 // Request asks for one series of one cluster over a time range.
 type Request struct {
 	Series  string `json:"series"`
 	Cluster string `json:"cluster"`
-	Start   int64  `json:"start"` // unix seconds
+	Node    string `json:"node,omitempty"` // one server; empty for the whole cluster
+	Start   int64  `json:"start"`          // unix seconds
 	End     int64  `json:"end"`
 	Step    int    `json:"step"` // seconds
 }
@@ -127,7 +140,7 @@ const (
 
 // Check validates a request.
 func (r Request) Check() error {
-	if _, err := Query(r.Series, r.Cluster); err != nil {
+	if _, err := nodeQuery(r.Series, r.Cluster, r.Node); err != nil {
 		return err
 	}
 	if r.End <= r.Start {
@@ -171,7 +184,7 @@ func (c *Client) Fetch(ctx context.Context, req Request) (*Result, error) {
 	if c == nil || c.URL == "" {
 		return nil, errors.New("no VictoriaMetrics URL is configured")
 	}
-	q, _ := Query(req.Series, req.Cluster)
+	q, _ := nodeQuery(req.Series, req.Cluster, req.Node)
 	v := url.Values{}
 	v.Set("query", q)
 	v.Set("start", strconv.FormatInt(req.Start, 10))
