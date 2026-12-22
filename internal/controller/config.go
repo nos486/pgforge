@@ -268,7 +268,7 @@ func (s *Server) runChangeSet(w http.ResponseWriter, r *http.Request, kind, name
 	}
 	cat := s.Catalogs[cur.PGMajor]
 	plan := pgconfig.Diff(old, cur, cat)
-	if len(plan.Changes) == 0 {
+	if len(plan.Changes) == 0 && !plan.Blocked() {
 		writeErr(w, http.StatusBadRequest, errors.New("the change set changes nothing"))
 		return
 	}

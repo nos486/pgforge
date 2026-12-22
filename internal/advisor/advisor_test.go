@@ -54,7 +54,13 @@ func TestAdvise(t *testing.T) {
 	if s := find(out, "max_worker_processes"); s == nil || s.Suggested != "47" {
 		t.Fatalf("worker processes: %+v", s)
 	}
-	if s := find(out, "shared_buffers"); s == nil || s.Source != "pgtune" || s.Suggested != "8GB" { // smallest is pg2, 48GB -> 32GB bucket
+	var cluster []Suggestion
+	for _, s := range out {
+		if s.Scope == "cluster" {
+			cluster = append(cluster, s)
+		}
+	}
+	if s := find(cluster, "shared_buffers"); s == nil || s.Source != "pgtune" || s.Suggested != "8GB" { // smallest is pg2, 48GB -> 32GB bucket
 		t.Fatalf("pgtune: %+v", s)
 	}
 	scopes := map[string]string{}
