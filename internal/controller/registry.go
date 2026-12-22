@@ -316,8 +316,19 @@ func (s *Server) deleteImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	repo, tag := r.URL.Query().Get("repo"), r.URL.Query().Get("tag")
-	if used := s.inUse(r.Context())[repo+":"+tag]; len(used) > 0 {
+	use := s.inUse(r.Context())
+	if used := use[repo+":"+tag]; len(used) > 0 {
 		writeErr(w, http.StatusConflict, fmt.Errorf("%s:%s is used by %s", repo, tag, strings.Join(used, ", ")))
+		return
+	}
+	// The registry deletes by digest, and with it every tag of that digest.
+	twin, err := usedTwin(r.Context(), c, repo, tag, use)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err)
+		return
+	}
+	if twin != "" {
+		writeErr(w, http.StatusConflict, fmt.Errorf("%s:%s is the same image as %s, which is used by %s", repo, tag, twin, strings.Join(use[twin], ", ")))
 		return
 	}
 	if s.RegistryReadOnly() {
@@ -331,6 +342,31 @@ func (s *Server) deleteImage(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.Store.Audit(r.Context(), actor(r), "registry.delete", repo+":"+tag, d+": "+reason)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// usedTwin finds another tag in repo that is in use and has the same digest.
+func usedTwin(ctx context.Context, c *registry.Client, repo, tag string, use map[string][]string) (string, error) {
+	d, err := c.ManifestDigest(ctx, repo, tag)
+	if err != nil || d == "" {
+		return "", err
+	}
+	tags, err := c.Tags(ctx, repo)
+	if err != nil {
+		return "", err
+	}
+	for _, t := range tags {
+		if t == tag || len(use[repo+":"+t]) == 0 {
+			continue
+		}
+		td, err := c.ManifestDigest(ctx, repo, t)
+		if err != nil {
+			return "", err
+		}
+		if td == d {
+			return repo + ":" + t, nil
+		}
+	}
+	return "", nil
 }
 
 // retention keeps the newest keep tags of every repository plus every tag
@@ -398,7 +434,14 @@ func (s *Server) retention(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var failed []string
+	gone := map[string]bool{}
 	for _, im := range drop {
+		if k := im.Repo + "@" + im.Digest; im.Digest != "" {
+			if gone[k] {
+				continue // went with another tag of the same digest
+			}
+			gone[k] = true
+		}
 		if _, err := c.Delete(r.Context(), im.Repo, im.Tag); err != nil {
 			failed = append(failed, im.Ref()+": "+err.Error())
 		}
@@ -465,7 +508,7 @@ func (s *Server) registryGC(w http.ResponseWriter, r *http.Request) {
 	after := registryDisk(s.RegistryDataDir)
 	detail := reason
 	if before != nil && after != nil {
-		detail = fmt.Sprintf("freed %d MB: %s", (before.Used-after.Used)>>20, reason)
+		detail = fmt.Sprintf("freed %d MB: %s", (int64(before.Used)-int64(after.Used))>>20, reason)
 	}
 	_ = s.Store.Audit(r.Context(), actor(r), "registry.gc", "", detail)
 	if err != nil {

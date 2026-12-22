@@ -14,6 +14,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/nos486/pgforge/internal/registry"
 )
 
 // Registry mirror (plan §13b.5): the standby controller keeps a copy of
@@ -77,13 +79,11 @@ func (m *Mirror) Sync(ctx context.Context) (*MirrorResult, error) {
 	defer func() { res.Seconds = time.Since(start).Seconds() }()
 	repos := m.Repositories
 	if len(repos) == 0 {
-		var cat struct {
-			Repositories []string `json:"repositories"`
-		}
-		if err := m.getJSON(ctx, m.Source, "/v2/_catalog?n=10000", &cat); err != nil {
+		var err error
+		repos, err = registry.Catalog(func(path string, v any) error { return m.getJSON(ctx, m.Source, path, v) })
+		if err != nil {
 			return res, fmt.Errorf("registry catalog: %w", err)
 		}
-		repos = cat.Repositories
 	}
 	for _, repo := range repos {
 		if !repoRE.MatchString(repo) {

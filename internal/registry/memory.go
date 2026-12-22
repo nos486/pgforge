@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -58,6 +59,14 @@ func (m *Memory) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		sort.Strings(repos)
+		// Like the registry: at most 1000 entries per page, after "last".
+		n, err := strconv.Atoi(r.URL.Query().Get("n"))
+		if err != nil || n < 1 || n > 1000 {
+			http.Error(w, `{"errors":[{"code":"PAGINATION_NUMBER_INVALID"}]}`, http.StatusBadRequest)
+			return
+		}
+		repos = repos[sort.Search(len(repos), func(i int) bool { return repos[i] > r.URL.Query().Get("last") }):]
+		repos = repos[:min(n, len(repos))]
 		_ = json.NewEncoder(w).Encode(map[string][]string{"repositories": repos})
 	case strings.HasSuffix(p, "/tags/list"):
 		repo := strings.TrimSuffix(p, "/tags/list")

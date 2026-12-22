@@ -191,3 +191,28 @@ func TestRegistryImagesTrustAndConsumers(t *testing.T) {
 		t.Fatalf("metrics: %s", mb)
 	}
 }
+
+// The registry deletes by digest: a tag that shares its image with a tag a
+// cluster uses has to stay.
+func TestDeleteKeepsTheImageOfAUsedTag(t *testing.T) {
+	ts, _, reg, _ := registryServer(t)
+	base := ts.URL + "/api/v1/registry/images"
+	reason := map[string]string{"X-PGForge-Reason": "cleanup"}
+	put := func(tag, body string) {
+		r := httptest.NewRequest("PUT", "/v2/pgforge/postgres/manifests/"+tag, strings.NewReader(body))
+		w := httptest.NewRecorder()
+		reg.ServeHTTP(w, r)
+		if w.Code != http.StatusCreated {
+			t.Fatalf("put %s: %d", tag, w.Code)
+		}
+	}
+	put("18", `{"schemaVersion":2}`)
+	put("same", `{"schemaVersion":2}`)
+	put("other", `{"schemaVersion":2, "layers":[]}`)
+	if resp, out := req(t, "DELETE", base+"?repo=pgforge/postgres&tag=same", nil, reason); resp.StatusCode != 409 || !strings.Contains(fmt.Sprint(out), "pgforge/postgres:18") {
+		t.Fatalf("delete a tag of a used image: %d %v", resp.StatusCode, out)
+	}
+	if resp, out := req(t, "DELETE", base+"?repo=pgforge/postgres&tag=other", nil, reason); resp.StatusCode != 204 {
+		t.Fatalf("delete an unused image: %d %v", resp.StatusCode, out)
+	}
+}

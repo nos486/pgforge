@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 )
@@ -54,11 +55,39 @@ func (c *Client) getJSON(ctx context.Context, path string, v any) (int, error) {
 
 // Repositories lists the repositories.
 func (c *Client) Repositories(ctx context.Context) ([]string, error) {
-	var out struct {
-		Repositories []string `json:"repositories"`
+	return Catalog(func(path string, v any) error {
+		_, err := c.getJSON(ctx, path, v)
+		return err
+	})
+}
+
+// catalogPage is the page size of catalog requests: the registry refuses
+// more than its catalog.maxentries (1000).
+const catalogPage = 500
+
+// Catalog reads every page of a registry's repository list through get,
+// which fetches a path as JSON.
+func Catalog(get func(path string, v any) error) ([]string, error) {
+	var out []string
+	last := ""
+	for {
+		var page struct {
+			Repositories []string `json:"repositories"`
+		}
+		path := fmt.Sprintf("/v2/_catalog?n=%d", catalogPage)
+		if last != "" {
+			path += "&last=" + url.QueryEscape(last)
+		}
+		if err := get(path, &page); err != nil {
+			return out, err
+		}
+		out = append(out, page.Repositories...)
+		n := len(page.Repositories)
+		if n < catalogPage || page.Repositories[n-1] == last {
+			return out, nil
+		}
+		last = page.Repositories[n-1]
 	}
-	_, err := c.getJSON(ctx, "/v2/_catalog?n=10000", &out)
-	return out.Repositories, err
 }
 
 // Tags lists a repository's tags (none when the repository is empty).
