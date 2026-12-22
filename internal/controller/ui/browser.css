@@ -26,9 +26,10 @@
 .br-data td input { width: 100%; min-width: 9rem; height: 26px; font: inherit; }
 .br-sql { min-height: 9rem; }
 .br-write { background: var(--warn-bg); color: var(--warn); border-radius: 8px; padding: 6px 12px; }
+.br-menu:not([hidden]) { display: flex; flex-direction: column; }
 .br-menu { position: fixed; z-index: 30; width: max-content; min-width: 220px; max-width: 92vw; max-height: 80vh; overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 4px; box-shadow: 0 10px 30px rgba(0, 0, 0, .2); }
-.br-menu button { width: 100%; border: 0; background: none; height: 32px; font-weight: 400; justify-content: flex-start; }
-.br-menu hr { border: 0; border-top: 1px solid var(--line-soft); margin: 4px 0; }
+.br-menu button { flex: none; width: 100%; border: 0; background: none; height: 32px; font-weight: 400; justify-content: flex-start; }
+.br-menu hr { width: 100%; flex: none; border: 0; border-top: 1px solid var(--line-soft); margin: 4px 0; }
 #brDlg { width: min(620px, 94vw); }
 #brDlg .grid { margin: 10px 0; }
 #brDlg .grid input[type=checkbox] { justify-self: start; width: auto; }
