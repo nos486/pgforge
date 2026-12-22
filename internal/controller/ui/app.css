@@ -130,6 +130,12 @@ dialog label { font-weight: 600; font-size: 13px; }
 #jobPill.err { background: var(--crit-bg); color: var(--crit); }
 #jobPill.ok { background: var(--ok-bg); color: var(--ok); }
 
+/* Simple and detailed view, explanations (shell.js). */
+body.simple [data-detail] { display: none !important; }
+.help { margin: .2rem 0 .8rem; padding: 8px 12px; border-radius: 8px; background: var(--info-bg); color: #1c2c5c; font-size: 13px; max-width: 90ch; }
+body.nohelp .help { display: none; }
+.topbar .pf-range button.on, #helpBtn.on { background: var(--side); color: #fff; border-color: var(--side); }
+
 /* Shared monitoring parts (kit.js). */
 .pf-status { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; }
 .pf-status::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--unk); }
