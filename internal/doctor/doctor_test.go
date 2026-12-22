@@ -157,6 +157,27 @@ func TestOldRHELAndMissingDocker(t *testing.T) {
 	}
 }
 
+// The skew is the difference of the two clocks, not the time the check takes.
+func TestSkewIgnoresSlowConnection(t *testing.T) {
+	h, o := rhel9DB(), opts(t)
+	h.cmds["date +%s.%N"] = "1005.000000000\n"
+	n := 0
+	o.Clock = func() time.Time { n++; return time.Unix(990+int64(n)*10, 0) } // 1000 before, 1010 after
+	if got := status(Run(context.Background(), h, o), "time.skew"); got != Pass {
+		t.Fatalf("time.skew = %s", got)
+	}
+}
+
+// A server that already runs PGForge can be bootstrapped again.
+func TestManagedServerPorts(t *testing.T) {
+	h := rhel9DB()
+	h.files["/proc/net/tcp"] += "   1: 00000000:1538 00000000:0000 0A\n"
+	h.files["/app/pgforge-agent/docker-compose.yml"] = "name: pgforge-agent"
+	if got := status(Run(context.Background(), h, opts(t)), "conflict.ports"); got != Warn {
+		t.Fatalf("conflict.ports = %s", got)
+	}
+}
+
 func TestUbuntuLBSmall(t *testing.T) {
 	h := rhel9DB()
 	h.files["/etc/os-release"] = "ID=ubuntu\nVERSION_ID=\"24.04\"\nPRETTY_NAME=\"Ubuntu 24.04 LTS\"\n"
@@ -165,7 +186,8 @@ func TestUbuntuLBSmall(t *testing.T) {
 	h.cmds["dpkg-query -W -f=${Status} docker.io"] = "install ok installed"
 	o := opts(t)
 	o.Roles = []spec.Role{spec.RoleLB}
-	o.ReferenceTime = time.Now().Add(-2 * time.Second)
+	o.Clock = func() time.Time { return time.Unix(1002, 0) }
+	h.cmds["date +%s.%N"] = "1000.000000000\n"
 	r := Run(context.Background(), h, o)
 	for id, want := range map[string]Status{"res.cpu_ram": Fail, "res.swap": Warn, "docker.conflicts": Fail, "time.skew": Fail, "sec.selinux": Pass} {
 		if got := status(r, id); got != want {

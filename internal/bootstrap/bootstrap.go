@@ -101,11 +101,14 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 	if err := step("prerequisites", func() (string, error) {
 		res.Report = doctor.Run(ctx, sshx.Host{R: r, Ctx: ctx}, doctor.Options{
 			Roles: s.Roles, Compat: o.Compat, PGMaj: c.PGMajor, Ports: c.PortsOn(s),
-			ReferenceTime: o.Now(), Production: c.Profile == spec.ProfileProduction,
+			Clock: o.Now, Production: c.Profile == spec.ProfileProduction,
 			Firewall: c.Network.FirewallBackend(),
 		})
 		var failed []string
 		for _, ch := range res.Report.Checks {
+			if ch.ID == "time.skew" && !o.SkipStandards {
+				continue // the Standards step points chrony at the controller
+			}
 			if ch.Required && ch.Status == doctor.Fail {
 				failed = append(failed, ch.ID)
 			}

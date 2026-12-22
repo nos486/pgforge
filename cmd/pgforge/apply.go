@@ -31,7 +31,7 @@ type apiClient struct {
 func newAPIFlags(fs *flag.FlagSet) *apiClient {
 	return &apiClient{
 		server: fs.String("server", envOr("PGFORGE_SERVER", "https://127.0.0.1:8443"), "controller URL (or PGFORGE_SERVER)"),
-		token:  fs.String("token", os.Getenv("PGFORGE_TOKEN"), "API token (or PGFORGE_TOKEN)"),
+		token:  fs.String("token", "", "API token (default: PGFORGE_TOKEN)"), // not as the default: -help prints defaults
 		caFile: fs.String("cacert", os.Getenv("PGFORGE_CACERT"), "CA certificate of the controller's TLS certificate (or PGFORGE_CACERT)"),
 	}
 }
@@ -73,7 +73,11 @@ func (a *apiClient) call(method, path string, hdr map[string]string, in, out any
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+*a.token)
+	token := *a.token
+	if token == "" {
+		token = os.Getenv("PGFORGE_TOKEN")
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
 	if isRaw {
 		req.Header.Set("Content-Type", "application/yaml")
 	} else if in != nil {

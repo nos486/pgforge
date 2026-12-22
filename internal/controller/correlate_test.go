@@ -143,7 +143,7 @@ func TestCorrelation(t *testing.T) {
 		t.Fatalf("audit %+v", log)
 	}
 
-	resp, out := req(t, "GET", u+"/metrics?series=latency,tps&from="+clock.Add(-time.Hour).Format(time.RFC3339), nil, nil)
+	resp, out := req(t, "GET", u+"/metrics?series=latency,tps&from="+clock.Add(-time.Hour).UTC().Format(time.RFC3339), nil, nil)
 	series := out["series"].([]any)
 	if resp.StatusCode != 200 || len(series) != 2 || out["error"] != nil || series[0].(map[string]any)["error"] != nil || len(series[0].(map[string]any)["points"].([]any)) == 0 ||
 		series[0].(map[string]any)["unit"] != "ms" {

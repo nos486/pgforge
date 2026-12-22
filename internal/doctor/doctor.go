@@ -73,8 +73,8 @@ type Options struct {
 	PGMaj  int
 	// Ports that must be free on this server (from the cluster spec).
 	Ports []int
-	// ReferenceTime is the controller clock, for the skew check. Zero skips it.
-	ReferenceTime time.Time
+	// Clock is the controller's clock, for the skew check. Nil skips it.
+	Clock func() time.Time
 	// Production applies the production resource minimums as warnings.
 	Production bool
 	// AppPath is the /app mount point (default /app).
@@ -468,6 +468,29 @@ func (c *collector) kernelChecks() {
 	c.add(thp)
 }
 
+// statfs returns the free space in GB of the file system at path and whether
+// it is XFS: directly on this machine, with stat(1) over SSH.
+func (c *collector) statfs(path string) (freeGB int64, xfs, ok bool) {
+	if l, isLocal := c.h.(Local); isLocal {
+		var st syscall.Statfs_t
+		if syscall.Statfs(l.p(path), &st) != nil {
+			return 0, false, false
+		}
+		return int64(st.Bavail) * int64(st.Bsize) >> 30, st.Type == xfsMagic, true
+	}
+	out, err := c.h.Run(c.ctx, "stat", "-f", "-c", "%a %S %T", path)
+	f := strings.Fields(out)
+	if err != nil || len(f) < 3 {
+		return 0, false, false
+	}
+	blocks, err1 := strconv.ParseInt(f[0], 10, 64)
+	size, err2 := strconv.ParseInt(f[1], 10, 64)
+	if err1 != nil || err2 != nil {
+		return 0, false, false
+	}
+	return blocks * size >> 30, f[2] == "xfs", true
+}
+
 func (c *collector) filesystemChecks() {
 	app := c.o.AppPath
 	fsc := Check{ID: "fs.app", Category: "filesystem", Title: "/app free space and filesystem type", Required: true}
@@ -477,15 +500,13 @@ func (c *collector) filesystemChecks() {
 		c.add(fsc)
 		return
 	}
-	var sfs syscall.Statfs_t
-	if l, ok := c.h.(Local); ok && syscall.Statfs(l.p(app), &sfs) == nil {
-		free := int64(sfs.Bavail) * int64(sfs.Bsize) >> 30
+	if free, xfs, ok := c.statfs(app); ok {
 		fsc.Detail = fmt.Sprintf("%d GB free", free)
 		switch {
 		case free < 20:
 			fsc.Status = Fail
 			fsc.Detail += "; at least 20 GB required"
-		case sfs.Type == xfsMagic:
+		case xfs:
 			fsc.Status = Pass
 			fsc.Detail += ", xfs"
 		default:
@@ -506,6 +527,16 @@ func (c *collector) filesystemChecks() {
 		}
 		c.add(f)
 	}
+}
+
+// managed reports whether PGForge is already installed on the server.
+func (c *collector) managed() bool {
+	for _, p := range []string{"pgforge-agent", "pgforge"} {
+		if _, err := c.h.Stat(c.o.AppPath + "/" + p + "/docker-compose.yml"); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // listening returns ports in LISTEN state from /proc/net/tcp{,6}.
@@ -543,6 +574,9 @@ func (c *collector) conflictChecks() {
 		ch := Check{ID: "conflict.ports", Category: "conflicts", Title: "Required ports are free", Required: true}
 		if len(busy) == 0 {
 			ch.Status, ch.Detail = Pass, "free"
+		} else if c.managed() {
+			// The controller host after install.sh, or a server that is bootstrapped again.
+			ch.Status, ch.Detail = Warn, "in use: "+strings.Join(busy, ", ")+" (PGForge already runs on this server)"
 		} else {
 			ch.Status, ch.Detail = Fail, "in use: "+strings.Join(busy, ", ")
 		}
@@ -642,10 +676,21 @@ func (c *collector) securityChecks() {
 
 func (c *collector) timeChecks() {
 	ch := Check{ID: "time.skew", Category: "time", Title: "Clock skew to the controller below 500ms", Required: true, AutoFix: true}
-	if c.o.ReferenceTime.IsZero() {
+	if c.o.Clock == nil {
 		ch.Status, ch.Detail = Skip, "no reference clock (run from the controller to check)"
 	} else {
-		d := time.Since(c.o.ReferenceTime)
+		// Read the server's clock and compare it with the middle of the
+		// round trip, so that a slow connection does not look like skew.
+		before := c.o.Clock()
+		out, err := c.h.Run(c.ctx, "date", "+%s.%N")
+		after := c.o.Clock()
+		sec, perr := strconv.ParseFloat(strings.TrimSpace(out), 64)
+		if err != nil || perr != nil {
+			ch.Status, ch.Detail = Skip, "the server's clock could not be read"
+			c.add(ch)
+			return
+		}
+		d := time.Unix(0, int64(sec*1e9)).Sub(before.Add(after.Sub(before) / 2))
 		if d < 0 {
 			d = -d
 		}

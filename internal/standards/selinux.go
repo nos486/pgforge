@@ -51,8 +51,9 @@ func selinuxScript(c *spec.Cluster, h Host) string {
 	b.WriteString("# Docker's data-root lives under /app: label it like /var/lib/docker, not container_file_t.\n")
 	b.WriteString("semanage fcontext -a -e /var/lib/docker /app/docker/data 2>/dev/null || semanage fcontext -l -C | grep -q '^/app/docker/data = /var/lib/docker'\n")
 	b.WriteString("restorecon -R /app\n")
+	// Only the type counts: restorecon keeps the SELinux user of the creator.
 	b.WriteString("stat -c %C /app | grep -q ':container_file_t:' || { echo 'SELinux: /app is not labeled container_file_t' >&2; exit 1; }\n")
-	b.WriteString("[ \"$(stat -c %C /app/docker/data)\" = \"$(matchpathcon -n /var/lib/docker)\" ] || { echo 'SELinux: /app/docker/data is not labeled like /var/lib/docker' >&2; exit 1; }\n")
+	b.WriteString("[ \"$(stat -c %C /app/docker/data | cut -d: -f3)\" = \"$(matchpathcon -n /var/lib/docker | cut -d: -f3)\" ] || { echo 'SELinux: /app/docker/data is not labeled like /var/lib/docker' >&2; exit 1; }\n")
 
 	b.WriteString("\n# ---- SELinux policy module: only what our containers need ----\n")
 	if selinuxModule(c, s) != "" {
@@ -101,10 +102,11 @@ func SELinuxProbe(s spec.Server, image string) string {
 	var b strings.Builder
 	b.WriteString("set -u\nrc=0\n")
 	if len(paths) > 0 {
-		fmt.Fprintf(&b, "docker run --rm --network none --entrypoint /bin/sh %s %s -c 'rc=0; for d in %s; do if touch \"$d/.pgforge-selinux-probe\" 2>/dev/null; then rm -f \"$d/.pgforge-selinux-probe\"; else echo \"cannot write ${d#/probe}\"; rc=1; fi; done; exit $rc' || rc=1\n",
+		fmt.Fprintf(&b, "docker run --rm --network none --entrypoint /bin/sh %s %s -c 'rc=0; for d in %s; do if touch \"$d/.pgforge-selinux-probe\" 2>/dev/null; then rm -f \"$d/.pgforge-selinux-probe\"; else echo \"cannot write ${d#/probe}\"; rc=1; fi; done; exit $rc' </dev/null || rc=1\n",
 			strings.Join(mounts, " "), image, strings.Join(paths, " "))
 	}
-	b.WriteString("avc=$(ausearch -m AVC,USER_AVC -ts recent 2>/dev/null | grep -E 'scontext=[^ ]*:container_t:' | tail -n 5)\n")
+	// This script arrives on stdin, which ausearch would read instead of the audit log.
+	b.WriteString("avc=$(ausearch --input-logs -m AVC,USER_AVC -ts recent </dev/null 2>/dev/null | grep -E 'scontext=[^ ]*:container_t:' | tail -n 5)\n")
 	b.WriteString("if [ -n \"$avc\" ]; then echo \"$avc\"; rc=1; fi\n")
 	b.WriteString("[ $rc -eq 0 ] && echo 'no SELinux denials for containers'\nexit $rc\n")
 	return b.String()

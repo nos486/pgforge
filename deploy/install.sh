@@ -36,8 +36,8 @@ if [ -n "$PKGS" ]; then
     REPO="$BUNDLE_DIR/packages/rpm/$EL"
     [ -d "$REPO/repodata" ] || die "the bundle has no packages for $EL; install $PKGS and run this again"
     # shellcheck disable=SC2086
-    dnf install -y --disablerepo='*' --repofrompath="pgforge-$EL,file://$REPO" \
-      --setopt="pgforge-$EL.gpgcheck=0" --setopt="pgforge-$EL.module_hotfixes=1" $PKGS
+    dnf install -y --disablerepo='*' --repofrompath="pgforge-bundle,file://$REPO" \
+      --setopt="pgforge-bundle.gpgcheck=0" --setopt="pgforge-bundle.module_hotfixes=1" $PKGS
   else
     REPO="$BUNDLE_DIR/packages/deb/$ID$VERSION_ID"
     [ -f "$REPO/Packages" ] || die "the bundle has no packages for $ID$VERSION_ID; install $PKGS and run this again"
@@ -52,9 +52,15 @@ fi
 install -d -m 0711 "$APP/docker/data"
 install -d /etc/docker
 if [ ! -f /etc/docker/daemon.json ]; then
+  # The storage driver and address pools are those of the Standards step
+  # (internal/standards): with another storage driver, bootstrapping this host
+  # would hide every image and container started here.
   cat > /etc/docker/daemon.json <<JSON
 {
   "data-root": "$APP/docker/data",
+  "storage-driver": "overlay2",
+  "bip": "172.31.255.1/24",
+  "default-address-pools": [{"base": "172.30.0.0/16", "size": 24}],
   "live-restore": true,
   "log-driver": "json-file",
   "log-opts": {"max-size": "50m", "max-file": "5"},
@@ -81,6 +87,9 @@ install -d -m 0755 "$APP/pgforge/config" "$APP/pgforge/config/catalog"
 install -d -o 1003 -g 1003 -m 0750 "$APP/registry/data" "$APP/registry/config/certs"
 install -d -o 1004 -g 1004 -m 0750 "$APP/victoriametrics/data" "$APP/vmalert/config/rules"
 install -d -o 1005 -g 1005 -m 0750 "$APP/alertmanager/data" "$APP/alertmanager/config"
+install -d -o 1004 -g 1004 -m 0750 "$APP/victoriametrics/config"
+# VictoriaMetrics does not start without a scrape file; the first Apply replaces it.
+[ -f "$APP/victoriametrics/config/scrape.yml" ] || printf 'scrape_configs: []\n' > "$APP/victoriametrics/config/scrape.yml"
 install -m 0644 "$BUNDLE_DIR/compat.yaml" "$APP/pgforge/config/compat.yaml"
 cp "$BUNDLE_DIR"/catalog/*.json "$APP/pgforge/config/catalog/" 2>/dev/null || true
 install -m 0640 "$BUNDLE_DIR/deploy/controller/docker-compose.yml" "$APP/pgforge/docker-compose.yml"
@@ -91,6 +100,13 @@ MGMT_IP=${MGMT_IP:-$(hostname -I 2>/dev/null | awk '{print $1}')}
 [ -n "$MGMT_IP" ] || die "cannot find this server's address; run again with MGMT_IP=<cluster network address>"
 printf 'PGFORGE_VERSION=%s\nMGMT_IP=%s\n' "$VERSION" "$MGMT_IP" > "$APP/pgforge/.env"
 chmod 0600 "$APP/pgforge/.env"
+
+# Keys whose bundles the panel accepts: BUNDLE_PUB=/path/key.pub sh deploy/install.sh
+# (take the key from a trusted channel, not from the bundle it verifies).
+if [ -n "${BUNDLE_PUB:-}" ]; then
+  install -d -o 1010 -g 1010 -m 0750 "$APP/pgforge/data/bundle-keys"
+  install -o 1010 -g 1010 -m 0644 "$BUNDLE_PUB" "$APP/pgforge/data/bundle-keys/"
+fi
 
 # ---- 5. start ----
 say "starting the controller"
