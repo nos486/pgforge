@@ -31,54 +31,10 @@ func bundleUpload(args []string) error {
 	if fs.NArg() != 1 || *reason == "" {
 		return errors.New("usage: pgforge bundle upload -reason TEXT [-push] [-id ID] BUNDLE")
 	}
-	f, err := os.Open(fs.Arg(0))
+	b, err := uploadFile(api, fs.Arg(0), *id, *chunkMB, map[string]any{})
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	var b controller.BundleState
-	if *id == "" {
-		if err := api.call(http.MethodPost, "/api/v1/bundles", nil, map[string]any{"file_name": filepath.Base(fs.Arg(0)), "size": st.Size()}, &b); err != nil {
-			return err
-		}
-		fmt.Fprintf(os.Stderr, "upload %s started\n", b.ID)
-	} else if err := api.call(http.MethodGet, "/api/v1/bundles/"+url.PathEscape(*id), nil, nil, &b); err != nil {
-		return err
-	}
-	if b.Size != st.Size() {
-		return fmt.Errorf("the upload expects %d bytes; the file has %d", b.Size, st.Size())
-	}
-	chunk := make([]byte, max(*chunkMB, 1)<<20)
-	failures := 0
-	for b.Status == controller.BundleUploading && b.Received < b.Size {
-		n, err := f.ReadAt(chunk[:min(int64(len(chunk)), b.Size-b.Received)], b.Received)
-		if err != nil && err != io.EOF {
-			return err
-		}
-		var out struct {
-			Received int64 `json:"received"`
-		}
-		err = api.call(http.MethodPut, "/api/v1/bundles/"+b.ID+"/data?offset="+strconv.FormatInt(b.Received, 10), nil, chunk[:n], &out)
-		if err != nil {
-			if failures++; failures > 5 {
-				return fmt.Errorf("%w (resume with -id %s)", err, b.ID)
-			}
-			fmt.Fprintf(os.Stderr, "chunk at %d failed, resuming: %v\n", b.Received, err)
-			time.Sleep(time.Duration(failures) * 2 * time.Second)
-			if err := api.call(http.MethodGet, "/api/v1/bundles/"+b.ID, nil, nil, &b); err != nil {
-				return err
-			}
-			continue
-		}
-		failures = 0
-		b.Received = out.Received
-		fmt.Fprintf(os.Stderr, "\r%d / %d MiB", b.Received>>20, b.Size>>20)
-	}
-	fmt.Fprintln(os.Stderr)
 	hdr := map[string]string{"X-PGForge-Reason": *reason}
 	if b.Status == controller.BundleUploading || b.Status == controller.BundleRejected {
 		if err := api.call(http.MethodPost, "/api/v1/bundles/"+b.ID+"/verify", hdr, nil, &b); err != nil {
@@ -112,6 +68,61 @@ func bundleUpload(args []string) error {
 		return errors.New(b.Error)
 	}
 	return nil
+}
+
+// uploadFile sends a file in chunks, resuming after an error; id continues
+// an earlier upload, fields go with the request that starts a new one.
+func uploadFile(api *apiClient, path, id string, chunkMB int, fields map[string]any) (controller.BundleState, error) {
+	var b controller.BundleState
+	f, err := os.Open(path)
+	if err != nil {
+		return b, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return b, err
+	}
+	fields["file_name"], fields["size"] = filepath.Base(path), st.Size()
+	if id == "" {
+		if err := api.call(http.MethodPost, "/api/v1/bundles", nil, fields, &b); err != nil {
+			return b, err
+		}
+		fmt.Fprintf(os.Stderr, "upload %s started\n", b.ID)
+	} else if err := api.call(http.MethodGet, "/api/v1/bundles/"+url.PathEscape(id), nil, nil, &b); err != nil {
+		return b, err
+	}
+	if b.Size != st.Size() {
+		return b, fmt.Errorf("the upload expects %d bytes; the file has %d", b.Size, st.Size())
+	}
+	chunk := make([]byte, max(chunkMB, 1)<<20)
+	failures := 0
+	for b.Status == controller.BundleUploading && b.Received < b.Size {
+		n, err := f.ReadAt(chunk[:min(int64(len(chunk)), b.Size-b.Received)], b.Received)
+		if err != nil && err != io.EOF {
+			return b, err
+		}
+		var out struct {
+			Received int64 `json:"received"`
+		}
+		err = api.call(http.MethodPut, "/api/v1/bundles/"+b.ID+"/data?offset="+strconv.FormatInt(b.Received, 10), nil, chunk[:n], &out)
+		if err != nil {
+			if failures++; failures > 5 {
+				return b, fmt.Errorf("%w (resume with -id %s)", err, b.ID)
+			}
+			fmt.Fprintf(os.Stderr, "chunk at %d failed, resuming: %v\n", b.Received, err)
+			time.Sleep(time.Duration(failures) * 2 * time.Second)
+			if err := api.call(http.MethodGet, "/api/v1/bundles/"+b.ID, nil, nil, &b); err != nil {
+				return b, err
+			}
+			continue
+		}
+		failures = 0
+		b.Received = out.Received
+		fmt.Fprintf(os.Stderr, "\r%d / %d MiB", b.Received>>20, b.Size>>20)
+	}
+	fmt.Fprintln(os.Stderr)
+	return b, nil
 }
 
 func waitBundle(api *apiClient, id string, done ...string) (controller.BundleState, error) {

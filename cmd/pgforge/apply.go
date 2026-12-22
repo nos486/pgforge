@@ -26,6 +26,7 @@ var errHeld = errors.New("sent for approval")
 type apiClient struct {
 	server, token, caFile *string
 	hc                    *http.Client
+	timeout               time.Duration // of one call; 0 is 60 seconds
 }
 
 func newAPIFlags(fs *flag.FlagSet) *apiClient {
@@ -56,7 +57,7 @@ func (a *apiClient) call(method, path string, hdr map[string]string, in, out any
 				return errors.New("invalid -cacert")
 			}
 		}
-		a.hc = &http.Client{Transport: &http.Transport{TLSClientConfig: tc}, Timeout: 60 * time.Second}
+		a.hc = &http.Client{Transport: &http.Transport{TLSClientConfig: tc}, Timeout: max(a.timeout, 60*time.Second)}
 	}
 	var body io.Reader
 	rawIn, isRaw := in.([]byte)

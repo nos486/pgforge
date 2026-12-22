@@ -85,6 +85,7 @@ async function selectCluster(name) {
   if (typeof loadReplication === "function") loadReplication();
   if (typeof loadTemplates === "function") loadTemplates();
   if (typeof loadObjects === "function") loadObjects();
+  if (typeof loadExtPage === "function") loadExtPage();
   if (typeof loadTimescale === "function") loadTimescale();
   if (typeof loadMigration === "function") loadMigration();
   if (typeof loadUpgrade === "function") loadUpgrade();

@@ -128,6 +128,8 @@ var fourEyesRules = map[string]fourEyesRule{
 		}
 		return false, ""
 	},
+	"POST /api/v1/clusters/{name}/extensions":        addExtensionFourEyes,
+	"POST /api/v1/clusters/{name}/extensions/remove": removeExtensionFourEyes,
 	// A retention policy deletes data for good (lifetime.go).
 	"POST /api/v1/clusters/{name}/timescale/lifetime": lifetimeFourEyes,
 	"POST /api/v1/clusters/{name}/config/apply": func(s *Server, r *http.Request, body []byte) (bool, string) {
