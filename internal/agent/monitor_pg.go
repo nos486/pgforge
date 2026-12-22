@@ -119,7 +119,7 @@ func (m *Monitor) postgres(ctx context.Context, p *promText) {
 
 // monitorDBSQL reads one database: its tables with the most dead rows.
 const monitorDBSQL = `SET statement_timeout = '20s'; SELECT json_build_object(
- 'convert', to_regclass('pgforge_convert.jobs') IS NOT NULL,
+ 'convert', ` + hasConversions + `,
  'timescale', EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'timescaledb'),
  'tables', (SELECT coalesce(json_agg(json_build_object('schema', schemaname, 'table', relname, 'live', n_live_tup, 'dead', n_dead_tup)), '[]')
    FROM (SELECT schemaname, relname, n_live_tup, n_dead_tup FROM pg_stat_user_tables WHERE n_dead_tup > 10000 ORDER BY n_dead_tup DESC LIMIT 10) t))`

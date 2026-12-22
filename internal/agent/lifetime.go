@@ -130,7 +130,7 @@ const (
 )
 
 func (r LifetimeRequest) check() error {
-	if !validName(r.Database) || !safeDB(r.Database) || r.Schema == "" || !validName(r.Schema) || r.Table == "" || !validName(r.Table) {
+	if r.Database == "" || !validName(r.Database) || r.Schema == "" || !validName(r.Schema) || r.Table == "" || !validName(r.Table) {
 		return errors.New("a database, schema and table are required")
 	}
 	if r.ChunksPerRun < 0 || r.ChunksPerRun > 10000 {
@@ -172,7 +172,7 @@ func lifetimeSQL(r LifetimeRequest) string {
 		if v == "" {
 			return "false"
 		}
-		return `format('%I.%I', c.chunk_schema, c.chunk_name)::regclass IN (SELECT show_chunks(` + rel + `, older_than => ` + optInterval(v) + `))`
+		return `format('%I.%I', c.chunk_schema, c.chunk_name)::regclass IN (SELECT {ts}.show_chunks(` + rel + `, older_than => ` + optInterval(v) + `))`
 	}
 	return `SET statement_timeout = '120s'; WITH p AS (SELECT ` + optInterval(r.CompressAfter) + ` AS ca, ` + optInterval(r.DropAfter) + ` AS da),
 c AS MATERIALIZED (SELECT c.*, ` + older(r.DropAfter) + ` AS dropped, ` + older(r.CompressAfter) + ` AS old FROM ` + tsChunks(rel, s, n) + ` c),
@@ -232,7 +232,7 @@ func (o *Ops) LifetimePreview(ctx context.Context, root string, req LifetimeRequ
 	if err := req.check(); err != nil {
 		return nil, err
 	}
-	has, err := o.psql(ctx, req.Database, `SELECT count(*) FROM timescaledb_information.hypertables WHERE hypertable_schema = `+quoteLiteral(req.Schema)+` AND hypertable_name = `+quoteLiteral(req.Table))
+	has, err := o.timescale(ctx, req.Database, `SELECT count(*) FROM timescaledb_information.hypertables WHERE hypertable_schema = `+quoteLiteral(req.Schema)+` AND hypertable_name = `+quoteLiteral(req.Table))
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +249,7 @@ func (o *Ops) LifetimePreview(ctx context.Context, root string, req LifetimeRequ
 	if strings.TrimSpace(typ) != "t" {
 		q.CompressAfter, q.DropAfter = "", ""
 	}
-	out, err := o.psql(ctx, req.Database, lifetimeSQL(q))
+	out, err := o.timescale(ctx, req.Database, lifetimeSQL(q))
 	if err != nil {
 		return nil, err
 	}
@@ -410,7 +410,7 @@ type DropChunksRequest struct {
 }
 
 // DropChunksSQL drops the chunks in one transaction and rolls it back when
-// they are not exactly the listed ones. lock_timeout keeps it from queueing
+// they are not exactly the listed ones. {ts} stands for the extension's schema. lock_timeout keeps it from queueing
 // in front of writers behind a long query.
 func DropChunksSQL(r DropChunksRequest) (string, error) {
 	req := LifetimeRequest{Database: r.Database, Schema: r.Schema, Table: r.Table}
@@ -426,7 +426,7 @@ func DropChunksSQL(r DropChunksRequest) (string, error) {
 	}
 	ts := quoteLiteral(r.Before.UTC().Format("2006-01-02 15:04:05.999999") + "+00")
 	drop := func(older string) string {
-		return `SELECT array_agg(x ORDER BY x COLLATE "C") INTO got FROM drop_chunks(rel, older_than => ` + older + `) x;`
+		return `SELECT array_agg(x ORDER BY x COLLATE "C") INTO got FROM {ts}.drop_chunks(rel, older_than => ` + older + `) x;`
 	}
 	body := `DECLARE rel regclass := ` + req.rel() + `; want text[]; got text[]; typ regtype;
 BEGIN
@@ -450,7 +450,7 @@ func (o *Ops) DropChunks(ctx context.Context, r DropChunksRequest) error {
 	if err != nil {
 		return err
 	}
-	_, err = o.psqlInput(ctx, r.Database, q)
+	_, err = o.timescale(ctx, r.Database, q)
 	return err
 }
 
@@ -479,28 +479,28 @@ BEGIN
   ` + job(tsCompressProcs)
 	if r.CompressAfter == "" {
 		body += `
-  PERFORM remove_compression_policy(` + rel + `, if_exists => true);`
+  PERFORM {ts}.remove_compression_policy(` + rel + `, if_exists => true);`
 	} else {
 		n := strconv.Itoa(max(r.ChunksPerRun, 1))
 		body += `
   IF id IS NULL OR (cfg->>'compress_after')::interval IS DISTINCT FROM ` + optInterval(r.CompressAfter) + ` THEN
-    PERFORM remove_compression_policy(` + rel + `, if_exists => true);
-    id := add_compression_policy(` + rel + `, compress_after => ` + optInterval(r.CompressAfter) + `, schedule_interval => INTERVAL '1 hour');
+    PERFORM {ts}.remove_compression_policy(` + rel + `, if_exists => true);
+    id := {ts}.add_compression_policy(` + rel + `, compress_after => ` + optInterval(r.CompressAfter) + `, schedule_interval => INTERVAL '1 hour');
     SELECT j.config INTO cfg FROM timescaledb_information.jobs j WHERE j.job_id = id;
   END IF;
-  PERFORM alter_job(id, schedule_interval => INTERVAL '1 hour', config => cfg || '{"maxchunks_to_compress": ` + n + `}');`
+  PERFORM {ts}.alter_job(id, schedule_interval => INTERVAL '1 hour', config => cfg || '{"maxchunks_to_compress": ` + n + `}');`
 	}
 	body += `
   id := NULL; cfg := NULL;
   ` + job("('policy_retention')")
 	if r.DropAfter == "" {
 		body += `
-  PERFORM remove_retention_policy(` + rel + `, if_exists => true);`
+  PERFORM {ts}.remove_retention_policy(` + rel + `, if_exists => true);`
 	} else {
 		body += `
   IF id IS NULL OR (cfg->>'drop_after')::interval IS DISTINCT FROM ` + optInterval(r.DropAfter) + ` THEN
-    PERFORM remove_retention_policy(` + rel + `, if_exists => true);
-    PERFORM add_retention_policy(` + rel + `, drop_after => ` + optInterval(r.DropAfter) + `);
+    PERFORM {ts}.remove_retention_policy(` + rel + `, if_exists => true);
+    PERFORM {ts}.add_retention_policy(` + rel + `, drop_after => ` + optInterval(r.DropAfter) + `);
   END IF;`
 	}
 	return q + "DO " + quoteLiteral(body+"\nEND") + "; COMMIT;", nil
@@ -522,6 +522,6 @@ func (o *Ops) SetLifetime(ctx context.Context, root string, r LifetimeRequest) e
 	if err != nil {
 		return err
 	}
-	_, err = o.psqlInput(ctx, r.Database, q)
+	_, err = o.timescale(ctx, r.Database, q)
 	return err
 }

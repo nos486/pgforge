@@ -228,6 +228,10 @@ func (g *DiskGuard) psql(ctx context.Context, db, q string) (string, error) {
 	return (&Ops{X: g.X}).psql(ctx, db, q)
 }
 
+func (g *DiskGuard) timescale(ctx context.Context, db, q string) (string, error) {
+	return (&Ops{X: g.X}).timescale(ctx, db, q)
+}
+
 // role asks the local PostgreSQL whether it is the primary.
 func (g *DiskGuard) role(ctx context.Context) string {
 	if _, err := os.Stat(filepath.Join(g.Root, "app/postgres")); err != nil {
@@ -252,18 +256,14 @@ func firstLine(s string) string {
 	return s
 }
 
-// safeDB rejects names psql would read as a connection string.
-func safeDB(name string) bool {
-	return name != "" && !strings.Contains(name, "=") && !strings.Contains(name, "://")
-}
-
 type jobRow struct {
 	ID   int64  `json:"id"`
 	Name string `json:"name"`
 }
 
-func (g *DiskGuard) rows(ctx context.Context, db, q string) ([]jobRow, error) {
-	out, err := g.psql(ctx, db, q)
+// rows runs q with run and reads the jobs it returns.
+func (g *DiskGuard) rows(ctx context.Context, run func(context.Context, string, string) (string, error), db, q string) ([]jobRow, error) {
+	out, err := run(ctx, db, q)
 	if err != nil {
 		return nil, err
 	}
@@ -281,10 +281,11 @@ func (g *DiskGuard) rows(ctx context.Context, db, q string) ([]jobRow, error) {
 func (g *DiskGuard) cronDB(ctx context.Context) string {
 	out, err := g.psql(ctx, "postgres", "SELECT current_setting('cron.database_name', true)")
 	db := strings.TrimSpace(out)
-	if err != nil || !safeDB(db) {
+	if err != nil || db == "" {
 		return ""
 	}
-	has, err := g.psql(ctx, db, "SELECT to_regclass('cron.job') IS NOT NULL")
+	// Without the extension a schema "cron" is somebody else's.
+	has, err := g.psql(ctx, db, "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_cron') AND to_regclass('cron.job') IS NOT NULL")
 	if err != nil || strings.TrimSpace(has) != "t" {
 		return ""
 	}
@@ -299,7 +300,7 @@ func (g *DiskGuard) timescaleDBs(ctx context.Context) []string {
 		return nil
 	}
 	for _, db := range strings.Split(strings.TrimSpace(out), "\n") {
-		if !safeDB(db) {
+		if db == "" {
 			continue
 		}
 		has, err := g.psql(ctx, db, "SELECT count(*) FROM pg_extension WHERE extname = 'timescaledb'")
@@ -326,7 +327,7 @@ next:
 // engaged, so jobs created meanwhile are caught too.
 func (g *DiskGuard) pause(ctx context.Context, now time.Time) {
 	if db := g.cronDB(ctx); db != "" {
-		rows, err := g.rows(ctx, db, `WITH j AS (UPDATE cron.job SET active = false
+		rows, err := g.rows(ctx, g.psql, db, `WITH j AS (UPDATE cron.job SET active = false
   WHERE active AND jobname LIKE '`+CronNonEssentialPrefix+`%' RETURNING jobid, jobname)
 SELECT coalesce(json_agg(json_build_object('id', jobid, 'name', jobname) ORDER BY jobid), '[]') FROM j`)
 		if err != nil {
@@ -335,9 +336,9 @@ SELECT coalesce(json_agg(json_build_object('id', jobid, 'name', jobname) ORDER B
 		g.record("pg_cron", db, rows, now)
 	}
 	for _, db := range g.timescaleDBs(ctx) {
-		rows, err := g.rows(ctx, db, `SELECT coalesce(json_agg(json_build_object('id', j.job_id,
+		rows, err := g.rows(ctx, g.timescale, db, `SELECT coalesce(json_agg(json_build_object('id', j.job_id,
   'name', j.proc_name || coalesce(' ' || j.hypertable_schema || '.' || j.hypertable_name, '')) ORDER BY j.job_id), '[]')
-FROM timescaledb_information.jobs j, LATERAL alter_job(j.job_id, scheduled => false) a
+FROM timescaledb_information.jobs j, LATERAL {ts}.alter_job(j.job_id, scheduled => false) a
 WHERE j.scheduled AND j.proc_name IN ('`+strings.Join(timescalePolicies, "', '")+`')`)
 		if err != nil {
 			g.state.Errors = append(g.state.Errors, "pause TimescaleDB policies in "+db+": "+firstLine(err.Error()))
@@ -367,20 +368,18 @@ func (g *DiskGuard) resume(ctx context.Context) {
 		}
 		list := strings.Join(ids, ",")
 		var q string
+		run := g.psql
 		switch k[0] {
 		case "pg_cron":
 			q = "UPDATE cron.job SET active = true WHERE jobid IN (" + list + ")"
 		case "timescaledb":
-			q = "SELECT count(*) FROM timescaledb_information.jobs j, LATERAL alter_job(j.job_id, scheduled => true) a WHERE j.job_id IN (" + list + ")"
+			run = g.timescale
+			q = "SELECT count(*) FROM timescaledb_information.jobs j, LATERAL {ts}.alter_job(j.job_id, scheduled => true) a WHERE j.job_id IN (" + list + ")"
 		default:
 			done[k] = true
 			continue
 		}
-		if !safeDB(k[1]) {
-			done[k] = true
-			continue
-		}
-		if _, err := g.psql(ctx, k[1], q); err != nil {
+		if _, err := run(ctx, k[1], q); err != nil {
 			g.state.Errors = append(g.state.Errors, "resume "+k[0]+" jobs in "+k[1]+": "+firstLine(err.Error()))
 			continue
 		}

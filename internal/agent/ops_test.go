@@ -221,7 +221,7 @@ func TestFirewallFirstApplyRollbackDeletesTable(t *testing.T) {
 }
 
 func TestPGSettings(t *testing.T) {
-	x := &fakeExec{out: map[string]string{"docker exec -u postgres postgres psql": `{"settings":{"work_mem":{"setting":"65536","pending_restart":false}},"file_errors":[],"auto_conf":["work_mem"],"any_pending_restart":false}` + "\n"}}
+	x := &fakeExec{out: map[string]string{"docker exec -e " + trustedPath + " -u postgres postgres psql": `{"settings":{"work_mem":{"setting":"65536","pending_restart":false}},"file_errors":[],"auto_conf":["work_mem"],"any_pending_restart":false}` + "\n"}}
 	o := newOps(t, x)
 	s, err := o.PGSettings(context.Background(), PGSettingsRequest{Names: []string{"work_mem", "timescaledb.max_background_workers"}})
 	if err != nil {

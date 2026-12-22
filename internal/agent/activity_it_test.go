@@ -73,7 +73,7 @@ func TestActivityIT(t *testing.T) {
 	x := startIT(t)
 	ctx := context.Background()
 	o := &Ops{X: x}
-	if _, err := o.psql(ctx, "postgres", "CREATE TABLE t (id int); SELECT pg_switch_wal(); CHECKPOINT; INSERT INTO t VALUES (1); SELECT pg_switch_wal()"); err != nil {
+	if _, err := o.psql(ctx, "postgres", inPublic+"CREATE TABLE t (id int); SELECT pg_switch_wal(); CHECKPOINT; INSERT INTO t VALUES (1); SELECT pg_switch_wal()"); err != nil {
 		t.Fatal(err)
 	}
 	bg := func(q string) {
@@ -151,7 +151,7 @@ func TestDiskGuardIT(t *testing.T) {
 	if _, err := o.psql(ctx, "postgres", "CREATE DATABASE metrics"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := o.psql(ctx, "metrics", `CREATE EXTENSION IF NOT EXISTS timescaledb;
+	if _, err := o.psqlInput(ctx, "metrics", inPublic+`CREATE EXTENSION IF NOT EXISTS timescaledb;
 CREATE TABLE cpu (time timestamptz NOT NULL, v float);
 SELECT create_hypertable('cpu', 'time');
 ALTER TABLE cpu SET (timescaledb.compress);

@@ -40,7 +40,7 @@ func TestDBRoleSQL(t *testing.T) {
 }
 
 func TestDBRoleSettingsAndReset(t *testing.T) {
-	x := &fakeExec{out: map[string]string{"docker exec -u postgres postgres psql": `[{"database":"","role":"app","settings":["work_mem=64MB"]}]`}}
+	x := &fakeExec{out: map[string]string{"docker exec -e " + trustedPath + " -u postgres postgres psql": `[{"database":"","role":"app","settings":["work_mem=64MB"]}]`}}
 	o := &Ops{X: x}
 	rows, err := o.DBRoleSettings(context.Background())
 	if err != nil || len(rows) != 1 || rows[0].Role != "app" || rows[0].Settings[0] != "work_mem=64MB" {
@@ -50,7 +50,7 @@ func TestDBRoleSettingsAndReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	last := x.calls[len(x.calls)-1].cmd
-	if !strings.HasPrefix(last, "docker exec -u postgres postgres sh -c set -eu") || !strings.Contains(last, "postgresql.auto.conf") {
+	if !strings.HasPrefix(last, "docker exec -e "+trustedPath+" -u postgres postgres sh -c set -eu") || !strings.Contains(last, "postgresql.auto.conf") {
 		t.Fatalf("reset ran %q", last)
 	}
 }

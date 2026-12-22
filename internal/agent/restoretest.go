@@ -358,7 +358,7 @@ func (b *Backup) runRestoreTest(ctx context.Context, j *render.BackupJobSpec, pl
 		return fmt.Errorf("could not start PostgreSQL on the restored data: %w", err)
 	}
 	psql := func(db, q string) (string, error) {
-		return b.X.Exec(ctx, "docker", "exec", container, j.PGBin+"/psql", "-h", "/restore", "-U", "postgres", "-d", db, "-X", "-A", "-t", "-c", q)
+		return b.X.Exec(ctx, "docker", "exec", "-e", trustedPath, container, j.PGBin+"/psql", "-h", "/restore", "-U", "postgres", "-d", db, "-X", "-A", "-t", "-c", q)
 	}
 	deadline := time.Now().Add(4 * time.Hour)
 	for {

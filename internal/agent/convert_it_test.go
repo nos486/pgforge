@@ -15,7 +15,7 @@ func TestBrowserITConvert(t *testing.T) {
 	ctx := context.Background()
 	sql := func(q string) string {
 		t.Helper()
-		out, err := o.psqlInput(ctx, "conv", q)
+		out, err := o.psqlInput(ctx, "conv", inPublic+q)
 		if err != nil {
 			t.Fatalf("%s: %v", q, err)
 		}
@@ -71,7 +71,7 @@ func TestBrowserITConvert(t *testing.T) {
 						return
 					default:
 					}
-					if _, err := o.psqlInput(ctx, "conv", "SET ROLE conv_owner; SELECT setseed(random());"+w); err != nil {
+					if _, err := o.psqlInput(ctx, "conv", inPublic+"SET ROLE conv_owner; SELECT setseed(random());"+w); err != nil {
 						failed = err
 						return
 					}
@@ -232,7 +232,7 @@ CREATE TABLE bad (at timestamptz NOT NULL, v int CHECK (evil(v))); INSERT INTO b
 		sql("SET ROLE conv_owner; INSERT INTO bad VALUES (now(), 5);")
 		// The inserts above ran the function in this superuser session.
 		sql("ALTER ROLE conv_owner NOSUPERUSER;")
-		if _, err := o.psqlInput(ctx, "conv", "SET ROLE conv_owner; TRUNCATE bad;"); err == nil {
+		if _, err := o.psqlInput(ctx, "conv", inPublic+"SET ROLE conv_owner; TRUNCATE bad;"); err == nil {
 			t.Error("TRUNCATE went through during a conversion")
 		}
 		must(r, "copy")

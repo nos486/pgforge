@@ -17,7 +17,7 @@ import (
 const (
 	testLabel   = "20261220-010000F_20261221-010000D" // the newest of pitrInfo
 	testRepo    = "docker exec pgbackrest pgbackrest --stanza=pgf-main --output=json "
-	testPSQL    = "docker exec pgforge-restore-test /usr/lib/postgresql/18/bin/psql -h /restore -U postgres -d "
+	testPSQL    = "docker exec -e " + trustedPath + " pgforge-restore-test /usr/lib/postgresql/18/bin/psql -h /restore -U postgres -d "
 	testRestore = "docker run --rm --name pgforge-restore-test"
 )
 

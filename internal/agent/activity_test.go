@@ -44,6 +44,9 @@ func (f *sqlExec) ExecInput(_ context.Context, in []byte, name string, args ...s
 			q = args[i+1]
 		}
 	}
+	if in != nil && !strings.Contains(" "+strings.Join(args, " ")+" ", " -c ") {
+		q = string(in)
+	}
 	f.calls = append(f.calls, db+"|"+q)
 	f.lines = append(f.lines, name+" "+strings.Join(args, " "))
 	f.stdin = append(f.stdin, string(in))
