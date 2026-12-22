@@ -307,3 +307,5 @@ body[data-lacks-all~="data.write"] [data-need-all="data.write"] { display: none 
 #tunTable td:first-child { max-width: 20rem; }
 #tunTable .tun-hint { background: none; border: 0; padding: 0; height: auto; margin: 3px 0 0; color: var(--accent); font-size: 12px; font-weight: 400; }
 .mon-name { white-space: nowrap; }
+.mon-table td { vertical-align: middle; }
+.mon-table input[type="checkbox"] { margin: 0; }

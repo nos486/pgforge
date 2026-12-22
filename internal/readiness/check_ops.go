@@ -22,7 +22,7 @@ func init() {
 			ID: "monitoring.delivery", Area: AreaMonitoring, Level: Important,
 			Title: "Alerts reach a person",
 			Why:   "The system notices problems by itself, but if it cannot tell anybody, you hear about them from your users.",
-			Fix:   Fix{Page: "config", Tab: "Templates", How: inClusterFile("monitoring.webhook_url, or smtp_smarthost, smtp_from and email_to,")},
+			Fix:   Fix{Page: "monitoring", Tab: "Alert settings", How: "Enter a webhook, e-mail addresses or a messenger bot, save, and send a test alert."},
 			Eval: func(e *Evidence) Result {
 				m := e.Cluster.Monitoring
 				switch {
@@ -32,6 +32,8 @@ func init() {
 					return pass("Alerts are sent to a webhook.")
 				case m.SendsEmail():
 					return pass("Alerts are sent by e-mail.")
+				case m.HasReceiver():
+					return pass("Alerts are sent to a messenger bot.")
 				}
 				return fail("Alerts are not sent to anybody.")
 			},

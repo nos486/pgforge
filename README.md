@@ -259,6 +259,20 @@ In Grafana add a Prometheus data source with the URL `https://<controller>/api/v
 
 `monitoring.webhook_url` and `monitoring.email_to` (with `smtp_smarthost` and `smtp_from`) are set per cluster. Clusters that share a controller share its Alertmanager: the file is rendered from all of them, and each cluster's alerts go only to its own receivers.
 
+In the panel this is Monitoring, Alert settings: webhook, e-mail and a Telegram-compatible bot (`monitoring.telegram` with `chat_id`, and `api_url` for a messenger with the same bot API). Saving loads only the alert files on the controller; the databases are not touched. The mail password and the bot token are stored encrypted, never in the cluster file, and "Send a test alert" checks the whole way. E-mail with a login needs `smtp_tls: verify` or `skip-verify`.
+
+`monitoring.alerts` changes single rules of a cluster:
+
+```yaml
+monitoring:
+  alerts:
+    NodeCpuHigh: { threshold: 0.95, for: 30m }
+    PgTempFilesHigh: { disabled: true }
+    BackupAnyTooOld: { severity: critical }
+```
+
+An alert can be silenced for up to 30 days from Monitoring, Services; it still shows in the panel. While a PGForge job runs on a cluster its warnings are silenced, critical alerts are not. The history of alerts comes from VictoriaMetrics and goes back as far as its retention.
+
 ### Central logs with Loki (optional)
 
 Off by default. With
