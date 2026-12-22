@@ -7,8 +7,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 )
@@ -92,6 +94,39 @@ type Error struct {
 
 func (e *Error) Error() string { return fmt.Sprintf("patroni: HTTP %d: %s", e.Status, e.Body) }
 
+// Unavailable reports a 503: Patroni took the request, and the restart or
+// switchover failed, is still going on or was not possible right now.
+func Unavailable(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Status == http.StatusServiceUnavailable
+}
+
+// Unknown reports an error that leaves open whether the restart or switchover
+// goes on: the answer did not come in time or the connection broke after the
+// request was sent, or Patroni itself stopped waiting. The state of the
+// cluster decides then.
+func Unknown(err error) bool {
+	var e *Error
+	if errors.As(err, &e) {
+		return e.Status == http.StatusServiceUnavailable &&
+			(strings.Contains(e.Body, "status unknown") || strings.Contains(e.Body, "still starting") || strings.Contains(e.Body, "in progress"))
+	}
+	var op *net.OpError
+	if err == nil || errors.As(err, &op) && op.Op == "dial" {
+		return false
+	}
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout() || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || op != nil
+}
+
+// patient is the client without its overall time limit, for requests that
+// Patroni answers only when the work is done; ctx bounds them.
+func (c *Client) patient() *Client {
+	h := *c.HTTP
+	h.Timeout = 0
+	return &Client{HTTP: &h, Username: c.Username, Password: c.Password}
+}
+
 func (c *Client) do(ctx context.Context, method, url string, in, out any) error {
 	var body io.Reader
 	if in != nil {
@@ -150,18 +185,21 @@ func (c *Client) Reload(ctx context.Context, base string) error {
 }
 
 // Restart restarts PostgreSQL on the member; with pendingOnly it is a no-op
-// unless the member has pending_restart set.
+// unless the member has pending_restart set. Patroni answers when PostgreSQL
+// is back, which takes minutes with large shared_buffers: ctx is the limit.
 func (c *Client) Restart(ctx context.Context, base string, pendingOnly bool) error {
 	in := map[string]any{}
 	if pendingOnly {
 		in["restart_pending"] = true
 	}
-	return c.do(ctx, http.MethodPost, base+"/restart", in, nil)
+	return c.patient().do(ctx, http.MethodPost, base+"/restart", in, nil)
 }
 
 // Switchover hands the leader role to candidate (sent to any member).
+// Patroni answers after the primary's shutdown checkpoint and the promotion,
+// or gives up waiting (Unknown).
 func (c *Client) Switchover(ctx context.Context, base, leader, candidate string) error {
-	return c.do(ctx, http.MethodPost, base+"/switchover", map[string]string{"leader": leader, "candidate": candidate}, nil)
+	return c.patient().do(ctx, http.MethodPost, base+"/switchover", map[string]string{"leader": leader, "candidate": candidate}, nil)
 }
 
 // Reinitialize wipes and re-clones a replica.

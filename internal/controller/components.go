@@ -50,6 +50,8 @@ func rolloutAction(path string, prev, cur []byte) string {
 		return "nftables load with a 60-second rollback unless the controller still gets in"
 	case strings.HasSuffix(path, "/firewalld.xml"):
 		return "firewalld policy pgforge and reload, with a 60-second rollback unless the controller still gets in"
+	case path == "/app/postgres/docker-compose.yml" || path == "/app/postgres/.env":
+		return "PostgreSQL container replaced: replicas first, the primary after a switchover"
 	case strings.HasSuffix(path, "docker-compose.yml") || strings.HasSuffix(path, "/.env"):
 		return "container recreated by docker compose"
 	case strings.HasPrefix(path, "/app/victoriametrics/") || strings.HasPrefix(path, "/app/vmalert/") || strings.HasPrefix(path, "/app/alertmanager/"):

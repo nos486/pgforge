@@ -81,6 +81,12 @@ agents must be updated first, because they report the size in use.
    the shared values go up, primary first when they go down.
 4. If a restarted server does not come back, the previous values return.
 
+Apply, a rollback to a version and GitOps follow the same rule: when the
+primary's container has to be replaced (new image, time zone or shared
+memory), the replicas are done first and the primary role moves before its old
+server is touched. With no other server that may become primary the container
+is replaced in place, with a short outage.
+
 ## Which server becomes primary
 
 `failover_priority` (1 to 100, default 1) decides between replicas that are

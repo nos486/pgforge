@@ -3,9 +3,11 @@ package patroni
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func TestClient(t *testing.T) {
@@ -64,5 +66,44 @@ func TestClient(t *testing.T) {
 	bad := &Client{HTTP: ts.Client(), Username: "patroni", Password: "nope"}
 	if err := bad.PatchConfig(ctx, ts.URL, map[string]any{}); err == nil {
 		t.Fatal("wrong password accepted")
+	}
+}
+
+// Patroni answers a restart when PostgreSQL is back; the client's general
+// limit must not cut that short.
+func TestRestartOutlivesClientTimeout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(150 * time.Millisecond)
+	}))
+	defer srv.Close()
+	c := &Client{HTTP: &http.Client{Timeout: 30 * time.Millisecond}}
+	if err := c.Restart(context.Background(), srv.URL, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Cluster(context.Background(), srv.URL); err == nil {
+		t.Fatal("reads lost their time limit")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	if err := c.Restart(ctx, srv.URL, false); !Unknown(err) {
+		t.Fatalf("no answer in time: %v", err)
+	}
+}
+
+func TestUnknown(t *testing.T) {
+	refused := (&Client{HTTP: http.DefaultClient}).Restart(context.Background(), "http://127.0.0.1:1", false)
+	for _, c := range []struct {
+		err  error
+		want bool
+	}{
+		{nil, false}, {refused, false}, {io.EOF, true},
+		{&Error{Status: 503, Body: "Switchover status unknown"}, true},
+		{&Error{Status: 503, Body: "postgres is still starting"}, true},
+		{&Error{Status: 503, Body: "restart failed"}, false},
+		{&Error{Status: 412, Body: "candidate name does not match"}, false},
+	} {
+		if Unknown(c.err) != c.want {
+			t.Errorf("%v: want %v", c.err, c.want)
+		}
 	}
 }

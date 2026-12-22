@@ -1024,7 +1024,9 @@ func (m *Membership) switchAway(ctx context.Context, cl *patroni.Cluster, base, 
 		return fmt.Errorf("%s is the primary and no healthy replica may take over", name)
 	}
 	m.emit("switchover", name, Started, "to "+cand)
-	if err := m.Patroni.Switchover(ctx, base, name, cand); err != nil {
+	sctx, cancel := context.WithTimeout(ctx, m.Options.PrimaryTimeout)
+	defer cancel()
+	if err := m.Patroni.Switchover(sctx, base, name, cand); err != nil && !patroni.Unknown(err) {
 		m.emit("switchover", name, Failed, err.Error())
 		return err
 	}

@@ -2,6 +2,7 @@ package pgconfig
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -98,5 +99,68 @@ func TestOldPrimaryWaitsForAnotherSyncStandby(t *testing.T) {
 	e.waitSync(context.Background(), "pg-node1")
 	if calls != 4 {
 		t.Fatalf("looked %d times", calls)
+	}
+}
+
+// answers makes Patroni answer restarts and switchovers with an error after
+// doing (or failing) the work, as it does over HTTP.
+type answers struct {
+	*sim
+	restart, switchover error
+}
+
+func (p answers) Restart(ctx context.Context, base string, pending bool) error {
+	_ = p.sim.Restart(ctx, base, pending)
+	return p.restart
+}
+
+func (p answers) Switchover(ctx context.Context, base, leader, cand string) error {
+	if err := p.sim.Switchover(ctx, base, leader, cand); err != nil {
+		return err
+	}
+	return p.switchover
+}
+
+func TestFailedRestartReverts(t *testing.T) {
+	ctx := context.Background()
+	old := load(t)
+	e, s, log := executor(t, old, with(t, "shared_buffers", "999GB"))
+	e.Patroni = answers{sim: s, restart: &patroni.Error{Status: 503, Body: "restart failed"}}
+	if err := e.Apply(ctx); err != nil {
+		t.Fatal(err)
+	}
+	err := e.RollingRestart(ctx, RestartRequest{Order: e.Plan.Order, OnCanaryFail: e.Revert})
+	if !errors.Is(err, ErrReverted) || !strings.Contains(err.Error(), "restart failed") {
+		t.Fatalf("got %v\n%s", err, strings.Join(*log, "\n"))
+	}
+	if len(s.restarts) != 1 {
+		t.Fatalf("restarts %v", s.restarts)
+	}
+}
+
+func TestSlowRestartIsNoFailure(t *testing.T) {
+	ctx := context.Background()
+	e, s, log := executor(t, load(t), with(t, "shared_buffers", "1GB"))
+	e.Patroni = answers{sim: s, restart: context.DeadlineExceeded, switchover: &patroni.Error{Status: 503, Body: "Switchover status unknown"}}
+	if err := e.Apply(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.RollingRestart(ctx, RestartRequest{Order: e.Plan.Order, OnCanaryFail: e.Revert}); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(*log, "\n"))
+	}
+	if len(s.restarts) != 3 {
+		t.Fatalf("restarts %v", s.restarts)
+	}
+}
+
+func TestRefusedRestartChangesNothing(t *testing.T) {
+	ctx := context.Background()
+	e, s, _ := executor(t, load(t), with(t, "shared_buffers", "1GB"))
+	e.Patroni = answers{sim: s, restart: &patroni.Error{Status: 401, Body: "no auth"}}
+	if err := e.Apply(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.RollingRestart(ctx, RestartRequest{Order: e.Plan.Order, OnCanaryFail: e.Revert}); err == nil || errors.Is(err, ErrReverted) {
+		t.Fatalf("got %v", err)
 	}
 }
