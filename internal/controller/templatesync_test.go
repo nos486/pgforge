@@ -10,7 +10,10 @@ func TestTemplateSync(t *testing.T) {
 	ts := newServer(t)
 	body, _ := os.ReadFile("../../examples/standard.yaml")
 	put := func(name, extra string) {
-		b := strings.Replace(string(body), "name: main", "name: "+name, 1)
+		b := string(body)
+		if name != "main" {
+			b = ownServers(b, name, 1)
+		}
 		b = strings.Replace(b, "parameters:\n", "parameters:\n"+extra, 1)
 		if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/"+name, []byte(b), map[string]string{"If-Match": "0", "X-PGForge-Reason": "init"}); resp.StatusCode != 200 {
 			t.Fatal(out)
