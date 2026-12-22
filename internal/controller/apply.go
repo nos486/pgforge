@@ -104,6 +104,17 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	if version != row.Version { // an old version may name servers that moved to another cluster
+		cur, _, err := parseSpec(strings.NewReader(row.Spec))
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		if err := s.checkSpecAccess(r.Context(), principalOf(r), cur, c); err != nil {
+			writeAccessErr(w, err)
+			return
+		}
+	}
 	if rep := s.report(c); rep.Blocked {
 		writeJSON(w, http.StatusUnprocessableEntity, rep)
 		return
@@ -218,7 +229,7 @@ func (s *Server) launchJob(ctx context.Context, who, kind, name string, version 
 
 func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
 	j, ok := s.jobs.get(r.PathValue("id"))
-	if !ok {
+	if !ok || !sees(r, j.Cluster) {
 		writeErr(w, http.StatusNotFound, errors.New("no such job"))
 		return
 	}

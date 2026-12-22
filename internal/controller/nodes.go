@@ -171,6 +171,10 @@ func (s *Server) membership(w http.ResponseWriter, r *http.Request, kind string,
 		return
 	}
 	after.ApplyDefaults()
+	if err := s.checkSpecAccess(r.Context(), principalOf(r), before, after); err != nil {
+		writeAccessErr(w, err)
+		return
+	}
 	ch, err := orchestrator.DiffMembership(before, after, replace)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)

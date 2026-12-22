@@ -83,9 +83,10 @@ func (s *Server) templateSync(ctx context.Context, t store.Template, cluster str
 }
 
 // sameMajorClusters lists the clusters a template can be planned onto, and
-// the others with their major.
-func (s *Server) sameMajorClusters(ctx context.Context, t store.Template) (same []string, other map[string]int, err error) {
-	rows, err := s.Store.ListClusters(ctx)
+// the others with their major, as far as the caller may see them.
+func (s *Server) sameMajorClusters(r *http.Request, t store.Template) (same []string, other map[string]int, err error) {
+	ctx := r.Context()
+	rows, err := s.visibleClusters(r)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -113,7 +114,7 @@ func (s *Server) getTemplateSync(w http.ResponseWriter, r *http.Request) {
 		writeStoreErr(w, err)
 		return
 	}
-	same, other, err := s.sameMajorClusters(r.Context(), *t)
+	same, other, err := s.sameMajorClusters(r, *t)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -178,7 +179,7 @@ func (s *Server) templateBulkPlan(w http.ResponseWriter, r *http.Request) {
 		writeStoreErr(w, err)
 		return
 	}
-	same, other, err := s.sameMajorClusters(r.Context(), *t)
+	same, other, err := s.sameMajorClusters(r, *t)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -202,6 +203,10 @@ func (s *Server) templateBulkPlan(w http.ResponseWriter, r *http.Request) {
 		if m, ok := other[name]; ok {
 			out = append(out, map[string]any{"cluster": name, "status": SyncError,
 				"error": fmt.Sprintf("template %s is for PostgreSQL %d, the cluster runs %d", t.Name, t.PGMajor, m)})
+			continue
+		}
+		if !sees(r, name) {
+			out = append(out, map[string]any{"cluster": name, "status": SyncError, "error": store.ErrNotFound.Error()})
 			continue
 		}
 		res := s.templateSync(r.Context(), *t, name)

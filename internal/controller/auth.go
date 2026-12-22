@@ -17,8 +17,9 @@ import (
 	"github.com/nos486/pgforge/internal/totp"
 )
 
-// Panel access (plan §14): users with one role each, login sessions, API
-// tokens, TOTP, and permissions enforced here for every API route.
+// Panel access (plan §14): users with a role on every cluster and roles on
+// single clusters (access.go), login sessions, API tokens, TOTP, and
+// permissions enforced here for every API route.
 
 // Permissions.
 const (
@@ -34,6 +35,7 @@ const (
 
 // Roles maps each role to its permissions.
 var Roles = map[string][]string{
+	RoleNone:   {},
 	"viewer":   {PermRead},
 	"auditor":  {PermRead, PermAudit},
 	"operator": {PermRead, PermOps},
@@ -54,6 +56,10 @@ var routePerms = map[string]string{
 	"POST /api/v1/clusters/{name}/pitr/check":   PermRead,
 	"POST /api/v1/templates/{tname}/plan":       PermRead,
 	"POST /api/v1/gitops/plan":                  PermRead,
+
+	"GET /api/v1/clusters/{name}/access":           PermAdmin,
+	"PUT /api/v1/clusters/{name}/access/{user}":    PermAdmin,
+	"DELETE /api/v1/clusters/{name}/access/{user}": PermAdmin,
 
 	"POST /api/v1/clusters/{name}/secrets/{secret}/rotate": PermConfigApply,
 	"POST /api/v1/clusters/{name}/certs/reissue":           PermConfigApply,
@@ -167,9 +173,11 @@ type Principal struct {
 	Kind      string   `json:"kind"` // bootstrap | session | token
 	Perms     []string `json:"permissions"`
 	SessionID string   `json:"session_id,omitempty"`
+	// Grants are the permissions on single clusters; Perms hold on all.
+	Grants map[string][]string `json:"-"`
 }
 
-// Can reports whether the principal has a permission.
+// Can reports whether the principal has a permission on every cluster.
 func (p *Principal) Can(perm string) bool { return perm == permSelf || slices.Contains(p.Perms, perm) }
 
 type principalKey struct{}
@@ -238,7 +246,9 @@ func (s *Server) authenticate(r *http.Request) (*Principal, error) {
 	if err != nil || u.Disabled {
 		return nil, errors.New("unauthorized")
 	}
-	return &Principal{User: u.Name, Role: u.Role, Kind: se.Kind, Perms: Roles[u.Role], SessionID: se.ID}, nil
+	p := userPrincipal(u, se.Kind)
+	p.SessionID = se.ID
+	return p, nil
 }
 
 // auth authenticates every API call and checks the route's permission.
@@ -254,13 +264,12 @@ func (s *Server) auth(api *http.ServeMux) http.Handler {
 			return
 		}
 		_, pattern := api.Handler(r)
-		perm := permFor(r.Method, pattern)
-		if !p.Can(perm) {
-			writeErr(w, http.StatusForbidden, errors.New("your role ("+p.Role+") lacks the "+perm+" permission"))
-			return
-		}
 		r = r.WithContext(withPrincipal(r.Context(), p))
 		setPathValues(r, pattern)
+		if err := s.authorize(p, r, pattern); err != nil {
+			writeAccessErr(w, err)
+			return
+		}
 		if s.refuseWhenFenced(w, r, pattern) {
 			return
 		}
@@ -400,9 +409,11 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	p := principalOf(r)
-	out := map[string]any{"user": p.User, "role": p.Role, "kind": p.Kind, "permissions": p.Perms, "session_id": p.SessionID, "four_eyes": s.fourEyesActive(r.Context())}
+	out := map[string]any{"user": p.User, "role": p.Role, "kind": p.Kind, "permissions": p.Perms, "session_id": p.SessionID, "four_eyes": s.fourEyesActive(r.Context()),
+		"clusters": map[string]any{}}
 	if p.Kind != "bootstrap" {
 		if u, err := s.Store.GetUser(r.Context(), p.User); err == nil {
+			out["clusters"] = s.meClusters(r.Context(), p, u)
 			out["totp_enabled"], out["source"] = u.TOTPEnabled, u.Source
 		}
 	}
@@ -433,6 +444,7 @@ func (s *Server) changeOwnPassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	u.Clusters = nil // keep them
 	if err := s.Store.PutUser(r.Context(), *u, req.New, p.User); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -546,15 +558,19 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, l)
 }
 
-// putUser: {role, password?, disabled?}.
+// putUser: {role, password?, disabled?, clusters?}. role holds on every
+// cluster ("none" for a user of single clusters); clusters maps cluster
+// names to roles and replaces the user's list when it is given.
 func (s *Server) putUser(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("user")
 	var req struct {
 		Role     string `json:"role"`
 		Password string `json:"password"`
 		Disabled bool   `json:"disabled"`
+
+		Clusters map[string]string `json:"clusters"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<12)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<18)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
@@ -563,7 +579,7 @@ func (s *Server) putUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, ok := Roles[req.Role]; !ok {
-		writeErr(w, http.StatusBadRequest, errors.New("role must be viewer, auditor, operator, dba or admin"))
+		writeErr(w, http.StatusBadRequest, errors.New("role must be none, viewer, auditor, operator, dba or admin"))
 		return
 	}
 	if req.Password != "" {
@@ -573,10 +589,15 @@ func (s *Server) putUser(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	src := "local"
+	var had map[string]string
 	if old, err := s.Store.GetUser(r.Context(), name); err == nil {
-		src = old.Source
+		src, had = old.Source, old.Clusters
 	}
-	if err := s.Store.PutUser(r.Context(), store.User{Name: name, Role: req.Role, Disabled: req.Disabled, Source: src}, req.Password, actor(r)); err != nil {
+	if err := s.checkClusterRoles(r.Context(), req.Clusters, had); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := s.Store.PutUser(r.Context(), store.User{Name: name, Role: req.Role, Disabled: req.Disabled, Source: src, Clusters: req.Clusters}, req.Password, actor(r)); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
@@ -635,6 +656,9 @@ func (s *Server) registerAuthRoutes(api *http.ServeMux) {
 	api.HandleFunc("PUT /api/v1/users/{user}", s.putUser)
 	api.HandleFunc("DELETE /api/v1/users/{user}", s.deleteUser)
 	api.HandleFunc("POST /api/v1/users/{user}/reset-totp", s.resetTOTP)
+	api.HandleFunc("GET /api/v1/clusters/{name}/access", s.listAccess)
+	api.HandleFunc("PUT /api/v1/clusters/{name}/access/{user}", s.putAccess)
+	api.HandleFunc("DELETE /api/v1/clusters/{name}/access/{user}", s.deleteAccess)
 	api.HandleFunc("GET /api/v1/sessions", s.allSessions)
 	api.HandleFunc("DELETE /api/v1/sessions/{id}", s.deleteAnySession)
 	api.HandleFunc("GET /api/v1/settings/{setting}", s.getSetting)

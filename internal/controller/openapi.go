@@ -50,23 +50,27 @@ var routeDocs = map[string]routeDoc{
 	"POST /api/v1/login": {Tag: "access", Summary: "Sign in", Public: true,
 		Desc: "Returns a session bearer value. Answers 401 with `totp_required: true` when a TOTP code is needed, 429 while the account is locked.",
 		Body: "`{user, password, code?}`"},
-	"GET /api/v1/me":                       {Tag: "access", Summary: "The caller: user, role, permissions, four-eyes state"},
-	"POST /api/v1/logout":                  {Tag: "access", Summary: "End the own session"},
-	"POST /api/v1/me/password":             {Tag: "access", Summary: "Change the own password", Body: "`{current, new}` (12 characters at least)"},
-	"POST /api/v1/me/totp":                 {Tag: "access", Summary: "Start TOTP enrollment; the secret and otpauth URI are shown once"},
-	"POST /api/v1/me/totp/confirm":         {Tag: "access", Summary: "Turn TOTP on with a code", Body: "`{code}`"},
-	"GET /api/v1/me/sessions":              {Tag: "access", Summary: "Own sessions and API tokens"},
-	"POST /api/v1/me/tokens":               {Tag: "access", Summary: "Create an API token (shown once)", Body: "`{name, days}` (365 days at most)"},
-	"DELETE /api/v1/me/sessions/{id}":      {Tag: "access", Summary: "Revoke an own session or token"},
-	"GET /api/v1/users":                    {Tag: "access", Summary: "Every panel user", Out: []store.User{}},
-	"PUT /api/v1/users/{user}":             {Tag: "access", Summary: "Create or change a user", Body: "`{role, password?, disabled?}`; disabling ends the user's sessions"},
-	"DELETE /api/v1/users/{user}":          {Tag: "access", Summary: "Delete a user"},
-	"POST /api/v1/users/{user}/reset-totp": {Tag: "access", Summary: "Turn a user's TOTP off"},
-	"GET /api/v1/sessions":                 {Tag: "access", Summary: "Every session and token"},
-	"DELETE /api/v1/sessions/{id}":         {Tag: "access", Summary: "Revoke any session or token"},
-	"GET /api/v1/settings/{setting}":       {Tag: "access", Summary: "Read a setting (`ldap`, `bootstrap_token_disabled`); write-only secrets are left out"},
-	"PUT /api/v1/settings/{setting}":       {Tag: "access", Summary: "Change a setting", Body: "`ldap`: the LDAP configuration; `bootstrap_token_disabled`: `{\"value\": \"true\"}`"},
-	"POST /api/v1/settings/ldap/test":      {Tag: "access", Summary: "Test the LDAP connection, or a user's role, without saving", Body: "the LDAP configuration and optionally `{user, password}`"},
+	"GET /api/v1/me":                     {Tag: "access", Summary: "The caller: user, role, permissions, four-eyes state"},
+	"POST /api/v1/logout":                {Tag: "access", Summary: "End the own session"},
+	"POST /api/v1/me/password":           {Tag: "access", Summary: "Change the own password", Body: "`{current, new}` (12 characters at least)"},
+	"POST /api/v1/me/totp":               {Tag: "access", Summary: "Start TOTP enrollment; the secret and otpauth URI are shown once"},
+	"POST /api/v1/me/totp/confirm":       {Tag: "access", Summary: "Turn TOTP on with a code", Body: "`{code}`"},
+	"GET /api/v1/me/sessions":            {Tag: "access", Summary: "Own sessions and API tokens"},
+	"POST /api/v1/me/tokens":             {Tag: "access", Summary: "Create an API token (shown once)", Body: "`{name, days}` (365 days at most)"},
+	"DELETE /api/v1/me/sessions/{id}":    {Tag: "access", Summary: "Revoke an own session or token"},
+	"GET /api/v1/clusters/{name}/access": {Tag: "access", Summary: "Everyone who can reach a cluster, with the role on it and on all clusters", Out: []ClusterAccess{}},
+	"PUT /api/v1/clusters/{name}/access/{user}": {Tag: "access", Summary: "Give a panel user a role on one cluster", Body: "`{role}`: viewer, auditor, operator, dba or admin",
+		Desc: "An admin of the cluster can do this. Roles on all clusters and on other clusters do not change."},
+	"DELETE /api/v1/clusters/{name}/access/{user}": {Tag: "access", Summary: "Take a user's role on one cluster away"},
+	"GET /api/v1/users":                            {Tag: "access", Summary: "Every panel user", Out: []store.User{}},
+	"PUT /api/v1/users/{user}":                     {Tag: "access", Summary: "Create or change a user", Body: "`{role, password?, disabled?, clusters?}`; `role` holds on all clusters (`none` for a user of single clusters), `clusters` maps cluster names to roles and replaces the list when given; disabling ends the user's sessions"},
+	"DELETE /api/v1/users/{user}":                  {Tag: "access", Summary: "Delete a user"},
+	"POST /api/v1/users/{user}/reset-totp":         {Tag: "access", Summary: "Turn a user's TOTP off"},
+	"GET /api/v1/sessions":                         {Tag: "access", Summary: "Every session and token"},
+	"DELETE /api/v1/sessions/{id}":                 {Tag: "access", Summary: "Revoke any session or token"},
+	"GET /api/v1/settings/{setting}":               {Tag: "access", Summary: "Read a setting (`ldap`, `bootstrap_token_disabled`); write-only secrets are left out"},
+	"PUT /api/v1/settings/{setting}":               {Tag: "access", Summary: "Change a setting", Body: "`ldap`: the LDAP configuration; `bootstrap_token_disabled`: `{\"value\": \"true\"}`"},
+	"POST /api/v1/settings/ldap/test":              {Tag: "access", Summary: "Test the LDAP connection, or a user's role, without saving", Body: "the LDAP configuration and optionally `{user, password}`"},
 	"GET /api/v1/approvals": {Tag: "approvals", Summary: "Requests held for a second approver", Query: []string{"status: pending | approved | rejected | ..."},
 		Out: []store.Approval{}},
 	"GET /api/v1/approvals/{id}":          {Tag: "approvals", Summary: "One held request with its stored body", Out: store.Approval{}},
@@ -264,7 +268,8 @@ func OpenAPI(version string) map[string]any {
 			"title":   "PGForge controller API",
 			"version": version,
 			"description": "Every /api route except POST /api/v1/login needs `Authorization: Bearer <value>` (a session, an API token or the bootstrap token). " +
-				"`x-pgforge-permission` is the permission a route needs; routes with `x-pgforge-four-eyes` may answer 202 and wait for a second approver. " +
+				"`x-pgforge-permission` is the permission a route needs and `x-pgforge-scope` where it must hold: on the cluster in the path (`cluster`), on every cluster (`all-clusters`), or on some cluster (`any-cluster`; `filtered` leaves out what belongs to clusters the caller may not see). A cluster the caller may not read answers 404. " +
+				"routes with `x-pgforge-four-eyes` may answer 202 and wait for a second approver. " +
 				"Changes need `X-PGForge-Reason`; optimistic locking uses `If-Match: <base version>`.",
 		},
 		"servers":    []map[string]string{{"url": "/"}},
@@ -343,8 +348,9 @@ func (d routeDoc) operation(pattern, method, path string, comps schemaSet) map[s
 		op["security"] = []any{}
 	} else {
 		resp["401"] = map[string]any{"description": "No or an invalid bearer value", "content": errRef}
-		resp["403"] = map[string]any{"description": "The role lacks the permission", "content": errRef}
+		resp["403"] = map[string]any{"description": "The caller lacks the permission", "content": errRef}
 		op["x-pgforge-permission"] = RoutePermission(pattern)
+		op["x-pgforge-scope"] = scopeOf(pattern).String()
 	}
 	if _, ok := fourEyesRules[pattern]; ok {
 		op["x-pgforge-four-eyes"] = true

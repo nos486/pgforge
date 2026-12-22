@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -112,15 +113,20 @@ func (s *Server) PlanGitOps(ctx context.Context, files []gitops.File, source str
 		}
 	}
 	sort.Strings(out.NotInGit)
-	for _, c := range out.Clusters {
+	out.count()
+	return out, nil
+}
+
+// count sets Pending and Blocked from the clusters.
+func (p *GitOpsPlan) count() {
+	for _, c := range p.Clusters {
 		switch {
 		case c.Status == GitOpsBlocked || c.Status == GitOpsInvalid:
-			out.Blocked = true
+			p.Blocked = true
 		case c.Pending():
-			out.Pending++
+			p.Pending++
 		}
 	}
-	return out, nil
 }
 
 func (s *Server) planClusterFile(ctx context.Context, f gitops.File) ClusterPlan {
@@ -207,6 +213,7 @@ func (s *Server) gitopsPlan(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	p = limitGitOps(r, p, true)
 	if r.URL.Query().Get("format") == "markdown" {
 		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 		_, _ = io.WriteString(w, p.Markdown())
@@ -406,6 +413,19 @@ func (s *Server) getGitOps(w http.ResponseWriter, r *http.Request) {
 	}
 	st := s.gitops.get()
 	st.Enabled, st.Repo, st.Mode = true, s.GitOps.Repo, s.gitopsMode()
+	if p := principalOf(r); p != nil && !p.Can(PermRead) {
+		if st.Plan != nil {
+			pl := limitGitOps(r, *st.Plan, false)
+			st.Plan = &pl
+		}
+		if st.Error != "" { // it may name other clusters
+			st.Error = "the last check failed; ask an administrator of all clusters"
+		}
+		st.Stored = slices.DeleteFunc(slices.Clone(st.Stored), func(v string) bool { // "cluster vN"
+			name, _, _ := strings.Cut(v, " ")
+			return !sees(r, name)
+		})
+	}
 	writeJSON(w, http.StatusOK, st)
 }
 

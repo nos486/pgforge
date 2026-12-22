@@ -351,7 +351,7 @@ func (s *Server) tune(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listClusters(w http.ResponseWriter, r *http.Request) {
-	l, err := s.Store.ListClusters(r.Context())
+	l, err := s.visibleClusters(r)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -394,6 +394,16 @@ func (s *Server) putCluster(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusPreconditionRequired, errors.New("If-Match with the base version is required"))
 		return
+	}
+	if p := principalOf(r); p != nil && !p.Can(PermConfigEdit) {
+		prev, err := s.loadSpec(r.Context(), name)
+		if err == nil {
+			err = s.checkSpecAccess(r.Context(), p, prev, c)
+		}
+		if err != nil {
+			writeAccessErr(w, err)
+			return
+		}
 	}
 	drFs, drText, code, err := s.prepareDRSpec(r.Context(), c, base)
 	if err != nil {
