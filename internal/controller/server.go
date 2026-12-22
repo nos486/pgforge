@@ -21,6 +21,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/nos486/pgforge/internal/ca"
 	"github.com/nos486/pgforge/internal/catalog"
 	"github.com/nos486/pgforge/internal/compat"
 	"github.com/nos486/pgforge/internal/ctlbackup"
@@ -52,6 +53,8 @@ type Server struct {
 	ConfigOptions pgconfig.Options
 	// BackupPoll is how often a backup job polls the repository host.
 	BackupPoll time.Duration
+	// CA is the internal CA; certificate re-issue needs it.
+	CA *ca.CA
 	// AuditExport ships the audit log to syslog/SIEM; nil disables it.
 	AuditExport *siem.Shipper
 	// Clock replaces time.Now in tests of maintenance windows.
@@ -135,6 +138,10 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/clusters/{name}/metrics", s.getMetrics)
 	api.HandleFunc("GET /api/v1/clusters/{name}/correlation", s.getCorrelation)
 	api.HandleFunc("GET /api/v1/clusters/{name}/correlation/{job}", s.getCorrelationOne)
+	api.HandleFunc("GET /api/v1/clusters/{name}/secrets", s.getSecrets)
+	api.HandleFunc("POST /api/v1/clusters/{name}/secrets/{secret}/rotate", s.rotateSecret)
+	api.HandleFunc("GET /api/v1/clusters/{name}/certs", s.getCerts)
+	api.HandleFunc("POST /api/v1/clusters/{name}/certs/reissue", s.reissueCerts)
 	api.HandleFunc("GET /api/v1/clusters/{name}/queries", s.getQueries)
 	api.HandleFunc("POST /api/v1/clusters/{name}/queries/reset", s.resetQueries)
 	api.HandleFunc("GET /api/v1/templates", s.listTemplates)

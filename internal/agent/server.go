@@ -254,6 +254,7 @@ func (s *Server) Handler() http.Handler {
 	s.vaultRoutes(mux)
 	s.upgradeRoutes(mux)
 	s.metricsRoutes(mux)
+	s.rotateRoutes(mux)
 	s.queryRoutes(mux)
 	return requireController(mux)
 }

@@ -5,7 +5,6 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
@@ -64,7 +63,9 @@ func run() error {
 	if !pool.AppendCertsFromPEM(caPEM) {
 		return errors.New("invalid ca.crt")
 	}
-	cert, err := tls.LoadX509KeyPair(*certDir+"/agent.crt", *certDir+"/agent.key")
+	// The certificate is read again when a re-issue replaces the files.
+	certs := &agent.CertReloader{CertFile: *certDir + "/agent.crt", KeyFile: *certDir + "/agent.key"}
+	cert, err := certs.Load()
 	if err != nil {
 		return err
 	}
@@ -88,7 +89,9 @@ func run() error {
 	}
 	srv.Guard = &agent.DiskGuard{X: agent.OSExec{}, Root: *filesRoot, Log: log}
 	srv.Backup = &agent.Backup{X: agent.OSExec{}, Root: *filesRoot, Log: log, Hold: srv.Guard.Engaged}
-	hs := &http.Server{Addr: *listen, Handler: srv.Handler(), TLSConfig: agent.TLSConfig(cert, pool), ReadHeaderTimeout: 10 * time.Second}
+	tlsCfg := agent.TLSConfig(*cert, pool)
+	tlsCfg.Certificates, tlsCfg.GetCertificate = nil, certs.GetCertificate
+	hs := &http.Server{Addr: *listen, Handler: srv.Handler(), TLSConfig: tlsCfg, ReadHeaderTimeout: 10 * time.Second}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

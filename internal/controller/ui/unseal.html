@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PGForge: sealed</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <h1>PGForge</h1>
+  <span>sealed</span>
+</header>
+<main>
+  <section>
+    <h2>The controller is sealed</h2>
+    <p class="muted">The master key that protects every cluster secret is encrypted with a passphrase. Enter it to start the controller. Clusters keep running while the controller is sealed.</p>
+    <form id="unsealForm" class="row">
+      <label for="passphrase">Passphrase</label>
+      <input id="passphrase" type="password" autocomplete="off" size="40" autofocus>
+      <button id="unseal" type="submit">Unseal</button>
+      <span id="unsealMsg" class="muted"></span>
+    </form>
+  </section>
+</main>
+<script src="unseal.js"></script>
+</body>
+</html>

@@ -5,6 +5,7 @@
 //	pgforge render           render every /app file of a cluster spec
 //	pgforge tune             RAM-based PostgreSQL starting values (plan §10)
 //	pgforge compat check     validate compat.yaml / a host OS
+//	pgforge keys seal        seal the master key with a passphrase
 //	pgforge ca init|issue    internal certificate authority
 //	pgforge catalog gen|build  parameter catalog from pg_settings
 //	pgforge bundle keygen|build|verify  signed offline bundle (plan §13)
@@ -84,6 +85,8 @@ func main() {
 		err = cmdExport(args)
 	case "compat":
 		err = cmdCompat(args)
+	case "keys":
+		err = cmdKeys(args)
 	case "ca":
 		err = cmdCA(args)
 	case "catalog":
@@ -161,6 +164,8 @@ Commands:
                             (apply, config and restart talk to the controller:
                             -server URL -token T -cacert FILE, or PGFORGE_SERVER/TOKEN/CACERT)
   compat check [-f compat.yaml] [-os ID -os-version V -arch A]
+  keys status|seal|change-passphrase -data DIR
+                            seal the master key with a passphrase (unseal at start)
   ca init -dir DIR          create the internal CA
   ca issue -dir DIR -cn NAME [-ip IP,...] [-dns N,...] [-usage server|client|both] -out PREFIX
   catalog gen -image IMG -o FILE     dump pg_settings from an image and build the catalog
@@ -190,6 +195,7 @@ func cmdServe(args []string) error {
 	tlsKey := fs.String("tls-key", "", "TLS key")
 	driftEvery := fs.Duration("drift-interval", 5*time.Minute, "how often every cluster is checked for configuration drift (0 disables)")
 	cbf := ctlBackupFlags(fs)
+	unsealFile := fs.String("unseal-passphrase-file", "", "passphrase of sealed keys (default $PGFORGE_UNSEAL_PASSPHRASE; without either, a sealed controller waits for an unseal in the panel)")
 	var ae auditExportFlags
 	ae.register(fs)
 	fs.Parse(args)
@@ -199,12 +205,6 @@ func cmdServe(args []string) error {
 	if err != nil {
 		return err
 	}
-	st, err := store.Open(*dataDir)
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-
 	cats := map[int]*catalog.Catalog{}
 	if m, _ := filepath.Glob(filepath.Join(*catalogDir, "pg*.json")); len(m) > 0 {
 		for _, p := range m {
@@ -216,6 +216,9 @@ func cmdServe(args []string) error {
 		}
 	}
 
+	if err := os.MkdirAll(*dataDir, 0o700); err != nil {
+		return err
+	}
 	token, err := bootstrapToken(*dataDir, log)
 	if err != nil {
 		return err
@@ -228,28 +231,45 @@ func cmdServe(args []string) error {
 	if err != nil {
 		return err
 	}
-	srv := &controller.Server{Store: st, Compat: cf, Catalogs: cats, Token: token, Version: version.Version, Log: log,
-		Connect: func(c *spec.Cluster) (*orchestrator.Conn, error) {
-			return orchestrator.Connect(c, root)
-		}}
-	if srv.CtlBackup, err = cbf.scheduler(st, *dataDir, filepath.Dir(*compatPath), srv, log); err != nil {
-		return err
-	}
-	if srv.AuditExport, err = ae.shipper(st, log); err != nil {
-		return err
-	}
-	hs := &http.Server{Addr: *listen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
-
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	go srv.DriftLoop(ctx, *driftEvery)
-	go srv.SchedulerLoop(ctx, 30*time.Second)
-	go srv.VaultSyncLoop(ctx, cbf.stateSync)
-	if srv.CtlBackup != nil && cbf.at != "off" {
-		go srv.CtlBackup.Loop(ctx)
+	build := func(st *store.Store) (http.Handler, error) {
+		srv := &controller.Server{Store: st, Compat: cf, Catalogs: cats, Token: token, Version: version.Version, Log: log, CA: root,
+			Connect: func(c *spec.Cluster) (*orchestrator.Conn, error) {
+				return orchestrator.Connect(c, root)
+			}}
+		var err error
+		if srv.CtlBackup, err = cbf.scheduler(st, *dataDir, filepath.Dir(*compatPath), srv, log); err != nil {
+			return nil, err
+		}
+		if srv.AuditExport, err = ae.shipper(st, log); err != nil {
+			return nil, err
+		}
+		go srv.DriftLoop(ctx, *driftEvery)
+		go srv.SchedulerLoop(ctx, 30*time.Second)
+		go srv.VaultSyncLoop(ctx, cbf.stateSync)
+		if srv.CtlBackup != nil && cbf.at != "off" {
+			go srv.CtlBackup.Loop(ctx)
+		}
+		go srv.CorrelateLoop(ctx, time.Minute)
+		go srv.AuditExport.Run(ctx)
+		return srv.Handler(), nil
 	}
-	go srv.CorrelateLoop(ctx, time.Minute)
-	go srv.AuditExport.Run(ctx)
+	var handler http.Handler
+	st, err := openStore(*dataDir, *unsealFile)
+	switch {
+	case err == nil:
+		defer st.Close()
+		if handler, err = build(st); err != nil {
+			return err
+		}
+	case errors.Is(err, store.ErrSealed):
+		log.Warn("the master key is sealed: enter the passphrase in the panel or POST /api/v1/unseal")
+		handler = &controller.UnsealGate{Dir: *dataDir, Log: log, Open: build}
+	default:
+		return err
+	}
+	hs := &http.Server{Addr: *listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

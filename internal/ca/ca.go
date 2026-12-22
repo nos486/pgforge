@@ -223,3 +223,16 @@ func randSerial() (*big.Int, error) {
 func pemBlock(typ string, der []byte) []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: typ, Bytes: der})
 }
+
+// Serial returns the hex serial number of the first certificate in certPEM.
+func Serial(certPEM []byte) (string, error) {
+	b, _ := pem.Decode(certPEM)
+	if b == nil {
+		return "", errors.New("ca: invalid PEM")
+	}
+	c, err := x509.ParseCertificate(b.Bytes)
+	if err != nil {
+		return "", err
+	}
+	return c.SerialNumber.Text(16), nil
+}

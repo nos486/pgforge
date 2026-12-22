@@ -49,6 +49,19 @@ var fourEyesRules = map[string]fourEyesRule{
 		return true, fmt.Sprintf("upgrade %s to PostgreSQL %d", r.PathValue("name"), b.To)
 	},
 	"POST /api/v1/clusters/{name}/upgrade/rollback": always("roll back the major upgrade of (writes since the upgrade are lost)"),
+	"POST /api/v1/clusters/{name}/secrets/{secret}/rotate": func(s *Server, r *http.Request, _ []byte) (bool, string) {
+		if r.PathValue("secret") == "all" {
+			return true, "rotate every managed secret of " + r.PathValue("name")
+		}
+		return false, ""
+	},
+	"POST /api/v1/clusters/{name}/certs/reissue": func(s *Server, r *http.Request, body []byte) (bool, string) {
+		var req ReissueRequest
+		if json.Unmarshal(body, &req) == nil && req.All {
+			return true, "re-issue every certificate of " + r.PathValue("name")
+		}
+		return false, ""
+	},
 	"POST /api/v1/clusters/{name}/members/{member}/reinit": func(s *Server, r *http.Request, _ []byte) (bool, string) {
 		return true, "reinitialize " + r.PathValue("member") + " of " + r.PathValue("name") + " from the primary"
 	},
