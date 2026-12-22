@@ -1,0 +1,40 @@
+# Documentation
+
+**Install and keep it running**
+
+- [Install, update and recover](offline.md), with or without internet
+- [Bring back a lost controller](controller-recovery.md)
+- [A standby controller](controller-standby.md)
+- [Users and access](access.md)
+- [SELinux and firewalld](selinux-firewalld.md)
+
+**Databases**
+
+- [Migrate from another PostgreSQL server](migration.md)
+- [Database browser](database-browser.md)
+- [Extensions](extensions.md)
+- [Memory and connections per server](server-settings.md)
+- [One address for several clusters](shared-address.md)
+
+**Protection**
+
+- [Second backup location](backup-repo2.md)
+- [Backups of tables and databases](backup-tables-databases.md)
+- [Backups of several clusters on one server](backup-several-clusters.md)
+- [Second site and DR drills](dr-site.md)
+- [Replicas on weak networks](weak-network.md)
+- [Testing certificate renewal in a lab](cert-renewal-lab.md)
+
+**Monitoring and integration**
+
+- [Monitoring, alerts and logs](monitoring.md)
+- [Runbooks, one per alert](runbooks/README.md)
+- [API and command line](api.md)
+- [GitOps with cluster.yaml](gitops.md)
+- [Audit export to a SIEM](audit-siem.md)
+
+**The project**
+
+- [Architecture](architecture.md)
+- [Development and testing](development.md)
+- [Roadmap](ROADMAP.md)

@@ -3,9 +3,6 @@
 PGForge installs from one file: load it into Docker, start it, and the panel comes up with every image
 the clusters need. The other servers get everything from there.
 
-> The installation from one file is new and still being tested on real servers. Until this note is gone, use
-> [the folder with `install.sh`](#servers-without-docker) for production; it is tested.
-
 ## 1. Build the file (with internet)
 
 A Mac or a Linux machine with Docker, git and make, and about 40 GB of free disk. The result is for
