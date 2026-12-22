@@ -3,6 +3,7 @@
 // editor (change set -> Plan -> Apply), job progress and version history.
 const tokenKey = "pgforge.token";
 const $ = (id) => document.getElementById(id);
+let selectSeq = 0;
 let cluster = null;       // selected cluster row
 let catalog = null;       // parameter catalog of the cluster's PG major
 let plannedBase = 0;      // base version the shown plan was computed on
@@ -15,7 +16,19 @@ function el(tag, text, cls) {
   return e;
 }
 
+// api calls the controller. An answer about the open cluster that comes after
+// the user has moved to another one is dropped, so that it is never shown (and
+// acted on) as the new cluster's: its caller just never goes on.
 async function api(method, path, body, headers, signal) {
+  const own = method === "GET" && cluster && path.startsWith(base("/")) ? cluster.name : null;
+  try {
+    return await apiCall(method, path, body, headers, signal);
+  } finally {
+    if (own !== null && cluster.name !== own) await new Promise(() => {});
+  }
+}
+
+async function apiCall(method, path, body, headers, signal) {
   const h = Object.assign({ Authorization: "Bearer " + (sessionStorage.getItem(tokenKey) || "") }, headers || {});
   const opt = { method, headers: h, signal };
   if (body !== undefined) {
@@ -73,7 +86,10 @@ async function loadClusters() {
 }
 
 async function selectCluster(name) {
-  cluster = await api("GET", "/api/v1/clusters/" + encodeURIComponent(name));
+  const seq = ++selectSeq;
+  const c = await api("GET", "/api/v1/clusters/" + encodeURIComponent(name));
+  if (seq !== selectSeq) return; // the user has picked another one meanwhile
+  cluster = c;
   $("clusterVer").textContent = "version " + cluster.version + ", updated " + new Date(cluster.updated_at).toLocaleString();
   catalog = null;
   $("paramHint").textContent = "";

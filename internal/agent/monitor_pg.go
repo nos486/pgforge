@@ -94,7 +94,7 @@ func (m *Monitor) postgres(ctx context.Context, p *promText) {
 	if u, err := walFS(m.Root, statfs); err == nil {
 		g("wal_fs_size_bytes", "Size of the filesystem that holds pg_wal.", float64(u.SizeBytes))
 	}
-	if s.ArchiveOn {
+	if s.ArchiveOn && !s.InRecovery { // a replica archives nothing: what a rewind left waits for a promotion
 		g("archive_ready_files", "WAL files waiting to be archived.", s.ArchiveReady)
 		g("archive_oldest_ready_seconds", "How long the oldest of them has waited.", s.ArchiveOldest)
 	}

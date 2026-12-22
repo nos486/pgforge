@@ -22,6 +22,7 @@ async function loadExtPage() {
     // Another cluster: nothing of the last one stays. A reload of the same
     // one (a job ended, a version was stored) keeps an open panel.
     extFor = cluster.name;
+    $("extFind").disabled = false;
     ext = extResult = null;
     extClose();
     $("extMore").hidden = true;
