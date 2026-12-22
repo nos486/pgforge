@@ -182,6 +182,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/clusters/{name}/activity", s.getActivity)
 	api.HandleFunc("POST /api/v1/clusters/{name}/activity/{pid}/{action}", s.signalSession)
 	api.HandleFunc("GET /api/v1/clusters/{name}/wal", s.getWAL)
+	api.HandleFunc("GET /api/v1/clusters/{name}/replication", s.getReplication)
+	api.HandleFunc("PUT /api/v1/clusters/{name}/replication", s.putReplication)
 	api.HandleFunc("GET /api/v1/clusters/{name}/diskguard", s.getDiskGuard)
 	api.HandleFunc("GET /api/v1/clusters/{name}/metrics", s.getMetrics)
 	api.HandleFunc("GET /api/v1/clusters/{name}/prometheus/{path...}", s.getPrometheus)

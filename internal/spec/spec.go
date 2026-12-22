@@ -55,6 +55,10 @@ type Server struct {
 	NoLoadBalance    bool `yaml:"noloadbalance,omitempty" json:"noloadbalance,omitempty"`
 	NoSync           bool `yaml:"nosync,omitempty" json:"nosync,omitempty"`
 	FailoverPriority int  `yaml:"failover_priority,omitempty" json:"failover_priority,omitempty"`
+	// WeakNetwork marks a database server behind a poor link (another
+	// datacenter): it never confirms commits as a synchronous standby and is
+	// never promoted automatically (replication.go).
+	WeakNetwork bool `yaml:"weak_network,omitempty" json:"weak_network,omitempty"`
 	// EtcdJoin marks an etcd member that joined a running etcd cluster
 	// (initial-cluster-state: existing). PGForge sets it when it adds the
 	// member (plan §11.12); a member of the first cluster leaves it unset.
@@ -196,6 +200,10 @@ type Backup struct {
 	CompressLevel       int    `yaml:"compress_level" json:"compress_level"`
 	RepoPath            string `yaml:"repo_path" json:"repo_path"`
 	CipherRequired      bool   `yaml:"cipher" json:"cipher"`
+	// WithoutRepository accepts a cluster that has no repository host: no
+	// backups, no point-in-time restore, and a replica that falls behind
+	// max_slot_wal_keep_size must be rebuilt.
+	WithoutRepository bool `yaml:"without_repository,omitempty" json:"without_repository,omitempty"`
 	// Repo2 is the optional second repository (MinIO or external S3).
 	Repo2 Repo2 `yaml:"repo2,omitempty" json:"repo2,omitzero"`
 }
@@ -521,7 +529,7 @@ func (c *Cluster) ApplyDefaults() {
 	setInt(&pt.RetryTimeout, 10)
 	setInt(&pt.PrimaryStartTimeout, 300)
 	setInt(&pt.PrimaryStopTimeout, 60)
-	setStr(&pt.MemberSlotsTTL, "30min")
+	setStr(&pt.MemberSlotsTTL, DefaultMemberSlotsTTL)
 	setStr(&pt.LogLevel, "INFO")
 	pb := &c.PgBouncer
 	setStr(&pb.PoolMode, "transaction")
@@ -800,8 +808,13 @@ func (c *Cluster) Validate() []Finding {
 			add(Blocker, "backup."+name, "%v", err)
 		}
 	}
-	if len(repo) == 0 && !lab {
-		add(Blocker, "repo.count", "a pgBackRest repository host is required")
+	switch {
+	case len(repo) == 0 && c.Backup.WithoutRepository:
+		add(Warning, "repo.count", "no backup repository: there are no backups and no point-in-time restore, and a replica that falls behind the WAL limit must be rebuilt from the primary")
+	case len(repo) == 0 && !lab:
+		add(Blocker, "repo.count", "a pgBackRest repository host is required (or set backup.without_repository to run without backups)")
+	case len(repo) > 0 && c.Backup.WithoutRepository:
+		add(Blocker, "repo.count", "backup.without_repository is set but %q has the repo role", repo[0].Name)
 	}
 	for _, s := range repo {
 		if s.Has(RoleDB) && !lab {
@@ -850,6 +863,7 @@ func (c *Cluster) Validate() []Finding {
 		add(Warning, "watchdog", "watchdog is off: split-brain protection relies on Patroni alone")
 	}
 	c.validateComponents(add)
+	c.validateReplication(add)
 	c.validateTuning(add)
 	c.validateObjects(add)
 	c.validateChaos(add)
@@ -923,7 +937,7 @@ func gucName(s string) bool {
 func (c *Cluster) MinRAMMB() int {
 	m := 0
 	for _, s := range c.With(RoleDB) {
-		if s.NoFailover || s.RAMMB == 0 {
+		if !s.Promotable() || s.RAMMB == 0 {
 			continue
 		}
 		if m == 0 || s.RAMMB < m {
@@ -937,7 +951,7 @@ func (c *Cluster) MinRAMMB() int {
 func (c *Cluster) MinCPUs() int {
 	m := 0
 	for _, s := range c.With(RoleDB) {
-		if s.NoFailover || s.CPUs == 0 {
+		if !s.Promotable() || s.CPUs == 0 {
 			continue
 		}
 		if m == 0 || s.CPUs < m {

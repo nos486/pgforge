@@ -15,6 +15,9 @@ When the retained WAL reaches `max_slot_wal_keep_size`, PostgreSQL invalidates t
 if it also reads the primary's archive (`dr.standby_of.archive`) it catches up from there,
 otherwise it must be rebuilt from scratch.
 
+A replica in the same cluster that loses its slot catches up from the backup repository. Without
+a repository it must be rebuilt. See [weak-network.md](../weak-network.md).
+
 ## Impact
 
 - No impact on clients of the primary site yet.
@@ -43,6 +46,8 @@ otherwise it must be rebuilt from scratch.
 
 ## Fix
 
+0. To win time, raise the limit under **Server settings → Replication and WAL**. The panel shows
+   how long the WAL still lasts and refuses a limit that does not fit the disks.
 1. Restore the link or start the DR site; the slot drains once the standby_leader streams again.
 2. If the DR site is intentionally down for longer than the budget allows, accept that the slot
    will be invalidated: the DR site then needs the archive (or a rebuild) when it comes back.
