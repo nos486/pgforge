@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -592,17 +593,32 @@ func (s *Server) serviceImages(ctx context.Context, c *spec.Cluster) ([]ServiceI
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	out := []ServiceImage{}
-	for _, sv := range c.Servers {
-		var running []agent.RunningImage
-		var rerr error = errors.New("agent connections are not configured")
-		if conn != nil {
-			if l, ok := conn.Nodes[sv.Name].(runningLister); ok {
-				running, rerr = l.RunningImages(ctx)
-			} else {
-				rerr = errors.New("the agent cannot report images; upgrade it")
-			}
+	type answer struct {
+		images []agent.RunningImage
+		err    error
+	}
+	answers := make([]answer, len(c.Servers))
+	var wg sync.WaitGroup
+	for i, sv := range c.Servers {
+		if conn == nil {
+			answers[i].err = errors.New("agent connections are not configured")
+			continue
 		}
+		l, ok := conn.Nodes[sv.Name].(runningLister)
+		if !ok {
+			answers[i].err = errors.New("the agent cannot report images; upgrade it")
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			answers[i].images, answers[i].err = l.RunningImages(ctx)
+		}()
+	}
+	wg.Wait()
+	out := []ServiceImage{}
+	for i, sv := range c.Servers {
+		running, rerr := answers[i].images, answers[i].err
 		for _, f := range files[sv.Name] {
 			project, ok := strings.CutSuffix(strings.TrimPrefix(f.Path, "/app/"), "/docker-compose.yml")
 			if !ok || project != agent.AgentProject && !agent.ManagedProject(project) {

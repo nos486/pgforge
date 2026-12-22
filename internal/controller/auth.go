@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nos486/pgforge/internal/ctlha"
+	"github.com/nos486/pgforge/internal/dialer"
 	"github.com/nos486/pgforge/internal/store"
 	"github.com/nos486/pgforge/internal/totp"
 )
@@ -329,7 +330,11 @@ func (s *Server) auth(api *http.ServeMux) http.Handler {
 			return
 		}
 		_, pattern := api.Handler(r)
-		r = r.WithContext(withPrincipal(r.Context(), p))
+		ctx := withPrincipal(r.Context(), p)
+		if r.Method == http.MethodGet || permFor(r.Method, pattern) == PermRead {
+			ctx = dialer.Read(ctx)
+		}
+		r = r.WithContext(ctx)
 		setPathValues(r, pattern)
 		if err := s.authorize(p, r, pattern); err != nil {
 			writeAccessErr(w, err)

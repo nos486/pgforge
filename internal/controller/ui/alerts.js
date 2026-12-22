@@ -16,6 +16,4 @@ async function loadAlerts() {
   }
 }
 setInterval(loadAlerts, MON_EVERY);
-window.addEventListener("hashchange", () => setTimeout(loadAlerts, 0));
 document.addEventListener("visibilitychange", loadAlerts);
-for (const id of ["viewSimple", "viewDetailed"]) $(id).addEventListener("click", () => setTimeout(loadAlerts, 0));

@@ -58,11 +58,9 @@ async function loadSession() {
   $("logoutBtn").hidden = me.kind === "bootstrap";
   $("accountBox").hidden = me.kind === "bootstrap";
   $("adminBox").hidden = !can("admin");
-  loadApprovals();
-  if (me.kind !== "bootstrap") loadAccount();
-  if (can("admin")) loadAdmin();
-  if (typeof loadRegistry === "function") loadRegistry();
+  loadApprovals(); // the number in the menu
 }
+setInterval(() => { if (!$("app").hidden && !document.hidden && !document.querySelector("dialog[open]")) loadApprovals(); }, 60e3);
 
 // ---- approvals ---------------------------------------------------------------
 
@@ -209,6 +207,7 @@ $("tokBtn").addEventListener("click", async () => {
 // ---- administration ----------------------------------------------------------
 
 async function loadAdmin() {
+  delete $("adminBox").dataset.typed;
   try {
     const users = await api("GET", "/api/v1/users");
     $("users").querySelector("tbody").replaceChildren(...users.map((u) => {

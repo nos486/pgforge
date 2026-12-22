@@ -261,7 +261,7 @@ async function loadDiskGuard() {
 
 function autoActivity() {
   clearInterval(actTimer);
-  actTimer = $("actAuto").checked ? setInterval(loadActivity, 5000) : null;
+  actTimer = $("actAuto").checked ? setInterval(() => { if ($("activity").offsetParent !== null && !document.hidden) loadActivity(); }, 5000) : null;
 }
 
 $("actNode").addEventListener("change", (e) => { actNode = e.target.value; loadActivity(); });

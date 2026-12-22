@@ -142,7 +142,3 @@ $("audClear").addEventListener("click", () => {
 $("audRefresh").addEventListener("click", () => loadAudit());
 $("audOlder").addEventListener("click", () => loadAudit(true));
 $("audDownload").addEventListener("click", downloadAudit);
-
-// The log is global, not per cluster: load it once the panel is shown.
-new MutationObserver(() => { if (!$("app").hidden && !$("audEntries").querySelector("tbody").children.length) loadAudit(); })
-  .observe($("app"), { attributes: true, attributeFilter: ["hidden"] });

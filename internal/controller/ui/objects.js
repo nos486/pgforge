@@ -5,8 +5,14 @@
 function objMsg(msg, cls) { $("objMsg").textContent = msg; $("objMsg").className = cls || "muted"; }
 
 async function loadObjects() {
-  $("objSecret").hidden = true;
-  fillObjectEditor();
+  $("objSecret").hidden = $("objSecret").dataset.cluster !== cluster.name; // shown once: only another cluster removes it
+  // The editor keeps what is typed until a new version is stored.
+  const box = $("objEdit"), version = cluster.name + "/" + cluster.version;
+  if (box.dataset.version !== version || !sectionOf("objItems").dataset.typed) {
+    fillObjectEditor();
+    box.dataset.version = version;
+    delete sectionOf("objItems").dataset.typed;
+  }
   const tb = $("objItems").querySelector("tbody");
   try {
     const r = await api("GET", base("/objects"));
@@ -43,6 +49,7 @@ async function rotatePassword(user) {
     if (!window.confirm("Set a new password for " + user + "? Applications using the old one stop connecting.")) return;
     const r = await api("POST", base("/users/" + encodeURIComponent(user) + "/password"), undefined, { "X-PGForge-Reason": why });
     $("objSecret").hidden = false;
+    $("objSecret").dataset.cluster = cluster.name;
     $("objSecret").textContent = "New password of " + r.user + " (shown once, copy it now): " + r.password;
   } catch (e) { objMsg(e.message, "err"); }
 }

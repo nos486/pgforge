@@ -10,6 +10,7 @@ import (
 
 	"github.com/nos486/pgforge/internal/agent"
 	"github.com/nos486/pgforge/internal/catalog"
+	"github.com/nos486/pgforge/internal/dialer"
 	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/patroni"
 	"github.com/nos486/pgforge/internal/render"
@@ -77,17 +78,16 @@ func (e *Executor) State(ctx context.Context) (*patroni.Cluster, error) { return
 
 // state reads GET /cluster from the first member that answers.
 func (e *Executor) state(ctx context.Context) (*patroni.Cluster, error) {
-	var last error
-	for _, s := range e.Cluster.With(spec.RoleDB) {
-		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		cl, err := e.Patroni.Cluster(cctx, e.base(s))
-		cancel()
-		if err == nil {
-			return cl, nil
-		}
-		last = err
+	dbs := e.Cluster.With(spec.RoleDB)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cl, err := dialer.First(ctx, len(dbs), func(ctx context.Context, i int) (*patroni.Cluster, error) {
+		return e.Patroni.Cluster(ctx, e.base(dbs[i]))
+	})
+	if err != nil {
+		return nil, noMember(err)
 	}
-	return nil, noMember(last)
+	return cl, nil
 }
 
 func (e *Executor) server(name string) (spec.Server, bool) {

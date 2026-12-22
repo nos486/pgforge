@@ -14,6 +14,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/nos486/pgforge/internal/dialer"
 	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/patroni"
 	"github.com/nos486/pgforge/internal/sizing"
@@ -317,63 +318,77 @@ func (s *Server) listNodes(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 	}
-	wg.Wait()
-
+	var (
+		members             *patroni.Cluster
+		etcd                []orchestrator.EtcdMember
+		patroniErr, etcdErr error
+	)
 	api := conn.Patroni
 	if api == nil && conn.HTTP != nil {
 		api = &patroni.Client{HTTP: conn.HTTP, Username: "patroni", Password: secrets["patroni_rest"]}
 	}
 	if api != nil {
-		var cl *patroni.Cluster
-		err := errors.New("no database server")
-		for _, sv := range c.With(spec.RoleDB) {
-			if cl, err = api.Cluster(ctx, fmt.Sprintf("https://%s:%d", sv.IP, c.Network.Ports.PatroniAPI)); err == nil {
-				break
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			dbs := c.With(spec.RoleDB)
+			members, patroniErr = dialer.First(ctx, len(dbs), func(ctx context.Context, i int) (*patroni.Cluster, error) {
+				return api.Cluster(ctx, fmt.Sprintf("https://%s:%d", dbs[i].IP, c.Network.Ports.PatroniAPI))
+			})
+		}()
+	}
+	voters := c.With(spec.RoleEtcd)
+	e := etcdClient(conn)
+	if e != nil && len(voters) > 0 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			etcd, etcdErr = dialer.First(ctx, len(voters), func(ctx context.Context, i int) ([]orchestrator.EtcdMember, error) {
+				return e.Members(ctx, fmt.Sprintf("https://%s:%d", voters[i].IP, c.Network.Ports.EtcdClient))
+			})
+		}()
+		for i := range views {
+			sv, _ := c.Server(views[i].Name)
+			if !sv.Has(spec.RoleEtcd) || conn.Probe == nil {
+				continue
 			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				code, body, err := conn.Probe.Get(ctx, fmt.Sprintf("https://%s:%d/health", sv.IP, c.Network.Ports.EtcdClient))
+				views[i].EtcdOK = err == nil && code == http.StatusOK && strings.Contains(string(body), `"health":"true"`)
+			}()
 		}
-		if err != nil {
-			out["patroni_error"] = err.Error()
-		} else {
-			for i := range views {
-				if m, ok := cl.Member(views[i].Name); ok {
-					views[i].Patroni = &m
-				}
+	}
+	wg.Wait()
+
+	if patroniErr != nil {
+		out["patroni_error"] = patroniErr.Error()
+	} else if members != nil {
+		for i := range views {
+			if m, ok := members.Member(views[i].Name); ok {
+				views[i].Patroni = &m
 			}
 		}
 	}
-	if e := etcdClient(conn); e != nil && len(c.With(spec.RoleEtcd)) > 0 {
-		var ms []orchestrator.EtcdMember
-		err := errors.New("no etcd member")
-		for _, sv := range c.With(spec.RoleEtcd) {
-			if ms, err = e.Members(ctx, fmt.Sprintf("https://%s:%d", sv.IP, c.Network.Ports.EtcdClient)); err == nil {
-				break
-			}
-		}
-		if err != nil {
-			out["etcd_error"] = err.Error()
-		} else {
-			var unknown []orchestrator.EtcdMember
-			for _, m := range ms {
-				found := false
-				for i := range views {
-					peer := fmt.Sprintf("https://%s:%d", views[i].IP, c.Network.Ports.EtcdPeer)
-					if m.Name == views[i].Name || slices.Contains(m.PeerURLs, peer) {
-						mm := m
-						views[i].Etcd, found = &mm, true
-					}
-				}
-				if !found {
-					unknown = append(unknown, m)
+	if etcdErr != nil {
+		out["etcd_error"] = etcdErr.Error()
+	} else if e != nil && len(voters) > 0 {
+		var unknown []orchestrator.EtcdMember
+		for _, m := range etcd {
+			found := false
+			for i := range views {
+				peer := fmt.Sprintf("https://%s:%d", views[i].IP, c.Network.Ports.EtcdPeer)
+				if m.Name == views[i].Name || slices.Contains(m.PeerURLs, peer) {
+					mm := m
+					views[i].Etcd, found = &mm, true
 				}
 			}
-			out["etcd_unknown_members"] = unknown
-		}
-		for i := range views {
-			if sv, _ := c.Server(views[i].Name); sv.Has(spec.RoleEtcd) && conn.Probe != nil {
-				code, body, err := conn.Probe.Get(ctx, fmt.Sprintf("https://%s:%d/health", sv.IP, c.Network.Ports.EtcdClient))
-				views[i].EtcdOK = err == nil && code == http.StatusOK && strings.Contains(string(body), `"health":"true"`)
+			if !found {
+				unknown = append(unknown, m)
 			}
 		}
+		out["etcd_unknown_members"] = unknown
 	}
 	writeJSON(w, http.StatusOK, out)
 }

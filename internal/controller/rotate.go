@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nos486/pgforge/internal/agent"
+	"github.com/nos486/pgforge/internal/dialer"
 	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/patroni"
 	"github.com/nos486/pgforge/internal/render"
@@ -263,7 +264,9 @@ func (s *Server) collectCerts(ctx context.Context, c *spec.Cluster, conn *orches
 				d, st := certStatus(ci.NotAfter, ci.IsCA, now)
 				nc.Certs = append(nc.Certs, CertStatus{Node: srv.Name, CertInfo: ci, DaysLeft: d, Status: st})
 			}
-			nc.Certs = append(nc.Certs, s.staleServices(cctx, c, srv, now)...)
+			if !dialer.Silent(err) { // a server that is off runs no service either
+				nc.Certs = append(nc.Certs, s.staleServices(cctx, c, srv, now)...)
+			}
 			out[i] = nc
 		}()
 	}

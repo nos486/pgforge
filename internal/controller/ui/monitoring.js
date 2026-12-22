@@ -308,6 +308,5 @@ for (const part of ["connections", "servers"]) {
   $("monRange-" + part).appendChild(pfRange((s) => { monRange[part] = s; loadMonitoring(); }, monRange[part]));
 }
 setInterval(loadMonitoring, MON_EVERY);
-window.addEventListener("hashchange", () => setTimeout(loadMonitoring, 0));
 document.addEventListener("visibilitychange", loadMonitoring);
-for (const id of ["viewSimple", "viewDetailed"]) $(id).addEventListener("click", () => setTimeout(loadMonitoring, 0));
+
