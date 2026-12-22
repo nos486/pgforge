@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PGForge: set up a cluster</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <h1>PGForge</h1>
+  <span>Set up a cluster</span>
+  <span class="spacer"></span>
+  <a href="./" class="hdr-link">Back to the panel</a>
+</header>
+<main class="setup">
+  <p id="needLogin" class="err" hidden>Sign in on the <a href="./">panel</a> first.</p>
+  <ol id="setupSteps" class="steps">
+    <li data-step="1">1. Servers</li>
+    <li data-step="2">2. Review</li>
+    <li data-step="3">3. Install</li>
+  </ol>
+
+  <section id="step1">
+    <h2>Which servers?</h2>
+    <p class="help">List the servers of the new cluster, and include the server this panel runs on. PGForge logs in to each one, looks at its size and system, and proposes what should run where. Nothing is changed on the servers in this step.</p>
+    <p id="editedBox" class="secret" hidden>You changed the layout in the detailed wizard. Enter the login and check the servers to continue with your version. <button id="dropEdited">Use the proposal instead</button></p>
+    <div class="grid">
+      <label for="suName">Cluster name</label>
+      <input id="suName" placeholder="main" autocomplete="off">
+      <span class="muted hint">Lower case letters, digits and dashes.</span>
+      <label for="suIPs">Server addresses</label>
+      <textarea id="suIPs" rows="6" placeholder="10.10.0.5&#10;10.10.0.11&#10;10.10.0.12&#10;10.10.0.13"></textarea>
+      <span class="muted hint">One IPv4 address per line, on the network the servers use to talk to each other. One server gives a test setup; three database servers plus the controller give a cluster that survives a failure.</span>
+      <label for="suUser">SSH user</label>
+      <input id="suUser" value="root" autocomplete="off">
+      <span class="muted hint">root, or a user that can run sudo without a password.</span>
+      <label for="suAuth">Log in with</label>
+      <select id="suAuth"><option value="password">a password</option><option value="key">a private key</option></select>
+      <label for="suPass" data-auth="password">Password</label>
+      <input id="suPass" data-auth="password" type="password" autocomplete="off">
+      <label for="suKey" data-auth="key">Private key</label>
+      <textarea id="suKey" data-auth="key" rows="4" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" autocomplete="off" spellcheck="false"></textarea>
+      <span class="muted hint">The login is used for this setup only. It is kept in memory until the setup ends and is never stored.</span>
+      <label for="suPort" data-detail>SSH port</label>
+      <input id="suPort" data-detail type="number" value="22" min="1" max="65535">
+    </div>
+    <div class="row">
+      <span id="probeMsg" class="muted"></span>
+      <span class="spacer"></span>
+      <button id="probeBtn" class="primary">Check the servers</button>
+    </div>
+    <table id="probeTable" hidden><thead><tr><th>Address</th><th>Name</th><th>System</th><th>CPUs</th><th>RAM</th><th>Result</th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <section id="step2" hidden>
+    <h2>Proposed layout</h2>
+    <p class="help">This is what PGForge will install. The reasons are listed below the table. If it looks right, install it; every choice can be changed later in the panel.</p>
+    <div class="grid" id="vipBox" hidden>
+      <label for="suVIP">Address for applications</label>
+      <input id="suVIP" placeholder="10.10.0.100" autocomplete="off">
+      <span class="muted hint">A free address in the servers' network. Applications connect to it, and it moves to a healthy load balancer by itself. Ask your network administrator for one that no machine uses.</span>
+    </div>
+    <table id="layout"><thead><tr><th>Server</th><th>Address</th><th>Size</th><th>Runs</th></tr></thead><tbody></tbody></table>
+    <h3>Why this layout</h3>
+    <ul id="notes" class="findings"></ul>
+    <h3 id="findHead" hidden>Checks</h3>
+    <ul id="suFindings" class="findings"></ul>
+    <details data-detail>
+      <summary>The full description (cluster.yaml)</summary>
+      <pre id="suYaml"></pre>
+    </details>
+    <div class="row">
+      <button id="back1">Back</button>
+      <button id="toWizard" title="Open the ten-step wizard with this layout to change roles, ports, backup, security and every other setting">Change the details</button>
+      <span id="reviewMsg" class="muted"></span>
+      <span class="spacer"></span>
+      <button id="installBtn" class="primary">Install</button>
+    </div>
+  </section>
+
+  <section id="step3" hidden>
+    <h2 id="instTitle">Installing</h2>
+    <p class="help">First every server is prepared: system settings, certificates and the PGForge agent. Then the services are installed and started in order. You can leave this page; the work continues and shows under Jobs and versions of the cluster.</p>
+    <p id="instMsg" class="muted"></p>
+    <table id="instServers"><thead><tr><th>Server</th><th>Prepare</th><th>Last step</th></tr></thead><tbody></tbody></table>
+    <h3>Install and start</h3>
+    <table id="instEvents"><thead><tr><th>Time</th><th>Step</th><th>Server</th><th>Status</th><th>Detail</th></tr></thead><tbody></tbody></table>
+    <div class="row">
+      <button id="back2" hidden>Back to the review</button>
+      <span class="spacer"></span>
+      <button id="retryBtn" class="primary" hidden>Try again</button>
+      <a id="openCluster" class="filebtn" hidden>Open the cluster</a>
+    </div>
+  </section>
+</main>
+<script src="setup.js"></script>
+</body>
+</html>

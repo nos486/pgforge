@@ -67,6 +67,8 @@ type Server struct {
 	HA *ControllerHA
 	// ChaosEnv replaces the live failover drill environment in tests.
 	ChaosEnv func(c *spec.Cluster) (chaos.Env, error)
+	// SetupDial replaces the SSH connection of the first setup in tests.
+	SetupDial SetupDialer
 	// GitOps turns on the poller of a local git repository; nil disables it.
 	GitOps *GitOpsConfig
 
@@ -98,6 +100,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/compat", s.getCompat)
 	api.HandleFunc("POST /api/v1/validate", s.validate)
 	api.HandleFunc("POST /api/v1/preview", s.preview)
+	api.HandleFunc("POST /api/v1/setup/probe", s.setupProbe)
+	api.HandleFunc("POST /api/v1/setup/propose", s.setupPropose)
+	api.HandleFunc("POST /api/v1/setup/install", s.setupInstall)
 	api.HandleFunc("GET /api/v1/tune", s.tune)
 	api.HandleFunc("GET /api/v1/clusters", s.listClusters)
 	api.HandleFunc("GET /api/v1/clusters/{name}", s.getCluster)
