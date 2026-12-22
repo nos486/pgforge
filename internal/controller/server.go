@@ -77,7 +77,10 @@ type Server struct {
 	// ExtensionHTTP reaches the APT repositories; nil uses the default client.
 	ExtensionHTTP *http.Client
 
-	exts     extensionState
+	exts extensionState
+	// MonitoringURLs are VictoriaMetrics and vmalert on this host.
+	MonitoringURLs MonitoringURLs
+
 	jobs     jobs
 	registry registryState
 	drift    driftCache
@@ -167,6 +170,11 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/clusters/{name}/timescale", s.getTimescale)
 	api.HandleFunc("POST /api/v1/clusters/{name}/timescale/jobs/{id}", s.timescaleJob)
 	api.HandleFunc("POST /api/v1/clusters/{name}/timescale/ops", s.timescaleOp)
+	api.HandleFunc("GET /api/v1/clusters/{name}/migration", s.getMigration)
+	api.HandleFunc("PUT /api/v1/clusters/{name}/migration/{source}", s.putMigrationSource)
+	api.HandleFunc("DELETE /api/v1/clusters/{name}/migration/{source}", s.deleteMigrationSource)
+	api.HandleFunc("POST /api/v1/clusters/{name}/migration/{source}/check", s.migrationCheck)
+	api.HandleFunc("POST /api/v1/clusters/{name}/migration/{source}/trial", s.migrationTrial)
 	api.HandleFunc("GET /api/v1/clusters/{name}/suggestions", s.getSuggestions)
 	api.HandleFunc("GET /api/v1/clusters/{name}/effective", s.getEffective)
 	api.HandleFunc("GET /api/v1/clusters/{name}/activity", s.getActivity)
@@ -174,6 +182,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/clusters/{name}/wal", s.getWAL)
 	api.HandleFunc("GET /api/v1/clusters/{name}/diskguard", s.getDiskGuard)
 	api.HandleFunc("GET /api/v1/clusters/{name}/metrics", s.getMetrics)
+	api.HandleFunc("GET /api/v1/clusters/{name}/prometheus/{path...}", s.getPrometheus)
+	api.HandleFunc("GET /api/v1/clusters/{name}/alerts", s.getClusterAlerts)
+	api.HandleFunc("GET /api/v1/alerts", s.getAlerts)
 	api.HandleFunc("GET /api/v1/clusters/{name}/correlation", s.getCorrelation)
 	api.HandleFunc("GET /api/v1/clusters/{name}/correlation/{job}", s.getCorrelationOne)
 	api.HandleFunc("GET /api/v1/clusters/{name}/secrets", s.getSecrets)
