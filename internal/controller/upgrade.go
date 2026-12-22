@@ -365,6 +365,10 @@ func (s *Server) upgradeRun(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("%s is not a database node", b.KeepReplica))
 		return
 	}
+	if sv, ok := uc.c.Server(b.KeepReplica); ok && !sv.Promotable() {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("%s may not become the primary (weak network or no failover), so it cannot be the way back", b.KeepReplica))
+		return
+	}
 	text, err := yaml.Marshal(next)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -435,11 +439,9 @@ func (s *Server) upgradeJob(uc *upgradeCtx, next *spec.Cluster, text string, b u
 		}
 		kept := b.KeepReplica
 		if kept == "" {
-			for _, sv := range dbs {
-				if sv.Name != leader.Name {
-					kept = sv.Name
-					break
-				}
+			kept = wayBack(dbs, leader.Name)
+			if kept == "" && len(dbs) > 1 {
+				ev("pre-check", "", orchestrator.OK, "no other server may become the primary, so none is kept on PostgreSQL %d: the only way back after the upgrade is a restore from the backup", c.PGMajor)
 			}
 		}
 		if kept == leader.Name {
@@ -464,9 +466,19 @@ func (s *Server) upgradeJob(uc *upgradeCtx, next *spec.Cluster, text string, b u
 			return fail("pre-check", "", fmt.Errorf("%s is no longer the running primary; start the upgrade again", leader.Name), "nothing was changed")
 		}
 
-		// 3. stop, replicas first
+		// 3. stop: replicas first, and of these the kept one last, since a
+		// rollback loses what the primary writes after it stopped
 		order := append([]spec.Server(nil), dbs...)
-		sort.SliceStable(order, func(i, j int) bool { return order[j].Name == leader.Name && order[i].Name != leader.Name })
+		rank := func(sv spec.Server) int {
+			switch sv.Name {
+			case leader.Name:
+				return 2
+			case kept:
+				return 1
+			}
+			return 0
+		}
+		sort.SliceStable(order, func(i, j int) bool { return rank(order[i]) < rank(order[j]) })
 		startOld := func() string {
 			var bad []string
 			for i := len(order) - 1; i >= 0; i-- {
@@ -613,6 +625,17 @@ func (s *Server) rebuildReplica(ctx context.Context, uc *upgradeCtx, ex *pgconfi
 	}
 	ev("replica", node, orchestrator.OK, "%s; streaming", msg)
 	return nil
+}
+
+// wayBack picks the replica that stays on the old major. After a rollback it
+// has to lead, which Patroni never gives a server that is not promotable.
+func wayBack(dbs []spec.Server, leader string) string {
+	for _, sv := range dbs {
+		if sv.Name != leader && sv.Promotable() {
+			return sv.Name
+		}
+	}
+	return ""
 }
 
 // upgradeFinalize removes the old major's data and rebuilds the kept replica.

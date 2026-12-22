@@ -146,7 +146,7 @@ func TestMajorUpgrade(t *testing.T) {
 		t.Fatalf("upgrade job: %v\n%s", j, strings.Join(w.calls, " | "))
 	}
 	got := strings.Join(w.calls, " | ")
-	want := []string{"backup full", "restore-point pg-node2 pgforge_before_upgrade", "stop pg-node1", "stop pg-node3", "stop pg-node2",
+	want := []string{"backup full", "restore-point pg-node2 pgforge_before_upgrade", "stop pg-node3", "stop pg-node1", "stop pg-node2",
 		"pg_upgrade pg-node2 timescaledb", "dcs", "dcs-config 19", "up pg-node2", "commit pg-node2", "up repo", "backup stanza-upgrade", "backup full",
 		"stop pg-node3", "set-aside pg-node3", "up pg-node3"}
 	pos := 0
@@ -212,5 +212,17 @@ func TestMajorUpgrade(t *testing.T) {
 	_, cur = req(t, "GET", u, nil, nil)
 	if !strings.Contains(cur["spec"].(string), "pg_major: 19") {
 		t.Fatal("the version changed after a failed pg_upgrade")
+	}
+}
+
+func TestWayBack(t *testing.T) {
+	dbs := []spec.Server{{Name: "a", WeakNetwork: true}, {Name: "b"}, {Name: "c", NoFailover: true}, {Name: "d"}}
+	for leader, want := range map[string]string{"b": "d", "d": "b"} {
+		if got := wayBack(dbs, leader); got != want {
+			t.Fatalf("leader %s keeps %q, want %q", leader, got, want)
+		}
+	}
+	if got := wayBack(dbs[:2], "b"); got != "" {
+		t.Fatalf("kept %q, which can never lead", got)
 	}
 }
