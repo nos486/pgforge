@@ -126,6 +126,8 @@ var fourEyesRules = map[string]fourEyesRule{
 		}
 		return false, ""
 	},
+	// A retention policy deletes data for good (lifetime.go).
+	"POST /api/v1/clusters/{name}/timescale/lifetime": lifetimeFourEyes,
 	"POST /api/v1/clusters/{name}/config/apply": func(s *Server, r *http.Request, body []byte) (bool, string) {
 		var cs ChangeSet
 		if json.Unmarshal(body, &cs) != nil {
