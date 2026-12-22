@@ -309,3 +309,8 @@ body[data-lacks-all~="data.write"] [data-need-all="data.write"] { display: none 
 .mon-name { white-space: nowrap; }
 .mon-table td { vertical-align: middle; }
 .mon-table input[type="checkbox"] { margin: 0; }
+#lgLines { font: 12.5px/1.5 ui-monospace, monospace; border-top: 1px solid var(--line); overflow-x: auto; }
+#lgLines .lg { display: grid; grid-template-columns: 11.5rem 7.5rem 8.5rem minmax(20rem, 1fr); gap: 0 10px; padding: 3px 6px; border-bottom: 1px solid var(--line); }
+#lgLines .lg span:last-child { white-space: pre-wrap; overflow-wrap: anywhere; }
+#lgLines .lg.bad { background: #fdf1f0; }
+#lgLines .lg.careful { background: #fdf8ec; }

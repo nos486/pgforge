@@ -182,6 +182,7 @@ func healthySeries() series {
 	}
 	add("pgforge_repo_fs_avail_bytes", `node="repo",repo="1"`, flat(500*gb))
 	add("pgforge_repo_fs_size_bytes", `node="repo",repo="1"`, flat(1000*gb))
+	add("pgforge_logical_backup_last_run_ok", `node="repo",schedule="nightly"`, flat(1))
 	add("pgforge_minio_up", `node="repo"`, flat(1))
 	add("pgforge_chaos_fault_active", `node="pg-node1"`, flat(0))
 	add("pgforge_chaos_undo_failed", `node="pg-node1"`, flat(0))
@@ -299,6 +300,7 @@ func TestRulesIT(t *testing.T) {
 		"PgSlotRetainedBytes":             set(flat(60*gb), n("pgforge_pg_replication_slot_retained_bytes", "pg-node1", `slot="dr_site"`)),
 		"ReplicaWalLow":                   set(flat(15*gb), n("pgforge_replica_wal_left_bytes", "pg-node1", `slot="pg-node2"`)),
 		"ReplicaWalLowCritical":           set(flat(1200), n("pgforge_replica_wal_left_seconds", "pg-node1", `slot="pg-node2"`)),
+		"LogicalBackupFailed":             set(flat(0), n("pgforge_logical_backup_last_run_ok", "repo", `schedule="nightly"`)),
 		"ReplicaWalMissing":               set(flat(0), n("pgforge_replica_streamable", "pg-node1", `slot="pg-node2"`)),
 		"PgConnectionsUsage":              set(flat(170), n("pg_stat_activity_count", "pg-node1", `state="active"`)),
 		"PgConnectionsUsageCritical":      set(flat(195), n("pg_stat_activity_count", "pg-node1", `state="active"`)),

@@ -67,6 +67,10 @@ var routePerms = map[string]string{
 	"POST /api/v1/setup/propose": PermAdmin,
 	"POST /api/v1/setup/install": PermAdmin,
 
+	// Log lines can hold statements with their values.
+	"GET /api/v1/clusters/{name}/logs":          PermOps,
+	"PUT /api/v1/clusters/{name}/logs/settings": PermConfigEdit,
+
 	"PUT /api/v1/clusters/{name}/alerts/settings":  PermConfigApply,
 	"POST /api/v1/clusters/{name}/alerts/test":     PermOps,
 	"POST /api/v1/clusters/{name}/silences":        PermOps,

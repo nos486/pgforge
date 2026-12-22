@@ -190,6 +190,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/clusters/{name}/alerts", s.getClusterAlerts)
 	api.HandleFunc("GET /api/v1/alerts", s.getAlerts)
 	api.HandleFunc("GET /api/v1/clusters/{name}/alerts/rules", s.getAlertRules)
+	api.HandleFunc("GET /api/v1/clusters/{name}/logs", s.getLogs)
+	api.HandleFunc("PUT /api/v1/clusters/{name}/logs/settings", s.putLogSettings)
 	api.HandleFunc("GET /api/v1/clusters/{name}/alerts/settings", s.getAlertSettings)
 	api.HandleFunc("PUT /api/v1/clusters/{name}/alerts/settings", s.putAlertSettings)
 	api.HandleFunc("POST /api/v1/clusters/{name}/alerts/test", s.postTestAlert)

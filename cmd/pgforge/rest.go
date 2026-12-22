@@ -69,6 +69,8 @@ var restCmds = []restCmd{
 	{Use: "alerts all", Route: "GET /api/v1/alerts"},
 	{Use: "alerts list", Route: "GET /api/v1/clusters/{name}/alerts"},
 	{Use: "alerts rules", Route: "GET /api/v1/clusters/{name}/alerts/rules"},
+	{Use: "logs search", Route: "GET /api/v1/clusters/{name}/logs"},
+	{Use: "logs settings", Route: "PUT /api/v1/clusters/{name}/logs/settings"},
 	{Use: "alerts settings", Route: "GET /api/v1/clusters/{name}/alerts/settings"},
 	{Use: "alerts set", Route: "PUT /api/v1/clusters/{name}/alerts/settings"},
 	{Use: "alerts test", Route: "POST /api/v1/clusters/{name}/alerts/test"},

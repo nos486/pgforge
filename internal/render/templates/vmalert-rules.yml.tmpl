@@ -515,6 +515,11 @@ groups:
         expr: (pgforge_backup_last_run_ok{cluster="{{ $c }}",kind=~"full|diff|incr"} == 0) {{ $primarySite }}
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "The last {{ "{{ $labels.kind }}" }} backup of {{ $c }} on repo{{ "{{ $labels.repo }}" }} failed", runbook: "11.17", runbook_url: "{{ $rb }}/BackupFailed" }
+      - alert: LogicalBackupFailed
+        expr: pgforge_logical_backup_last_run_ok{cluster="{{ $c }}"} == 0
+        for: 1m
+        labels: { severity: warning, cluster: "{{ $c }}" }
+        annotations: { summary: "The last table or database backup of schedule {{ "{{ $labels.schedule }}" }} failed in {{ $c }}", runbook: "11.6", runbook_url: "{{ $rb }}/LogicalBackupFailed" }
       - alert: RestoreTestStale
         expr: (time() - max(pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind="restore-test"}) > 14 * 86400) {{ $primarySite }}
         for: 1h

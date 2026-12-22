@@ -7,7 +7,7 @@
 const PAGES = {
   "f:clusters": "Clusters", "f:alerts": "Alerts", "f:approvals": "Approvals", "f:registry": "Registry",
   "f:audit": "Audit log", "f:users": "Users and access", "f:account": "My account",
-  "c:overview": "Overview", "c:monitoring": "Monitoring", "c:activity": "Activity and locks",
+  "c:overview": "Overview", "c:monitoring": "Monitoring", "c:logs": "Logs", "c:activity": "Activity and locks",
   "c:queries": "Query insights", "c:config": "Configuration", "c:tuning": "Server settings", "c:databases": "Databases and users",
   "c:storage": "Storage and data lifetime",
   "c:nodes": "Nodes and components", "c:security": "Credentials and certificates", "c:access": "Access",

@@ -22,6 +22,7 @@ type MonitoringURLs struct {
 	Metrics string // VictoriaMetrics
 	Rules   string // vmalert
 	Alerts  string // Alertmanager
+	Logs    string // Loki; empty: the cluster's controller server, over TLS
 }
 
 func (m MonitoringURLs) metrics() string {
