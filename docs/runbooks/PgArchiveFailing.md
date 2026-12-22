@@ -40,8 +40,8 @@ first failed segment.
    renew certificates, free space on the repo disk).
 2. Stanza mismatch after a major upgrade: run `pgbackrest stanza-upgrade` on the primary.
 3. Once `check` passes, the asynchronous archiver catches up on its own. Watch the `.ready` count go down.
-4. If WAL was dropped (queue max reached) or the gap is real, run a **Full backup** from the panel
-   as soon as archiving works.
+4. If WAL was dropped (queue max reached), take a backup from the panel as soon as archiving works.
+   [WalArchiveGap](WalArchiveGap.md) fires within minutes in that case.
 
 **Never delete files from `pg_wal` by hand.** That corrupts the cluster or breaks the replicas.
 

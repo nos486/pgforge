@@ -32,3 +32,8 @@ tls-server-auth=pgbackrest-repo={{ .C.Backup.Stanza }}
 pg1-path=/var/lib/postgresql/data/pgdata
 pg1-socket-path=/var/run/postgresql
 pg1-port={{ .P.Postgres }}
+
+# The queue limit is checked only when an attempt starts. The default of 60 s
+# per attempt lets pg_wal grow by a minute of WAL past the limit.
+[global:archive-push]
+io-timeout=20

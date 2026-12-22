@@ -37,6 +37,7 @@ type Backup struct {
 	running string
 	state   BackupState
 	loaded  bool
+	gap     *ArchiveGap // nil: not checked, or no backup yet
 }
 
 // Backup kinds.

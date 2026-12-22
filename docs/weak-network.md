@@ -27,7 +27,7 @@ checks that this WAL still exists.
 | WAL limit (`max_slot_wal_keep_size`) | 50GB | The most WAL kept for a replica that is behind |
 | Time limit (`patroni.member_slots_ttl`) | 24h | How long an absent replica keeps its slot. After this the WAL is released, even below the WAL limit |
 | Read limit (`ro_max_lag`) | 64MB | A replica further behind gets no reads from the load balancer; it stays in the cluster |
-| Repository limit (`archive-push-queue-max`) | 20GiB | The most WAL kept while the backup repository is unreachable. Above it pgBackRest **skips** WAL, which leaves a gap in point-in-time recovery until the next backup |
+| Repository limit (`archive-push-queue-max`) | 20GiB | The most WAL kept while the backup repository is unreachable. Above it pgBackRest **skips** WAL, which leaves a gap in point-in-time recovery until the next backup; the alert WalArchiveGap says so |
 | `max_wal_size` | by RAM | Normal WAL between checkpoints. PostgreSQL enforces the WAL limit only at checkpoints, so up to this much comes on top |
 
 The most `pg_wal` can hold is the largest of the WAL limit, `wal_keep_size` and the repository
@@ -35,6 +35,8 @@ limit, plus `max_wal_size`. They are not added up, because they keep the same WA
 
 - Deleting tens of GB of WAL takes seconds to a minute, and what is written meanwhile also
   comes on top. The panel warns when less than 10% of the disk would stay free at the limit.
+- While the repository is unreachable, pgBackRest checks its limit only when an attempt starts,
+  and an attempt takes 20 seconds to give up. Up to 40 seconds of WAL can come on top.
 - The limit is per cluster; PostgreSQL has no limit per replica. Two absent replicas do not
   double it.
 - Replicas that can become primary keep the same WAL for each other, so **every** such server
