@@ -22,6 +22,7 @@ type MonitoringURLs struct {
 	Metrics string // VictoriaMetrics
 	Rules   string // vmalert
 	Alerts  string // Alertmanager
+	Logs    string // Loki; empty: the cluster's controller server, over TLS
 }
 
 func (m MonitoringURLs) metrics() string {
@@ -38,11 +39,15 @@ func (m MonitoringURLs) rules() string {
 	return "http://127.0.0.1:8880"
 }
 
+// defaultAlertsURL is a variable so that tests cannot reach an Alertmanager
+// that happens to run on the same machine.
+var defaultAlertsURL = "http://127.0.0.1:9093"
+
 func (m MonitoringURLs) alerts() string {
 	if m.Alerts != "" {
 		return m.Alerts
 	}
-	return "http://127.0.0.1:9093"
+	return defaultAlertsURL
 }
 
 // promPaths are the read-only parts of the Prometheus API that a cluster

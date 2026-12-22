@@ -69,6 +69,10 @@ var routePerms = map[string]string{
 	"POST /api/v1/setup/propose": PermAdmin,
 	"POST /api/v1/setup/install": PermAdmin,
 
+	// Log lines can hold statements with their values.
+	"GET /api/v1/clusters/{name}/logs":          PermOps,
+	"PUT /api/v1/clusters/{name}/logs/settings": PermConfigEdit,
+
 	"PUT /api/v1/clusters/{name}/alerts/settings":  PermConfigApply,
 	"POST /api/v1/clusters/{name}/alerts/test":     PermOps,
 	"POST /api/v1/clusters/{name}/silences":        PermOps,
@@ -95,6 +99,8 @@ var routePerms = map[string]string{
 	"POST /api/v1/clusters/{name}/members/{member}/restart": PermOps,
 	"POST /api/v1/clusters/{name}/members/{member}/reinit":  PermOps,
 	"POST /api/v1/clusters/{name}/backups":                  PermOps,
+	"POST /api/v1/clusters/{name}/logical":                  PermOps,
+	"POST /api/v1/clusters/{name}/logical/{server}/cancel":  PermOps,
 	"DELETE /api/v1/clusters/{name}/scheduled/{id}":         PermOps,
 	"POST /api/v1/clusters/{name}/activity/{pid}/{action}":  PermOps,
 	"POST /api/v1/clusters/{name}/queries/reset":            PermOps,
@@ -148,6 +154,11 @@ var routePerms = map[string]string{
 	"DELETE /api/v1/clusters/{name}/migration/{source}":       PermConfigApply,
 	"POST /api/v1/clusters/{name}/migration/{source}/check":   PermConfigApply,
 	"POST /api/v1/clusters/{name}/migration/{source}/trial":   PermConfigApply,
+
+	// Backups of tables and databases.
+	"POST /api/v1/clusters/{name}/logical/{server}/{id}/test":    PermOps,
+	"POST /api/v1/clusters/{name}/logical/{server}/{id}/restore": PermConfigApply,
+	"DELETE /api/v1/clusters/{name}/logical/{server}/{id}":       PermConfigApply,
 
 	// Database browser: rows are more than a viewer may see.
 	"GET /api/v1/clusters/{name}/browser/databases":               PermDataRead,

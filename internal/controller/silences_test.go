@@ -129,3 +129,5 @@ func TestSilencesIT(t *testing.T) {
 		t.Errorf("after the job: %+v", l)
 	}
 }
+
+func init() { defaultAlertsURL = "http://127.0.0.1:1" } // jobs in tests silence nothing real

@@ -275,3 +275,12 @@ func identList(names []string) string {
 	}
 	return strings.Join(q, ", ")
 }
+
+// CopyRelation streams one relation as it is (no children), all its columns
+// except generated ones: what pg_dump writes for it.
+func (d DB) CopyRelation(ctx context.Context, r Rel, w io.Writer) error {
+	if err := run(d.psql(ctx), strings.NewReader(preamble+"COPY "+r.SQL()+" TO STDOUT;\n"), w); err != nil {
+		return fmt.Errorf("read %s: %w", r, err)
+	}
+	return nil
+}

@@ -61,6 +61,7 @@
       <div class="cap">Observe</div>
       <a data-nav="c:overview">Overview</a>
       <a data-nav="c:monitoring">Monitoring</a>
+      <a data-nav="c:logs" data-need="ops">Logs</a>
       <a data-nav="c:activity">Activity and locks</a>
       <a data-nav="c:queries" data-detail>Query insights</a>
       <div class="cap">Change</div>
@@ -357,6 +358,39 @@
         <thead><tr><th>Member</th><th>Role</th><th>State</th><th>Timeline</th><th>Lag</th><th>Pending restart</th><th></th></tr></thead>
         <tbody></tbody>
       </table>
+    </section>
+
+    <section data-page="c:logs" id="logsBox">
+      <div class="row"><h2>Logs</h2><span class="spacer"></span><span id="lgRange"></span></div>
+      <p class="help">What PostgreSQL and the other services wrote on every server, in one place. Pick a service and a server, or type a word to look for. Start with "Only problems" when something went wrong.</p>
+      <div id="lgOff" hidden>
+        <p>The central logs are off. When they are on, every server sends its logs to the controller, where they can be searched here.</p>
+        <div class="row">
+          <label for="lgDays">Keep for</label> <input id="lgDays" type="number" min="1" max="3650" value="14" size="5"> days
+          <button id="lgOn" class="primary" data-need="config.edit">Turn on the logs</button>
+        </div>
+      </div>
+      <div id="lgSearch" hidden>
+        <div class="row">
+          <select id="lgService" aria-label="Service"></select>
+          <select id="lgNode" aria-label="Server"></select>
+          <input id="lgText" placeholder="Text to look for" aria-label="Text to look for" autocomplete="off">
+          <label><input id="lgProblems" type="checkbox"> Only problems</label>
+          <button id="lgGo" class="primary">Search</button>
+          <label><input id="lgFollow" type="checkbox"> Follow</label>
+        </div>
+      </div>
+      <p id="lgMsg" class="muted"></p>
+      <div id="lgLines"></div>
+      <button id="lgOlder" hidden>Older lines</button>
+      <details id="lgSet" data-detail hidden>
+        <summary>Settings of the logs</summary>
+        <div class="grid2">
+          <label for="lgKeep">Keep for (days)</label><input id="lgKeep" type="number" min="1" max="3650">
+          <label for="lgRate">Limit for this cluster (MB per second)</label><input id="lgRate" type="number" min="1" max="1024">
+        </div>
+        <div class="row"><button id="lgSave" data-need="config.edit">Save</button> <button id="lgStop" data-need="config.edit">Turn off the logs</button></div>
+      </details>
     </section>
 
     <section data-page="c:monitoring" data-tab="Services" id="monitoringSlot">
@@ -936,21 +970,102 @@
         <button data-backup="incr">Incr</button>
         <button data-backup="check">Check archiving</button>
         <button data-backup="restore-test">Restore test</button>
-        <button data-backup="repo2-init" id="repo2Init" hidden title="Create the bucket of repo2 if it does not exist">Prepare repo2</button>
       </div>
-      <p class="help">Backups run on a schedule to the backup repository. Here you see the last runs, start one by hand, and run a restore test, which proves that a backup can really be restored.</p>
+      <p class="help">These backups hold the whole server: every database, all roles and settings. They run on a schedule to the backup repository; here you see the last runs, start one by hand, and run a restore test, which proves that a backup can really be restored. For one table or one database, use the next tab.</p>
       <p id="backupMsg" class="muted"></p>
-      <div id="repo2Box" hidden>
-        <p id="repo2Info" class="muted"></p>
-        <div class="row" id="repo2Creds" hidden>
-          <span>S3 credentials of repo2:</span>
-          <input id="repo2Key" placeholder="access key" size="20" autocomplete="off">
-          <input id="repo2Secret" type="password" placeholder="secret key" size="28" autocomplete="new-password">
-          <button id="repo2Save">Save credentials</button>
-        </div>
-      </div>
       <table id="backupRuns"><thead><tr><th>Operation</th><th>Last run</th><th>Result</th><th>Next scheduled</th></tr></thead><tbody></tbody></table>
       <table id="backupSets"><thead><tr><th>Backup</th><th>Repo</th><th>Type</th><th>Started</th><th>Finished</th><th>Size</th><th>In repository</th></tr></thead><tbody></tbody></table>
+    </section>
+
+    <section data-page="c:backups" data-tab="Tables and databases" id="logical">
+      <div class="row">
+        <h2>Tables and databases</h2>
+        <span class="spacer"></span>
+        <button id="lbApply" data-need="config.apply" hidden>Apply now</button>
+        <button id="lbRefresh">Refresh</button>
+      </div>
+      <p class="help">Back up only some tables, or one database, so you can bring them back without touching the rest. Every backup is checked at once: it is restored into a separate PostgreSQL and compared row by row. Tables of TimescaleDB are backed up completely, with all their chunks.</p>
+      <p id="lbMsg" class="muted"></p>
+      <div id="lbRun"></div>
+      <div data-need="ops">
+        <h3>New backup</h3>
+        <div class="grid2">
+          <label for="lbLevel">What</label>
+          <select id="lbLevel"><option value="table">Some tables</option><option value="database">One whole database</option></select>
+          <label for="lbDB">Database</label><select id="lbDB"></select>
+          <label for="lbFind" data-lb="table">Tables</label>
+          <div data-lb="table">
+            <div class="row"><input id="lbFind" type="search" placeholder="Find a table" size="28"><span id="lbPicked" class="muted"></span></div>
+            <div id="lbTables" class="lb-tables"></div>
+          </div>
+          <label for="lbStore">Keep it on</label>
+          <div><select id="lbStore"></select><p id="lbStoreNote" class="muted"></p></div>
+          <label for="lbWhen">When</label>
+          <div class="row">
+            <select id="lbWhen"><option value="now">Now</option><option value="daily">Every day</option><option value="weekly">Every week</option><option value="cron">Cron expression</option></select>
+            <span class="row" data-lb="schedule">
+              <select id="lbDay" aria-label="Day of the week"><option value="5">Friday</option><option value="6">Saturday</option><option value="0">Sunday</option><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option></select>
+              <input id="lbTime" type="time" value="03:00" aria-label="Time">
+              <input id="lbCron" placeholder="0 3 * * *" size="14" aria-label="Cron expression">
+              <span id="lbTZ" class="muted"></span>
+            </span>
+          </div>
+          <label for="lbName" data-lb="schedule">Schedule name</label><input id="lbName" data-lb="schedule" placeholder="orders-daily">
+          <label for="lbKeep" data-lb="schedule">Keep the last</label><input id="lbKeep" data-lb="schedule" type="number" min="1" max="999" value="7">
+        </div>
+        <details data-detail>
+          <summary>More options</summary>
+          <div class="grid2">
+            <label for="lbWorkers">Parallel copies</label><input id="lbWorkers" type="number" min="1" max="32" placeholder="4">
+            <label for="lbTestLimit">Data loaded in the restore test (GB)</label>
+            <div class="row"><input id="lbTestLimit" type="number" min="1" placeholder="20"><label><input id="lbTestAll" type="checkbox"> everything</label>
+              <span class="muted">A random sample is loaded beyond this; the rest is read and its checksums are compared.</span></div>
+            <label for="lbSide" data-lb="now">Source</label>
+            <label data-lb="now"><input id="lbSide" type="checkbox"> read the side copy of a point-in-time restore instead of the live cluster (no load on production)</label>
+          </div>
+        </details>
+        <button id="lbStart">Back up now</button>
+        <button id="lbSaveSchedule" data-need="config.edit">Save schedule</button>
+      </div>
+      <h3>Schedules</h3>
+      <div id="lbSchedules"></div>
+      <h3>Stored backups</h3>
+      <div id="lbRestore"></div>
+      <div id="lbBackups"></div>
+    </section>
+
+    <section data-page="c:backups" data-tab="Second location" id="repo2Page">
+      <div class="row">
+        <h2>Second location</h2>
+        <span class="spacer"></span>
+        <button data-backup="repo2-init" id="repo2Init" hidden title="Create the bucket if it does not exist">Prepare storage</button>
+      </div>
+      <p class="help">Keep every whole-server backup in a second place too, so that losing the backup server does not lose the backups. It can be any S3 storage, or MinIO, which PGForge installs on a server you choose. Until you have such a place, leave this off.</p>
+      <p id="repo2Msg" class="muted"></p>
+      <div id="repo2Box" hidden><p id="repo2Info" class="muted"></p></div>
+      <div class="grid2" data-need="config.edit">
+        <label for="r2Type">Kind</label>
+        <select id="r2Type"><option value="">No second location</option><option value="s3">S3 storage I already have</option><option value="minio">MinIO on one of my servers</option></select>
+        <label for="r2Server" data-r2="minio">Server</label>
+        <div data-r2="minio"><select id="r2Server"></select><p id="r2ServerNote" class="muted"></p></div>
+        <label for="r2Endpoint" data-r2="s3">Address</label><input id="r2Endpoint" data-r2="s3" placeholder="s3.example.internal:9443 (no https://)">
+        <label for="r2Bucket" data-r2="s3">Bucket</label><input id="r2Bucket" data-r2="s3" placeholder="pgbackrest">
+        <label for="r2Region" data-r2="s3">Region</label><input id="r2Region" data-r2="s3" placeholder="us-east-1">
+        <label for="r2Style" data-r2="s3">Bucket in the address</label>
+        <select id="r2Style" data-r2="s3"><option value="host">as a host name (bucket.address, Amazon S3)</option><option value="path">as a path (address/bucket, most own servers)</option></select>
+        <label for="r2Full" data-r2="s3 minio">Full backups to keep</label><input id="r2Full" data-r2="s3 minio" type="number" min="1" max="999">
+        <label for="r2Diff" data-r2="s3 minio">Differential backups to keep</label><input id="r2Diff" data-r2="s3 minio" type="number" min="1" max="999">
+      </div>
+      <button id="r2Save" data-need="config.edit">Save</button>
+      <button id="r2Apply" data-need="config.apply" hidden>Apply now</button>
+      <div id="repo2Creds" data-need="config.apply" hidden>
+        <h3>Access key</h3>
+        <div class="row">
+          <input id="repo2Key" placeholder="access key" size="20" autocomplete="off">
+          <input id="repo2Secret" type="password" placeholder="secret key" size="28" autocomplete="new-password">
+          <button id="repo2Save">Save access key</button>
+        </div>
+      </div>
     </section>
 
     <section data-page="c:backups" data-tab="Point-in-time restore" id="pitr">
@@ -1247,6 +1362,7 @@
 <script src="extensions.js"></script>
 <script src="timescale.js"></script>
 <script src="migrate.js"></script>
+<script src="logical.js"></script>
 <script src="advisor.js"></script>
 <script src="tuning.js"></script>
 <script src="runbooks.js"></script>
@@ -1273,6 +1389,7 @@
 <script src="browser.js"></script>
 <script src="monitoring.js"></script>
 <script src="alertsettings.js"></script>
+<script src="logs.js"></script>
 <script src="alerts.js"></script>
 <script src="writes.js"></script>
 </body>

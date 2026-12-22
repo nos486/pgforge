@@ -260,6 +260,7 @@ Commands:
     activity list|cancel|terminate   wal   diskguard   metrics
     queries list|reset        correlation list|show
     backup list|run           pitr status|check|side|side-drop|in-place|approve|cancel
+    logical list|catalog|backup|test|restore|delete|cancel   (tables and databases)
     restore-point             objects list|sync|drop   extension deps|update
     dbuser password           timescale show|job|op    template show
     catalog show|check        audit list|export-status

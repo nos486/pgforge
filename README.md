@@ -115,6 +115,8 @@ Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer 
 | `POST /api/v1/clusters/{name}/switchover` | Switchover to `?candidate=` or the best healthy replica (the synchronous standby first) |
 | `POST /api/v1/clusters/{name}/members/{member}/restart`, `.../reinit` | Restart one member in place; rebuild a replica |
 | `GET /api/v1/clusters/{name}/backups`, `POST .../backups?kind=[&repo=1\|2]` | Backup schedule state per repository and `pgbackrest info`; start full, diff, incr (both repositories, or one), check, restore-test or repo2-init |
+| `GET /api/v1/clusters/{name}/logical`, `GET .../logical/catalog?database=`, `POST .../logical` | Backups of single tables and databases ([docs](docs/backup-tables-databases.md)): stored backups, schedules and running operations of every storing server; databases and tables to choose from; start one `{level, database, tables, store, side, workers, test_limit_gb}`. Each is restored into a separate PostgreSQL and compared |
+| `POST /api/v1/clusters/{name}/logical/{server}/{id}/restore`, `POST .../test`, `DELETE .../{id}`, `POST .../logical/{server}/cancel` | Restore `{mode: copy\|replace, database, tables, overwrite, confirm}` next to the live data or in its place (`replace` and deleting are four-eyes); repeat the test; delete; cancel |
 | `PUT /api/v1/clusters/{name}/backups/repo2/credentials` | S3 access key of an external repo2 store (`{key, secret}`, reason required, `config.apply`) |
 | `GET /api/v1/clusters/{name}/pitr`, `POST .../pitr/check` | Point-in-time restore: side instance state and in-place requests waiting for approval; pre-check a target `{type: time\|name\|lsn\|latest, time?, name?, lsn?, set?}` (backup set that covers it, restorable window, WAL chain gaps) |
 | `POST /api/v1/clusters/{name}/pitr/side`, `DELETE .../pitr/side` | Restore `{target, port?}` into a side instance on the repository host (127.0.0.1 only, archiving off; production untouched) as a job; drop it |
@@ -296,7 +298,13 @@ Apply renders and starts:
 - On the controller server, `/app/loki` (`loki` compose project): single-binary Loki with local storage in the `loki-data` volume, listening on the controller's IP, port 3100, with TLS and a required client certificate. Retention runs in the compactor; `ingestion_rate_mb` caps a log storm before it fills the disk. The firewall opens 3100 to the servers of this controller's clusters only. Clusters that share a controller share this Loki: their ingestion budgets add up and each keeps its own `retention_days`.
 - On every server, `/app/alloy` (`alloy` compose project): Grafana Alloy tails the role's `/app/*/logs` directories and the containers' json-file logs (read-only mounts, `DAC_READ_SEARCH` only) and pushes to Loki with a `log-shipper` client certificate. Labels: `cluster`, `host`, `component` (the `/app` directory, or `docker` with `container_id`), `filename`, and `level` for PostgreSQL.
 
-Each compose file carries a hash of its configuration, so a configuration change recreates the container. Turning Loki off again stops rendering the files but leaves the containers running until they are removed by hand. Query Loki with any client that presents a certificate from the internal CA (for example Grafana).
+Each compose file carries a hash of its configuration, so a configuration change recreates the container. Turning Loki off again stops rendering the files but leaves the containers running until they are removed by hand. The Logs page of a cluster searches them by service, server and text, and turns them on or off (it needs the `ops` permission, because log lines can hold statements with their values). Outside the panel, query Loki with any client that presents a certificate from the internal CA (for example Grafana).
+
+### Backups of tables and databases (optional)
+
+`backup.logical` schedules backups of single tables (TimescaleDB hypertables included) or
+databases, kept on the repository host or on a database server, each verified by a restore. See
+[docs/backup-tables-databases.md](docs/backup-tables-databases.md).
 
 ### Second backup repository (optional)
 

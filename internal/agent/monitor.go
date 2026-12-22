@@ -227,6 +227,10 @@ func (m *Monitor) containers(ctx context.Context, p *promText, projects []string
 		if !ok {
 			continue
 		}
+		if len(c.ID) >= 12 {
+			// Loki labels container logs with the id; this gives it a name.
+			p.gauge("pgforge_container_info", "The id of a container.", 1, "container", name, "id", c.ID[:12])
+		}
 		p.counter("pgforge_container_restarts_total", "Times Docker restarted the container since it was created.", float64(c.RestartCount), l...)
 		p.gauge("pgforge_container_oom_killed", "1 if the last stop of the container was an out-of-memory kill.", b2f(c.State.OOMKilled), l...)
 		if c.State.Health != nil {

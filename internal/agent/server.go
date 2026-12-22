@@ -44,6 +44,8 @@ type Server struct {
 	Guard   *DiskGuard
 	Slots   *SlotWatch
 	PITR    *PITR
+	// Logical takes and restores table and database backups (logical.go).
+	Logical *Logical
 	// Vault keeps controller backups and desired states (nil: DefaultVaultDir).
 	Vault *ControllerVault
 	// Chaos injects and undoes failover drill faults (chaos.go).
@@ -277,6 +279,7 @@ func (s *Server) Handler() http.Handler {
 	s.activityRoutes(mux)
 	s.browserRoutes(mux)
 	s.pitrRoutes(mux)
+	s.logicalRoutes(mux)
 	s.vaultRoutes(mux)
 	s.upgradeRoutes(mux)
 	s.metricsRoutes(mux)
