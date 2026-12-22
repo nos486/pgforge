@@ -407,6 +407,7 @@ func (s *Server) startUpdate(w http.ResponseWriter, r *http.Request) {
 	u := &orchestrator.MinorUpdate{Rollout: ro, Update: orchestrator.UpdateOptions{MaxLagBytes: req.MaxLagBytes, Arch: p.Arch}}
 	s.startJob(w, r, "image-update", name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		u.OnEvent = emit
+		noteStored(ctx, name, p.Version, version)
 		rep := u.Run(ctx)
 		if rep.Error != "" {
 			return rep.Primary, errors.New(rep.Error + " (version " + strconv.Itoa(version) + " is stored; the services updated so far run the new images: fix the cause and resume, or roll back to the previous version, whose images are still on every node)")

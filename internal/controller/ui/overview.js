@@ -29,7 +29,8 @@ function ovAgo(t) {
   return Math.round(s / 86400) + " d ago";
 }
 
-function healthCell(h) {
+function healthCell(h, live) {
+  if (!live && h.status === "unknown" && !h.error) return ovCell(el("span", "checking…", "muted"));
   const parts = [badge(h.status, "h-" + h.status, h.error || "")];
   if (h.status !== "unknown") {
     let txt = " " + h.running + "/" + h.expected + " running";
@@ -103,7 +104,7 @@ async function pickCluster(name) {
 }
 
 // attention lists what needs a person, worst first, above the cluster table.
-function attention(clusters) {
+function attention(clusters, live) {
   const rows = [];
   const add = (rank, cls, word, name, text) => rows.push({ rank, cls, word, name, text });
   for (const o of clusters) {
@@ -111,7 +112,7 @@ function attention(clusters) {
     const h = o.health;
     if (h.status === "down") add(0, "h-down", "down", o.name, h.running + " of " + h.expected + " members running");
     else if (h.status === "degraded") add(1, "h-degraded", "degraded", o.name, h.running + " of " + h.expected + " members running" + (h.leader ? ", leader " + h.leader : ""));
-    else if (h.status === "unknown") add(1, "h-unknown", "unknown", o.name, h.error || "the cluster does not answer");
+    else if (h.status === "unknown" && (live || h.error)) add(1, "h-unknown", "unknown", o.name, h.error || "the cluster does not answer");
     if (o.alerts && o.alerts.firing) add(o.alerts.critical ? 0 : 2, o.alerts.critical ? "sev-critical" : "sev-warning", o.alerts.firing + " firing", o.name, o.alerts.critical ? o.alerts.critical + " critical alert(s)" : "alerts are firing");
     if (o.applied_version && o.applied_version < o.version) add(3, "pending", "not applied", o.name, "version v" + o.version + " is stored, the nodes run v" + o.applied_version);
     if (o.drift && o.drift.items) add(3, "differs", "drift", o.name, o.drift.items + " item(s) differ from the desired state");
@@ -137,14 +138,14 @@ function renderOverview(res) {
   const s = res.summary;
   const sum = $("ovSummary");
   sum.replaceChildren(badge(s.clusters + " clusters", ""));
-  for (const k of ["healthy", "degraded", "down", "unknown"]) if (s[k]) sum.appendChild(badge(s[k] + " " + k, "h-" + k));
+  for (const k of ["healthy", "degraded", "down", "unknown"]) if (s[k] && (res.live || k !== "unknown")) sum.appendChild(badge(s[k] + " " + k, "h-" + k));
   if (s.drifted) sum.appendChild(badge(s.drifted + " drifted", "differs"));
   if (s.alerts_firing) sum.appendChild(badge(s.alerts_firing + " alerts", s.alerts_critical ? "sev-critical" : "sev-warning"));
   if (s.jobs_running) sum.appendChild(badge(s.jobs_running + (s.jobs_running === 1 ? " job running" : " jobs running"), "update"));
   if (s.not_applied) sum.appendChild(badge(s.not_applied + " not applied", "pending"));
   $("ovAt").textContent = (res.live ? "read " : "stored state, reading live... ") + new Date(res.generated_at).toLocaleTimeString();
 
-  attention(res.clusters);
+  attention(res.clusters, res.live);
   $("ovEmpty").hidden = res.clusters.length > 0;
   $("ovClusters").hidden = res.clusters.length === 0;
   const tb = $("ovClusters").querySelector("tbody");
@@ -162,7 +163,7 @@ function renderOverview(res) {
       tr.appendChild(td);
       return tr;
     }
-    tr.appendChild(healthCell(o.health));
+    tr.appendChild(healthCell(o.health, res.live));
     tr.appendChild(ovCell(String(o.pg_major), el("div", o.servers + " servers", "muted small")));
     tr.appendChild(versionCell(o));
     tr.appendChild(driftCell(o.drift));
