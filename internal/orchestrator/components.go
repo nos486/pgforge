@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -184,6 +185,32 @@ func archivePatch(c *spec.Cluster, live, patch, revert map[string]any) error {
 	return nil
 }
 
+// pendingParameters names the PostgreSQL parameters whose live value differs
+// from the spec. An apply does not change them: that can need restarts, which
+// the parameter editor plans. Without this note "done" would hide them.
+func pendingParameters(c *spec.Cluster, live map[string]any) string {
+	want, err := render.ClusterParameters(c)
+	if err != nil {
+		return ""
+	}
+	lpg, _ := live["postgresql"].(map[string]any)
+	lp, _ := lpg["parameters"].(map[string]any)
+	var diff []string
+	for k, v := range want {
+		if old, ok := lp[k]; ok && k != "archive_command" && fmt.Sprint(old) != v {
+			diff = append(diff, fmt.Sprintf("%s is %v, the spec says %s", k, old, v))
+		}
+	}
+	if len(diff) == 0 {
+		return ""
+	}
+	sort.Strings(diff)
+	if n := len(diff); n > 5 {
+		diff = append(diff[:5], fmt.Sprintf("and %d more", n-5))
+	}
+	return "; PostgreSQL parameters not changed by an apply: " + strings.Join(diff, "; ") + " (apply the spec from Drift, or change them under Parameters)"
+}
+
 // dcs brings Patroni's cluster-wide settings (timing, failover, synchronous
 // mode, pg_hba) in line with the spec, then checks that PostgreSQL accepted
 // pg_hba and every member is still running; otherwise the old values return.
@@ -212,8 +239,9 @@ func (r *Rollout) dcs(ctx context.Context) error {
 	if err := archivePatch(r.Cluster, live, patch, revert); err != nil {
 		return err
 	}
+	note := pendingParameters(r.Cluster, live)
 	if len(patch) == 0 {
-		r.emit("dcs", "", OK, "Patroni settings and pg_hba match")
+		r.emit("dcs", "", OK, "Patroni settings and pg_hba match"+note)
 		return nil
 	}
 	keys := make([]string, 0, len(patch))
@@ -242,7 +270,7 @@ func (r *Rollout) dcs(ctx context.Context) error {
 		r.emit("dcs", "", OK, "previous settings restored")
 		return fmt.Errorf("dcs: %s (reverted)", problem)
 	}
-	r.emit("dcs", "", OK, "applied by every member")
+	r.emit("dcs", "", OK, "applied by every member"+note)
 	return nil
 }
 

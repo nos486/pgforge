@@ -436,7 +436,9 @@ func (s *Server) putReplication(w http.ResponseWriter, r *http.Request) {
 		}
 		ro := &orchestrator.Rollout{Cluster: cur, Previous: old, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets,
 			Options: s.ApplyOptions, HTTP: conn.HTTP, Patroni: ex.Patroni, OnEvent: emit}
-		return view.Primary, errors.Join(late, ro.RunReplication(ctx))
+		err := errors.Join(late, ro.RunReplication(ctx))
+		noteStored(ctx, name, base, version)
+		return view.Primary, err
 	})
 }
 
