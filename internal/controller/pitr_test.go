@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http/httptest"
@@ -33,7 +34,8 @@ type pitrWorld struct {
 	backups map[string]*agent.BackupRun
 	check   agent.PITRCheck
 	fail    string // the call that fails
-	busy    int    // how many more status answers show a running full backup
+	rebuilt map[string]int
+	busy    int // how many more status answers show a running full backup
 }
 
 func (w *pitrWorld) log(s string) {
@@ -65,7 +67,18 @@ func (w *pitrWorld) Restart(context.Context, string, bool) error               {
 func (w *pitrWorld) Switchover(context.Context, string, string, string) error  { return nil }
 func (w *pitrWorld) Reinitialize(_ context.Context, base string) error {
 	w.log("reinit " + base)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.rebuilt == nil {
+		w.rebuilt = map[string]int{}
+	}
+	w.rebuilt[base]++
 	return nil
+}
+func (w *pitrWorld) Node(_ context.Context, base string) (*patroni.Node, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return &patroni.Node{State: "running", Started: fmt.Sprint("start ", w.rebuilt[base])}, nil
 }
 
 type pitrNode struct {

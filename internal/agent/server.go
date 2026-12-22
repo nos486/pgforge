@@ -294,6 +294,10 @@ func (s *Server) handler() http.Handler {
 		out, err := s.Ops.Stats(r.Context())
 		s.reply(w, r, "", out, err)
 	})
+	mux.HandleFunc("GET /v1/pg/clone", func(w http.ResponseWriter, r *http.Request) {
+		out, err := s.Ops.Clone(r.Context())
+		s.reply(w, r, "", out, err)
+	})
 	mux.HandleFunc("POST /v1/pg/reset-auto-conf", func(w http.ResponseWriter, r *http.Request) {
 		s.reply(w, r, "postgresql.auto.conf reset", map[string]bool{"reset": true}, s.Ops.ResetAutoConf(r.Context()))
 	})

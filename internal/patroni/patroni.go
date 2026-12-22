@@ -190,6 +190,24 @@ func (c *Client) Cluster(ctx context.Context, base string) (*Cluster, error) {
 	return &out, c.do(ctx, http.MethodGet, base+"/cluster", nil, &out)
 }
 
+// CreatingReplica is the state of a member whose database is being copied.
+const CreatingReplica = "creating replica"
+
+// Node is what a member says about itself.
+type Node struct {
+	State string `json:"state"`
+	Role  string `json:"role"`
+	// Started is when PostgreSQL started; "" while it does not run.
+	Started string `json:"postmaster_start_time"`
+}
+
+// Node reads GET /patroni: the state of this member now. GET /cluster shows
+// what every member last wrote to etcd, up to loop_wait ago.
+func (c *Client) Node(ctx context.Context, base string) (*Node, error) {
+	var out Node
+	return &out, c.do(ctx, http.MethodGet, base+"/patroni", nil, &out)
+}
+
 // Config reads the DCS dynamic configuration.
 func (c *Client) Config(ctx context.Context, base string) (map[string]any, error) {
 	out := map[string]any{}

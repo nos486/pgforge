@@ -141,7 +141,11 @@ async function loadStatus(again) {
       const role = el("td");
       role.appendChild(el("span", m.role, "badge" + (m.role === "leader" ? " leader" : "")));
       tr.appendChild(role);
-      tr.appendChild(el("td", m.state, m.state === "running" || m.state === "streaming" ? "ok" : "err"));
+      const state = el("td");
+      const copy = (st.copies || {})[m.name];
+      state.appendChild(el("div", m.state, m.state === "running" || m.state === "streaming" ? "ok" : (copy ? "warn" : "err")));
+      if (copy) state.appendChild(el("div", copyText(copy), "muted"));
+      tr.appendChild(state);
       tr.appendChild(el("td", m.timeline));
       tr.appendChild(el("td", m.lag === undefined ? "" : m.lag));
       const pend = el("td");
@@ -155,7 +159,8 @@ async function loadStatus(again) {
         m.role === "leader" ? "Restart the PRIMARY " + m.name + " in place? Clients see a short outage." : "Restart " + m.name + "?")));
       if (m.role !== "leader") {
         act.appendChild(actionButton("Switch over here", () => run("POST", base("/switchover?candidate=" + encodeURIComponent(m.name)), "Make " + m.name + " the primary?")));
-        act.appendChild(actionButton("Reinit", () => run("POST", base("/members/" + encodeURIComponent(m.name) + "/reinit"), "Wipe and re-clone " + m.name + "?")));
+        act.appendChild(actionButton("Reinit", () => run("POST", base("/members/" + encodeURIComponent(m.name) + "/reinit"), copy ? m.name + " is being copied already. Follow that copy?" :
+          "Rebuild " + m.name + "? Its data is replaced by a new copy of the whole database. The cluster keeps working; until the copy is done " + m.name + " cannot take over.")));
       }
       tr.appendChild(act);
       tb.appendChild(tr);
@@ -165,6 +170,15 @@ async function loadStatus(again) {
     tb.replaceChildren();
     say("Status unavailable: " + e.message, "err");
   }
+}
+
+// copyText says how far the copy of the database to a new replica is.
+function copyText(c) {
+  let t = c.total_bytes ? fmtBytes(c.done_bytes) + " of " + fmtBytes(c.total_bytes) + " (" + Math.floor(100 * c.done_bytes / c.total_bytes) + "%)" : "starting";
+  t += c.method === "restore" ? " from the backup" : " from a running server";
+  t += ", since " + new Date(c.since).toLocaleString();
+  if (c.stops) t += ". Interrupted " + c.stops + (c.stops === 1 ? " time" : " times") + ", it goes on by itself" + (c.last_error ? " (" + c.last_error + ")" : "");
+  return t;
 }
 
 function actionButton(label, fn) {

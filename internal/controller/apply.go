@@ -223,6 +223,17 @@ func (s *Server) launchJobIn(ctx context.Context, slot, who, kind, name string, 
 	return s.launchJobOn(ctx, []string{slot}, who, kind, name, version, reason, run)
 }
 
+type onlyWaitsKey struct{}
+
+// onlyWaits says that the rest of a job changes nothing and may take hours or
+// days, such as the copy of a database to a new replica: other operations of
+// the cluster may start, and its alerts are sent again.
+func onlyWaits(ctx context.Context) {
+	if f, ok := ctx.Value(onlyWaitsKey{}).(func()); ok {
+		f()
+	}
+}
+
 // launchJobOn takes several slots: a job that works on more than one cluster
 // keeps every other operation of all of them waiting.
 func (s *Server) launchJobOn(ctx context.Context, slots []string, who, kind, name string, version int, reason string, run jobFunc) (string, error) {
@@ -252,13 +263,27 @@ func (s *Server) launchJobOn(ctx context.Context, slots []string, who, kind, nam
 		job.Events = append(job.Events, e)
 		s.jobs.mu.Unlock()
 	}
+	free := func() { // with s.jobs.mu held
+		for _, slot := range slots {
+			if s.jobs.active[slot] == job.ID {
+				delete(s.jobs.active, slot)
+			}
+		}
+	}
 	go func() {
 		var stored storedVersions
 		unmute := func() {}
 		if kind != "alert-settings" { // restarts nothing, and a test alert follows it
-			unmute = s.jobSilence(name, kind, who)
+			unmute = sync.OnceFunc(s.jobSilence(name, kind, who))
 		}
-		primary, err := run(context.WithValue(context.Background(), storedKey{}, &stored), emit)
+		onlyWaits := func() {
+			unmute()
+			s.jobs.mu.Lock()
+			free()
+			s.jobs.mu.Unlock()
+		}
+		jctx := context.WithValue(context.Background(), onlyWaitsKey{}, onlyWaits)
+		primary, err := run(context.WithValue(jctx, storedKey{}, &stored), emit)
 		unmute()
 		result := "ok"
 		if err != nil {
@@ -277,9 +302,7 @@ func (s *Server) launchJobOn(ctx context.Context, slots []string, who, kind, nam
 		if err != nil {
 			job.Error = err.Error()
 		}
-		for _, slot := range slots {
-			delete(s.jobs.active, slot)
-		}
+		free()
 		s.jobs.mu.Unlock()
 		if s.Log != nil {
 			s.Log.Info("job finished", "kind", kind, "cluster", name, "job", job.ID, "result", result)

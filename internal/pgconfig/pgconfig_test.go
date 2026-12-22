@@ -119,6 +119,7 @@ type member struct {
 	settings    map[string]string // effective
 	pending     map[string]string // waiting for restart
 	broken      bool              // fails to start
+	node        []patroni.Node    // what the member says next about itself; the last answer stays
 }
 
 type sim struct {
@@ -273,7 +274,25 @@ func (s *sim) Reinitialize(_ context.Context, base string) error {
 		return &patroni.Error{Status: 503, Body: "restarting after failure already in progress"}
 	}
 	s.restarts = append(s.restarts, "reinit:"+s.name(base))
+	s.members[s.name(base)].node = []patroni.Node{
+		{State: "running", Started: "monday"}, {State: "stopped"}, {State: patroni.CreatingReplica}, {State: patroni.CreatingReplica},
+		{State: "starting"}, {State: "running", Started: "tuesday"},
+	}
 	return nil
+}
+
+func (s *sim) Node(_ context.Context, base string) (*patroni.Node, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := s.members[s.name(base)]
+	if len(m.node) == 0 {
+		return &patroni.Node{State: m.state, Role: m.role, Started: "monday"}, nil
+	}
+	n := m.node[0]
+	if len(m.node) > 1 {
+		m.node = m.node[1:]
+	}
+	return &n, nil
 }
 
 type simNode struct {
@@ -492,11 +511,22 @@ func TestSwitchoverRestartReinit(t *testing.T) {
 	if _, err := e.Switchover(ctx, db[1].Name); err == nil {
 		t.Fatal("switchover to the current primary accepted")
 	}
-	if err := e.Reinit(ctx, db[1].Name, 0); err == nil {
+	if err := e.Reinit(ctx, db[1].Name, 0, nil); err == nil {
 		t.Fatal("reinit of the primary accepted")
 	}
 	s.busy = 2 // Patroni tries to start the replica again and again
-	if err := e.Reinit(ctx, db[2].Name, time.Second); err != nil {
+	// The cluster shows the member as running all the time: only the member
+	// itself knows when the copy is there.
+	began := 0
+	if err := e.Reinit(ctx, db[2].Name, time.Second, func() { began++ }); err != nil {
+		t.Fatal(err)
+	}
+	if n := s.members[db[2].Name].node; len(n) != 1 || n[0].Started != "tuesday" || began != 1 {
+		t.Fatalf("reported before the copy was there: %+v, began %d", n, began)
+	}
+	// A copy that runs is followed, not started again.
+	s.members[db[2].Name].node = []patroni.Node{{State: patroni.CreatingReplica}, {State: patroni.CreatingReplica}, {State: "running", Started: "wednesday"}}
+	if err := e.Reinit(ctx, db[2].Name, time.Second, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.RestartMember(ctx, db[0].Name); err != nil {

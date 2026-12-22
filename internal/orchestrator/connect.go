@@ -35,6 +35,7 @@ type Conn struct {
 // PatroniAPI is implemented by *patroni.Client.
 type PatroniAPI interface {
 	Cluster(ctx context.Context, base string) (*patroni.Cluster, error)
+	Node(ctx context.Context, base string) (*patroni.Node, error)
 	Config(ctx context.Context, base string) (map[string]any, error)
 	PatchConfig(ctx context.Context, base string, patch map[string]any) error
 	Reload(ctx context.Context, base string) error

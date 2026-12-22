@@ -13,7 +13,6 @@ import (
 
 	"github.com/nos486/pgforge/internal/agent"
 	"github.com/nos486/pgforge/internal/orchestrator"
-	"github.com/nos486/pgforge/internal/patroni"
 	"github.com/nos486/pgforge/internal/pgconfig"
 	"github.com/nos486/pgforge/internal/spec"
 )
@@ -518,16 +517,8 @@ func (x *inPlaceJob) join(ctx context.Context, name string) error {
 	if err := waitMember(ctx, x.ex, name, x.poll, pitrStartTimeout); err != nil {
 		return err
 	}
-	// A copy that started before an interruption goes on by itself.
-	if cl, err := x.ex.State(ctx); err == nil {
-		if m, ok := cl.Member(name); ok && m.State == "creating replica" {
-			return waitState(ctx, x.ex, x.poll, pitrRejoinTimeout, func(cl *patroni.Cluster) bool {
-				m, ok := cl.Member(name)
-				return ok && m.Healthy()
-			}, name+" did not start streaming")
-		}
-	}
-	return x.ex.Reinit(ctx, name, pitrRejoinTimeout)
+	// A copy that started before an interruption goes on.
+	return x.ex.Reinit(ctx, name, pitrRejoinTimeout, nil)
 }
 
 func (x *inPlaceJob) backup(ctx context.Context) error {

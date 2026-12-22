@@ -67,6 +67,9 @@ func (p worldPatroni) Reload(_ context.Context, base string) error {
 func (worldPatroni) Restart(context.Context, string, bool) error              { return nil }
 func (worldPatroni) Switchover(context.Context, string, string, string) error { return nil }
 func (worldPatroni) Reinitialize(context.Context, string) error               { return nil }
+func (worldPatroni) Node(context.Context, string) (*patroni.Node, error) {
+	return &patroni.Node{State: "running"}, nil
+}
 
 // statsRT answers HAProxy's CSV stats page.
 type statsRT struct{ w *world }
