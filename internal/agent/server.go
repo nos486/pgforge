@@ -42,6 +42,7 @@ type Server struct {
 	Ops     *Ops
 	Backup  *Backup
 	Guard   *DiskGuard
+	Slots   *SlotWatch
 	PITR    *PITR
 	// Vault keeps controller backups and desired states (nil: DefaultVaultDir).
 	Vault *ControllerVault

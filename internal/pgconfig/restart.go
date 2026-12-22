@@ -65,7 +65,7 @@ func (e *Executor) rollingRestart(ctx context.Context, r RestartRequest) error {
 		return errors.New("the cluster has no leader")
 	}
 	for _, m := range cl.Members {
-		if !m.Healthy() {
+		if !m.Up() {
 			return fmt.Errorf("%s is %s; every member must be healthy before a rolling restart", m.Name, m.State)
 		}
 	}
@@ -217,7 +217,7 @@ func (e *Executor) waitMember(ctx context.Context, name string, leader bool) err
 		if cl, err := e.state(ctx); err == nil {
 			if m, ok := cl.Member(name); ok {
 				switch {
-				case !m.Healthy():
+				case !(m.Healthy() || !leader && m.Up()):
 					last = "state " + m.State
 				case m.PendingRestart:
 					last = "still pending restart"

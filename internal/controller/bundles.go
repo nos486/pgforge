@@ -405,6 +405,7 @@ func (s *Server) verifyBundle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	who := actor(r)
+	reply := *st // the check below changes st
 	go func() {
 		content := b.path(id, "content")
 		os.RemoveAll(content)
@@ -428,7 +429,7 @@ func (s *Server) verifyBundle(w http.ResponseWriter, r *http.Request) {
 		_ = s.Store.Audit(context.Background(), who, "bundle.verify", id,
 			fmt.Sprintf("%s %s (%s), %d images, key %s: %s", m.Name, m.Version, m.Arch, len(m.Images), m.KeyID, reason))
 	}()
-	writeJSON(w, http.StatusAccepted, st)
+	writeJSON(w, http.StatusAccepted, reply)
 }
 
 // pushBundle pushes every image of a verified bundle into the registry,

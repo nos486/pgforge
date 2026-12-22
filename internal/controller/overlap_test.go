@@ -77,7 +77,7 @@ func TestClustersDoNotShareServers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if rep := s.report(c); rep.Blocked || !strings.Contains(fmt.Sprint(rep.Findings), "only one of them can use it") {
+		if rep := s.report(context.Background(), c); rep.Blocked || !strings.Contains(fmt.Sprint(rep.Findings), "only one of them can use it") {
 			t.Errorf("%s: want a warning only: %+v", c.Name, rep.Findings)
 		}
 	}

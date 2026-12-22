@@ -506,7 +506,7 @@ func (u *MinorUpdate) databases(ctx context.Context) (string, error) {
 			old = &s
 			continue
 		}
-		if err := u.database(ctx, s, "/replica"); err != nil {
+		if err := u.database(ctx, s, ReplicaPath(s)); err != nil {
 			return primary, err
 		}
 	}
@@ -532,7 +532,7 @@ func (u *MinorUpdate) databases(ctx context.Context) (string, error) {
 		}
 		primary = u.currentPrimary(ctx)
 	}
-	path := "/replica"
+	path := ReplicaPath(*old)
 	if old.Name == primary {
 		path = "/primary" // only PgBouncer changes on the primary
 	}
@@ -554,7 +554,7 @@ func (u *MinorUpdate) database(ctx context.Context, s spec.Server, path string) 
 			u.emit(stage, s.Name, Failed, "not healthy with the new image: "+err.Error())
 			return fmt.Errorf("%s is not healthy with the new image: %w", s.Name, err)
 		}
-		if path == "/replica" {
+		if path != "/primary" {
 			if err := u.m.waitLag(ctx, s.Name); err != nil {
 				return err
 			}

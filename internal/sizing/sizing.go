@@ -61,10 +61,8 @@ func SpecHardware(c *spec.Cluster) map[string]tune.Hardware {
 	return out
 }
 
-func promotable(s spec.Server) bool { return !s.NoFailover && s.FailoverPriority >= 0 }
-
 func priority(s spec.Server) int {
-	if !promotable(s) {
+	if !s.Promotable() {
 		return 0
 	}
 	return max(s.FailoverPriority, 1)
@@ -114,7 +112,7 @@ func Check(c *spec.Cluster, hw map[string]tune.Hardware) ([]ServerCheck, error) 
 		h := hw[s.Name]
 		maxConn := atoi(p["max_connections"], 100)
 		pool, hard := c.ConnectionCap(s)
-		sc := ServerCheck{Server: s.Name, Hardware: h, Promotable: promotable(s), Priority: priority(s), Params: p, Issues: []tune.Issue{},
+		sc := ServerCheck{Server: s.Name, Hardware: h, Promotable: s.Promotable(), Priority: priority(s), Params: p, Issues: []tune.Issue{},
 			Connections: Connections{Pool: pool, Hard: hard, Limit: max(maxConn-pgconfig.ReservedConnections, 0),
 				MaxClient: c.PgBouncerFor(s).MaxClientConn, Counted: counted(c, pool, hard, maxConn)}}
 		add := func(l tune.Level, param, f string, a ...any) {

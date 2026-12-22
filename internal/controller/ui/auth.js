@@ -1,11 +1,9 @@
 "use strict";
 // Panel sign-in, the user's own account, approvals (four-eyes) and the
 // administration of users, LDAP and the bootstrap token (plan §14). Uses
-// the helpers of app.js ($, el, api, actionButton, tokenKey, start).
+// the helpers of app.js ($, el, api, actionButton, tokenKey, start) and me
+// and can() of access.js.
 
-let me = null; // GET /api/v1/me
-
-const can = (perm) => !!me && me.permissions.includes(perm);
 const stamp = (ts) => (ts ? ts.slice(0, 16).replace("T", " ") : "");
 function msg(id, text, cls) { $(id).textContent = text; $(id).className = cls || "muted"; }
 
@@ -32,6 +30,7 @@ $("loginForm").addEventListener("submit", async (ev) => {
 
 function signedOut() {
   me = null;
+  applyAccess();
   sessionStorage.removeItem(tokenKey);
   $("login").hidden = false;
   $("app").hidden = true;
@@ -45,13 +44,16 @@ $("logoutBtn").addEventListener("click", async () => {
   msg("loginErr", "Signed out.", "muted");
 });
 
+async function loadMe() {
+  me = await api("GET", "/api/v1/me");
+  applyAccess();
+}
+
 async function loadSession() {
-  try {
-    me = await api("GET", "/api/v1/me");
-  } catch (e) {
-    return;
-  }
-  $("whoami").textContent = me.user + " (" + me.role + (me.kind === "bootstrap" ? ", bootstrap token" : "") + ")";
+  if (!me) return;
+  const own = Object.keys(me.clusters || {}).length;
+  const where = me.role !== "none" ? me.role : own ? "access to " + own + (own === 1 ? " cluster" : " clusters") : "no access yet";
+  $("whoami").textContent = me.user + " (" + where + (me.kind === "bootstrap" ? ", bootstrap token" : "") + ")";
   $("whoami").hidden = false;
   $("logoutBtn").hidden = me.kind === "bootstrap";
   $("accountBox").hidden = me.kind === "bootstrap";
@@ -86,11 +88,13 @@ async function loadApprovals() {
       tr.appendChild(st);
       const td = el("td");
       if (a.status === "pending") {
-        if (can("approve") && me.kind !== "bootstrap" && a.requester !== me.user) {
+        const on = (a.path.match(/^\/api\/v1\/clusters\/([^/?]+)/) || [])[1];
+        const name = on ? decodeURIComponent(on) : "";
+        if (can("approve", name) && me.kind !== "bootstrap" && a.requester !== me.user) {
           td.appendChild(actionButton("Approve and run", () => decide(a, "approve")));
           td.appendChild(actionButton("Reject", () => decide(a, "reject")));
         }
-        if (a.requester === me.user || can("admin")) {
+        if (a.requester === me.user || can("admin", name)) {
           td.appendChild(actionButton("Cancel", () => decide(a, "cancel")));
         }
       }
@@ -204,8 +208,6 @@ $("tokBtn").addEventListener("click", async () => {
 
 // ---- administration ----------------------------------------------------------
 
-const roles = ["viewer", "auditor", "operator", "dba", "admin"];
-
 async function loadAdmin() {
   try {
     const users = await api("GET", "/api/v1/users");
@@ -215,7 +217,7 @@ async function loadAdmin() {
       tr.appendChild(el("td", u.source));
       const rt = el("td");
       const sel = el("select");
-      for (const r of roles) {
+      for (const r of ["none", ...clusterRoles]) {
         const o = el("option", r);
         if (r === u.role) o.selected = true;
         sel.appendChild(o);
@@ -223,6 +225,9 @@ async function loadAdmin() {
       sel.addEventListener("change", () => putUser(u, { role: sel.value, disabled: u.disabled }));
       rt.appendChild(sel);
       tr.appendChild(rt);
+      const ct = el("td", accessText(u) + " ");
+      ct.appendChild(actionButton("Edit", () => userClusters(u)));
+      tr.appendChild(ct);
       tr.appendChild(el("td", u.totp_enabled ? "on" : "off"));
       tr.appendChild(el("td", stamp(u.last_login)));
       tr.appendChild(el("td", u.disabled ? "disabled" : u.locked_until ? "locked until " + stamp(u.locked_until) : "active", u.disabled ? "err" : ""));
@@ -252,6 +257,7 @@ async function loadAdmin() {
     $("ldapFilter").value = l.user_filter || "";
     $("ldapGroupAttr").value = l.group_attribute || "";
     $("ldapGroups").value = Object.entries(l.role_groups || {}).map(([r, g]) => r + "=" + g).join("\n");
+    $("ldapClusterGroups").value = (l.cluster_groups || []).map((g) => g.cluster + ":" + g.role + "=" + g.group).join("\n");
     $("ldapDefault").value = l.default_role || "";
     const b = await api("GET", "/api/v1/settings/bootstrap_token_disabled");
     $("bootstrapOff").checked = b.value === "true";
@@ -265,8 +271,15 @@ async function adminCall(method, path, body, question) {
   try {
     await api(method, path, body);
     msg("adminMsg", "Done.", "ok");
-  } catch (e) { msg("adminMsg", e.message, "err"); }
-  loadAdmin();
+    return true;
+  } catch (e) {
+    msg("adminMsg", e.message, "err");
+    return false;
+  } finally { loadAdmin(); }
+}
+
+function userClusters(u) {
+  editAccess(u, (clusters) => putUser(u, { role: u.role, disabled: !!u.disabled, clusters })).catch((e) => msg("adminMsg", e.message, "err"));
 }
 
 function putUser(u, body) {
@@ -274,10 +287,12 @@ function putUser(u, body) {
 }
 
 $("addUser").addEventListener("click", () => {
-  const name = $("newUser").value.trim();
+  const name = $("newUser").value.trim(), role = $("newRole").value;
   if (!name) return;
-  adminCall("PUT", "/api/v1/users/" + encodeURIComponent(name), { role: $("newRole").value, password: $("newPass").value }).then(() => {
+  adminCall("PUT", "/api/v1/users/" + encodeURIComponent(name), { role, password: $("newPass").value }).then((ok) => {
+    if (!ok) return;
     $("newUser").value = $("newPass").value = "";
+    if (role === "none") userClusters({ name, role, clusters: {} });
   });
 });
 
@@ -287,18 +302,26 @@ function ldapForm() {
     const i = line.indexOf("=");
     if (i > 0) groups[line.slice(0, i).trim()] = line.slice(i + 1).trim();
   }
+  const clusterGroups = [];
+  for (const line of $("ldapClusterGroups").value.split("\n")) {
+    const m = line.match(/^\s*([^:=\s]+)\s*:\s*(\w+)\s*=\s*(.+?)\s*$/);
+    if (m) clusterGroups.push({ cluster: m[1], role: m[2], group: m[3] });
+    else if (line.trim()) throw new Error("Cluster groups: write \"" + line.trim() + "\" as cluster:role=group DN.");
+  }
   const c = {
     enabled: $("ldapEnabled").checked, url: $("ldapURL").value.trim(), start_tls: $("ldapStartTLS").checked,
     ca_pem: $("ldapCA").value.trim(), bind_dn: $("ldapBindDN").value.trim(), base_dn: $("ldapBase").value.trim(),
     user_filter: $("ldapFilter").value.trim(), group_attribute: $("ldapGroupAttr").value.trim(),
-    role_groups: groups, default_role: $("ldapDefault").value,
+    role_groups: groups, cluster_groups: clusterGroups, default_role: $("ldapDefault").value,
   };
   if ($("ldapBindPW").value) c.bind_password = $("ldapBindPW").value;
   return c;
 }
 
 $("ldapSave").addEventListener("click", async () => {
-  await adminCall("PUT", "/api/v1/settings/ldap", ldapForm());
+  let form;
+  try { form = ldapForm(); } catch (e) { msg("adminMsg", e.message, "err"); return; }
+  await adminCall("PUT", "/api/v1/settings/ldap", form);
   $("ldapBindPW").value = "";
 });
 
@@ -306,7 +329,7 @@ $("ldapTest").addEventListener("click", async () => {
   try {
     const r = await api("POST", "/api/v1/settings/ldap/test", { config: ldapForm(), user: $("ldapTestUser").value.trim(), password: $("ldapTestPass").value });
     if (!r.ok) msg("adminMsg", "Test failed: " + r.error, "err");
-    else msg("adminMsg", r.role ? "Signed in as " + r.dn + "; role " + r.role + "." : "Connected and bound.", "ok");
+    else msg("adminMsg", r.role ? "Signed in as " + r.dn + "; role on all clusters: " + r.role + (Object.keys(r.clusters || {}).length ? "; " + accessText({ clusters: r.clusters }) : "") + "." : "Connected and bound.", "ok");
   } catch (e) { msg("adminMsg", e.message, "err"); }
 });
 

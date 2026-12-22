@@ -17,8 +17,9 @@ import (
 	"github.com/nos486/pgforge/internal/totp"
 )
 
-// Panel access (plan §14): users with one role each, login sessions, API
-// tokens, TOTP, and permissions enforced here for every API route.
+// Panel access (plan §14): users with a role on every cluster and roles on
+// single clusters (access.go), login sessions, API tokens, TOTP, and
+// permissions enforced here for every API route.
 
 // Permissions.
 const (
@@ -34,6 +35,7 @@ const (
 
 // Roles maps each role to its permissions.
 var Roles = map[string][]string{
+	RoleNone:   {},
 	"viewer":   {PermRead},
 	"auditor":  {PermRead, PermAudit},
 	"operator": {PermRead, PermOps},
@@ -56,10 +58,19 @@ var routePerms = map[string]string{
 	"POST /api/v1/clusters/{name}/timescale/lifetime/preview": PermRead,
 	"POST /api/v1/gitops/plan":                                PermRead,
 
+	"GET /api/v1/clusters/{name}/access":           PermAdmin,
+	"PUT /api/v1/clusters/{name}/access/{user}":    PermAdmin,
+	"DELETE /api/v1/clusters/{name}/access/{user}": PermAdmin,
+
 	// The first setup logs in to servers over SSH and creates a cluster.
 	"POST /api/v1/setup/probe":   PermAdmin,
 	"POST /api/v1/setup/propose": PermAdmin,
 	"POST /api/v1/setup/install": PermAdmin,
+
+	"PUT /api/v1/clusters/{name}/alerts/settings":  PermConfigApply,
+	"POST /api/v1/clusters/{name}/alerts/test":     PermOps,
+	"POST /api/v1/clusters/{name}/silences":        PermOps,
+	"DELETE /api/v1/clusters/{name}/silences/{id}": PermOps,
 
 	"POST /api/v1/clusters/{name}/secrets/{secret}/rotate": PermConfigApply,
 	"POST /api/v1/clusters/{name}/certs/reissue":           PermConfigApply,
@@ -99,37 +110,39 @@ var routePerms = map[string]string{
 	"PUT /api/v1/templates/{tname}/shared": PermConfigEdit,
 	"POST /api/v1/gitops/poll":             PermConfigEdit,
 
-	"POST /api/v1/clusters/{name}/apply":                          PermConfigApply,
-	"POST /api/v1/clusters/{name}/config/apply":                   PermConfigApply,
-	"POST /api/v1/clusters/{name}/drift/resolve":                  PermConfigApply,
-	"POST /api/v1/clusters/{name}/objects/sync":                   PermConfigApply,
-	"POST /api/v1/clusters/{name}/objects/drop":                   PermConfigApply,
-	"POST /api/v1/clusters/{name}/extensions/update":              PermConfigApply,
-	"POST /api/v1/clusters/{name}/timescale/ops":                  PermConfigApply,
-	"POST /api/v1/clusters/{name}/timescale/lifetime":             PermConfigApply,
-	"POST /api/v1/clusters/{name}/users/{user}/password":          PermConfigApply,
-	"POST /api/v1/clusters/{name}/pitr/in-place":                  PermConfigApply,
-	"PUT /api/v1/clusters/{name}/backups/repo2/credentials":       PermConfigApply,
-	"DELETE /api/v1/clusters/{name}/pitr/in-place/{id}":           PermConfigApply,
-	"POST /api/v1/clusters/{name}/pitr/in-place/{id}/approve":     PermApprove,
-	"POST /api/v1/clusters/{name}/nodes":                          PermConfigApply,
-	"DELETE /api/v1/clusters/{name}/nodes/{node}":                 PermConfigApply,
-	"POST /api/v1/clusters/{name}/nodes/{node}/replace":           PermConfigApply,
-	"POST /api/v1/clusters/{name}/upgrade/rehearse":               PermConfigApply,
-	"POST /api/v1/clusters/{name}/upgrade":                        PermConfigApply,
-	"POST /api/v1/clusters/{name}/upgrade/finalize":               PermConfigApply,
-	"POST /api/v1/clusters/{name}/upgrade/rollback":               PermConfigApply,
-	"PUT /api/v1/clusters/{name}/etcd":                            PermConfigApply,
-	"POST /api/v1/clusters/{name}/dr/sync":                        PermConfigApply,
-	"POST /api/v1/clusters/{name}/dr/promote":                     PermConfigApply,
-	"POST /api/v1/clusters/{name}/dr/failback":                    PermConfigApply,
-	"POST /api/v1/clusters/{name}/dr/rebuild":                     PermConfigApply,
-	"POST /api/v1/clusters/{name}/dr/switchover":                  PermConfigApply,
-	"POST /api/v1/clusters/{name}/dr/drills":                      PermOps,
-	"PUT /api/v1/clusters/{name}/migration/{source}":              PermConfigApply,
-	"DELETE /api/v1/clusters/{name}/migration/{source}":           PermConfigApply,
-	"POST /api/v1/clusters/{name}/migration/{source}/check":       PermConfigApply,
-	"POST /api/v1/clusters/{name}/migration/{source}/trial":       PermConfigApply,
+	"POST /api/v1/clusters/{name}/apply":                      PermConfigApply,
+	"POST /api/v1/clusters/{name}/config/apply":               PermConfigApply,
+	"POST /api/v1/clusters/{name}/drift/resolve":              PermConfigApply,
+	"POST /api/v1/clusters/{name}/objects/sync":               PermConfigApply,
+	"POST /api/v1/clusters/{name}/objects/drop":               PermConfigApply,
+	"POST /api/v1/clusters/{name}/extensions/update":          PermConfigApply,
+	"POST /api/v1/clusters/{name}/timescale/ops":              PermConfigApply,
+	"POST /api/v1/clusters/{name}/timescale/lifetime":         PermConfigApply,
+	"POST /api/v1/clusters/{name}/users/{user}/password":      PermConfigApply,
+	"POST /api/v1/clusters/{name}/pitr/in-place":              PermConfigApply,
+	"PUT /api/v1/clusters/{name}/backups/repo2/credentials":   PermConfigApply,
+	"DELETE /api/v1/clusters/{name}/pitr/in-place/{id}":       PermConfigApply,
+	"POST /api/v1/clusters/{name}/pitr/in-place/{id}/approve": PermApprove,
+	"POST /api/v1/clusters/{name}/nodes":                      PermConfigApply,
+	"DELETE /api/v1/clusters/{name}/nodes/{node}":             PermConfigApply,
+	"POST /api/v1/clusters/{name}/nodes/{node}/replace":       PermConfigApply,
+	"POST /api/v1/clusters/{name}/upgrade/rehearse":           PermConfigApply,
+	"POST /api/v1/clusters/{name}/upgrade":                    PermConfigApply,
+	"POST /api/v1/clusters/{name}/upgrade/finalize":           PermConfigApply,
+	"POST /api/v1/clusters/{name}/upgrade/rollback":           PermConfigApply,
+	"PUT /api/v1/clusters/{name}/replication":                 PermConfigApply,
+	"PUT /api/v1/clusters/{name}/etcd":                        PermConfigApply,
+	"POST /api/v1/clusters/{name}/dr/sync":                    PermConfigApply,
+	"POST /api/v1/clusters/{name}/dr/promote":                 PermConfigApply,
+	"POST /api/v1/clusters/{name}/dr/failback":                PermConfigApply,
+	"POST /api/v1/clusters/{name}/dr/rebuild":                 PermConfigApply,
+	"POST /api/v1/clusters/{name}/dr/switchover":              PermConfigApply,
+	"POST /api/v1/clusters/{name}/dr/drills":                  PermOps,
+	"PUT /api/v1/clusters/{name}/migration/{source}":          PermConfigApply,
+	"DELETE /api/v1/clusters/{name}/migration/{source}":       PermConfigApply,
+	"POST /api/v1/clusters/{name}/migration/{source}/check":   PermConfigApply,
+	"POST /api/v1/clusters/{name}/migration/{source}/trial":   PermConfigApply,
+
 	"POST /api/v1/clusters/{name}/migration/{source}/copy":        PermConfigApply,
 	"POST /api/v1/clusters/{name}/migration/{source}/copy/action": PermConfigApply,
 
@@ -180,9 +193,11 @@ type Principal struct {
 	Kind      string   `json:"kind"` // bootstrap | session | token
 	Perms     []string `json:"permissions"`
 	SessionID string   `json:"session_id,omitempty"`
+	// Grants are the permissions on single clusters; Perms hold on all.
+	Grants map[string][]string `json:"-"`
 }
 
-// Can reports whether the principal has a permission.
+// Can reports whether the principal has a permission on every cluster.
 func (p *Principal) Can(perm string) bool { return perm == permSelf || slices.Contains(p.Perms, perm) }
 
 type principalKey struct{}
@@ -251,7 +266,9 @@ func (s *Server) authenticate(r *http.Request) (*Principal, error) {
 	if err != nil || u.Disabled {
 		return nil, errors.New("unauthorized")
 	}
-	return &Principal{User: u.Name, Role: u.Role, Kind: se.Kind, Perms: Roles[u.Role], SessionID: se.ID}, nil
+	p := userPrincipal(u, se.Kind)
+	p.SessionID = se.ID
+	return p, nil
 }
 
 // auth authenticates every API call and checks the route's permission.
@@ -267,13 +284,12 @@ func (s *Server) auth(api *http.ServeMux) http.Handler {
 			return
 		}
 		_, pattern := api.Handler(r)
-		perm := permFor(r.Method, pattern)
-		if !p.Can(perm) {
-			writeErr(w, http.StatusForbidden, errors.New("your role ("+p.Role+") lacks the "+perm+" permission"))
-			return
-		}
 		r = r.WithContext(withPrincipal(r.Context(), p))
 		setPathValues(r, pattern)
+		if err := s.authorize(p, r, pattern); err != nil {
+			writeAccessErr(w, err)
+			return
+		}
 		if s.refuseWhenFenced(w, r, pattern) {
 			return
 		}
@@ -292,6 +308,11 @@ func setPathValues(r *http.Request, pattern string) {
 		return
 	}
 	ps, rs := strings.Split(pp, "/"), strings.Split(r.URL.Path, "/")
+	if last := ps[len(ps)-1]; strings.HasSuffix(last, "...}") && len(rs) >= len(ps) {
+		n := len(ps) - 1
+		r.SetPathValue(strings.TrimSuffix(strings.TrimPrefix(last, "{"), "...}"), strings.Join(rs[n:], "/"))
+		ps, rs = ps[:n], rs[:n]
+	}
 	if len(ps) != len(rs) {
 		return
 	}
@@ -413,9 +434,11 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	p := principalOf(r)
-	out := map[string]any{"user": p.User, "role": p.Role, "kind": p.Kind, "permissions": p.Perms, "session_id": p.SessionID, "four_eyes": s.fourEyesActive(r.Context())}
+	out := map[string]any{"user": p.User, "role": p.Role, "kind": p.Kind, "permissions": p.Perms, "session_id": p.SessionID, "four_eyes": s.fourEyesActive(r.Context()),
+		"clusters": map[string]any{}}
 	if p.Kind != "bootstrap" {
 		if u, err := s.Store.GetUser(r.Context(), p.User); err == nil {
+			out["clusters"] = s.meClusters(r.Context(), p, u)
 			out["totp_enabled"], out["source"] = u.TOTPEnabled, u.Source
 		}
 	}
@@ -446,6 +469,7 @@ func (s *Server) changeOwnPassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	u.Clusters = nil // keep them
 	if err := s.Store.PutUser(r.Context(), *u, req.New, p.User); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -559,15 +583,19 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, l)
 }
 
-// putUser: {role, password?, disabled?}.
+// putUser: {role, password?, disabled?, clusters?}. role holds on every
+// cluster ("none" for a user of single clusters); clusters maps cluster
+// names to roles and replaces the user's list when it is given.
 func (s *Server) putUser(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("user")
 	var req struct {
 		Role     string `json:"role"`
 		Password string `json:"password"`
 		Disabled bool   `json:"disabled"`
+
+		Clusters map[string]string `json:"clusters"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<12)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<18)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
@@ -576,7 +604,7 @@ func (s *Server) putUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, ok := Roles[req.Role]; !ok {
-		writeErr(w, http.StatusBadRequest, errors.New("role must be viewer, auditor, operator, dba or admin"))
+		writeErr(w, http.StatusBadRequest, errors.New("role must be none, viewer, auditor, operator, dba or admin"))
 		return
 	}
 	if req.Password != "" {
@@ -586,10 +614,15 @@ func (s *Server) putUser(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	src := "local"
+	var had map[string]string
 	if old, err := s.Store.GetUser(r.Context(), name); err == nil {
-		src = old.Source
+		src, had = old.Source, old.Clusters
 	}
-	if err := s.Store.PutUser(r.Context(), store.User{Name: name, Role: req.Role, Disabled: req.Disabled, Source: src}, req.Password, actor(r)); err != nil {
+	if err := s.checkClusterRoles(r.Context(), req.Clusters, had); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := s.Store.PutUser(r.Context(), store.User{Name: name, Role: req.Role, Disabled: req.Disabled, Source: src, Clusters: req.Clusters}, req.Password, actor(r)); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
@@ -648,6 +681,9 @@ func (s *Server) registerAuthRoutes(api *http.ServeMux) {
 	api.HandleFunc("PUT /api/v1/users/{user}", s.putUser)
 	api.HandleFunc("DELETE /api/v1/users/{user}", s.deleteUser)
 	api.HandleFunc("POST /api/v1/users/{user}/reset-totp", s.resetTOTP)
+	api.HandleFunc("GET /api/v1/clusters/{name}/access", s.listAccess)
+	api.HandleFunc("PUT /api/v1/clusters/{name}/access/{user}", s.putAccess)
+	api.HandleFunc("DELETE /api/v1/clusters/{name}/access/{user}", s.deleteAccess)
 	api.HandleFunc("GET /api/v1/sessions", s.allSessions)
 	api.HandleFunc("DELETE /api/v1/sessions/{id}", s.deleteAnySession)
 	api.HandleFunc("GET /api/v1/settings/{setting}", s.getSetting)

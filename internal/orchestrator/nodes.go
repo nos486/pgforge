@@ -866,7 +866,7 @@ func (m *Membership) replica(ctx context.Context, name string) error {
 		m.emit(stage, name, Failed, err.Error())
 		return err
 	}
-	if err := m.on(m.cur).waitFor(ctx, m.Options.ReplicaTimeout, m.patroniURL(s, "/replica"), statusOK); err != nil {
+	if err := m.on(m.cur).waitFor(ctx, m.Options.ReplicaTimeout, m.patroniURL(s, ReplicaPath(s)), statusOK); err != nil {
 		m.emit(stage, name, Failed, "not a healthy replica: "+err.Error())
 		return fmt.Errorf("%s is not a healthy replica: %w", name, err)
 	}
@@ -1005,7 +1005,7 @@ func (m *Membership) switchAway(ctx context.Context, cl *patroni.Cluster, base, 
 	best := int64(-1)
 	for _, mem := range cl.Members {
 		s, ok := m.Cluster.Server(mem.Name)
-		if mem.Name == name || !ok || s.NoFailover || !mem.Healthy() {
+		if mem.Name == name || !ok || !s.Promotable() || !mem.Healthy() {
 			continue
 		}
 		lag := mem.LagBytes()
