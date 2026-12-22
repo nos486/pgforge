@@ -100,6 +100,9 @@ type Options struct {
 	EtcdTimeout    time.Duration
 	PrimaryTimeout time.Duration
 	ReplicaTimeout time.Duration
+	// SyncTimeout is how long to wait after a switchover for a synchronous
+	// standby before the old primary stops. Default 1 minute.
+	SyncTimeout time.Duration
 	// StartFailedTimeout is how long Patroni may retry a PostgreSQL that does
 	// not start before the rollout stops there. Default 3 minutes.
 	StartFailedTimeout time.Duration
