@@ -141,6 +141,12 @@ func TestChecks(t *testing.T) {
 			st, _ := e.BackupState.Get()
 			st.Last[agent.KindRestoreTest].Mode = spec.RestoreTestSample
 		}, Pass, "A sample"},
+		{"archived but the backup server is away", "backup.archiving", func(e *Evidence) { e.BackupState = Missing[*agent.BackupState](down) }, Unknown, "connection refused"},
+		{"second site away", "dr.second_site", func(e *Evidence) {
+			e.Cluster.DR.SiteSlot, e.Cluster.DR.SlotName = true, spec.DefaultDRSlot
+			w, _ := e.WAL.Get()
+			w.Slots = []agent.WALSlot{{Name: spec.DefaultDRSlot}}
+		}, Fail, "not connected"},
 		{"archive unproven", "backup.archiving", func(e *Evidence) { w, _ := e.WAL.Get(); w.Archiver = agent.WALArchiver{} }, Unknown, "no proof"},
 		{"no repo2", "backup.second_copy", func(e *Evidence) { e.Cluster.Backup.Repo2 = spec.Repo2{} }, Fail, "No backup outside this server: every backup is only on repo"},
 		{"empty repo2", "backup.second_copy", func(e *Evidence) { e.Backups = Got([]BackupSet{old(1, "full", time.Hour)}) }, Fail, "s3.example"},

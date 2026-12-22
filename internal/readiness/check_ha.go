@@ -83,6 +83,13 @@ func init() {
 				case len(l) == 0:
 					return fail("No second site follows this cluster.")
 				}
+				if w, ok := e.WAL.Get(); ok && e.Cluster.DR.SiteSlot {
+					for _, sl := range w.Slots {
+						if sl.Name == e.Cluster.DRSlot() && !sl.Active {
+							return fail("The second site is not connected, so it falls behind.")
+						}
+					}
+				}
 				// No names: the report is shared by everyone who can read this
 				// cluster, and they may not have access to the other one.
 				return pass("Clusters that follow this one as a second site: %d.", len(l))

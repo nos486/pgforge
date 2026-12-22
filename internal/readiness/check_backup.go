@@ -143,7 +143,8 @@ func archiving(e *Evidence) Result {
 	}
 	a := w.Archiver
 	var kept *agent.ArchiveGap
-	if st, ok := e.BackupState.Get(); ok {
+	st, received := e.BackupState.Get()
+	if received {
 		kept = st.Archive["1"]
 	}
 	switch {
@@ -159,6 +160,8 @@ func archiving(e *Evidence) Result {
 		return fail("The primary reports its changes as archived, but the last one reached the backup server %s. The backup server was away for too long, so changes are being dropped.", ago(e.Now, *kept.Newest))
 	case a.LastArchivedTime == nil:
 		return unknown("nothing was archived since the statistics were last reset, so there is no proof yet.")
+	case !received: // pgBackRest reports WAL as archived also when it drops it
+		return unknown("whether the backup server receives the changes (%s).", e.BackupState.Err())
 	}
 	return pass("The last change log file was archived %s.", ago(e.Now, *a.LastArchivedTime))
 }
