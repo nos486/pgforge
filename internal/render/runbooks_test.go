@@ -28,6 +28,8 @@ func TestEveryAlertHasRunbook(t *testing.T) {
 			alerts[string(m[1])] = true
 		}
 	}
+	// Sent by the agents, because nothing else is left to send it.
+	alerts["ControllerUnreachable"] = true
 	if len(alerts) == 0 {
 		t.Fatal("no alerts found in the rules template")
 	}
@@ -90,7 +92,7 @@ func TestEveryAlertHasRunbook(t *testing.T) {
 		}
 	}
 	sort.Strings(rendered)
-	if len(rendered) != len(alerts) {
+	if len(rendered) != len(alerts)-1 {
 		t.Errorf("standard example renders %d of %d alerts: %v", len(rendered), len(alerts), rendered)
 	}
 }

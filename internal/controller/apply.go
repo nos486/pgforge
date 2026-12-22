@@ -108,18 +108,27 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnprocessableEntity, rep)
 		return
 	}
-	secrets, err := s.Store.Secrets(r.Context(), name)
+	run, err := s.rolloutJob(r.Context(), c, name, version)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
+	}
+	s.startJob(w, r, "apply", name, version, reason, run)
+}
+
+// rolloutJob builds the job that rolls version of cluster name out through
+// the agents: the files, the VIP certificates and the declared objects.
+func (s *Server) rolloutJob(ctx context.Context, c *spec.Cluster, name string, version int) (jobFunc, error) {
+	secrets, err := s.Store.Secrets(ctx, name)
+	if err != nil {
+		return nil, err
 	}
 	conn, err := s.Connect(c)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
+		return nil, err
 	}
 
-	ro := &orchestrator.Rollout{Cluster: c, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets, Options: s.ApplyOptions, HTTP: conn.HTTP}
+	ro := &orchestrator.Rollout{Cluster: c, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets, Options: s.ApplyOptions, HTTP: conn.HTTP, Certs: conn.Certs}
 	ro.Patroni = conn.Patroni
 	if ro.Patroni == nil && conn.HTTP != nil {
 		ro.Patroni = &patroni.Client{HTTP: conn.HTTP, Username: "patroni", Password: secrets["patroni_rest"]}
@@ -127,13 +136,13 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 	// The version before decides PgBouncer restarts and is what a failed
 	// HAProxy reload returns to (plan §8b.7).
 	if version > 1 {
-		if pv, err := s.Store.GetVersion(r.Context(), name, version-1); err == nil {
+		if pv, err := s.Store.GetVersion(ctx, name, version-1); err == nil {
 			if prev, _, err := parseSpec(strings.NewReader(pv.Spec)); err == nil {
 				ro.Previous = prev
 			}
 		}
 	}
-	s.startJob(w, r, "apply", name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+	return func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		ro.OnEvent = emit
 		rep := ro.Run(ctx)
 		if rep.Error != "" {
@@ -143,7 +152,7 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 			return rep.Primary, err
 		}
 		return rep.Primary, s.syncObjects(ctx, c, emit)
-	})
+	}, nil
 }
 
 // jobFunc runs in the background; emit appends to the job's event log.
@@ -192,7 +201,8 @@ func (s *Server) launchJob(ctx context.Context, who, kind, name string, version 
 		s.jobs.mu.Unlock()
 	}
 	go func() {
-		primary, err := run(context.Background(), emit)
+		var stored storedVersions
+		primary, err := run(context.WithValue(context.Background(), storedKey{}, &stored), emit)
 		result := "ok"
 		if err != nil {
 			result = "failed: " + err.Error()
@@ -202,6 +212,9 @@ func (s *Server) launchJob(ctx context.Context, who, kind, name string, version 
 		// The identity fields never change after creation; record the
 		// annotation before the job shows as finished.
 		s.recordApply(Job{ID: job.ID, Kind: kind, Cluster: name, Version: version, Actor: job.Actor, Reason: reason, Started: job.Started}, now, err)
+		if err == nil {
+			s.linkApplied(stored)
+		}
 		s.jobs.mu.Lock()
 		job.Running, job.Finished, job.Primary = false, &now, primary
 		if err != nil {

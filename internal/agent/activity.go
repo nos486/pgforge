@@ -234,17 +234,22 @@ func (o *Ops) SignalBackend(ctx context.Context, r SignalRequest) (*SignalResult
 	return &res, nil
 }
 
-// pgbouncerPoolsScript reads the monitor password from stdin and runs SHOW
-// POOLS on PgBouncer's admin console with the psql of the postgres container.
-// The script is fixed; host and port are positional parameters.
-const pgbouncerPoolsScript = `set -eu
+// pgbouncerShowScript reads the monitor password from stdin and runs one SHOW
+// command on PgBouncer's admin console with the psql of the postgres container.
+// The script is fixed; host, port and command are positional parameters.
+const pgbouncerShowScript = `set -eu
 IFS= read -r PGPASSWORD
 export PGPASSWORD
-exec psql -X -q -A -F "$(printf '\t')" -P footer=off "host=$1 port=$2 dbname=pgbouncer user=pgforge_monitor sslmode=require connect_timeout=5" -c 'SHOW POOLS'`
+exec psql -X -q -A -F "$(printf '\t')" -P footer=off "host=$1 port=$2 dbname=pgbouncer user=pgforge_monitor sslmode=require connect_timeout=5" -c "$3"`
 
 // PgBouncerPools returns SHOW POOLS as rows keyed by column name (the
 // columns differ between PgBouncer versions).
 func (o *Ops) PgBouncerPools(ctx context.Context, root string) ([]map[string]string, error) {
+	return o.pgbouncerShow(ctx, root, "SHOW POOLS")
+}
+
+// pgbouncerShow runs a SHOW command on the local PgBouncer.
+func (o *Ops) pgbouncerShow(ctx context.Context, root, command string) ([]map[string]string, error) {
 	ini, err := readINI(filepath.Join(root, "app/pgbouncer/config/pgbouncer.ini"))
 	if err != nil {
 		return nil, fmt.Errorf("no PgBouncer on this node: %w", err)
@@ -258,7 +263,7 @@ func (o *Ops) PgBouncerPools(ctx context.Context, root string) ([]map[string]str
 		return nil, errors.New("the monitoring password is not on this node (/app/exporters/.env)")
 	}
 	out, err := o.X.ExecInput(ctx, []byte(env["MONITOR_PASSWORD"]+"\n"), "docker", "exec", "-i", "-u", "postgres", "postgres",
-		"sh", "-c", pgbouncerPoolsScript, "sh", host, port)
+		"sh", "-c", pgbouncerShowScript, "sh", host, port, command)
 	if err != nil {
 		return nil, err
 	}

@@ -14,6 +14,7 @@ phase by phase, following its roadmap (§16). Progress per phase is tracked in
 | Version and host OS compatibility matrix | `compat.yaml`, `internal/compat` | 1b |
 | Cluster desired-state model and hard topology rules | `internal/spec`, `examples/` | 3.1, 8 |
 | RAM-based tuning, memory estimate, worker rules | `internal/tune` | 7.2, 8b.3, 10 |
+| Migration check and time estimate from another PostgreSQL server | `internal/migrate`, `internal/agent/migrate.go` | |
 | Config renderer (patroni.yml, haproxy.cfg, keepalived, PgBouncer, etcd, pgBackRest, nftables or a firewalld policy, compose) | `internal/render` | 4, 5b.4, 6.4, 9 |
 | Internal CA for mTLS | `internal/ca` | 14 |
 | Parameter catalog from `pg_settings` with type/range/unit checks | `internal/catalog`, `catalog/` | 8b.2, 8b.3 |
@@ -61,6 +62,10 @@ bin/pgforge restore -data /app/pgforge/data -key recovery.key pgforge-controller
 bin/pgforge adopt -hosts 10.10.0.11 -ssh-key ~/.ssh/id_ed25519 -reason "controller lost" -dry-run
 ```
 
+### First cluster from the panel
+
+Open the panel, choose **Add a cluster**, list the server addresses (including the server the panel runs on) and give an SSH login. PGForge looks at every server, proposes what runs where (database, leader vote, load balancers, backups) with settings sized for the machines, and after one review prepares the servers and installs the cluster with live progress. A failed step is fixed and continued with **Try again**. The SSH login is used for that setup only and is never stored. The ten-step wizard remains for every detail (**Change the details**), and `pgforge bootstrap` does the same from the command line.
+
 ## Controller API
 
 Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer <value>`: a login session (`pgfs_...`), an API token (`pgft_...`) or the bootstrap admin token printed at the first start (break-glass; it can be turned off once named admin users exist).
@@ -97,7 +102,8 @@ Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer 
 | `GET /api/v1/clusters/{name}/diff` | Rendered-file diff between two versions (`?from=&to=`, default the current one and the one before) with the rollout action of each file, plus the Patroni DCS patch |
 | `POST /api/v1/clusters/{name}/hba/simulate` | `{"connection": {database, user, address, ssl}, "extra_hba"?: [...]}`: which pg_hba line a connection hits, for the stored or a draft rule list |
 | `POST /api/v1/clusters/{name}/apply` | Roll a stored version out through the agents (`?version=N`, reason required); returns a job. Each component is rolled out safely: etcd one member at a time (leader last), Patroni DCS patched and checked (reverted if members or pg_hba break), PgBouncer reloaded or restarted replicas first, HAProxy checked and reloaded with the VIP holder last (the previous file returns if `pg_rw` has no server up) |
-| `POST /api/v1/clusters/{name}/config/plan` | (`?sandbox=1` adds the sandbox check) Change set (cluster `parameters`, per-node `overrides`, per-database/role `db_role`) → diff, apply mode (reload/restart/new-session), restart order, problems and warnings |
+| `GET /api/v1/clusters/{name}/tuning` | Memory, workers and connections of every database server: cluster value, own value and the one in force, worst-case memory, a recommendation (itself a change set) and what a failover changes; see [docs/server-settings.md](docs/server-settings.md) |
+| `POST /api/v1/clusters/{name}/config/plan` | (`?sandbox=1` adds the sandbox check) Change set (cluster `parameters`, per-node `overrides`, per-database/role `db_role`, PgBouncer limits `pgbouncer` and `server_pgbouncer`, `failover_priority`) → diff, apply mode (reload/restart/new-session), restart order, problems and warnings |
 | `POST /api/v1/clusters/{name}/config/apply` | Store and apply a change set: sandbox check by PostgreSQL first (`?sandbox=off` skips it), `PATCH /config`, per-node confirmation, automatic revert of rejected values; `?restart=now` adds the rolling restart, `?restart=window` schedules it in the next maintenance window |
 | `POST /api/v1/clusters/{name}/restart` | Rolling restart of members with a pending restart (`?all=1`, `?order=primary-first`, `?when=window` to schedule it) |
 | `GET /api/v1/clusters/{name}/scheduled`, `DELETE .../scheduled/{id}` | Maintenance windows, the next one, and operations waiting for them; cancel one (reason required) |
@@ -112,11 +118,13 @@ Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer 
 | `POST /api/v1/clusters/{name}/restore-points` | `{name}`: `pg_create_restore_point` on the primary and a WAL switch |
 | `GET /api/v1/clusters/{name}/drift` | Last drift report (`?refresh=1` checks now): DCS edits, `ALTER SYSTEM`, edited files, `ALTER DATABASE/ROLE ... SET` outside the panel |
 | `POST /api/v1/clusters/{name}/drift/resolve` | `{"action": "revert"\|"adopt", "ids": [...]}`: put items back, or store their live values as a new version (`If-Match` for adopt) |
-| `GET /metrics` | Controller metrics: drift counts per cluster for the `ConfigDrift` alert, and the newest applied version, when it finished and how many series got worse in its before/after report (`pgforge_job_running`, `pgforge_config_last_apply_ok`, `pgforge_config_applied_version`, `pgforge_config_applied_timestamp_seconds`, `pgforge_config_change_regressions`), the controller role and epoch and the last pull of every standby controller (`pgforge_controller_role`, `pgforge_controller_epoch`, `pgforge_controller_standby_last_sync_timestamp_seconds`); no names or values |
+| `GET /metrics` | Controller metrics: drift counts per cluster for the `ConfigDrift` alert, and the newest applied version, when it finished and how many series got worse in its before/after report (`pgforge_probe_up`, `pgforge_probe_duration_seconds`, `pgforge_job_running`, `pgforge_config_last_apply_ok`, `pgforge_config_applied_version`, `pgforge_config_applied_timestamp_seconds`, `pgforge_config_change_regressions`), the controller role and epoch and the last pull of every standby controller (`pgforge_controller_role`, `pgforge_controller_epoch`, `pgforge_controller_standby_last_sync_timestamp_seconds`); no names or values |
 | `GET /runbooks/`, `/runbooks/{alert}`, `/runbooks/{alert}.md`, `/runbooks/index.json` | Alert runbooks from `docs/runbooks` (viewer page, Markdown source, list); public, linked by the `runbook_url` of every vmalert rule |
 | `GET /api/v1/clusters/{name}/export` | The stored desired state as `cluster.yaml` (`?version=N`); secrets are not included. Import it with `PUT /api/v1/clusters/{name}` |
 | `GET /api/v1/templates`, `GET\|PUT\|DELETE /api/v1/templates/{t}` | Parameter templates: a named parameter set for one PostgreSQL major. `PUT` takes `{pg_major, description, parameters}` or `{from_cluster}` with `If-Match` (0 = new) and a reason; managed parameters are refused and values are checked against the catalog |
 | `GET /api/v1/templates/{t}/export`, `POST /api/v1/templates/import` | Export as YAML signed with the controller's Ed25519 key (`signing.key` in the data directory). Import refuses a changed file; an unsigned file or one signed by another controller needs `?allow_foreign=1`; `?name=` renames. A change set with `"template": "t"` plans the template onto a cluster (its own parameters win) |
+| `GET /api/v1/clusters/{name}/prometheus/...` | Read-only Prometheus API with the series of one cluster (query, query_range, series, labels, federate) |
+| `GET /api/v1/alerts`, `/api/v1/clusters/{name}/alerts` | Firing and pending alerts, worst first |
 | `GET /api/v1/overview` | All clusters on one page: Patroni health, desired and applied version, last drift check, firing alerts (from each cluster's VictoriaMetrics), running and last job, scheduled operations, pending approvals, and each cluster's status against the shared templates. `?live=0` skips the Patroni and alert reads |
 | `PUT /api/v1/templates/{t}/shared`, `GET /api/v1/templates/{t}/sync`, `POST /api/v1/templates/{t}/plan` | Template sync. `shared` takes `{"shared": bool}` and a reason. `sync` lists every cluster of the template's major as `in_sync`, `differs`, `blocked` or `error` with the diff and the change set to apply. `plan` takes `{"clusters": [...]}` (empty: all that differ) and returns a config plan per cluster; it never applies |
 | `GET /api/v1/clusters/{name}/objects` | Declared users, databases and extensions compared with the primary: missing, differs, unmanaged, update available, and the pending operations |
@@ -129,6 +137,8 @@ Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer 
 | `POST /api/v1/clusters/{name}/timescale/lifetime/preview`, `POST .../timescale/lifetime` | Data lifetime of a hypertable: `{database, schema, table, compress_after, drop_after}` (empty = never). The preview lists every chunk that would be deleted, the space and WAL of the compression and what blocks it. Setting it repeats the preview's chunks in `drop` and the table's name in `confirm`, needs a reason (and a second person when it deletes), and is refused if the chunks changed |
 | `GET /api/v1/clusters/{name}/suggestions` | Auto-tune suggestions from the live RAM of every DB server and the primary's counters (temp files, checkpoints, autovacuum, TimescaleDB workers, connections); read only |
 | `GET /api/v1/clusters/{name}/effective` | `?name=&database=&role=`: the value a session gets on each DB server and the layer it comes from |
+| `GET /api/v1/clusters/{name}/migration`, `PUT`/`DELETE .../migration/{source}` | Sources to migrate from (other PostgreSQL servers, with or without TimescaleDB), each with its last check, trial and time estimate. Passwords are stored encrypted and never returned |
+| `POST /api/v1/clusters/{name}/migration/{source}/check`, `.../trial` | Read-only on the source, as jobs. Check compares versions, extensions, privileges, sizes and disk space and lists blockers. Trial copies a sample (`{schema, table, workers?, sample_mb?}`) into a scratch database on the primary, compresses it like the source and drops it, to measure the speed of a real copy |
 | `GET /api/v1/clusters/{name}/activity` | `pg_stat_activity` of one DB node (`?node=`, default the primary), the lock tree from `pg_blocking_pids` and the node's PgBouncer pools (`SHOW POOLS`) |
 | `POST /api/v1/clusters/{name}/activity/{pid}/{cancel\|terminate}?node=` | Cancel the query of, or terminate, one client session (reason required, audited with user, database and query; other backend types are refused) |
 | `GET /api/v1/clusters/{name}/wal` | Why `pg_wal` is big on one DB node: size, archive backlog and last archived WAL, archive failures, WAL kept by each replication slot, old prepared transactions, WAL disk usage, with findings and fixes |
@@ -215,9 +225,31 @@ bin/pgforge serve ... \
 
 ### What is monitored
 
-Each server's agent collects, every 15 seconds, what the exporters cannot see: containers (running, restarts, health), Docker, firewall rules, the virtual IP, etcd alarms, MinIO and the state of PostgreSQL (transactions, locks, slots, archiving, WAL size). TimescaleDB jobs and dead rows follow every two minutes. VictoriaMetrics keeps these with the metrics of the node, PostgreSQL, PgBouncer, Patroni, etcd and HAProxy exporters, and vmalert evaluates over 110 rules every 15 seconds. Alerts about the controller itself come once, not once per cluster. Every alert links to its runbook in `docs/runbooks`.
+Each server's agent collects, every 15 seconds, what the exporters cannot see: containers (running, restarts, health), Docker, firewall rules, the virtual IP, etcd alarms, MinIO and the state of PostgreSQL (transactions, locks, slots, archiving, WAL size). TimescaleDB jobs and dead rows follow every two minutes. The controller itself connects to every cluster like an application, through the virtual IP, HAProxy and PgBouncer, and commits a tiny write (`ClusterWriteFailed`, `ClusterReadFailed`, `ClusterSlowForClients`). VictoriaMetrics keeps these with the metrics of the node, PostgreSQL, PgBouncer, Patroni, etcd and HAProxy exporters, and vmalert evaluates over 115 rules every 15 seconds. Alerts about the controller itself come once, not once per cluster. Every alert links to its runbook in `docs/runbooks`.
 
 `monitoring.scrape_interval` (default `15s`) sets how often a cluster is read. `PGFORGE_IT_DOCKER=1 go test ./internal/render -run TestRulesIT` checks each rule on a real VictoriaMetrics.
+
+Alerts are sent from the controller, so its loss would be silent. Two servers of each cluster (load balancers and the repository host first) therefore check it every 30 seconds through the registry port, and after 5 minutes send `ControllerUnreachable` themselves, straight to the webhook and e-mail receivers of the cluster. They do the same when VictoriaMetrics, vmalert or Alertmanager is down. These two servers need network access to the receivers.
+
+Live connections are part of this: client connections to PgBouncer and sessions on PostgreSQL per database and user (`pgforge_client_sessions`, `pgforge_pg_sessions{state}`), their average and longest age, and the time sessions spend connected and active per database. At most 200 pairs of database and user are named per server; the rest is summed up. Single sessions are not metrics, the panel lists them live.
+
+### Your own Prometheus or Grafana
+
+VictoriaMetrics listens only on the controller itself. Each cluster offers its series through the panel's address, read-only, with an API token (My account, API tokens) of a user who may read the cluster:
+
+```yaml
+scrape_configs:
+  - job_name: pgforge-main
+    scheme: https
+    honor_labels: true
+    metrics_path: /api/v1/clusters/main/prometheus/federate
+    params: { "match[]": ['{__name__=~".+"}'] }
+    authorization: { credentials_file: /etc/prometheus/pgforge-token }
+    tls_config: { ca_file: /etc/prometheus/pgforge-ca.crt }
+    static_configs: [{ targets: ["<controller>"] }]
+```
+
+In Grafana add a Prometheus data source with the URL `https://<controller>/api/v1/clusters/main/prometheus`, HTTP method GET and the header `Authorization: Bearer <token>`.
 
 ### Alert receivers
 

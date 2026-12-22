@@ -43,12 +43,13 @@
       <a href="#/alerts" data-nav="f:alerts">Alerts</a>
       <a href="#/approvals" data-nav="f:approvals">Approvals <span id="apprCount" class="badge pending" hidden></span></a>
       <div class="cap">Shared</div>
-      <a href="#/registry" data-nav="f:registry">Registry</a>
-      <a href="#/audit" data-nav="f:audit">Audit log</a>
+      <a href="#/registry" data-nav="f:registry" data-detail>Registry</a>
+      <a href="#/audit" data-nav="f:audit" data-detail>Audit log</a>
       <div class="cap">Admin</div>
       <a href="#/users" data-nav="f:users">Users and access</a>
       <a href="#/account" data-nav="f:account">My account</a>
-      <a href="wizard.html">New cluster wizard</a>
+      <a href="setup.html" data-need="admin">Add a cluster</a>
+      <a href="wizard.html" data-detail data-need="admin">Detailed cluster wizard</a>
     </nav>
 
     <nav id="navCluster" aria-label="Cluster" hidden>
@@ -59,16 +60,18 @@
       <a data-nav="c:overview">Overview</a>
       <a data-nav="c:monitoring">Monitoring</a>
       <a data-nav="c:activity">Activity and locks</a>
-      <a data-nav="c:queries">Query insights</a>
+      <a data-nav="c:queries" data-detail>Query insights</a>
       <div class="cap">Change</div>
       <a data-nav="c:config">Configuration</a>
+      <a data-nav="c:tuning">Server settings</a>
       <a data-nav="c:databases">Databases and users</a>
       <a data-nav="c:storage">Storage and data lifetime</a>
-      <a data-nav="c:nodes">Nodes and components</a>
-      <a data-nav="c:security">Credentials and certificates</a>
+      <a data-nav="c:nodes" data-detail>Nodes and components</a>
+      <a data-nav="c:security" data-detail>Credentials and certificates</a>
+      <a data-nav="c:migration">Migration</a>
       <div class="cap">Protect</div>
       <a data-nav="c:backups">Backups and restore</a>
-      <a data-nav="c:hadr">Failover and DR</a>
+      <a data-nav="c:hadr" data-detail>Failover and DR</a>
       <a data-nav="c:updates">Updates and upgrades</a>
       <div class="cap">Record</div>
       <a data-nav="c:history">Jobs and versions</a>
@@ -86,6 +89,11 @@
       <span id="clusterVer" class="muted"></span>
       <span class="spacer"></span>
       <a id="jobPill" class="badge update" href="#" hidden></a>
+      <span class="pf-range" role="group" aria-label="View">
+        <button type="button" id="viewSimple" title="Everyday pages and actions only">Simple</button>
+        <button type="button" id="viewDetailed" title="Every page, setting and tool">Detailed</button>
+      </span>
+      <button type="button" id="helpBtn" title="Show or hide the explanation at the top of each section" aria-pressed="true">Explanations</button>
       <button id="paletteBtn" title="Go to a cluster or page">Go to&hellip; <kbd>Ctrl K</kbd></button>
     </div>
     <div id="tabs" class="tabs" hidden></div>
@@ -96,7 +104,14 @@
         <span id="ovSummary" class="row"></span>
         <span class="spacer"></span>
         <span id="ovAt" class="muted"></span>
+        <a href="setup.html" class="filebtn" data-need="admin">Add a cluster</a>
         <button id="ovRefresh" title="Read health and alerts from every cluster again">Refresh</button>
+      </div>
+      <p class="help">Every cluster this controller manages. The list on top shows what needs a person, worst first. Open a cluster to work on it.</p>
+      <div id="ovEmpty" class="empty" hidden>
+        <h3>No cluster yet</h3>
+        <p>Name a few servers and PGForge checks them, proposes what runs where and installs everything after one review.</p>
+        <a href="setup.html" class="filebtn primary" data-need="admin">Set up the first cluster</a>
       </div>
       <div id="ovAttention" hidden></div>
       <table id="ovClusters">
@@ -121,6 +136,7 @@
         <input id="runbookFilter" placeholder="Filter alerts" size="24">
         <a href="/runbooks/" target="_blank" rel="noopener">How to use the runbooks</a>
       </div>
+      <p class="help">Every alert the system can raise and what it means. Open an alert to read its runbook: the steps to check and fix the cause.</p>
       <p id="runbookMsg" class="muted"></p>
       <table id="runbookList"><thead><tr><th>Alert</th><th>Severity</th><th>What it means</th></tr></thead><tbody></tbody></table>
     </section>
@@ -138,13 +154,14 @@
       <p id="apprMsg" class="muted"></p>
     </section>
 
-    <section data-page="f:registry" id="registryBox">
+    <section data-detail data-page="f:registry" id="registryBox">
       <div class="row">
         <h2>Internal registry</h2>
         <span class="spacer"></span>
         <span id="regDisk" class="muted"></span>
         <button id="regRefresh">Refresh</button>
       </div>
+      <p class="help">The container images the servers install from. The servers have no internet access, so every image comes from here. You only need this page when you bring in an update bundle or clean up old images.</p>
       <p class="muted">Every image the nodes pull. Images from signed bundles are trusted; unsigned uploads stay under <code>unverified/</code>, where no cluster spec may use them, until an admin trusts them. Tags a cluster uses cannot be deleted. Deleting only drops the tag; garbage collection frees the disk (pushes wait meanwhile).</p>
       <table id="regImages"><thead><tr><th>Image</th><th>Platform</th><th>Size</th><th>Created</th><th>Trust</th><th>Used by</th><th></th></tr></thead><tbody></tbody></table>
       <div class="row regAdmin">
@@ -175,6 +192,7 @@
         <button id="audDownload" title="Download the entries matching the filter as JSON lines">Download JSONL</button>
         <button id="audRefresh">Refresh</button>
       </div>
+      <p class="help">Who did what and when, with the reason they gave. Entries are chained, so a removed or changed entry shows as broken.</p>
       <p id="audChain" class="muted"></p>
       <div id="audExport"></div>
       <form id="audFilter" class="row">
@@ -196,6 +214,7 @@
 
     <section data-page="f:users" id="adminBox" hidden>
       <div class="row"><h2>Panel users and access</h2></div>
+      <p class="help">The people who may sign in to this panel and what each of them may do.</p>
         <p class="muted">Roles: viewer reads; auditor also reads the audit log; operator runs operations (restarts, switchover, backups); dba also edits and applies configuration and approves; admin also manages users and settings.</p>
         <table id="users"><thead><tr><th>User</th><th>Source</th><th>Role</th><th>Two-factor</th><th>Last sign-in</th><th>State</th><th></th></tr></thead><tbody></tbody></table>
         <div class="row">
@@ -246,6 +265,7 @@
 
     <section data-page="f:account" id="accountBox">
       <div class="row"><h2>My account</h2></div>
+      <p class="help">Your own password, two-factor sign-in, sessions and API tokens.</p>
         <h3>Password</h3>
         <div class="row">
           <input id="pwCur" type="password" placeholder="current password" autocomplete="current-password">
@@ -282,6 +302,7 @@
         <button id="rollingWinBtn" title="Run the rolling restart in the next maintenance window">Restart in window</button>
         <button id="switchBtn" title="Hand the primary role to the best replica">Switchover</button>
       </div>
+      <p class="help">The PostgreSQL servers of this cluster as Patroni sees them right now. The leader takes the writes; replicas follow it and one of them takes over when the leader fails. Switchover moves the leader role on purpose, without losing data.</p>
       <p id="statusMsg" class="muted"></p>
       <p id="windowMsg" class="muted"></p>
       <table id="scheduled" hidden><thead><tr><th>Scheduled</th><th>Requested by</th><th>Reason</th><th>Status</th><th></th></tr></thead><tbody></tbody></table>
@@ -296,7 +317,7 @@
       <p class="muted">Service status, charts and logs for this cluster appear here.</p>
     </section>
 
-    <section data-page="c:monitoring" id="correlation">
+    <section data-detail data-page="c:monitoring" id="correlation">
       <div class="row">
         <h2>Changes and metrics</h2>
         <label>Range <select id="corrRange"><option value="1">1 hour</option><option value="6" selected>6 hours</option><option value="24">24 hours</option><option value="168">7 days</option></select></label>
@@ -304,6 +325,7 @@
         <span class="spacer"></span>
         <button id="corrRefresh">Refresh</button>
       </div>
+      <p class="help">Every change made through this panel, drawn on the metrics of the same time, so you can see whether a change made things better or worse.</p>
       <p id="corrMsg" class="muted"></p>
       <div id="corrCharts" class="corr-grid"></div>
       <h3>Rollouts and before/after reports</h3>
@@ -320,6 +342,7 @@
         <span class="spacer"></span>
         <button id="actRefresh">Refresh</button>
       </div>
+      <p class="help">What the database is doing right now: sessions, the queries they run and who blocks whom. Cancel stops a query; Terminate closes the session.</p>
       <p id="actSummary" class="muted"></p>
       <p id="actMsg" class="muted"></p>
       <div id="lockTree"></div>
@@ -351,6 +374,7 @@
         <span class="spacer"></span>
         <button id="qiRefresh">Refresh</button>
       </div>
+      <p class="help">The queries that cost the most time since the statistics were last reset, and what the database waits on. Start here when the database is slow.</p>
       <p id="qiSummary" class="muted"></p>
       <p id="qiMsg" class="muted"></p>
       <table id="qiTable"><thead><tr><th>Total</th><th>% of time</th><th>Calls</th><th>Mean</th><th>Max</th><th>Rows</th><th>Cache hit</th><th>Read / IO time</th><th>Temp written</th><th id="qiWaitHead" hidden>Wait samples</th><th>Role@DB</th><th>Query</th><th></th></tr></thead><tbody></tbody></table>
@@ -365,6 +389,7 @@
 
     <section data-page="c:config" data-tab="Parameters">
       <h2>Configuration</h2>
+      <p class="help">PostgreSQL settings. Add the parameters you want to change, press Plan to see the effect and whether a restart is needed, then Apply. Nothing changes before Apply, and every applied change becomes a new version you can roll back to.</p>
       <div class="row">
         <input id="paramSearch" placeholder="Search parameters (needs the catalog)" size="30">
         <span id="paramHint" class="muted"></span>
@@ -403,12 +428,13 @@
       <div id="planOut"></div>
     </section>
 
-    <section data-page="c:config" data-tab="Templates">
+    <section data-detail data-page="c:config" data-tab="Templates">
       <div class="row">
         <h2>Templates and export</h2>
         <span class="spacer"></span>
         <button id="exportCluster" title="Download the stored desired state (no secrets)">Export cluster.yaml</button>
       </div>
+      <p class="help">A template is a saved set of parameters you can reuse on other clusters. Export downloads the full description of this cluster as a file.</p>
       <p class="muted">A template is a named parameter set for one PostgreSQL major. Pick it under Configuration to plan it onto this cluster. A shared template is compared with every cluster of its major under All clusters. Exports are signed by this controller; an import checks the signature.</p>
       <table id="templates"><thead><tr><th>Template</th><th>PostgreSQL</th><th>Description</th><th>Parameters</th><th>Updated</th><th>Shared</th><th></th></tr></thead><tbody></tbody></table>
       <div class="row">
@@ -429,15 +455,44 @@
         <button id="driftRevert">Revert selected</button>
         <button id="driftAdopt" title="Store the live values as a new version">Adopt selected</button>
       </div>
+      <p class="help">Drift is anything on the servers that differs from what this panel stored, for example a setting changed by hand. Revert puts the stored value back; Adopt keeps the live value and stores it.</p>
       <p id="driftMsg" class="muted"></p>
       <table id="driftItems"><thead><tr><th></th><th>Kind</th><th>Node</th><th>Setting or file</th><th>Desired</th><th>Live</th><th></th></tr></thead><tbody></tbody></table>
     </section>
 
-    <section data-page="c:config" data-tab="Parameters">
+    <section data-detail data-page="c:config" data-tab="Parameters">
       <h2>RAM-based tuning suggestion</h2>
+      <p class="help">Starting values for the main memory settings, calculated from the RAM of a database server.</p>
       <input id="ram" type="number" value="65536" min="1024" step="1024"> MB
       <button id="tune">Calculate</button>
       <pre id="tuneOut"></pre>
+    </section>
+
+    <section data-page="c:tuning" data-tab="Memory and connections" id="tuningBox">
+      <div class="row">
+        <h2>Memory, workers and connections</h2>
+        <span class="spacer"></span>
+        <button id="tunRefresh">Refresh</button>
+        <button id="tunRecommend" data-need="config.edit" title="Fill in the values that fit each server's memory and CPUs">Use recommended values</button>
+      </div>
+      <p class="help">A value under Cluster applies to every server. A value under a server applies to that server only and wins over the cluster value, also while it is the primary. Leave a field empty to inherit. Use recommended values fills the table for the real memory and CPUs of each server; nothing changes before you press Plan and then Apply.</p>
+      <p id="tunMsg" class="muted"></p>
+      <div id="tunServers" class="tun-servers"></div>
+      <div id="tunNotes"></div>
+      <table id="tunTable"><thead></thead><tbody></tbody></table>
+      <div class="row">
+        <button id="tunReset" disabled>Discard edits</button>
+        <span class="spacer"></span>
+        <label>If a restart is needed
+          <select id="tunRestart">
+            <option value="now">rolling restart now</option>
+            <option value="window">in the maintenance window</option>
+            <option value="">leave it pending</option>
+          </select></label>
+        <button id="tunPlan" disabled>Plan</button>
+        <button id="tunApply" class="primary" data-need="config.apply" disabled>Apply</button>
+      </div>
+      <div id="tunPlanOut"></div>
     </section>
 
     <section data-page="c:databases">
@@ -447,6 +502,7 @@
         <button id="objRefresh">Refresh</button>
         <button id="objSync" title="Create or align the declared users, databases and extensions on the primary (Apply version does this too)">Sync now</button>
       </div>
+      <p class="help">The database users, databases and extensions this cluster should have. Edit the list, save it as a new version, and Sync creates what is missing. Nothing is dropped unless you drop it here by name.</p>
       <p id="objMsg" class="muted"></p>
       <table id="objItems"><thead><tr><th>Kind</th><th>Database</th><th>Name</th><th>State</th><th>Detail</th><th></th></tr></thead><tbody></tbody></table>
       <p id="objSecret" class="secret" hidden></p>
@@ -466,12 +522,13 @@
       </details>
     </section>
 
-    <section data-page="c:databases">
+    <section data-detail data-page="c:databases">
       <div class="row">
         <h2>TimescaleDB</h2>
         <span class="spacer"></span>
         <button id="tsRefresh">Refresh</button>
       </div>
+      <p class="help">Time series tables (hypertables), their compression and retention, and the background jobs that run them.</p>
       <p id="tsMsg" class="muted"></p>
       <div id="tsOut"></div>
       <details id="tsWizard">
@@ -546,6 +603,32 @@
       </details>
     </section>
 
+    <section data-page="c:migration" id="migration">
+      <div class="row">
+        <h2>Migrate from another PostgreSQL server</h2>
+        <span class="spacer"></span>
+        <button id="mgRefresh">Refresh</button>
+      </div>
+      <p class="help">Prepare moving a database from another PostgreSQL server, with or without TimescaleDB, into this cluster. Check reads the source and lists what stands in the way; Run trial copies a sample into a scratch database here, measures it and drops it, to tell how long the real copy takes. Neither writes to the source, and the copy itself is not available yet.</p>
+      <p id="mgMsg" class="muted"></p>
+      <div id="mgOut"></div>
+      <details id="mgEdit" data-need="config.apply">
+        <summary>Add or change a source</summary>
+        <div class="grid">
+          <label for="mgName">Name</label><input id="mgName" placeholder="history" autocomplete="off">
+          <label for="mgHost">Host</label><input id="mgHost" placeholder="10.0.0.5" autocomplete="off">
+          <label for="mgPort">Port</label><input id="mgPort" type="number" min="1" max="65535" value="5432">
+          <label for="mgDB">Database</label><input id="mgDB" autocomplete="off">
+          <label for="mgUser">User</label><input id="mgUser" autocomplete="off">
+          <label for="mgPass">Password</label><input id="mgPass" type="password" autocomplete="new-password">
+          <label for="mgSSL">TLS</label>
+          <select id="mgSSL"><option value="require">require</option><option value="prefer" selected>prefer</option><option value="disable">disable</option></select>
+        </div>
+        <p class="muted">A user with SELECT on the tables is enough. Every database node must reach the host, and the host must be PostgreSQL itself, not PgBouncer. The password is stored encrypted; leave it empty to keep the stored one.</p>
+        <button id="mgSave">Save source</button>
+      </details>
+    </section>
+
     <section data-page="c:nodes" data-tab="Components">
       <div class="row">
         <h2>Components</h2>
@@ -553,6 +636,7 @@
         <button id="compValidate">Validate</button>
         <button id="compSave" title="Store the edits as a new version; Apply version rolls it out">Save as new version</button>
       </div>
+      <p class="help">Settings of the services around PostgreSQL: the connection pooler (PgBouncer), the load balancer and the access rules (pg_hba). Changes are stored as a new version and rolled out with Apply version.</p>
       <p class="muted">Settings of Patroni, PgBouncer, HAProxy, etcd, pgBackRest and pg_hba. Saving stores a new version and shows what Apply version will change and how each file is rolled out.</p>
       <div id="compForms" class="comp-grid"></div>
       <h3>PgBouncer per-database pools</h3>
@@ -577,6 +661,7 @@
 
     <section data-page="c:nodes" data-tab="Nodes and etcd">
       <h2>Nodes and etcd members</h2>
+      <p class="help">Add, remove or replace a server of this cluster. etcd is the small store the cluster uses to agree on who the leader is; it needs an odd number of members.</p>
       <div class="row">
         <button id="nodesRefresh">Refresh</button>
         <label><input id="nodeWipe" type="checkbox"> Remove also deletes PostgreSQL data</label>
@@ -645,6 +730,7 @@
         <button data-backup="restore-test">Restore test</button>
         <button data-backup="repo2-init" id="repo2Init" hidden title="Create the bucket of repo2 if it does not exist">Prepare repo2</button>
       </div>
+      <p class="help">Backups run on a schedule to the backup repository. Here you see the last runs, start one by hand, and run a restore test, which proves that a backup can really be restored.</p>
       <p id="backupMsg" class="muted"></p>
       <div id="repo2Box" hidden>
         <p id="repo2Info" class="muted"></p>
@@ -666,6 +752,7 @@
         <input id="rpName" placeholder="restore point name, e.g. before_upgrade" size="30">
         <button id="rpCreate" title="pg_create_restore_point on the primary, then a WAL switch so it reaches the repository">Create restore point</button>
       </div>
+      <p class="help">Bring the data back to a moment in the past, for example just before a mistake. Restoring to a side copy is safe and leaves the cluster untouched; restoring in place replaces the live data and needs a second approver.</p>
       <p class="muted">Restore to a time, a named restore point, an LSN or the end of the archived WAL. A side instance on the repository host leaves production untouched; an in-place restore rewinds the whole cluster and needs a second person to approve it.</p>
       <ol class="steps" id="pitrSteps"><li data-step="1" class="on">1. Target</li><li data-step="2">2. Pre-check</li><li data-step="3">3. Where</li><li data-step="4">4. Run</li></ol>
       <div id="pitrTimeline" class="pitr-tl" title="Restorable window: click to pick a time"></div>
@@ -711,6 +798,7 @@
         <span class="spacer"></span>
         <button id="drillRefresh">Refresh</button>
       </div>
+      <p class="help">Break something on purpose, for example stop the leader, and measure how long the cluster needs to recover and whether any data is lost. Run drills in a quiet period.</p>
       <p id="drillMsg" class="muted"></p>
       <div class="row">
         <label for="drillScenario">Scenario</label>
@@ -739,6 +827,7 @@
 
     <section data-page="c:hadr" data-tab="DR site" id="drBox">
       <div class="row"><h2>DR site</h2> <span id="drState" class="muted"></span></div>
+      <p class="help">A second copy of the cluster in another location that follows this one. It takes over when the whole primary site is lost.</p>
         <p class="muted">A DR site is a separate cluster with its own etcd that follows this one as a Patroni standby cluster (dr.standby_of), streaming from the primary site's VIP through the permanent slot dr_site and, with repo2, replaying its WAL archive. Promotion is always manual: two sites cannot tell a dead site from a cut link.</p>
         <ul id="drFindings"></ul>
         <p id="drLag" class="muted"></p>
@@ -785,6 +874,7 @@
         <span class="spacer"></span>
         <button id="updRefresh">Refresh</button>
       </div>
+      <p class="help">Move the cluster to newer images (PostgreSQL minor versions, Patroni, PgBouncer and so on) from a signed bundle, one server at a time, with a rollback path.</p>
       <p class="muted">Upload a signed bundle; the controller checks its signature and every checksum, then pushes its images to the internal registry. A rolling update pre-pulls them on every node, then updates etcd, the replicas one at a time, switches over and updates the old primary, then the load balancers. The previous images stay on the nodes for a rollback.</p>
       <div class="row">
         <input id="updFile" type="file" accept=".zst,.tar,.gz">
@@ -817,7 +907,7 @@
       </div>
     </section>
 
-    <section data-page="c:updates" data-tab="Major upgrade" id="upgradeBox">
+    <section data-detail data-page="c:updates" data-tab="Major upgrade" id="upgradeBox">
       <div class="row"><h2>Major upgrade</h2> <span id="upgState" class="muted"></span></div>
         <p class="muted">pg_upgrade with a bridge image that holds both majors and the same TimescaleDB version. The rehearsal restores the newest backup on the repository host and upgrades that copy; it is required within 14 days before the upgrade. One replica stays stopped on the old major until Finalize, so Rollback can return to it (writes since the upgrade are lost).</p>
         <div class="row">
@@ -841,12 +931,14 @@
 
     <section id="jobBox" data-page="c:history">
       <h2>Job</h2>
+      <p class="help">The progress of the operation you started last, step by step and per server.</p>
       <p id="jobHead" class="muted">No job started from this page yet.</p>
       <table id="events"><thead><tr><th>Time</th><th>Stage</th><th>Node</th><th>Status</th><th>Detail</th></tr></thead><tbody></tbody></table>
     </section>
 
     <section data-page="c:history">
       <h2>Versions</h2>
+      <p class="help">Every stored version of this cluster's configuration, who made it and why. Plan rollback prepares a return to an older version.</p>
       <table id="history"><thead><tr><th>Version</th><th>Author</th><th>Reason</th><th>Created</th><th></th></tr></thead><tbody></tbody></table>
     </section>
     </div>
@@ -881,7 +973,9 @@
 <script src="templates.js"></script>
 <script src="objects.js"></script>
 <script src="timescale.js"></script>
+<script src="migrate.js"></script>
 <script src="advisor.js"></script>
+<script src="tuning.js"></script>
 <script src="runbooks.js"></script>
 <script src="activity.js"></script>
 <script src="pitr.js"></script>

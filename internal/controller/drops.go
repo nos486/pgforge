@@ -207,6 +207,7 @@ func (s *Server) storeSpec(ctx context.Context, sc *siteCtx, c *spec.Cluster, wh
 	if err != nil {
 		return err
 	}
+	noteStored(ctx, c.Name, sc.version, v)
 	sc.c, sc.version = c, v
 	sc.ex.Cluster, sc.ex.Previous = c, c
 	return nil

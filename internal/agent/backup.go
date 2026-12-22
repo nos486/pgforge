@@ -294,17 +294,40 @@ func tail(s string, n int) string {
 	return "..." + s[len(s)-n:]
 }
 
+// withPgbackrestError adds the reason pgBackRest logged to its standard
+// output; the exit status alone does not say what is wrong.
+func withPgbackrestError(out string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if i := strings.Index(out, "ERROR: "); i >= 0 {
+		msg := strings.Join(strings.Fields(out[i+len("ERROR: "):]), " ")
+		if len(msg) > 600 {
+			msg = msg[:600] + "..."
+		}
+		return fmt.Errorf("%w %s", err, msg)
+	}
+	return err
+}
+
 func (b *Backup) do(ctx context.Context, j *render.BackupJobSpec, kind string, repo int) (string, error) {
 	pgbr := func(args ...string) (string, error) {
 		full := []string{"exec", "pgbackrest", "pgbackrest", "--stanza=" + j.Stanza}
 		if repo > 0 {
 			full = append(full, "--repo="+strconv.Itoa(repo))
 		}
-		return b.X.Exec(ctx, "docker", append(full, args...)...)
+		out, err := b.X.Exec(ctx, "docker", append(full, args...)...)
+		return out, withPgbackrestError(out, err)
 	}
 	switch kind {
 	case KindStanzaCreate:
-		return pgbr("stanza-create")
+		out, err := pgbr("stanza-create")
+		// A database under load archives all the time, and archive-push holds
+		// the lock stanza-create needs. It can only do that on a stanza that exists.
+		if err != nil && strings.Contains(err.Error(), "unable to acquire lock") && b.stanzaExists(ctx, j.Stanza) {
+			return "stanza exists; WAL archiving is using it", nil
+		}
+		return out, err
 	case KindStanzaUpgrade:
 		return pgbr("stanza-upgrade")
 	case KindCheck:
@@ -317,6 +340,30 @@ func (b *Backup) do(ctx context.Context, j *render.BackupJobSpec, kind string, r
 		return b.repo2Init(ctx)
 	}
 	return "", fmt.Errorf("unknown operation %q", kind)
+}
+
+// stanzaExists reports whether info finds the stanza sound: ok, or ok
+// except that it holds no backup yet.
+func (b *Backup) stanzaExists(ctx context.Context, stanza string) bool {
+	raw, err := b.Info(ctx)
+	if err != nil {
+		return false
+	}
+	var l []struct {
+		Name   string `json:"name"`
+		Status struct {
+			Code int `json:"code"`
+		} `json:"status"`
+	}
+	if json.Unmarshal(raw, &l) != nil {
+		return false
+	}
+	for _, s := range l {
+		if s.Name == stanza {
+			return s.Status.Code == 0 || s.Status.Code == 2
+		}
+	}
+	return false
 }
 
 // Info returns `pgbackrest info --output=json` of every repository.

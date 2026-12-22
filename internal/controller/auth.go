@@ -56,6 +56,11 @@ var routePerms = map[string]string{
 	"POST /api/v1/clusters/{name}/timescale/lifetime/preview": PermRead,
 	"POST /api/v1/gitops/plan":                                PermRead,
 
+	// The first setup logs in to servers over SSH and creates a cluster.
+	"POST /api/v1/setup/probe":   PermAdmin,
+	"POST /api/v1/setup/propose": PermAdmin,
+	"POST /api/v1/setup/install": PermAdmin,
+
 	"POST /api/v1/clusters/{name}/secrets/{secret}/rotate": PermConfigApply,
 	"POST /api/v1/clusters/{name}/certs/reissue":           PermConfigApply,
 
@@ -121,6 +126,10 @@ var routePerms = map[string]string{
 	"POST /api/v1/clusters/{name}/dr/rebuild":                 PermConfigApply,
 	"POST /api/v1/clusters/{name}/dr/switchover":              PermConfigApply,
 	"POST /api/v1/clusters/{name}/dr/drills":                  PermOps,
+	"PUT /api/v1/clusters/{name}/migration/{source}":          PermConfigApply,
+	"DELETE /api/v1/clusters/{name}/migration/{source}":       PermConfigApply,
+	"POST /api/v1/clusters/{name}/migration/{source}/check":   PermConfigApply,
+	"POST /api/v1/clusters/{name}/migration/{source}/trial":   PermConfigApply,
 
 	"GET /api/v1/me":                      permSelf,
 	"POST /api/v1/logout":                 permSelf,

@@ -205,6 +205,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/pgbouncer/reload", func(w http.ResponseWriter, r *http.Request) {
 		s.reply(w, r, "pgbouncer reloaded", map[string]bool{"reloaded": true}, s.Ops.ReloadPgBouncer(r.Context()))
 	})
+	mux.HandleFunc("POST /v1/host/memory", s.setHostMemory)
 	mux.HandleFunc("POST /v1/pg/sandbox", func(w http.ResponseWriter, r *http.Request) {
 		var req SandboxRequest
 		if err := decode(r, &req); err != nil {
@@ -273,6 +274,7 @@ func (s *Server) Handler() http.Handler {
 	s.queryRoutes(mux)
 	s.drRoutes(mux)
 	s.chaosRoutes(mux)
+	s.migrateRoutes(mux)
 	if s.Epoch != nil {
 		s.epochRoutes(mux)
 		return requireController(s.Epoch.wrap(mux, s.Log))
