@@ -147,6 +147,10 @@ type Rollout struct {
 	Patroni PatroniAPI
 	// HTTP, when set, reads HAProxy's stats page to verify pg_rw after a reload.
 	HTTP *http.Client
+	// Certs, when set, issues a server's certificates from the internal CA.
+	// Bootstrap places those of the services known then; a service turned on
+	// later (Loki and its log shippers, a new role) gets its own here.
+	Certs func(c *spec.Cluster, s spec.Server) ([]render.File, error)
 
 	mu     sync.Mutex
 	events []Event
@@ -197,6 +201,9 @@ func (r *Rollout) run(ctx context.Context) (string, error) {
 	// A healthy etcd before the new files land means an existing cluster:
 	// changed member settings then need a rolling restart.
 	etcdWasHealthy := r.etcdHealthy(ctx)
+	if err := r.missingCerts(ctx); err != nil {
+		return "", err
+	}
 	changed, err := r.writeFiles(ctx, files)
 	if err != nil {
 		return "", err

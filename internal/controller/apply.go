@@ -128,7 +128,7 @@ func (s *Server) rolloutJob(ctx context.Context, c *spec.Cluster, name string, v
 		return nil, err
 	}
 
-	ro := &orchestrator.Rollout{Cluster: c, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets, Options: s.ApplyOptions, HTTP: conn.HTTP}
+	ro := &orchestrator.Rollout{Cluster: c, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets, Options: s.ApplyOptions, HTTP: conn.HTTP, Certs: conn.Certs}
 	ro.Patroni = conn.Patroni
 	if ro.Patroni == nil && conn.HTTP != nil {
 		ro.Patroni = &patroni.Client{HTTP: conn.HTTP, Username: "patroni", Password: secrets["patroni_rest"]}

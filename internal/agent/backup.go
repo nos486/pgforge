@@ -321,7 +321,13 @@ func (b *Backup) do(ctx context.Context, j *render.BackupJobSpec, kind string, r
 	}
 	switch kind {
 	case KindStanzaCreate:
-		return pgbr("stanza-create")
+		out, err := pgbr("stanza-create")
+		// A database under load archives all the time, and archive-push holds
+		// the lock stanza-create needs. It can only do that on a stanza that exists.
+		if err != nil && strings.Contains(err.Error(), "unable to acquire lock") && b.stanzaExists(ctx, j.Stanza) {
+			return "stanza exists; WAL archiving is using it", nil
+		}
+		return out, err
 	case KindStanzaUpgrade:
 		return pgbr("stanza-upgrade")
 	case KindCheck:
@@ -334,6 +340,30 @@ func (b *Backup) do(ctx context.Context, j *render.BackupJobSpec, kind string, r
 		return b.repo2Init(ctx)
 	}
 	return "", fmt.Errorf("unknown operation %q", kind)
+}
+
+// stanzaExists reports whether info finds the stanza sound: ok, or ok
+// except that it holds no backup yet.
+func (b *Backup) stanzaExists(ctx context.Context, stanza string) bool {
+	raw, err := b.Info(ctx)
+	if err != nil {
+		return false
+	}
+	var l []struct {
+		Name   string `json:"name"`
+		Status struct {
+			Code int `json:"code"`
+		} `json:"status"`
+	}
+	if json.Unmarshal(raw, &l) != nil {
+		return false
+	}
+	for _, s := range l {
+		if s.Name == stanza {
+			return s.Status.Code == 0 || s.Status.Code == 2
+		}
+	}
+	return false
 }
 
 // Info returns `pgbackrest info --output=json` of every repository.

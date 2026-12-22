@@ -400,7 +400,7 @@ func (s *Server) startUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ro := &orchestrator.Rollout{Cluster: p.after, Previous: p.before, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets,
-		Options: s.ApplyOptions, HTTP: conn.HTTP, Patroni: conn.Patroni}
+		Options: s.ApplyOptions, HTTP: conn.HTTP, Patroni: conn.Patroni, Certs: conn.Certs}
 	if ro.Patroni == nil && conn.HTTP != nil {
 		ro.Patroni = &patroni.Client{HTTP: conn.HTTP, Username: "patroni", Password: secrets["patroni_rest"]}
 	}
