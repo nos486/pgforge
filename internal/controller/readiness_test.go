@@ -1,9 +1,11 @@
 package controller
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"regexp"
@@ -26,13 +28,15 @@ func TestReadinessAPI(t *testing.T) {
 		{Name: "pg-node1", Role: "leader", State: "running"},
 		{Name: "pg-node2", Role: "quorum_standby", State: "streaming", Lag: json.RawMessage("0")},
 		{Name: "pg-node3", Role: "replica", State: "streaming", Lag: json.RawMessage("0")}}}}
+	va := fakeVMAlert(t, `{"type":"alerting","labels":{"cluster":"main"},"lastEvaluation":"2026-12-22T10:00:00Z"}`,
+		`{"state":"firing","name":"VipMissing","labels":{"severity":"critical","cluster":"main"}}`)
 	s := &Server{Store: st, Compat: cf, Token: "t0ken", Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		MonitoringURLs: MonitoringURLs{Rules: va},
 		Connect: func(c *spec.Cluster) (*orchestrator.Conn, error) {
 			nodes := map[string]orchestrator.Node{}
 			for _, sv := range c.Servers {
 				nodes[sv.Name] = okNode{}
 			}
-			nodes["controller"] = alertNode{critical: 1, firing: 1}
 			return &orchestrator.Conn{Nodes: nodes, Probe: okProbe{}, Patroni: view}, nil
 		}}
 	ts := httptest.NewServer(s.Handler())
@@ -137,6 +141,65 @@ func TestReadinessFixPages(t *testing.T) {
 	for _, c := range readiness.Checks() {
 		if !tabs[c.Fix.Page+"/"+c.Fix.Tab] {
 			t.Errorf("%s links to page %q tab %q, which the panel does not have", c.ID, c.Fix.Page, c.Fix.Tab)
+		}
+	}
+}
+
+// fakeVMAlert answers with these rules and alerts, given as JSON objects.
+func fakeVMAlert(t *testing.T, rules, alerts string) string {
+	t.Helper()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/rules":
+			_, _ = io.WriteString(w, `{"status":"success","data":{"groups":[{"name":"g","rules":[`+rules+`]}]}}`)
+		case "/api/v1/alerts":
+			_, _ = io.WriteString(w, `{"status":"success","data":{"alerts":[`+alerts+`]}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(ts.Close)
+	return ts.URL
+}
+
+// An empty list of alerts proves something only when the rules of this
+// cluster run.
+func TestReadinessAlerts(t *testing.T) {
+	const (
+		good    = `{"type":"alerting","labels":{"cluster":"main"},"lastEvaluation":"2026-12-22T10:00:00Z"}`
+		failing = `{"type":"alerting","labels":{"cluster":"main"},"lastError":"no datasource","lastEvaluation":"2026-12-22T10:00:00Z"}`
+		never   = `{"type":"alerting","labels":{"cluster":"main"},"lastEvaluation":"0001-01-01T00:00:00Z"}`
+		other   = `{"type":"alerting","labels":{"cluster":"other"},"lastEvaluation":"2026-12-22T10:00:00Z"}`
+		record  = `{"type":"recording","labels":{"cluster":"main"},"lastEvaluation":"2026-12-22T10:00:00Z"}`
+		crit    = `{"state":"firing","labels":{"severity":"critical","cluster":"main"}}`
+		pending = `{"state":"pending","labels":{"severity":"critical","cluster":"main"}}`
+		foreign = `{"state":"firing","labels":{"severity":"critical","cluster":"other"}}`
+	)
+	dead := httptest.NewServer(http.NotFoundHandler())
+	dead.Close()
+	for _, c := range []struct {
+		name, url string
+		want      readiness.Status
+	}{
+		{"vmalert is down", dead.URL, readiness.Unknown},
+		{"no rules at all", fakeVMAlert(t, "", ""), readiness.Unknown},
+		{"only other rules", fakeVMAlert(t, other+","+record, ""), readiness.Unknown},
+		{"a rule fails", fakeVMAlert(t, good+","+failing, ""), readiness.Unknown},
+		{"a rule never ran", fakeVMAlert(t, good+","+never, ""), readiness.Unknown},
+		{"critical and a rule fails", fakeVMAlert(t, good+","+failing, crit), readiness.Fail},
+		{"critical", fakeVMAlert(t, good, crit), readiness.Fail},
+		{"quiet", fakeVMAlert(t, good, pending+","+foreign), readiness.Pass},
+	} {
+		r := &readinessRun{s: &Server{MonitoringURLs: MonitoringURLs{Rules: c.url}}, c: &spec.Cluster{Name: "main"}, ev: &readiness.Evidence{Cluster: &spec.Cluster{Name: "main"}}}
+		collectAlerts(context.Background(), r)
+		var got readiness.Status
+		for _, it := range readiness.Evaluate(r.ev).Items {
+			if it.ID == "monitoring.critical" {
+				got = it.Status
+			}
+		}
+		if got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
 	}
 }

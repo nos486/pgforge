@@ -188,15 +188,37 @@ func collectCertificates(ctx context.Context, r *readinessRun) {
 	}
 }
 
+// collectAlerts asks vmalert, not the ALERTS series: that series is also empty
+// when vmalert is down or has no rules, which looks like "no alert".
 func collectAlerts(ctx context.Context, r *readinessRun) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	a := r.s.liveAlerts(ctx, r.c)
-	if a.Error != "" {
-		r.ev.Alerts = readiness.Missing[readiness.Alerts](errors.New(a.Error))
+	missing := func(err error) { r.ev.Alerts = readiness.Missing[readiness.Alerts](err) }
+	rules, broken, err := r.s.alertRules(ctx, r.c.Name)
+	if err != nil {
+		missing(err)
 		return
 	}
-	r.ev.Alerts = readiness.Got(readiness.Alerts{Firing: a.Firing, Critical: a.Critical})
+	if rules == 0 {
+		missing(errors.New("vmalert has no alert rules for this cluster"))
+		return
+	}
+	l, err := r.s.alerts(ctx, r.c.Name)
+	if err != nil {
+		missing(err)
+		return
+	}
+	a := readiness.Alerts{Broken: broken}
+	for _, x := range l {
+		if x.State != "firing" {
+			continue
+		}
+		a.Firing++
+		if x.Severity == "critical" {
+			a.Critical++
+		}
+	}
+	r.ev.Alerts = readiness.Got(a)
 }
 
 // collectStored reads what the controller already knows: the last drift

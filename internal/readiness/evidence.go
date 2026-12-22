@@ -60,8 +60,9 @@ type Rollout struct {
 	LastOK  bool // the newest rollout worked
 }
 
-// Alerts are the alerts firing now.
-type Alerts struct{ Firing, Critical int }
+// Alerts are the alerts firing now. Broken counts the alert rules that did
+// not run, or failed: what they watch is not known.
+type Alerts struct{ Firing, Critical, Broken int }
 
 // FSUsage is the use of one disk.
 type FSUsage = agent.FSUsage

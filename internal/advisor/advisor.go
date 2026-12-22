@@ -96,10 +96,18 @@ func Advise(in Input) []Suggestion {
 			if ram <= minRAM*5/4 {
 				continue
 			}
-			rec := tune.Recommend(ram)
-			for _, k := range []string{"effective_cache_size"} {
-				out = append(out, Suggestion{Source: "hardware", Level: "suggest", Scope: n, Name: k, Current: p[k], Suggested: rec[k],
-					Reason: fmt.Sprintf("%s has %d MB: a per-node override lets the planner use its larger cache", n, ram)})
+			sv, _ := c.Server(n)
+			rec := tune.ForServer(tune.Hardware{RAMMB: ram, CPUs: sv.CPUs})
+			for _, k := range []string{"shared_buffers", "effective_cache_size", "work_mem"} {
+				cur := p[k]
+				if v, ok := sv.Overrides[k]; ok {
+					cur = v
+				}
+				if bytesOf(cur, 1024) >= bytesOf(rec[k], 1024) {
+					continue
+				}
+				out = append(out, Suggestion{Source: "hardware", Level: "suggest", Scope: n, Name: k, Current: cur, Suggested: rec[k],
+					Reason: fmt.Sprintf("%s has %d MB: a value of its own lets it use them (Server settings shows all of them together)", n, ram)})
 			}
 		}
 	}

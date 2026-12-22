@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/nos486/pgforge/internal/catalog"
 	"github.com/nos486/pgforge/internal/render"
@@ -51,8 +52,10 @@ type Plan struct {
 	// Nodes get a new local patroni.yml (per-node overrides changed).
 	Nodes []string `json:"nodes,omitempty"`
 	// DBRole are ALTER DATABASE/ROLE ... SET changes run on the primary.
-	DBRole  []DBRoleChange `json:"db_role,omitempty"`
-	Restart bool           `json:"restart"`
+	DBRole []DBRoleChange `json:"db_role,omitempty"`
+	// Pools get a new pgbouncer.ini (connection limits changed).
+	Pools   []PoolChange `json:"pools,omitempty"`
+	Restart bool         `json:"restart"`
 	// Order of the rolling restart when Restart is set.
 	Order    string   `json:"order,omitempty"`
 	Problems []string `json:"problems"`
@@ -127,6 +130,7 @@ func Diff(old, cur *spec.Cluster, cat *catalog.Catalog) Plan {
 			continue
 		}
 		touched := false
+		var own []string
 		for _, k := range unionKeys(before, after) {
 			if cat.Normalize(k, before[k]) == cat.Normalize(k, after[k]) && (before[k] == "") == (after[k] == "") {
 				continue
@@ -134,13 +138,25 @@ func Diff(old, cur *spec.Cluster, cat *catalog.Catalog) Plan {
 			touched = true
 			p.add(cat, k, s.Name, before[k], after[k])
 			if after[k] != "" {
-				p.Warnings = append(p.Warnings, fmt.Sprintf("%s differs from the cluster on %s; check behaviour after a failover", k, s.Name))
+				own = append(own, k)
 			}
+		}
+		if len(own) > 0 {
+			p.Warnings = append(p.Warnings, fmt.Sprintf("%s runs with its own %s, also while it is the primary; after a failover the other servers use theirs", s.Name, strings.Join(own, ", ")))
+		}
+		for _, k := range unionKeys(oldP, newP) {
+			if _, changed := params[k]; changed && after[k] != "" {
+				p.Warnings = append(p.Warnings, fmt.Sprintf("%s keeps its own %s = %s; the new cluster value does not reach it", s.Name, k, after[k]))
+			}
+		}
+		if p.diffServer(o, s) {
+			touched = true
 		}
 		if touched {
 			p.Nodes = append(p.Nodes, s.Name)
 		}
 	}
+	p.diffPools(old, cur, oldP, newP)
 	p.diffDBRole(old, cur, cat)
 	p.order(cat)
 	return p

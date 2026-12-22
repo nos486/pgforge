@@ -33,7 +33,13 @@ func TestAdvise(t *testing.T) {
 		RoleTemp: []agent.RoleTemp{{Role: "reporting", TempBlksWritten: 900}, {Role: "app", TempBlksWritten: 100}}}
 	out := Advise(Input{Cluster: c, Params: params, RAM: map[string]int{"pg1": 65536, "pg2": 49152, "pg3": 131072}, Stats: st, LateJobs: 2})
 
-	if s := find(out, "work_mem"); s == nil || s.Scope != "db_role" || s.Role != "reporting" || s.Suggested != "128MB" {
+	var byRole []Suggestion
+	for _, s := range out {
+		if s.Scope == "db_role" {
+			byRole = append(byRole, s)
+		}
+	}
+	if s := find(byRole, "work_mem"); s == nil || s.Role != "reporting" || s.Suggested != "128MB" {
 		t.Fatalf("work_mem: %+v", s)
 	}
 	if s := find(out, "max_wal_size"); s == nil || s.Suggested != "32GB" {
@@ -48,7 +54,13 @@ func TestAdvise(t *testing.T) {
 	if s := find(out, "max_worker_processes"); s == nil || s.Suggested != "47" {
 		t.Fatalf("worker processes: %+v", s)
 	}
-	if s := find(out, "shared_buffers"); s == nil || s.Source != "pgtune" || s.Suggested != "8GB" { // smallest is pg2, 48GB -> 32GB bucket
+	var cluster []Suggestion
+	for _, s := range out {
+		if s.Scope == "cluster" {
+			cluster = append(cluster, s)
+		}
+	}
+	if s := find(cluster, "shared_buffers"); s == nil || s.Source != "pgtune" || s.Suggested != "8GB" { // smallest is pg2, 48GB -> 32GB bucket
 		t.Fatalf("pgtune: %+v", s)
 	}
 	scopes := map[string]string{}

@@ -47,6 +47,7 @@ import (
 	"github.com/nos486/pgforge/internal/ctlha"
 	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/render"
+	"github.com/nos486/pgforge/internal/sizing"
 	"github.com/nos486/pgforge/internal/spec"
 	"github.com/nos486/pgforge/internal/standards"
 	"github.com/nos486/pgforge/internal/store"
@@ -242,7 +243,7 @@ Commands:
   <group> <action> -h       the API commands below take their flags from the route:
     cluster list|get|put|history|plan|diff|validate|preview|status|switchover
     member restart|reinit     job show       scheduled list|cancel   hba simulate
-    drift show|resolve        config effective|suggestions
+    drift show|resolve        config effective|suggestions|tuning
     activity list|cancel|terminate   wal   diskguard   metrics
     queries list|reset        correlation list|show
     backup list|run           pitr status|check|side|side-drop|in-place|approve|cancel
@@ -531,7 +532,7 @@ func cmdValidate(args []string) error {
 	var issues []tune.Issue
 	params, perr := render.ClusterParameters(c)
 	if perr == nil {
-		issues = tune.Validate(params, c.MinRAMMB())
+		issues = sizing.Validate(c, params)
 	} else {
 		findings = append(findings, spec.Finding{Severity: spec.Blocker, Rule: "parameters", Message: perr.Error()})
 	}
