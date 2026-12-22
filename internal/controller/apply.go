@@ -40,7 +40,7 @@ type Job struct {
 type jobs struct {
 	mu     sync.Mutex
 	byID   map[string]*Job
-	active map[string]string // cluster -> running job id
+	active map[string]string // slot (the cluster, or cluster/part for jobs that run next to others) -> running job id
 }
 
 func (j *jobs) get(id string) (Job, bool) {
@@ -166,7 +166,13 @@ func (e errBusy) Error() string { return "another operation is already running o
 // startJob registers a job (one per cluster at a time), audits its start and
 // end, runs it in the background and answers 202 with its id.
 func (s *Server) startJob(w http.ResponseWriter, r *http.Request, kind, name string, version int, reason string, run jobFunc) {
-	id, err := s.launchJob(r.Context(), actor(r), kind, name, version, reason, run)
+	s.startJobIn(w, r, name, kind, name, version, reason, run)
+}
+
+// startJobIn is startJob in a slot of its own: the job runs next to the
+// cluster's other jobs, and only one job per slot runs at a time.
+func (s *Server) startJobIn(w http.ResponseWriter, r *http.Request, slot, kind, name string, version int, reason string, run jobFunc) {
+	id, err := s.launchJobIn(r.Context(), slot, actor(r), kind, name, version, reason, run)
 	var busy errBusy
 	if errors.As(err, &busy) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "job": busy.job})
@@ -178,17 +184,21 @@ func (s *Server) startJob(w http.ResponseWriter, r *http.Request, kind, name str
 
 // launchJob starts a job without an HTTP request (also used by the scheduler).
 func (s *Server) launchJob(ctx context.Context, who, kind, name string, version int, reason string, run jobFunc) (string, error) {
+	return s.launchJobIn(ctx, name, who, kind, name, version, reason, run)
+}
+
+func (s *Server) launchJobIn(ctx context.Context, slot, who, kind, name string, version int, reason string, run jobFunc) (string, error) {
 	s.jobs.mu.Lock()
 	if s.jobs.byID == nil {
 		s.jobs.byID, s.jobs.active = map[string]*Job{}, map[string]string{}
 	}
-	if id, busy := s.jobs.active[name]; busy {
+	if id, busy := s.jobs.active[slot]; busy {
 		s.jobs.mu.Unlock()
 		return "", errBusy{id}
 	}
 	job := &Job{ID: newID(), Kind: kind, Cluster: name, Version: version, Actor: who, Reason: reason, Started: time.Now().UTC(), Running: true, Events: []orchestrator.Event{}}
 	s.jobs.byID[job.ID] = job
-	s.jobs.active[name] = job.ID
+	s.jobs.active[slot] = job.ID
 	s.jobs.mu.Unlock()
 
 	_ = s.Store.Audit(ctx, job.Actor, kind+".start", name, fmt.Sprintf("version %d, job %s: %s", version, job.ID, reason))
@@ -216,7 +226,7 @@ func (s *Server) launchJob(ctx context.Context, who, kind, name string, version 
 		if err != nil {
 			job.Error = err.Error()
 		}
-		delete(s.jobs.active, name)
+		delete(s.jobs.active, slot)
 		s.jobs.mu.Unlock()
 		if s.Log != nil {
 			s.Log.Info("job finished", "kind", kind, "cluster", name, "job", job.ID, "result", result)

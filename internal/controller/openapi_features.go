@@ -82,6 +82,19 @@ var featureDocs = map[string]routeDoc{
 	"POST /api/v1/clusters/{name}/upgrade/finalize": {Tag: "upgrade", Summary: "Drop the kept old-major replica and the old data", Reason: true, Job: true},
 	"POST /api/v1/clusters/{name}/upgrade/rollback": {Tag: "upgrade", Summary: "Go back to the old major (four-eyes; writes since the upgrade are lost)", Reason: true, Job: true},
 
+	// Backups of single tables and databases.
+	"GET /api/v1/clusters/{name}/logical": {Tag: "backups", Summary: "Table and database backups on every server that can store them, with the running operation, schedules and free space"},
+	"GET /api/v1/clusters/{name}/logical/catalog": {Tag: "backups", Summary: "Databases that can be backed up, and the tables of one with their sizes",
+		Query: []string{"database: list the tables of this database"}},
+	"POST /api/v1/clusters/{name}/logical": {Tag: "backups", Summary: "Back up some tables or one database, then restore the backup into a separate PostgreSQL and compare it",
+		Body: "`{level: table|database, database, tables: [\"schema.table\"], store, side, workers, test_limit_gb}`", In: logicalBackupBody{}, Reason: true, Job: true},
+	"POST /api/v1/clusters/{name}/logical/{server}/cancel": {Tag: "backups", Summary: "Stop the running table or database operation of a server", Reason: true},
+	"POST /api/v1/clusters/{name}/logical/{server}/{id}/test": {Tag: "backups", Summary: "Repeat the restore test of a stored backup",
+		Body: "`{workers, test_limit_gb}`", In: logicalTestBody{}, Reason: true, Job: true},
+	"POST /api/v1/clusters/{name}/logical/{server}/{id}/restore": {Tag: "backups", Summary: "Restore a table or database backup next to the live data (copy) or in its place (replace: four-eyes)",
+		Body: "`{mode: copy|replace, database, tables: [\"schema.table\"], overwrite, workers, confirm}`", In: logicalRestoreBody{}, Reason: true, Job: true},
+	"DELETE /api/v1/clusters/{name}/logical/{server}/{id}": {Tag: "backups", Summary: "Delete a stored table or database backup (four-eyes)", Reason: true},
+
 	// Migration from another PostgreSQL server.
 	"GET /api/v1/clusters/{name}/migration": {Tag: "migration", Summary: "Migration sources (never their passwords) with the last check, trial and time estimate"},
 	"PUT /api/v1/clusters/{name}/migration/{source}": {Tag: "migration", Summary: "Add or change a source (stored encrypted; an empty password keeps the stored one for the same server and user)",

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"time"
 )
@@ -35,6 +36,10 @@ func (s *Server) logicalRoutes(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("GET /v1/logical", func(w http.ResponseWriter, r *http.Request) {
 		out, err := l.List()
+		answer(w, r, "", out, err)
+	})
+	mux.HandleFunc("GET /v1/logical/catalog", func(w http.ResponseWriter, r *http.Request) {
+		out, err := l.Catalog(r.Context(), r.URL.Query().Get("database"))
 		answer(w, r, "", out, err)
 	})
 	mux.HandleFunc("GET /v1/logical/status", func(w http.ResponseWriter, r *http.Request) {
@@ -111,6 +116,12 @@ func (l *Logical) WriteMetrics(w io.Writer, now time.Time) {
 func (c *Client) LogicalList(ctx context.Context) ([]LogicalBackupInfo, error) {
 	var out []LogicalBackupInfo
 	return out, c.do(ctx, http.MethodGet, "/v1/logical", nil, &out)
+}
+
+// LogicalCatalog lists the databases of the node and the tables of one.
+func (c *Client) LogicalCatalog(ctx context.Context, db string) (*LogicalCatalog, error) {
+	var out LogicalCatalog
+	return &out, c.do(ctx, http.MethodGet, "/v1/logical/catalog?database="+url.QueryEscape(db), nil, &out)
 }
 
 // LogicalStatus reports the running or last operation on the node.

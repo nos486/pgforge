@@ -131,7 +131,8 @@ type LogicalBackupRequest struct {
 	TestLimitGB int `json:"test_limit_gb,omitempty"`
 }
 
-func (r *LogicalBackupRequest) validate() error {
+// Validate checks the request and fills the defaults.
+func (r *LogicalBackupRequest) Validate() error {
 	if err := r.Conn.validate(); err != nil {
 		return err
 	}
@@ -210,7 +211,8 @@ type LogicalRestoreRequest struct {
 	Workers   int  `json:"workers,omitempty"`
 }
 
-func (r *LogicalRestoreRequest) validate() error {
+// Validate checks the request and fills the defaults.
+func (r *LogicalRestoreRequest) Validate() error {
 	if err := r.Conn.validate(); err != nil {
 		return err
 	}
@@ -373,7 +375,10 @@ type ScheduleResult struct {
 
 // LogicalStatus is what the agent reports.
 type LogicalStatus struct {
-	Run       *LogicalRun                `json:"run,omitempty"`
+	Run *LogicalRun `json:"run,omitempty"`
+	// Previous is the operation before Run: a queued schedule starts at once,
+	// and whoever waits for an operation would miss its outcome.
+	Previous  *LogicalRun                `json:"previous,omitempty"`
 	Schedules map[string]*ScheduleResult `json:"schedules,omitempty"`
 	Next      map[string]time.Time       `json:"next,omitempty"`
 	Disk      *FSUsage                   `json:"disk,omitempty"`
@@ -387,7 +392,7 @@ type Logical struct {
 
 	mu        sync.Mutex
 	loaded    bool
-	run       *LogicalRun
+	run, prev *LogicalRun
 	cancel    context.CancelCauseFunc
 	schedules map[string]*ScheduleResult
 	queue     []render.LogicalJob
@@ -451,7 +456,7 @@ func (l *Logical) Status(now time.Time) LogicalStatus {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.load()
-	st := LogicalStatus{Run: copyLogicalRun(l.run), Schedules: map[string]*ScheduleResult{}, Next: map[string]time.Time{}}
+	st := LogicalStatus{Run: copyLogicalRun(l.run), Previous: copyLogicalRun(l.prev), Schedules: map[string]*ScheduleResult{}, Next: map[string]time.Time{}}
 	for k, v := range l.schedules {
 		c := *v
 		st.Schedules[k] = &c
@@ -545,7 +550,7 @@ func (l *Logical) start(run *LogicalRun, conn LogicalConn, fn func(ctx context.C
 	}
 	run.Status, run.Started = PITRRunning, time.Now().UTC()
 	ctx, cancel := context.WithCancelCause(context.Background())
-	l.run, l.cancel = run, cancel
+	l.prev, l.run, l.cancel = l.run, run, cancel
 	l.save()
 	first := copyLogicalRun(run)
 	l.mu.Unlock()
@@ -651,7 +656,7 @@ func newLogicalID(t time.Time) string {
 
 // StartBackup starts a table or database backup in the background.
 func (l *Logical) StartBackup(r LogicalBackupRequest, trigger string) (*LogicalRun, error) {
-	if err := r.validate(); err != nil {
+	if err := r.Validate(); err != nil {
 		return nil, err
 	}
 	id := newLogicalID(time.Now())
@@ -712,7 +717,7 @@ func (l *Logical) StartTest(id string, conn LogicalConn, limitGB, workers int) (
 
 // StartRestore restores a stored backup into the cluster.
 func (l *Logical) StartRestore(r LogicalRestoreRequest) (*LogicalRun, error) {
-	if err := r.validate(); err != nil {
+	if err := r.Validate(); err != nil {
 		return nil, err
 	}
 	m, err := l.readManifest(r.ID)
@@ -984,6 +989,55 @@ func (o *op) tool(container string) func(context.Context, string, string, ...str
 	return func(ctx context.Context, db, program string, args ...string) *exec.Cmd {
 		return o.l.docker(ctx, append([]string{"exec", "-i", "-e", "PGDATABASE=" + db, container, program}, args...)...)
 	}
+}
+
+// LogicalCatalog lists what can be backed up on a database server.
+type LogicalCatalog struct {
+	Databases []CatalogDatabase `json:"databases"`
+	// Tables of the database asked for.
+	Tables []CatalogTable `json:"tables"`
+}
+
+// CatalogDatabase is a database with its size.
+type CatalogDatabase struct {
+	Name  string `json:"name"`
+	Bytes int64  `json:"bytes"`
+}
+
+// CatalogTable is a table a table backup can take.
+type CatalogTable struct {
+	pgcopy.Rel
+	Bytes      int64 `json:"bytes"`
+	Hypertable bool  `json:"hypertable,omitempty"`
+}
+
+// Catalog reads the databases of this server, and the tables of db unless it
+// is empty.
+func (l *Logical) Catalog(ctx context.Context, db string) (*LogicalCatalog, error) {
+	at := func(name string) pgcopy.DB {
+		return pgcopy.DB{Name: name, Tool: func(ctx context.Context, db, program string, args ...string) *exec.Cmd {
+			return l.docker(ctx, append([]string{"exec", "-i", "-u", "postgres", "-e", "PGHOST=/var/run/postgresql", "-e", "PGDATABASE=" + db, "postgres", program}, args...)...)
+		}}
+	}
+	out := &LogicalCatalog{Tables: []CatalogTable{}}
+	if err := at("postgres").QueryJSON(ctx, `SELECT coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('name', datname, 'bytes', pg_catalog.pg_database_size(oid)) ORDER BY datname), '[]')
+FROM pg_catalog.pg_database WHERE NOT datistemplate AND datallowconn;`, &out.Databases); err != nil {
+		return nil, err
+	}
+	if db == "" {
+		return out, nil
+	}
+	if !slices.ContainsFunc(out.Databases, func(d CatalogDatabase) bool { return d.Name == db }) {
+		return nil, fmt.Errorf("there is no database %q", db)
+	}
+	ts, err := at(db).List(ctx, nil, []pgcopy.Selector{{Schema: "*", Name: "*"}}, pgcopy.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range ts {
+		out.Tables = append(out.Tables, CatalogTable{Rel: t.Rel, Bytes: t.Size, Hypertable: t.Hyper != nil})
+	}
+	return out, nil
 }
 
 // db is a database of the cluster (or of the side instance).
