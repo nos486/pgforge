@@ -80,6 +80,13 @@ var restCmds = []restCmd{
 	{Use: "correlation show", Route: "GET /api/v1/clusters/{name}/correlation/{job}"},
 	{Use: "backup list", Route: "GET /api/v1/clusters/{name}/backups"},
 	{Use: "backup run", Route: "POST /api/v1/clusters/{name}/backups"},
+	{Use: "logical list", Route: "GET /api/v1/clusters/{name}/logical"},
+	{Use: "logical catalog", Route: "GET /api/v1/clusters/{name}/logical/catalog"},
+	{Use: "logical backup", Route: "POST /api/v1/clusters/{name}/logical"},
+	{Use: "logical cancel", Route: "POST /api/v1/clusters/{name}/logical/{server}/cancel"},
+	{Use: "logical test", Route: "POST /api/v1/clusters/{name}/logical/{server}/{id}/test"},
+	{Use: "logical restore", Route: "POST /api/v1/clusters/{name}/logical/{server}/{id}/restore"},
+	{Use: "logical delete", Route: "DELETE /api/v1/clusters/{name}/logical/{server}/{id}"},
 	{Use: "pitr status", Route: "GET /api/v1/clusters/{name}/pitr"},
 	{Use: "pitr check", Route: "POST /api/v1/clusters/{name}/pitr/check"},
 	{Use: "pitr side", Route: "POST /api/v1/clusters/{name}/pitr/side"},
@@ -247,8 +254,8 @@ var handRoutes = map[string]string{
 	"POST /api/v1/controller/demote":                    "controller promote (on the standby)",
 }
 
-// pathFlag names the flag of a path parameter.
-var pathFlag = map[string]string{"name": "cluster", "tname": "template"}
+// pathFlag names the flag of a path parameter (-server is the controller).
+var pathFlag = map[string]string{"name": "cluster", "tname": "template", "server": "store"}
 
 var pathVar = regexp.MustCompile(`\{([^}]+)\}`)
 

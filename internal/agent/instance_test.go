@@ -77,4 +77,29 @@ func TestBackupInstances(t *testing.T) {
 	if strings.Contains(strings.Join(x.lines(), "\n"), "exec pgbackrest pgbackrest --stanza=pgf-main --type") {
 		t.Error("the first repository was backed up too")
 	}
+
+	// Its table and database backups are apart as well.
+	first := &Logical{B: s.Backup}
+	for _, f := range []func(*Logical) string{
+		func(l *Logical) string { return l.root() },
+		func(l *Logical) string { return l.dir("20260101-000000-abcdef") },
+		func(l *Logical) string { return l.piecePath("abcd", false) },
+		func(l *Logical) string { return l.B.own(logicalStatePath) },
+		func(l *Logical) string { return l.B.own(logicalContainer) },
+	} {
+		if f(first) == f(a.logical) {
+			t.Errorf("shared by both: %s", f(first))
+		}
+	}
+	jobs := `{"timezone":"UTC","hosts":[],"port":5432,"image":"r/p:1","jobs":[{"name":"orders","level":"table","database":"shop","tables":["public.orders"],"schedule":"0 3 * * *","keep":1}]}`
+	if err := os.WriteFile(filepath.Join(root, render.LogicalJobsFile("second")), []byte(jobs), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.backupTick(time.Date(2026, 12, 23, 3, 0, 0, 0, time.UTC))
+	if _, err := os.Stat(s.Backup.path(a.logical.B.own(logicalStatePath))); err != nil {
+		t.Errorf("the schedule of the second did not run: %v", err)
+	}
+	if _, err := os.Stat(s.Backup.path(logicalStatePath)); err == nil {
+		t.Error("the schedule ran for the first repository")
+	}
 }

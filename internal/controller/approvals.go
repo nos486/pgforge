@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nos486/pgforge/internal/agent"
 	"github.com/nos486/pgforge/internal/catalog"
 	"github.com/nos486/pgforge/internal/pgconfig"
 	"github.com/nos486/pgforge/internal/store"
@@ -76,6 +77,14 @@ var fourEyesRules = map[string]fourEyesRule{
 		}
 		_ = json.Unmarshal(body, &b)
 		return !b.DryRun, fmt.Sprintf("delete registry images beyond the newest %d per repository", b.Keep)
+	},
+	"POST /api/v1/clusters/{name}/logical/{server}/{id}/restore": func(s *Server, r *http.Request, body []byte) (bool, string) {
+		var b logicalRestoreBody
+		_ = json.Unmarshal(body, &b)
+		return b.Mode != agent.RestoreCopy, "restore backup " + r.PathValue("id") + " over the live data of " + r.PathValue("name")
+	},
+	"DELETE /api/v1/clusters/{name}/logical/{server}/{id}": func(s *Server, r *http.Request, _ []byte) (bool, string) {
+		return true, "delete backup " + r.PathValue("id") + " of " + r.PathValue("name") + " on " + r.PathValue("server")
 	},
 	"POST /api/v1/clusters/{name}/upgrade/rollback": always("roll back the major upgrade of (writes since the upgrade are lost)"),
 	"POST /api/v1/clusters/{name}/secrets/{secret}/rotate": func(s *Server, r *http.Request, _ []byte) (bool, string) {

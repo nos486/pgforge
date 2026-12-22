@@ -29,6 +29,7 @@ type instances struct {
 
 type instanceAPI struct {
 	backup  *Backup
+	logical *Logical
 	handler http.Handler
 }
 
@@ -49,9 +50,12 @@ func (s *Server) instance(name string) (*instanceAPI, error) {
 	if b.Log != nil {
 		b.Log = b.Log.With("instance", name)
 	}
-	n := &Server{Version: s.Version, Files: s.Files, Ops: s.Ops, Backup: b, Guard: s.Guard, Slots: s.Slots, Vault: s.Vault,
+	n := &Server{Version: s.Version, Files: s.Files, Ops: s.Ops, Backup: b, Logical: &Logical{B: b}, Guard: s.Guard, Slots: s.Slots, Vault: s.Vault,
 		Chaos: s.Chaos, Monitor: s.Monitor, Epoch: s.Epoch, Metrics: s.Metrics, Log: s.Log}
-	a := &instanceAPI{backup: b, handler: n.handler()}
+	if s.Logical != nil {
+		n.Logical.Docker = s.Logical.Docker
+	}
+	a := &instanceAPI{backup: b, logical: n.Logical, handler: n.handler()}
 	if s.instances.m == nil {
 		s.instances.m = map[string]*instanceAPI{}
 	}
@@ -102,6 +106,7 @@ func (s *Server) backupTick(t time.Time) {
 		name := strings.TrimSuffix(strings.TrimPrefix(f, s.Backup.path(pre)), suf)
 		if a, err := s.instance(name); err == nil {
 			a.backup.Tick(t)
+			a.logical.Tick(t)
 		}
 	}
 }

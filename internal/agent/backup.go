@@ -108,7 +108,7 @@ func (b *Backup) own(name string) string {
 	if s, ok := strings.CutSuffix(name, ".json"); ok {
 		return s + "-" + b.Instance + ".json"
 	}
-	return name + "-" + b.Instance
+	return name + "." + b.Instance // a dot, so that no cluster name gives another container's name
 }
 
 func (b *Backup) path(p string) string { return filepath.Join(b.Root, p) }
