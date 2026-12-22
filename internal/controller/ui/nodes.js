@@ -107,7 +107,7 @@ async function nodePlan(method, path, body, title) {
   out.appendChild(actionButton("Confirm and run", async () => {
     try {
       const r = await api(method, base(path), body, { "X-PGForge-Reason": reason() });
-      nodesMsg("Version " + r.version + " stored; the job runs below.", "ok");
+      nodesMsg("Version " + r.version + " stored; the job shows under Jobs and versions.", "ok");
       out.replaceChildren();
       followJob(r.job);
     } catch (e) {

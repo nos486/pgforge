@@ -6,16 +6,9 @@
 <title>PGForge</title>
 <link rel="stylesheet" href="app.css">
 </head>
-<body>
-<header>
-  <h1>PGForge</h1>
-  <span id="ver"></span>
-  <span class="spacer"></span>
-  <a href="wizard.html" class="hdr-link">New cluster wizard</a>
-  <span id="whoami" hidden></span>
-  <button id="logoutBtn" hidden>Sign out</button>
-</header>
-<main>
+<body class="shell">
+<main id="loginWrap">
+  <div class="brand"><span class="logo" aria-hidden="true"></span>PGForge</div>
   <section id="login">
     <form id="loginForm" class="row">
       <label for="loginUser">User</label>
@@ -38,9 +31,65 @@
     </details>
     <p id="loginErr" class="err"></p>
   </section>
+</main>
 
-  <div id="app" hidden>
-    <section id="overview">
+<div id="app" hidden>
+  <aside class="side">
+    <a class="brand" href="#/clusters"><span class="logo" aria-hidden="true"></span>PGForge <span id="ver"></span></a>
+
+    <nav id="navFleet" aria-label="All clusters">
+      <div class="cap">Fleet</div>
+      <a href="#/clusters" data-nav="f:clusters">Clusters</a>
+      <a href="#/alerts" data-nav="f:alerts">Alerts</a>
+      <a href="#/approvals" data-nav="f:approvals">Approvals <span id="apprCount" class="badge pending" hidden></span></a>
+      <div class="cap">Shared</div>
+      <a href="#/registry" data-nav="f:registry">Registry</a>
+      <a href="#/audit" data-nav="f:audit">Audit log</a>
+      <div class="cap">Admin</div>
+      <a href="#/users" data-nav="f:users">Users and access</a>
+      <a href="#/account" data-nav="f:account">My account</a>
+      <a href="wizard.html">New cluster wizard</a>
+    </nav>
+
+    <nav id="navCluster" aria-label="Cluster" hidden>
+      <a href="#/clusters" class="back">&larr; All clusters</a>
+      <label for="cluster" class="cap">Cluster</label>
+      <select id="cluster"></select>
+      <div class="cap">Observe</div>
+      <a data-nav="c:overview">Overview</a>
+      <a data-nav="c:monitoring">Monitoring</a>
+      <a data-nav="c:activity">Activity and locks</a>
+      <a data-nav="c:queries">Query insights</a>
+      <div class="cap">Change</div>
+      <a data-nav="c:config">Configuration</a>
+      <a data-nav="c:databases">Databases and users</a>
+      <a data-nav="c:nodes">Nodes and components</a>
+      <a data-nav="c:security">Credentials and certificates</a>
+      <div class="cap">Protect</div>
+      <a data-nav="c:backups">Backups and restore</a>
+      <a data-nav="c:hadr">Failover and DR</a>
+      <a data-nav="c:updates">Updates and upgrades</a>
+      <div class="cap">Record</div>
+      <a data-nav="c:history">Jobs and versions</a>
+    </nav>
+
+    <div class="side-foot">
+      <span id="whoami" hidden></span>
+      <button id="logoutBtn" hidden>Sign out</button>
+    </div>
+  </aside>
+
+  <div class="main">
+    <div class="topbar">
+      <h1 id="pageTitle">Clusters</h1>
+      <span id="clusterVer" class="muted"></span>
+      <span class="spacer"></span>
+      <a id="jobPill" class="badge update" href="#" hidden></a>
+      <button id="paletteBtn" title="Go to a cluster or page">Go to&hellip; <kbd>Ctrl K</kbd></button>
+    </div>
+    <div id="tabs" class="tabs" hidden></div>
+    <div class="content">
+    <section data-page="f:clusters" id="overview">
       <div class="row">
         <h2>All clusters</h2>
         <span id="ovSummary" class="row"></span>
@@ -48,6 +97,7 @@
         <span id="ovAt" class="muted"></span>
         <button id="ovRefresh" title="Read health and alerts from every cluster again">Refresh</button>
       </div>
+      <div id="ovAttention" hidden></div>
       <table id="ovClusters">
         <thead><tr><th>Cluster</th><th>Health</th><th>PostgreSQL</th><th>Version</th><th>Drift</th><th>Alerts</th><th>Jobs</th><th>Shared templates</th></tr></thead>
         <tbody></tbody>
@@ -61,433 +111,33 @@
       <p id="ovMsg" class="muted"></p>
     </section>
 
-    <nav id="clusterNav">
-      <label for="cluster">Cluster</label>
-      <select id="cluster"></select>
-      <span id="clusterVer" class="muted"></span>
-      <span class="spacer"></span>
-      <label for="reason">Reason for changes</label>
-      <input id="reason" placeholder="required for every change" size="34">
-    </nav>
+    <section data-page="f:alerts" id="alertsSlot" hidden></section>
 
-    <section>
+    <section data-page="f:alerts">
       <div class="row">
-        <h2>Status</h2>
+        <h2>Alerts and runbooks</h2>
         <span class="spacer"></span>
-        <button id="refresh">Refresh</button>
-        <button id="applyBtn" title="Roll the current version out to every node">Apply version</button>
-        <button id="rollingBtn" title="Restart members with a pending restart">Rolling restart</button>
-        <button id="rollingWinBtn" title="Run the rolling restart in the next maintenance window">Restart in window</button>
-        <button id="switchBtn" title="Hand the primary role to the best replica">Switchover</button>
+        <input id="runbookFilter" placeholder="Filter alerts" size="24">
+        <a href="/runbooks/" target="_blank" rel="noopener">How to use the runbooks</a>
       </div>
-      <p id="statusMsg" class="muted"></p>
-      <p id="windowMsg" class="muted"></p>
-      <table id="scheduled" hidden><thead><tr><th>Scheduled</th><th>Requested by</th><th>Reason</th><th>Status</th><th></th></tr></thead><tbody></tbody></table>
-      <table id="members">
-        <thead><tr><th>Member</th><th>Role</th><th>State</th><th>Timeline</th><th>Lag</th><th>Pending restart</th><th></th></tr></thead>
-        <tbody></tbody>
-      </table>
+      <p id="runbookMsg" class="muted"></p>
+      <table id="runbookList"><thead><tr><th>Alert</th><th>Severity</th><th>What it means</th></tr></thead><tbody></tbody></table>
     </section>
 
-    <section>
-      <h2>Configuration</h2>
+    <section data-page="f:approvals" id="approvalsBox">
       <div class="row">
-        <input id="paramSearch" placeholder="Search parameters (needs the catalog)" size="30">
-        <span id="paramHint" class="muted"></span>
-      </div>
-      <ul id="paramResults" class="results"></ul>
-      <table id="changes">
-        <thead><tr><th>Scope</th><th>Parameter</th><th>New value (empty = remove)</th><th></th></tr></thead>
-        <tbody></tbody>
-      </table>
-      <div class="row">
-        <button id="addChange">Add parameter</button>
-        <button id="suggestBtn" title="pgtune for the real RAM plus live counters: temp files, checkpoints, autovacuum, TimescaleDB workers">Suggestions</button>
-        <label>Template
-          <select id="cfgTemplate" title="Merge a stored parameter template into the change set; rows above win"><option value="">none</option></select></label>
+        <h2>Approvals</h2>
+        <span id="fourEyesState" class="muted"></span>
         <span class="spacer"></span>
-        <label>If a restart is needed
-          <select id="restartMode">
-            <option value="">leave it pending</option>
-            <option value="now">rolling restart now</option>
-            <option value="window">in the maintenance window</option>
-          </select></label>
-        <button id="planBtn">Plan</button>
-        <button id="cfgApplyBtn" disabled>Apply change set</button>
+        <select id="apprFilter"><option value="pending">pending</option><option value="">all</option></select>
+        <button id="apprRefresh">Refresh</button>
       </div>
-      <div id="suggestOut"></div>
-      <details id="effBox">
-        <summary>Effective value of a parameter</summary>
-        <div class="row">
-          <input id="effName" placeholder="parameter, e.g. work_mem" size="26">
-          <input id="effDB" placeholder="database (optional)" size="16">
-          <input id="effRole" placeholder="role (optional)" size="16">
-          <button id="effBtn">Show</button>
-        </div>
-        <div id="effOut"></div>
-      </details>
-      <div id="planOut"></div>
+      <p class="muted">Destructive operations (removing or replacing a node, changing etcd members, reinitializing a member, dropping a database or using CASCADE, dangerous parameters) wait here until a second person with the approve permission approves them. They run in the requester's name.</p>
+      <table id="approvals"><thead><tr><th>Requested</th><th>By</th><th>Operation</th><th>Reason</th><th>Status</th><th></th></tr></thead><tbody></tbody></table>
+      <p id="apprMsg" class="muted"></p>
     </section>
 
-    <section>
-      <div class="row">
-        <h2>Users, databases and extensions</h2>
-        <span class="spacer"></span>
-        <button id="objRefresh">Refresh</button>
-        <button id="objSync" title="Create or align the declared users, databases and extensions on the primary (Apply version does this too)">Sync now</button>
-      </div>
-      <p id="objMsg" class="muted"></p>
-      <table id="objItems"><thead><tr><th>Kind</th><th>Database</th><th>Name</th><th>State</th><th>Detail</th><th></th></tr></thead><tbody></tbody></table>
-      <p id="objSecret" class="secret" hidden></p>
-      <details id="objEdit">
-        <summary>Edit users and databases</summary>
-        <p class="muted">Login users get a generated password (New password shows it once). Removing an entry does not drop the object; drop it from the table above.</p>
-        <table id="userRows"><thead><tr><th>User</th><th>Login</th><th>Connection limit (0 = none)</th><th>createdb</th><th>Member of (comma separated)</th><th></th></tr></thead><tbody></tbody></table>
-        <button id="userAdd">Add user</button>
-        <table id="dbRows"><thead><tr><th>Database</th><th>Owner</th><th>Connection limit</th><th>Extensions (comma separated)</th><th></th></tr></thead><tbody></tbody></table>
-        <datalist id="extNames"></datalist>
-        <div class="row">
-          <button id="dbAdd">Add database</button>
-          <span class="spacer"></span>
-          <button id="objSave">Save as new version</button>
-        </div>
-        <ul id="objFindings" class="findings"></ul>
-      </details>
-    </section>
-
-    <section>
-      <div class="row">
-        <h2>TimescaleDB</h2>
-        <span class="spacer"></span>
-        <button id="tsRefresh">Refresh</button>
-      </div>
-      <p id="tsMsg" class="muted"></p>
-      <div id="tsOut"></div>
-      <details id="tsWizard">
-        <summary>Hypertable and policy wizard</summary>
-        <div class="grid">
-          <label for="twDB">Database</label><select id="twDB"></select>
-          <label for="twStep">Step</label>
-          <select id="twStep">
-            <option value="create_hypertable">Turn a table into a hypertable</option>
-            <option value="enable_compression">Enable compression (columnstore)</option>
-            <option value="add_compression_policy">Add a compression policy</option>
-            <option value="add_retention_policy">Add a retention policy</option>
-            <option value="add_refresh_policy">Add a continuous aggregate refresh policy</option>
-            <option value="remove_compression_policy">Remove the compression policy</option>
-            <option value="remove_retention_policy">Remove the retention policy</option>
-            <option value="remove_refresh_policy">Remove the refresh policy</option>
-          </select>
-          <label for="twTarget">Table</label><select id="twTarget"></select>
-          <label for="twTime" data-for="create_hypertable">Time column</label><select id="twTime" data-for="create_hypertable"></select>
-          <label for="twChunk" data-for="create_hypertable">Chunk interval</label><input id="twChunk" data-for="create_hypertable" placeholder="1 day (empty = 7 days)">
-          <label for="twSeg" data-for="enable_compression">Segment by</label><input id="twSeg" data-for="enable_compression" placeholder="device_id, region (columns queried with =)">
-          <label for="twOrder" data-for="enable_compression">Order by</label><input id="twOrder" data-for="enable_compression" placeholder="ts DESC">
-          <label for="twAfter" data-for="add_compression_policy add_retention_policy">Older than</label><input id="twAfter" data-for="add_compression_policy add_retention_policy" placeholder="7 days">
-          <label for="twStart" data-for="add_refresh_policy">Start offset</label><input id="twStart" data-for="add_refresh_policy" placeholder="3 days">
-          <label for="twEnd" data-for="add_refresh_policy">End offset</label><input id="twEnd" data-for="add_refresh_policy" placeholder="1 hour">
-          <label for="twEvery" data-for="add_refresh_policy">Run every</label><input id="twEvery" data-for="add_refresh_policy" placeholder="1 hour">
-        </div>
-        <p id="twHint" class="muted"></p>
-        <button id="twRun">Run on the primary</button>
-      </details>
-    </section>
-
-    <section id="activity">
-      <div class="row">
-        <h2>Activity and locks</h2>
-        <label>Node <select id="actNode"></select></label>
-        <label><input id="actAll" type="checkbox"> background processes</label>
-        <label><input id="actAuto" type="checkbox"> refresh every 5s</label>
-        <span class="spacer"></span>
-        <button id="actRefresh">Refresh</button>
-      </div>
-      <p id="actSummary" class="muted"></p>
-      <p id="actMsg" class="muted"></p>
-      <div id="lockTree"></div>
-      <table id="actSessions"><thead><tr><th>PID</th><th>User@DB</th><th>Application</th><th>Client</th><th>State</th><th>Waiting on</th><th>Transaction</th><th>Query age</th><th>Query</th><th>Blocked by</th><th></th></tr></thead><tbody></tbody></table>
-      <h3>PgBouncer pools</h3>
-      <p id="poolMsg" class="muted"></p>
-      <table id="actPools"></table>
-      <div id="walBox"></div>
-      <h3>Disk guard</h3>
-      <p id="guardMsg" class="muted"></p>
-      <table id="guardNodes"><thead><tr><th>Node</th><th>State</th><th>Fullest path</th><th>Paused jobs</th><th>Problems</th></tr></thead><tbody></tbody></table>
-    </section>
-
-    <section id="rotation">
-      <div class="row">
-        <h2>Credentials and certificates</h2>
-        <span class="spacer"></span>
-        <button id="rotRefresh">Refresh</button>
-      </div>
-      <p class="muted">Rotation sets the new password in PostgreSQL, rolls the files out (replicas first, the primary last), reloads each service, checks the new value from every node and only then drops the old one. A failed step puts the old value back.</p>
-      <div class="row">
-        <h3>Secrets</h3>
-        <span class="spacer"></span>
-        <button id="rotAll">Rotate all</button>
-      </div>
-      <p id="rotMsg" class="muted"></p>
-      <table id="rotSecrets"><thead><tr><th>Secret</th><th>Used for</th><th>Last rotated</th><th>State</th><th></th></tr></thead><tbody></tbody></table>
-      <div class="row">
-        <h3>Certificates</h3>
-        <span id="caInfo" class="muted"></span>
-        <span class="spacer"></span>
-        <label>expiring within <input id="certWithin" type="number" min="1" value="60" size="4"> days</label>
-        <button id="certExpiring">Re-issue expiring</button>
-        <button id="certAll">Re-issue all</button>
-      </div>
-      <p id="certMsg" class="muted"></p>
-      <table id="certs"><thead><tr><th>Node</th><th>File</th><th>Subject</th><th>Expires</th><th>Days left</th><th></th></tr></thead><tbody></tbody></table>
-    </section>
-
-    <section id="correlation">
-      <div class="row">
-        <h2>Changes and metrics</h2>
-        <label>Range <select id="corrRange"><option value="1">1 hour</option><option value="6" selected>6 hours</option><option value="24">24 hours</option><option value="168">7 days</option></select></label>
-        <button id="corrZoom" hidden>Back to range</button>
-        <span class="spacer"></span>
-        <button id="corrRefresh">Refresh</button>
-      </div>
-      <p id="corrMsg" class="muted"></p>
-      <div id="corrCharts" class="corr-grid"></div>
-      <h3>Rollouts and before/after reports</h3>
-      <p id="corrHint" class="muted"></p>
-      <table id="corrApplies"><thead><tr><th>Version</th><th>Kind</th><th>Finished</th><th>By</th><th>Reason</th><th>Effect</th><th></th></tr></thead><tbody></tbody></table>
-    </section>
-
-    <section id="queries">
-      <div class="row">
-        <h2>Query insights</h2>
-        <label>Node <select id="qiNode"></select></label>
-        <label>Database <select id="qiDb"></select></label>
-        <label>Role <select id="qiRole"></select></label>
-        <label>Rank by <select id="qiOrder">
-          <option value="total">total time</option>
-          <option value="mean">mean time</option>
-          <option value="calls">calls</option>
-          <option value="io">IO (blocks read and written)</option>
-          <option value="temp">temp files</option>
-          <option value="rows">rows</option>
-        </select></label>
-        <label>Top <select id="qiLimit"><option>20</option><option selected>50</option><option>100</option><option>500</option></select></label>
-        <span class="spacer"></span>
-        <button id="qiRefresh">Refresh</button>
-      </div>
-      <p id="qiSummary" class="muted"></p>
-      <p id="qiMsg" class="muted"></p>
-      <table id="qiTable"><thead><tr><th>Total</th><th>% of time</th><th>Calls</th><th>Mean</th><th>Max</th><th>Rows</th><th>Cache hit</th><th>Read / IO time</th><th>Temp written</th><th id="qiWaitHead" hidden>Wait samples</th><th>Role@DB</th><th>Query</th><th></th></tr></thead><tbody></tbody></table>
-      <h3>Wait profile (pg_wait_sampling)</h3>
-      <div id="qiWait"></div>
-      <div class="row">
-        <button id="qiReset">Reset statistics</button>
-        <label><input id="qiResetWaits" type="checkbox"> also the wait profile</label>
-        <span class="muted">Resets the shown database and role (or everything) on this node only; needs a reason and is audited.</span>
-      </div>
-    </section>
-
-    <section>
-      <div class="row">
-        <h2>Templates and export</h2>
-        <span class="spacer"></span>
-        <button id="exportCluster" title="Download the stored desired state (no secrets)">Export cluster.yaml</button>
-      </div>
-      <p class="muted">A template is a named parameter set for one PostgreSQL major. Pick it under Configuration to plan it onto this cluster. A shared template is compared with every cluster of its major under All clusters. Exports are signed by this controller; an import checks the signature.</p>
-      <table id="templates"><thead><tr><th>Template</th><th>PostgreSQL</th><th>Description</th><th>Parameters</th><th>Updated</th><th>Shared</th><th></th></tr></thead><tbody></tbody></table>
-      <div class="row">
-        <input id="tplName" placeholder="template name, e.g. timeseries-64g" size="30">
-        <input id="tplDesc" placeholder="description" size="30">
-        <button id="tplSave">Save this cluster's parameters as template</button>
-        <span class="spacer"></span>
-        <label class="filebtn">Import template file <input id="tplImport" type="file" accept=".yaml,.yml"></label>
-      </div>
-      <p id="tplMsg" class="muted"></p>
-    </section>
-
-    <section>
-      <div class="row">
-        <h2>Backups</h2>
-        <span id="repoName" class="muted"></span>
-        <span class="spacer"></span>
-        <select id="backupRepo" hidden title="Repository of the next full, diff or incr backup">
-          <option value="">both repositories</option><option value="1">repo1 only</option><option value="2">repo2 only</option>
-        </select>
-        <button data-backup="full">Full backup</button>
-        <button data-backup="diff">Diff</button>
-        <button data-backup="incr">Incr</button>
-        <button data-backup="check">Check archiving</button>
-        <button data-backup="restore-test">Restore test</button>
-        <button data-backup="repo2-init" id="repo2Init" hidden title="Create the bucket of repo2 if it does not exist">Prepare repo2</button>
-      </div>
-      <p id="backupMsg" class="muted"></p>
-      <div id="repo2Box" hidden>
-        <p id="repo2Info" class="muted"></p>
-        <div class="row" id="repo2Creds" hidden>
-          <span>S3 credentials of repo2:</span>
-          <input id="repo2Key" placeholder="access key" size="20" autocomplete="off">
-          <input id="repo2Secret" type="password" placeholder="secret key" size="28" autocomplete="new-password">
-          <button id="repo2Save">Save credentials</button>
-        </div>
-      </div>
-      <table id="backupRuns"><thead><tr><th>Operation</th><th>Last run</th><th>Result</th><th>Next scheduled</th></tr></thead><tbody></tbody></table>
-      <table id="backupSets"><thead><tr><th>Backup</th><th>Repo</th><th>Type</th><th>Started</th><th>Finished</th><th>Size</th><th>In repository</th></tr></thead><tbody></tbody></table>
-    </section>
-
-    <section id="pitr">
-      <div class="row">
-        <h2>Point-in-time restore</h2>
-        <span class="spacer"></span>
-        <input id="rpName" placeholder="restore point name, e.g. before_upgrade" size="30">
-        <button id="rpCreate" title="pg_create_restore_point on the primary, then a WAL switch so it reaches the repository">Create restore point</button>
-      </div>
-      <p class="muted">Restore to a time, a named restore point, an LSN or the end of the archived WAL. A side instance on the repository host leaves production untouched; an in-place restore rewinds the whole cluster and needs a second person to approve it.</p>
-      <ol class="steps" id="pitrSteps"><li data-step="1" class="on">1. Target</li><li data-step="2">2. Pre-check</li><li data-step="3">3. Where</li><li data-step="4">4. Run</li></ol>
-      <div id="pitrTimeline" class="pitr-tl" title="Restorable window: click to pick a time"></div>
-      <p id="pitrWindow" class="muted"></p>
-      <div class="row">
-        <label><input type="radio" name="pitrType" value="time" checked> Time</label>
-        <input id="pitrTime" type="datetime-local" step="1">
-        <label><input type="radio" name="pitrType" value="name"> Restore point</label>
-        <input id="pitrName" placeholder="name" size="18">
-        <label><input type="radio" name="pitrType" value="lsn"> LSN</label>
-        <input id="pitrLSN" placeholder="0/3000100" size="12">
-        <label><input type="radio" name="pitrType" value="latest"> Latest</label>
-        <label id="pitrRepoLabel" hidden>Repository <select id="pitrRepo"><option value="1">repo1</option><option value="2">repo2</option></select></label>
-        <label>Backup set <select id="pitrSet"><option value="">newest before the target</option></select></label>
-        <button id="pitrCheck">Pre-check</button>
-      </div>
-      <div id="pitrCheckOut"></div>
-      <div id="pitrWhere" hidden>
-        <div class="row">
-          <label><input type="radio" name="pitrMode" value="side" checked> Side instance on the repository host (safe)</label>
-          <label>port on 127.0.0.1 <input id="pitrPort" type="number" value="5499" min="1024" max="65535"></label>
-        </div>
-        <div class="row">
-          <label><input type="radio" name="pitrMode" value="in-place"> In place: the whole cluster goes back (destructive)</label>
-          <label>restore on <select id="pitrNode"></select></label>
-          <label>type the cluster name <input id="pitrConfirm" size="12" autocomplete="off"></label>
-        </div>
-        <div class="row">
-          <label id="pitrActorBox" hidden title="Only with the bootstrap token: signed-in users act as themselves">Your name (four eyes) <input id="pitrActor" size="14" autocomplete="off"></label>
-          <span id="pitrWho" class="muted"></span>
-          <span class="spacer"></span>
-          <button id="pitrRun">Start</button>
-        </div>
-      </div>
-      <p id="pitrMsg" class="muted"></p>
-      <table id="pitrRequests" hidden><thead><tr><th>In-place request</th><th>Target</th><th>Node</th><th>Requested by</th><th>Reason</th><th>Expires</th><th></th></tr></thead><tbody></tbody></table>
-      <div id="pitrSide"></div>
-    </section>
-
-    <section>
-      <div class="row">
-        <h2>Drift</h2>
-        <span class="spacer"></span>
-        <button id="driftCheck" title="Compare the DCS, postgresql.auto.conf, rendered files and database/role settings with the desired state">Check now</button>
-        <button id="driftRevert">Revert selected</button>
-        <button id="driftAdopt" title="Store the live values as a new version">Adopt selected</button>
-      </div>
-      <p id="driftMsg" class="muted"></p>
-      <table id="driftItems"><thead><tr><th></th><th>Kind</th><th>Node</th><th>Setting or file</th><th>Desired</th><th>Live</th><th></th></tr></thead><tbody></tbody></table>
-    </section>
-
-    <section>
-      <div class="row">
-        <h2>Components</h2>
-        <span class="spacer"></span>
-        <button id="compValidate">Validate</button>
-        <button id="compSave" title="Store the edits as a new version; Apply version rolls it out">Save as new version</button>
-      </div>
-      <p class="muted">Settings of Patroni, PgBouncer, HAProxy, etcd, pgBackRest and pg_hba. Saving stores a new version and shows what Apply version will change and how each file is rolled out.</p>
-      <div id="compForms" class="comp-grid"></div>
-      <h3>PgBouncer per-database pools</h3>
-      <table id="pgbDBs"><thead><tr><th>Database</th><th>Pool size</th><th>Pool mode</th><th>Max DB connections</th><th></th></tr></thead><tbody></tbody></table>
-      <button id="pgbAdd">Add database</button>
-      <h3>pg_hba</h3>
-      <p class="muted">Rules are checked top to bottom; the first match decides. PGForge's own rules (grey) cannot be edited.</p>
-      <table id="hbaRules"><thead><tr><th>#</th><th>Type</th><th>Database</th><th>User</th><th>Address</th><th>Method</th><th></th></tr></thead><tbody></tbody></table>
-      <button id="hbaAdd">Add rule</button>
-      <div class="row sim">
-        <strong>Test a connection</strong>
-        <input id="simDB" placeholder="database" size="12">
-        <input id="simUser" placeholder="user" size="12">
-        <input id="simAddr" placeholder="client IP or local" size="16">
-        <label><input id="simSSL" type="checkbox" checked> TLS</label>
-        <button id="simRun">Test</button>
-        <span id="simOut"></span>
-      </div>
-      <ul id="compFindings" class="findings"></ul>
-      <div id="compDiff"></div>
-    </section>
-
-    <section>
-      <h2>Nodes and etcd members</h2>
-      <div class="row">
-        <button id="nodesRefresh">Refresh</button>
-        <label><input id="nodeWipe" type="checkbox"> Remove also deletes PostgreSQL data</label>
-      </div>
-      <p id="nodesMsg" class="muted"></p>
-      <table id="nodesTable"><thead><tr><th>Server</th><th>IP</th><th>Roles</th><th>Agent</th><th>Patroni</th><th>etcd</th><th></th></tr></thead><tbody></tbody></table>
-      <h3>Add a node</h3>
-      <p class="muted">Bootstrap the machine first (pgforge bootstrap, or pgforge node add -ssh-key): Standards, pre-flight checks, certificates and the agent.</p>
-      <div class="row">
-        <input id="nodeName" placeholder="name, e.g. pg-node4" size="16">
-        <input id="nodeIP" placeholder="IP" size="14">
-        <label><input id="nodeRole_db" type="checkbox" checked> db</label>
-        <label><input id="nodeRole_etcd" type="checkbox"> etcd</label>
-        <label><input id="nodeRole_lb" type="checkbox"> lb</label>
-        <input id="nodeRAM" type="number" placeholder="RAM MB" min="0" step="1024">
-        <input id="nodeCPUs" type="number" placeholder="CPUs" min="0">
-        <input id="nodeIface" placeholder="VIP interface (lb)" size="14">
-        <label><input id="nodeNoFailover" type="checkbox"> nofailover until synced</label>
-        <button id="nodeAdd">Plan</button>
-      </div>
-      <h3>etcd members</h3>
-      <p class="muted">Pick 3 or 5 servers. PGForge adds new members first (as learners, promoted once in sync) and removes old ones last, one at a time.</p>
-      <div class="row" id="etcdMembers"></div>
-      <button id="etcdPlan">Plan</button>
-      <div id="nodePlan"></div>
-    </section>
-
-    <section id="updates">
-      <div class="row">
-        <h2>Updates</h2>
-        <span class="spacer"></span>
-        <button id="updRefresh">Refresh</button>
-      </div>
-      <p class="muted">Upload a signed bundle; the controller checks its signature and every checksum, then pushes its images to the internal registry. A rolling update pre-pulls them on every node, then updates etcd, the replicas one at a time, switches over and updates the old primary, then the load balancers. The previous images stay on the nodes for a rollback.</p>
-      <div class="row">
-        <input id="updFile" type="file" accept=".zst,.tar,.gz">
-        <select id="updKind" title="A plain docker save archive is not signed; its images land under unverified/ until an admin trusts them">
-          <option value="bundle">Signed bundle</option>
-          <option value="image">Unsigned image (docker save)</option>
-        </select>
-        <button id="updUpload">Upload and verify</button>
-        <progress id="updProgress" hidden></progress>
-        <span id="updProgressText" class="muted"></span>
-        <label><input id="updAck" type="checkbox"> I planned the reindex for a new base image (glibc/ICU)</label>
-      </div>
-      <p id="updMsg" class="muted"></p>
-      <table id="updBundles"><thead><tr><th>Bundle</th><th>Status</th><th>Version</th><th>PostgreSQL</th><th>Images</th><th>Uploaded</th><th></th></tr></thead><tbody></tbody></table>
-      <div class="row">
-        <button id="updResume" title="Finish an image update that stopped">Plan resume</button>
-        <input id="updRollback" type="number" min="1" placeholder="version">
-        <button id="updRollbackPlan" title="Roll the images of an earlier version out the same way">Plan rollback to version</button>
-      </div>
-      <div id="updPlan"></div>
-      <h3>Running images</h3>
-      <table id="updServices"><thead><tr><th>Server</th><th>Service</th><th>State</th><th>Running</th><th>Wanted</th></tr></thead><tbody></tbody></table>
-      <h3>Extension updates</h3>
-      <p class="muted">A separate step once every database server runs the new image. It is the point of no return: a restore point is created first, and afterwards the previous images can no longer be rolled back.</p>
-      <p id="updExtMsg" class="muted"></p>
-      <table id="updExt"><thead><tr><th>Database</th><th>Extension</th><th>Installed</th><th>Available</th></tr></thead><tbody></tbody></table>
-      <div class="row">
-        <input id="updRP" placeholder="restore point name (optional)" size="32">
-        <button id="updExtRun">Create restore point and update extensions</button>
-      </div>
-    </section>
-
-    <section id="registryBox">
+    <section data-page="f:registry" id="registryBox">
       <div class="row">
         <h2>Internal registry</h2>
         <span class="spacer"></span>
@@ -517,61 +167,7 @@
       </div>
     </section>
 
-    <section id="drills">
-      <div class="row">
-        <h2>Failover drill</h2>
-        <span class="spacer"></span>
-        <button id="drillRefresh">Refresh</button>
-      </div>
-      <p id="drillMsg" class="muted"></p>
-      <div class="row">
-        <label for="drillScenario">Scenario</label>
-        <select id="drillScenario"></select>
-        <label for="drillMax">Safety limit (s)</label>
-        <input id="drillMax" type="number" min="30" max="1800" value="300">
-        <label for="drillHold">Hold (s)</label>
-        <input id="drillHold" type="number" min="0" max="1799" placeholder="default">
-      </div>
-      <div class="row" id="drillDiskRow" hidden>
-        <label for="drillDiskPath">Filesystem</label>
-        <select id="drillDiskPath"></select>
-        <label for="drillDiskRatio">Fill to (%)</label>
-        <input id="drillDiskRatio" type="number" min="50" max="97" value="92">
-      </div>
-      <div class="row">
-        <label><input id="drillWatchdog" type="checkbox"> Accept a watchdog reset of the primary's host</label>
-        <button id="drillCheck">Check</button>
-      </div>
-      <p id="drillScenarioHelp" class="muted"></p>
-      <div id="drillPlan"></div>
-      <div id="drillLive"></div>
-      <h3>Reports</h3>
-      <table id="drillReports"><thead><tr><th>Started</th><th>Scenario</th><th>By</th><th>Primary</th><th>RTO</th><th>RPO</th><th>Result</th><th></th></tr></thead><tbody></tbody></table>
-    </section>
-
-    <section>
-      <h2>Job</h2>
-      <p id="jobHead" class="muted">No job started from this page yet.</p>
-      <table id="events"><thead><tr><th>Time</th><th>Stage</th><th>Node</th><th>Status</th><th>Detail</th></tr></thead><tbody></tbody></table>
-    </section>
-
-    <section>
-      <h2>History</h2>
-      <table id="history"><thead><tr><th>Version</th><th>Author</th><th>Reason</th><th>Created</th><th></th></tr></thead><tbody></tbody></table>
-    </section>
-
-    <section>
-      <div class="row">
-        <h2>Alerts and runbooks</h2>
-        <span class="spacer"></span>
-        <input id="runbookFilter" placeholder="Filter alerts" size="24">
-        <a href="/runbooks/" target="_blank" rel="noopener">How to use the runbooks</a>
-      </div>
-      <p id="runbookMsg" class="muted"></p>
-      <table id="runbookList"><thead><tr><th>Alert</th><th>Severity</th><th>What it means</th></tr></thead><tbody></tbody></table>
-    </section>
-
-    <section id="audit">
+    <section data-page="f:audit" id="audit">
       <div class="row">
         <h2>Audit log</h2>
         <span class="spacer"></span>
@@ -597,127 +193,8 @@
       <button id="audOlder" hidden>Older entries</button>
     </section>
 
-    <section>
-      <h2>RAM-based tuning suggestion</h2>
-      <input id="ram" type="number" value="65536" min="1024" step="1024"> MB
-      <button id="tune">Calculate</button>
-      <pre id="tuneOut"></pre>
-    </section>
-
-    <section id="upgradeBox">
-      <details>
-        <summary><h2 class="inline">Major upgrade</h2> <span id="upgState" class="muted"></span></summary>
-        <p class="muted">pg_upgrade with a bridge image that holds both majors and the same TimescaleDB version. The rehearsal restores the newest backup on the repository host and upgrades that copy; it is required within 14 days before the upgrade. One replica stays stopped on the old major until Finalize, so Rollback can return to it (writes since the upgrade are lost).</p>
-        <div class="row">
-          <label for="upgTo">Target major</label><input id="upgTo" type="number" min="14" max="99" size="4">
-          <label for="upgBridge">Bridge image</label><input id="upgBridge" size="30" placeholder="pgforge/postgres:18-to-19">
-          <label for="upgImage">New image</label><input id="upgImage" size="24" placeholder="pgforge/postgres:19">
-          <label for="upgKeep">Kept replica</label><input id="upgKeep" size="12" placeholder="automatic">
-          <button id="upgPlan">Plan</button>
-        </div>
-        <ul id="upgFindings"></ul>
-        <table id="upgParams" hidden><thead><tr><th>Where</th><th>Parameter</th><th>Value</th><th>Becomes</th><th>Why</th></tr></thead><tbody></tbody></table>
-        <div class="row">
-          <button id="upgRehearse">Rehearse on a backup copy</button>
-          <button id="upgRun">Upgrade</button>
-          <span class="spacer"></span>
-          <button id="upgFinalize">Finalize</button>
-          <button id="upgRollback">Roll back to the kept replica</button>
-        </div>
-        <p id="upgMsg" class="muted"></p>
-      </details>
-    </section>
-
-    <section id="drBox">
-      <details>
-        <summary><h2 class="inline">DR site</h2> <span id="drState" class="muted"></span></summary>
-        <p class="muted">A DR site is a separate cluster with its own etcd that follows this one as a Patroni standby cluster (dr.standby_of), streaming from the primary site's VIP through the permanent slot dr_site and, with repo2, replaying its WAL archive. Promotion is always manual: two sites cannot tell a dead site from a cut link.</p>
-        <ul id="drFindings"></ul>
-        <p id="drLag" class="muted"></p>
-        <table id="drParams" hidden><thead><tr><th>Parameter</th><th>DR site</th><th>Primary site</th><th></th></tr></thead><tbody></tbody></table>
-        <div class="row" id="drSyncRow" hidden>
-          <button id="drSyncReq" title="Raise the parameters a standby needs at least as high as the primary">Sync required parameters</button>
-          <button id="drSyncAll" title="Also copy every cluster-wide parameter the primary site sets">Sync all parameters</button>
-          <button id="drSyncSecrets" title="Copy the role passwords and archive keys from the primary site">Sync secrets</button>
-        </div>
-        <fieldset id="drPromoteBox" hidden>
-          <legend>Promote this DR site</legend>
-          <ol id="drChecklist" class="muted"></ol>
-          <label><input type="checkbox" id="drDown"> The primary site is dead</label><br>
-          <label><input type="checkbox" id="drFenced"> The primary site is fenced (PostgreSQL stopped and cannot restart)</label><br>
-          <label><input type="checkbox" id="drFence"> Fence it now (stop PostgreSQL on every server of the primary site)</label><br>
-          <label>Accepted data loss (bytes) <input id="drRPO" type="number" min="0" size="14"></label><br>
-          <label><input type="checkbox" id="drRedirect"> Clients will be redirected to this site's VIP</label><br>
-          <label>Type the cluster name <input id="drConfirm" size="12"></label>
-          <div class="row">
-            <button id="drPromoteCheck">Check</button>
-            <button id="drPromote">Promote</button>
-            <span class="spacer"></span>
-            <button id="drSwitchover" title="Planned: demote the primary site, wait until everything is received, promote this site (no data loss)">Planned switchover to this site</button>
-            <button id="drRebuild" title="Set the local data aside and clone this site again from the primary site">Rebuild from the primary site</button>
-          </div>
-        </fieldset>
-        <div class="row" id="drFailbackRow" hidden>
-          <label>Follow the new primary site <input id="drNewPrimary" size="12" placeholder="cluster"></label>
-          <button id="drFailback" title="Set this site's data aside and rebuild it as a standby of the new primary site">Failback</button>
-        </div>
-        <div class="row" id="drDrillRow" hidden>
-          <button id="drDrillCheck">Run DR drill (check)</button>
-          <button id="drDrillSwitch" title="Switch to the DR site and back, measuring RTO; needs a second approver">Run DR drill (switchover and back)</button>
-          <span id="drNext" class="muted"></span>
-        </div>
-        <table id="drDrills" hidden><thead><tr><th>Started</th><th>Mode</th><th>Result</th><th>RPO</th><th>RTO</th><th>By</th><th></th></tr></thead><tbody></tbody></table>
-        <ul id="drEvents" class="muted"></ul>
-        <p id="drMsg" class="muted"></p>
-      </details>
-    </section>
-
-    <section id="approvalsBox">
-      <div class="row">
-        <h2>Approvals</h2>
-        <span id="fourEyesState" class="muted"></span>
-        <span class="spacer"></span>
-        <select id="apprFilter"><option value="pending">pending</option><option value="">all</option></select>
-        <button id="apprRefresh">Refresh</button>
-      </div>
-      <p class="muted">Destructive operations (removing or replacing a node, changing etcd members, reinitializing a member, dropping a database or using CASCADE, dangerous parameters) wait here until a second person with the approve permission approves them. They run in the requester's name.</p>
-      <table id="approvals"><thead><tr><th>Requested</th><th>By</th><th>Operation</th><th>Reason</th><th>Status</th><th></th></tr></thead><tbody></tbody></table>
-      <p id="apprMsg" class="muted"></p>
-    </section>
-
-    <section id="accountBox">
-      <details>
-        <summary><h2 class="inline">My account</h2></summary>
-        <h3>Password</h3>
-        <div class="row">
-          <input id="pwCur" type="password" placeholder="current password" autocomplete="current-password">
-          <input id="pwNew" type="password" placeholder="new password (12+ characters)" autocomplete="new-password">
-          <button id="pwBtn">Change password</button>
-        </div>
-        <h3>Two-factor sign-in (TOTP)</h3>
-        <p id="totpState" class="muted"></p>
-        <div id="totpEnroll" hidden>
-          <p>Add this secret to an authenticator app (manual entry, time based, 6 digits), then enter the code it shows.</p>
-          <p><code id="totpSecret"></code></p>
-          <p class="muted small"><code id="totpURI"></code></p>
-          <div class="row"><input id="totpCode" inputmode="numeric" maxlength="6" size="7" placeholder="123456"><button id="totpConfirm">Turn on</button></div>
-        </div>
-        <button id="totpStart">Set up two-factor sign-in</button>
-        <h3>Sessions and API tokens</h3>
-        <table id="mySessions"><thead><tr><th>Kind</th><th>Name</th><th>Created</th><th>Expires</th><th>Last used</th><th></th></tr></thead><tbody></tbody></table>
-        <div class="row">
-          <input id="tokName" placeholder="token name, e.g. grafana" size="24">
-          <input id="tokDays" type="number" min="1" max="365" value="90" size="5"> days
-          <button id="tokBtn">Create API token</button>
-        </div>
-        <p id="tokOut"></p>
-        <p id="acctMsg" class="muted"></p>
-      </details>
-    </section>
-
-    <section id="adminBox" hidden>
-      <details>
-        <summary><h2 class="inline">Panel users and access</h2></summary>
+    <section data-page="f:users" id="adminBox" hidden>
+      <div class="row"><h2>Panel users and access</h2></div>
         <p class="muted">Roles: viewer reads; auditor also reads the audit log; operator runs operations (restarts, switchover, backups); dba also edits and applies configuration and approves; admin also manages users and settings.</p>
         <table id="users"><thead><tr><th>User</th><th>Source</th><th>Role</th><th>Two-factor</th><th>Last sign-in</th><th>State</th><th></th></tr></thead><tbody></tbody></table>
         <div class="row">
@@ -764,10 +241,596 @@
         <h3>All sessions</h3>
         <table id="allSessions"><thead><tr><th>User</th><th>Kind</th><th>Name</th><th>Created</th><th>Last used</th><th></th></tr></thead><tbody></tbody></table>
         <p id="adminMsg" class="muted"></p>
+    </section>
+
+    <section data-page="f:account" id="accountBox">
+      <div class="row"><h2>My account</h2></div>
+        <h3>Password</h3>
+        <div class="row">
+          <input id="pwCur" type="password" placeholder="current password" autocomplete="current-password">
+          <input id="pwNew" type="password" placeholder="new password (12+ characters)" autocomplete="new-password">
+          <button id="pwBtn">Change password</button>
+        </div>
+        <h3>Two-factor sign-in (TOTP)</h3>
+        <p id="totpState" class="muted"></p>
+        <div id="totpEnroll" hidden>
+          <p>Add this secret to an authenticator app (manual entry, time based, 6 digits), then enter the code it shows.</p>
+          <p><code id="totpSecret"></code></p>
+          <p class="muted small"><code id="totpURI"></code></p>
+          <div class="row"><input id="totpCode" inputmode="numeric" maxlength="6" size="7" placeholder="123456"><button id="totpConfirm">Turn on</button></div>
+        </div>
+        <button id="totpStart">Set up two-factor sign-in</button>
+        <h3>Sessions and API tokens</h3>
+        <table id="mySessions"><thead><tr><th>Kind</th><th>Name</th><th>Created</th><th>Expires</th><th>Last used</th><th></th></tr></thead><tbody></tbody></table>
+        <div class="row">
+          <input id="tokName" placeholder="token name, e.g. grafana" size="24">
+          <input id="tokDays" type="number" min="1" max="365" value="90" size="5"> days
+          <button id="tokBtn">Create API token</button>
+        </div>
+        <p id="tokOut"></p>
+        <p id="acctMsg" class="muted"></p>
+    </section>
+
+    <section data-page="c:overview">
+      <div class="row">
+        <h2>Members</h2>
+        <span class="spacer"></span>
+        <button id="refresh">Refresh</button>
+        <button id="applyBtn" title="Roll the current version out to every node">Apply version</button>
+        <button id="rollingBtn" title="Restart members with a pending restart">Rolling restart</button>
+        <button id="rollingWinBtn" title="Run the rolling restart in the next maintenance window">Restart in window</button>
+        <button id="switchBtn" title="Hand the primary role to the best replica">Switchover</button>
+      </div>
+      <p id="statusMsg" class="muted"></p>
+      <p id="windowMsg" class="muted"></p>
+      <table id="scheduled" hidden><thead><tr><th>Scheduled</th><th>Requested by</th><th>Reason</th><th>Status</th><th></th></tr></thead><tbody></tbody></table>
+      <table id="members">
+        <thead><tr><th>Member</th><th>Role</th><th>State</th><th>Timeline</th><th>Lag</th><th>Pending restart</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <section data-page="c:monitoring" id="monitoringSlot">
+      <div class="row"><h2>Service health</h2></div>
+      <p class="muted">Service status, charts and logs for this cluster appear here.</p>
+    </section>
+
+    <section data-page="c:monitoring" id="correlation">
+      <div class="row">
+        <h2>Changes and metrics</h2>
+        <label>Range <select id="corrRange"><option value="1">1 hour</option><option value="6" selected>6 hours</option><option value="24">24 hours</option><option value="168">7 days</option></select></label>
+        <button id="corrZoom" hidden>Back to range</button>
+        <span class="spacer"></span>
+        <button id="corrRefresh">Refresh</button>
+      </div>
+      <p id="corrMsg" class="muted"></p>
+      <div id="corrCharts" class="corr-grid"></div>
+      <h3>Rollouts and before/after reports</h3>
+      <p id="corrHint" class="muted"></p>
+      <table id="corrApplies"><thead><tr><th>Version</th><th>Kind</th><th>Finished</th><th>By</th><th>Reason</th><th>Effect</th><th></th></tr></thead><tbody></tbody></table>
+    </section>
+
+    <section data-page="c:activity" id="activity">
+      <div class="row">
+        <h2>Activity and locks</h2>
+        <label>Node <select id="actNode"></select></label>
+        <label><input id="actAll" type="checkbox"> background processes</label>
+        <label><input id="actAuto" type="checkbox"> refresh every 5s</label>
+        <span class="spacer"></span>
+        <button id="actRefresh">Refresh</button>
+      </div>
+      <p id="actSummary" class="muted"></p>
+      <p id="actMsg" class="muted"></p>
+      <div id="lockTree"></div>
+      <table id="actSessions"><thead><tr><th>PID</th><th>User@DB</th><th>Application</th><th>Client</th><th>State</th><th>Waiting on</th><th>Transaction</th><th>Query age</th><th>Query</th><th>Blocked by</th><th></th></tr></thead><tbody></tbody></table>
+      <h3>PgBouncer pools</h3>
+      <p id="poolMsg" class="muted"></p>
+      <table id="actPools"></table>
+      <div id="walBox"></div>
+      <h3>Disk guard</h3>
+      <p id="guardMsg" class="muted"></p>
+      <table id="guardNodes"><thead><tr><th>Node</th><th>State</th><th>Fullest path</th><th>Paused jobs</th><th>Problems</th></tr></thead><tbody></tbody></table>
+    </section>
+
+    <section data-page="c:queries" id="queries">
+      <div class="row">
+        <h2>Query insights</h2>
+        <label>Node <select id="qiNode"></select></label>
+        <label>Database <select id="qiDb"></select></label>
+        <label>Role <select id="qiRole"></select></label>
+        <label>Rank by <select id="qiOrder">
+          <option value="total">total time</option>
+          <option value="mean">mean time</option>
+          <option value="calls">calls</option>
+          <option value="io">IO (blocks read and written)</option>
+          <option value="temp">temp files</option>
+          <option value="rows">rows</option>
+        </select></label>
+        <label>Top <select id="qiLimit"><option>20</option><option selected>50</option><option>100</option><option>500</option></select></label>
+        <span class="spacer"></span>
+        <button id="qiRefresh">Refresh</button>
+      </div>
+      <p id="qiSummary" class="muted"></p>
+      <p id="qiMsg" class="muted"></p>
+      <table id="qiTable"><thead><tr><th>Total</th><th>% of time</th><th>Calls</th><th>Mean</th><th>Max</th><th>Rows</th><th>Cache hit</th><th>Read / IO time</th><th>Temp written</th><th id="qiWaitHead" hidden>Wait samples</th><th>Role@DB</th><th>Query</th><th></th></tr></thead><tbody></tbody></table>
+      <h3>Wait profile (pg_wait_sampling)</h3>
+      <div id="qiWait"></div>
+      <div class="row">
+        <button id="qiReset">Reset statistics</button>
+        <label><input id="qiResetWaits" type="checkbox"> also the wait profile</label>
+        <span class="muted">Resets the shown database and role (or everything) on this node only; needs a reason and is audited.</span>
+      </div>
+    </section>
+
+    <section data-page="c:config" data-tab="Parameters">
+      <h2>Configuration</h2>
+      <div class="row">
+        <input id="paramSearch" placeholder="Search parameters (needs the catalog)" size="30">
+        <span id="paramHint" class="muted"></span>
+      </div>
+      <ul id="paramResults" class="results"></ul>
+      <table id="changes">
+        <thead><tr><th>Scope</th><th>Parameter</th><th>New value (empty = remove)</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <div class="row">
+        <button id="addChange">Add parameter</button>
+        <button id="suggestBtn" title="pgtune for the real RAM plus live counters: temp files, checkpoints, autovacuum, TimescaleDB workers">Suggestions</button>
+        <label>Template
+          <select id="cfgTemplate" title="Merge a stored parameter template into the change set; rows above win"><option value="">none</option></select></label>
+        <span class="spacer"></span>
+        <label>If a restart is needed
+          <select id="restartMode">
+            <option value="">leave it pending</option>
+            <option value="now">rolling restart now</option>
+            <option value="window">in the maintenance window</option>
+          </select></label>
+        <button id="planBtn">Plan</button>
+        <button id="cfgApplyBtn" disabled>Apply change set</button>
+      </div>
+      <div id="suggestOut"></div>
+      <details id="effBox">
+        <summary>Effective value of a parameter</summary>
+        <div class="row">
+          <input id="effName" placeholder="parameter, e.g. work_mem" size="26">
+          <input id="effDB" placeholder="database (optional)" size="16">
+          <input id="effRole" placeholder="role (optional)" size="16">
+          <button id="effBtn">Show</button>
+        </div>
+        <div id="effOut"></div>
+      </details>
+      <div id="planOut"></div>
+    </section>
+
+    <section data-page="c:config" data-tab="Templates">
+      <div class="row">
+        <h2>Templates and export</h2>
+        <span class="spacer"></span>
+        <button id="exportCluster" title="Download the stored desired state (no secrets)">Export cluster.yaml</button>
+      </div>
+      <p class="muted">A template is a named parameter set for one PostgreSQL major. Pick it under Configuration to plan it onto this cluster. A shared template is compared with every cluster of its major under All clusters. Exports are signed by this controller; an import checks the signature.</p>
+      <table id="templates"><thead><tr><th>Template</th><th>PostgreSQL</th><th>Description</th><th>Parameters</th><th>Updated</th><th>Shared</th><th></th></tr></thead><tbody></tbody></table>
+      <div class="row">
+        <input id="tplName" placeholder="template name, e.g. timeseries-64g" size="30">
+        <input id="tplDesc" placeholder="description" size="30">
+        <button id="tplSave">Save this cluster's parameters as template</button>
+        <span class="spacer"></span>
+        <label class="filebtn">Import template file <input id="tplImport" type="file" accept=".yaml,.yml"></label>
+      </div>
+      <p id="tplMsg" class="muted"></p>
+    </section>
+
+    <section data-page="c:config" data-tab="Drift">
+      <div class="row">
+        <h2>Drift</h2>
+        <span class="spacer"></span>
+        <button id="driftCheck" title="Compare the DCS, postgresql.auto.conf, rendered files and database/role settings with the desired state">Check now</button>
+        <button id="driftRevert">Revert selected</button>
+        <button id="driftAdopt" title="Store the live values as a new version">Adopt selected</button>
+      </div>
+      <p id="driftMsg" class="muted"></p>
+      <table id="driftItems"><thead><tr><th></th><th>Kind</th><th>Node</th><th>Setting or file</th><th>Desired</th><th>Live</th><th></th></tr></thead><tbody></tbody></table>
+    </section>
+
+    <section data-page="c:config" data-tab="Parameters">
+      <h2>RAM-based tuning suggestion</h2>
+      <input id="ram" type="number" value="65536" min="1024" step="1024"> MB
+      <button id="tune">Calculate</button>
+      <pre id="tuneOut"></pre>
+    </section>
+
+    <section data-page="c:databases">
+      <div class="row">
+        <h2>Users, databases and extensions</h2>
+        <span class="spacer"></span>
+        <button id="objRefresh">Refresh</button>
+        <button id="objSync" title="Create or align the declared users, databases and extensions on the primary (Apply version does this too)">Sync now</button>
+      </div>
+      <p id="objMsg" class="muted"></p>
+      <table id="objItems"><thead><tr><th>Kind</th><th>Database</th><th>Name</th><th>State</th><th>Detail</th><th></th></tr></thead><tbody></tbody></table>
+      <p id="objSecret" class="secret" hidden></p>
+      <details id="objEdit">
+        <summary>Edit users and databases</summary>
+        <p class="muted">Login users get a generated password (New password shows it once). Removing an entry does not drop the object; drop it from the table above.</p>
+        <table id="userRows"><thead><tr><th>User</th><th>Login</th><th>Connection limit (0 = none)</th><th>createdb</th><th>Member of (comma separated)</th><th></th></tr></thead><tbody></tbody></table>
+        <button id="userAdd">Add user</button>
+        <table id="dbRows"><thead><tr><th>Database</th><th>Owner</th><th>Connection limit</th><th>Extensions (comma separated)</th><th></th></tr></thead><tbody></tbody></table>
+        <datalist id="extNames"></datalist>
+        <div class="row">
+          <button id="dbAdd">Add database</button>
+          <span class="spacer"></span>
+          <button id="objSave">Save as new version</button>
+        </div>
+        <ul id="objFindings" class="findings"></ul>
       </details>
     </section>
+
+    <section data-page="c:databases">
+      <div class="row">
+        <h2>TimescaleDB</h2>
+        <span class="spacer"></span>
+        <button id="tsRefresh">Refresh</button>
+      </div>
+      <p id="tsMsg" class="muted"></p>
+      <div id="tsOut"></div>
+      <details id="tsWizard">
+        <summary>Hypertable and policy wizard</summary>
+        <div class="grid">
+          <label for="twDB">Database</label><select id="twDB"></select>
+          <label for="twStep">Step</label>
+          <select id="twStep">
+            <option value="create_hypertable">Turn a table into a hypertable</option>
+            <option value="enable_compression">Enable compression (columnstore)</option>
+            <option value="add_compression_policy">Add a compression policy</option>
+            <option value="add_retention_policy">Add a retention policy</option>
+            <option value="add_refresh_policy">Add a continuous aggregate refresh policy</option>
+            <option value="remove_compression_policy">Remove the compression policy</option>
+            <option value="remove_retention_policy">Remove the retention policy</option>
+            <option value="remove_refresh_policy">Remove the refresh policy</option>
+          </select>
+          <label for="twTarget">Table</label><select id="twTarget"></select>
+          <label for="twTime" data-for="create_hypertable">Time column</label><select id="twTime" data-for="create_hypertable"></select>
+          <label for="twChunk" data-for="create_hypertable">Chunk interval</label><input id="twChunk" data-for="create_hypertable" placeholder="1 day (empty = 7 days)">
+          <label for="twSeg" data-for="enable_compression">Segment by</label><input id="twSeg" data-for="enable_compression" placeholder="device_id, region (columns queried with =)">
+          <label for="twOrder" data-for="enable_compression">Order by</label><input id="twOrder" data-for="enable_compression" placeholder="ts DESC">
+          <label for="twAfter" data-for="add_compression_policy add_retention_policy">Older than</label><input id="twAfter" data-for="add_compression_policy add_retention_policy" placeholder="7 days">
+          <label for="twStart" data-for="add_refresh_policy">Start offset</label><input id="twStart" data-for="add_refresh_policy" placeholder="3 days">
+          <label for="twEnd" data-for="add_refresh_policy">End offset</label><input id="twEnd" data-for="add_refresh_policy" placeholder="1 hour">
+          <label for="twEvery" data-for="add_refresh_policy">Run every</label><input id="twEvery" data-for="add_refresh_policy" placeholder="1 hour">
+        </div>
+        <p id="twHint" class="muted"></p>
+        <button id="twRun">Run on the primary</button>
+      </details>
+    </section>
+
+    <section data-page="c:nodes" data-tab="Components">
+      <div class="row">
+        <h2>Components</h2>
+        <span class="spacer"></span>
+        <button id="compValidate">Validate</button>
+        <button id="compSave" title="Store the edits as a new version; Apply version rolls it out">Save as new version</button>
+      </div>
+      <p class="muted">Settings of Patroni, PgBouncer, HAProxy, etcd, pgBackRest and pg_hba. Saving stores a new version and shows what Apply version will change and how each file is rolled out.</p>
+      <div id="compForms" class="comp-grid"></div>
+      <h3>PgBouncer per-database pools</h3>
+      <table id="pgbDBs"><thead><tr><th>Database</th><th>Pool size</th><th>Pool mode</th><th>Max DB connections</th><th></th></tr></thead><tbody></tbody></table>
+      <button id="pgbAdd">Add database</button>
+      <h3>pg_hba</h3>
+      <p class="muted">Rules are checked top to bottom; the first match decides. PGForge's own rules (grey) cannot be edited.</p>
+      <table id="hbaRules"><thead><tr><th>#</th><th>Type</th><th>Database</th><th>User</th><th>Address</th><th>Method</th><th></th></tr></thead><tbody></tbody></table>
+      <button id="hbaAdd">Add rule</button>
+      <div class="row sim">
+        <strong>Test a connection</strong>
+        <input id="simDB" placeholder="database" size="12">
+        <input id="simUser" placeholder="user" size="12">
+        <input id="simAddr" placeholder="client IP or local" size="16">
+        <label><input id="simSSL" type="checkbox" checked> TLS</label>
+        <button id="simRun">Test</button>
+        <span id="simOut"></span>
+      </div>
+      <ul id="compFindings" class="findings"></ul>
+      <div id="compDiff"></div>
+    </section>
+
+    <section data-page="c:nodes" data-tab="Nodes and etcd">
+      <h2>Nodes and etcd members</h2>
+      <div class="row">
+        <button id="nodesRefresh">Refresh</button>
+        <label><input id="nodeWipe" type="checkbox"> Remove also deletes PostgreSQL data</label>
+      </div>
+      <p id="nodesMsg" class="muted"></p>
+      <table id="nodesTable"><thead><tr><th>Server</th><th>IP</th><th>Roles</th><th>Agent</th><th>Patroni</th><th>etcd</th><th></th></tr></thead><tbody></tbody></table>
+      <h3>Add a node</h3>
+      <p class="muted">Bootstrap the machine first (pgforge bootstrap, or pgforge node add -ssh-key): Standards, pre-flight checks, certificates and the agent.</p>
+      <div class="row">
+        <input id="nodeName" placeholder="name, e.g. pg-node4" size="16">
+        <input id="nodeIP" placeholder="IP" size="14">
+        <label><input id="nodeRole_db" type="checkbox" checked> db</label>
+        <label><input id="nodeRole_etcd" type="checkbox"> etcd</label>
+        <label><input id="nodeRole_lb" type="checkbox"> lb</label>
+        <input id="nodeRAM" type="number" placeholder="RAM MB" min="0" step="1024">
+        <input id="nodeCPUs" type="number" placeholder="CPUs" min="0">
+        <input id="nodeIface" placeholder="VIP interface (lb)" size="14">
+        <label><input id="nodeNoFailover" type="checkbox"> nofailover until synced</label>
+        <button id="nodeAdd">Plan</button>
+      </div>
+      <h3>etcd members</h3>
+      <p class="muted">Pick 3 or 5 servers. PGForge adds new members first (as learners, promoted once in sync) and removes old ones last, one at a time.</p>
+      <div class="row" id="etcdMembers"></div>
+      <button id="etcdPlan">Plan</button>
+      <div id="nodePlan"></div>
+    </section>
+
+    <section data-page="c:security" id="rotation">
+      <div class="row">
+        <h2>Credentials and certificates</h2>
+        <span class="spacer"></span>
+        <button id="rotRefresh">Refresh</button>
+      </div>
+      <p class="muted">Rotation sets the new password in PostgreSQL, rolls the files out (replicas first, the primary last), reloads each service, checks the new value from every node and only then drops the old one. A failed step puts the old value back.</p>
+      <div class="row">
+        <h3>Secrets</h3>
+        <span class="spacer"></span>
+        <button id="rotAll">Rotate all</button>
+      </div>
+      <p id="rotMsg" class="muted"></p>
+      <table id="rotSecrets"><thead><tr><th>Secret</th><th>Used for</th><th>Last rotated</th><th>State</th><th></th></tr></thead><tbody></tbody></table>
+      <div class="row">
+        <h3>Certificates</h3>
+        <span id="caInfo" class="muted"></span>
+        <span class="spacer"></span>
+        <label>expiring within <input id="certWithin" type="number" min="1" value="60" size="4"> days</label>
+        <button id="certExpiring">Re-issue expiring</button>
+        <button id="certAll">Re-issue all</button>
+      </div>
+      <p id="certMsg" class="muted"></p>
+      <table id="certs"><thead><tr><th>Node</th><th>File</th><th>Subject</th><th>Expires</th><th>Days left</th><th></th></tr></thead><tbody></tbody></table>
+    </section>
+
+    <section data-page="c:backups" data-tab="Backups">
+      <div class="row">
+        <h2>Backups</h2>
+        <span id="repoName" class="muted"></span>
+        <span class="spacer"></span>
+        <select id="backupRepo" hidden title="Repository of the next full, diff or incr backup">
+          <option value="">both repositories</option><option value="1">repo1 only</option><option value="2">repo2 only</option>
+        </select>
+        <button data-backup="full">Full backup</button>
+        <button data-backup="diff">Diff</button>
+        <button data-backup="incr">Incr</button>
+        <button data-backup="check">Check archiving</button>
+        <button data-backup="restore-test">Restore test</button>
+        <button data-backup="repo2-init" id="repo2Init" hidden title="Create the bucket of repo2 if it does not exist">Prepare repo2</button>
+      </div>
+      <p id="backupMsg" class="muted"></p>
+      <div id="repo2Box" hidden>
+        <p id="repo2Info" class="muted"></p>
+        <div class="row" id="repo2Creds" hidden>
+          <span>S3 credentials of repo2:</span>
+          <input id="repo2Key" placeholder="access key" size="20" autocomplete="off">
+          <input id="repo2Secret" type="password" placeholder="secret key" size="28" autocomplete="new-password">
+          <button id="repo2Save">Save credentials</button>
+        </div>
+      </div>
+      <table id="backupRuns"><thead><tr><th>Operation</th><th>Last run</th><th>Result</th><th>Next scheduled</th></tr></thead><tbody></tbody></table>
+      <table id="backupSets"><thead><tr><th>Backup</th><th>Repo</th><th>Type</th><th>Started</th><th>Finished</th><th>Size</th><th>In repository</th></tr></thead><tbody></tbody></table>
+    </section>
+
+    <section data-page="c:backups" data-tab="Point-in-time restore" id="pitr">
+      <div class="row">
+        <h2>Point-in-time restore</h2>
+        <span class="spacer"></span>
+        <input id="rpName" placeholder="restore point name, e.g. before_upgrade" size="30">
+        <button id="rpCreate" title="pg_create_restore_point on the primary, then a WAL switch so it reaches the repository">Create restore point</button>
+      </div>
+      <p class="muted">Restore to a time, a named restore point, an LSN or the end of the archived WAL. A side instance on the repository host leaves production untouched; an in-place restore rewinds the whole cluster and needs a second person to approve it.</p>
+      <ol class="steps" id="pitrSteps"><li data-step="1" class="on">1. Target</li><li data-step="2">2. Pre-check</li><li data-step="3">3. Where</li><li data-step="4">4. Run</li></ol>
+      <div id="pitrTimeline" class="pitr-tl" title="Restorable window: click to pick a time"></div>
+      <p id="pitrWindow" class="muted"></p>
+      <div class="row">
+        <label><input type="radio" name="pitrType" value="time" checked> Time</label>
+        <input id="pitrTime" type="datetime-local" step="1">
+        <label><input type="radio" name="pitrType" value="name"> Restore point</label>
+        <input id="pitrName" placeholder="name" size="18">
+        <label><input type="radio" name="pitrType" value="lsn"> LSN</label>
+        <input id="pitrLSN" placeholder="0/3000100" size="12">
+        <label><input type="radio" name="pitrType" value="latest"> Latest</label>
+        <label id="pitrRepoLabel" hidden>Repository <select id="pitrRepo"><option value="1">repo1</option><option value="2">repo2</option></select></label>
+        <label>Backup set <select id="pitrSet"><option value="">newest before the target</option></select></label>
+        <button id="pitrCheck">Pre-check</button>
+      </div>
+      <div id="pitrCheckOut"></div>
+      <div id="pitrWhere" hidden>
+        <div class="row">
+          <label><input type="radio" name="pitrMode" value="side" checked> Side instance on the repository host (safe)</label>
+          <label>port on 127.0.0.1 <input id="pitrPort" type="number" value="5499" min="1024" max="65535"></label>
+        </div>
+        <div class="row">
+          <label><input type="radio" name="pitrMode" value="in-place"> In place: the whole cluster goes back (destructive)</label>
+          <label>restore on <select id="pitrNode"></select></label>
+          <label>type the cluster name <input id="pitrConfirm" size="12" autocomplete="off"></label>
+        </div>
+        <div class="row">
+          <label id="pitrActorBox" hidden title="Only with the bootstrap token: signed-in users act as themselves">Your name (four eyes) <input id="pitrActor" size="14" autocomplete="off"></label>
+          <span id="pitrWho" class="muted"></span>
+          <span class="spacer"></span>
+          <button id="pitrRun">Start</button>
+        </div>
+      </div>
+      <p id="pitrMsg" class="muted"></p>
+      <table id="pitrRequests" hidden><thead><tr><th>In-place request</th><th>Target</th><th>Node</th><th>Requested by</th><th>Reason</th><th>Expires</th><th></th></tr></thead><tbody></tbody></table>
+      <div id="pitrSide"></div>
+    </section>
+
+    <section data-page="c:hadr" data-tab="Failover drill" id="drills">
+      <div class="row">
+        <h2>Failover drill</h2>
+        <span class="spacer"></span>
+        <button id="drillRefresh">Refresh</button>
+      </div>
+      <p id="drillMsg" class="muted"></p>
+      <div class="row">
+        <label for="drillScenario">Scenario</label>
+        <select id="drillScenario"></select>
+        <label for="drillMax">Safety limit (s)</label>
+        <input id="drillMax" type="number" min="30" max="1800" value="300">
+        <label for="drillHold">Hold (s)</label>
+        <input id="drillHold" type="number" min="0" max="1799" placeholder="default">
+      </div>
+      <div class="row" id="drillDiskRow" hidden>
+        <label for="drillDiskPath">Filesystem</label>
+        <select id="drillDiskPath"></select>
+        <label for="drillDiskRatio">Fill to (%)</label>
+        <input id="drillDiskRatio" type="number" min="50" max="97" value="92">
+      </div>
+      <div class="row">
+        <label><input id="drillWatchdog" type="checkbox"> Accept a watchdog reset of the primary's host</label>
+        <button id="drillCheck">Check</button>
+      </div>
+      <p id="drillScenarioHelp" class="muted"></p>
+      <div id="drillPlan"></div>
+      <div id="drillLive"></div>
+      <h3>Reports</h3>
+      <table id="drillReports"><thead><tr><th>Started</th><th>Scenario</th><th>By</th><th>Primary</th><th>RTO</th><th>RPO</th><th>Result</th><th></th></tr></thead><tbody></tbody></table>
+    </section>
+
+    <section data-page="c:hadr" data-tab="DR site" id="drBox">
+      <div class="row"><h2>DR site</h2> <span id="drState" class="muted"></span></div>
+        <p class="muted">A DR site is a separate cluster with its own etcd that follows this one as a Patroni standby cluster (dr.standby_of), streaming from the primary site's VIP through the permanent slot dr_site and, with repo2, replaying its WAL archive. Promotion is always manual: two sites cannot tell a dead site from a cut link.</p>
+        <ul id="drFindings"></ul>
+        <p id="drLag" class="muted"></p>
+        <table id="drParams" hidden><thead><tr><th>Parameter</th><th>DR site</th><th>Primary site</th><th></th></tr></thead><tbody></tbody></table>
+        <div class="row" id="drSyncRow" hidden>
+          <button id="drSyncReq" title="Raise the parameters a standby needs at least as high as the primary">Sync required parameters</button>
+          <button id="drSyncAll" title="Also copy every cluster-wide parameter the primary site sets">Sync all parameters</button>
+          <button id="drSyncSecrets" title="Copy the role passwords and archive keys from the primary site">Sync secrets</button>
+        </div>
+        <fieldset id="drPromoteBox" hidden>
+          <legend>Promote this DR site</legend>
+          <ol id="drChecklist" class="muted"></ol>
+          <label><input type="checkbox" id="drDown"> The primary site is dead</label><br>
+          <label><input type="checkbox" id="drFenced"> The primary site is fenced (PostgreSQL stopped and cannot restart)</label><br>
+          <label><input type="checkbox" id="drFence"> Fence it now (stop PostgreSQL on every server of the primary site)</label><br>
+          <label>Accepted data loss (bytes) <input id="drRPO" type="number" min="0" size="14"></label><br>
+          <label><input type="checkbox" id="drRedirect"> Clients will be redirected to this site's VIP</label><br>
+          <label>Type the cluster name <input id="drConfirm" size="12"></label>
+          <div class="row">
+            <button id="drPromoteCheck">Check</button>
+            <button id="drPromote">Promote</button>
+            <span class="spacer"></span>
+            <button id="drSwitchover" title="Planned: demote the primary site, wait until everything is received, promote this site (no data loss)">Planned switchover to this site</button>
+            <button id="drRebuild" title="Set the local data aside and clone this site again from the primary site">Rebuild from the primary site</button>
+          </div>
+        </fieldset>
+        <div class="row" id="drFailbackRow" hidden>
+          <label>Follow the new primary site <input id="drNewPrimary" size="12" placeholder="cluster"></label>
+          <button id="drFailback" title="Set this site's data aside and rebuild it as a standby of the new primary site">Failback</button>
+        </div>
+        <div class="row" id="drDrillRow" hidden>
+          <button id="drDrillCheck">Run DR drill (check)</button>
+          <button id="drDrillSwitch" title="Switch to the DR site and back, measuring RTO; needs a second approver">Run DR drill (switchover and back)</button>
+          <span id="drNext" class="muted"></span>
+        </div>
+        <table id="drDrills" hidden><thead><tr><th>Started</th><th>Mode</th><th>Result</th><th>RPO</th><th>RTO</th><th>By</th><th></th></tr></thead><tbody></tbody></table>
+        <ul id="drEvents" class="muted"></ul>
+        <p id="drMsg" class="muted"></p>
+    </section>
+
+    <section data-page="c:updates" data-tab="Updates" id="updates">
+      <div class="row">
+        <h2>Updates</h2>
+        <span class="spacer"></span>
+        <button id="updRefresh">Refresh</button>
+      </div>
+      <p class="muted">Upload a signed bundle; the controller checks its signature and every checksum, then pushes its images to the internal registry. A rolling update pre-pulls them on every node, then updates etcd, the replicas one at a time, switches over and updates the old primary, then the load balancers. The previous images stay on the nodes for a rollback.</p>
+      <div class="row">
+        <input id="updFile" type="file" accept=".zst,.tar,.gz">
+        <select id="updKind" title="A plain docker save archive is not signed; its images land under unverified/ until an admin trusts them">
+          <option value="bundle">Signed bundle</option>
+          <option value="image">Unsigned image (docker save)</option>
+        </select>
+        <button id="updUpload">Upload and verify</button>
+        <progress id="updProgress" hidden></progress>
+        <span id="updProgressText" class="muted"></span>
+        <label><input id="updAck" type="checkbox"> I planned the reindex for a new base image (glibc/ICU)</label>
+      </div>
+      <p id="updMsg" class="muted"></p>
+      <table id="updBundles"><thead><tr><th>Bundle</th><th>Status</th><th>Version</th><th>PostgreSQL</th><th>Images</th><th>Uploaded</th><th></th></tr></thead><tbody></tbody></table>
+      <div class="row">
+        <button id="updResume" title="Finish an image update that stopped">Plan resume</button>
+        <input id="updRollback" type="number" min="1" placeholder="version">
+        <button id="updRollbackPlan" title="Roll the images of an earlier version out the same way">Plan rollback to version</button>
+      </div>
+      <div id="updPlan"></div>
+      <h3>Running images</h3>
+      <table id="updServices"><thead><tr><th>Server</th><th>Service</th><th>State</th><th>Running</th><th>Wanted</th></tr></thead><tbody></tbody></table>
+      <h3>Extension updates</h3>
+      <p class="muted">A separate step once every database server runs the new image. It is the point of no return: a restore point is created first, and afterwards the previous images can no longer be rolled back.</p>
+      <p id="updExtMsg" class="muted"></p>
+      <table id="updExt"><thead><tr><th>Database</th><th>Extension</th><th>Installed</th><th>Available</th></tr></thead><tbody></tbody></table>
+      <div class="row">
+        <input id="updRP" placeholder="restore point name (optional)" size="32">
+        <button id="updExtRun">Create restore point and update extensions</button>
+      </div>
+    </section>
+
+    <section data-page="c:updates" data-tab="Major upgrade" id="upgradeBox">
+      <div class="row"><h2>Major upgrade</h2> <span id="upgState" class="muted"></span></div>
+        <p class="muted">pg_upgrade with a bridge image that holds both majors and the same TimescaleDB version. The rehearsal restores the newest backup on the repository host and upgrades that copy; it is required within 14 days before the upgrade. One replica stays stopped on the old major until Finalize, so Rollback can return to it (writes since the upgrade are lost).</p>
+        <div class="row">
+          <label for="upgTo">Target major</label><input id="upgTo" type="number" min="14" max="99" size="4">
+          <label for="upgBridge">Bridge image</label><input id="upgBridge" size="30" placeholder="pgforge/postgres:18-to-19">
+          <label for="upgImage">New image</label><input id="upgImage" size="24" placeholder="pgforge/postgres:19">
+          <label for="upgKeep">Kept replica</label><input id="upgKeep" size="12" placeholder="automatic">
+          <button id="upgPlan">Plan</button>
+        </div>
+        <ul id="upgFindings"></ul>
+        <table id="upgParams" hidden><thead><tr><th>Where</th><th>Parameter</th><th>Value</th><th>Becomes</th><th>Why</th></tr></thead><tbody></tbody></table>
+        <div class="row">
+          <button id="upgRehearse">Rehearse on a backup copy</button>
+          <button id="upgRun">Upgrade</button>
+          <span class="spacer"></span>
+          <button id="upgFinalize">Finalize</button>
+          <button id="upgRollback">Roll back to the kept replica</button>
+        </div>
+        <p id="upgMsg" class="muted"></p>
+    </section>
+
+    <section id="jobBox" data-page="c:history">
+      <h2>Job</h2>
+      <p id="jobHead" class="muted">No job started from this page yet.</p>
+      <table id="events"><thead><tr><th>Time</th><th>Stage</th><th>Node</th><th>Status</th><th>Detail</th></tr></thead><tbody></tbody></table>
+    </section>
+
+    <section data-page="c:history">
+      <h2>Versions</h2>
+      <table id="history"><thead><tr><th>Version</th><th>Author</th><th>Reason</th><th>Created</th><th></th></tr></thead><tbody></tbody></table>
+    </section>
+    </div>
   </div>
-</main>
+</div>
+
+<div id="toasts" aria-live="polite"></div>
+
+<dialog id="reasonDlg">
+  <form method="dialog">
+    <h2>Reason for this change</h2>
+    <p id="reasonWhat" class="muted"></p>
+    <label for="reason">Required. It is saved in the audit log.</label>
+    <textarea id="reason" rows="3"></textarea>
+    <div class="row">
+      <span class="spacer"></span>
+      <button value="cancel" type="button" id="reasonCancel">Cancel</button>
+      <button value="ok" class="primary" id="reasonOk">Continue</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="palette">
+  <input id="paletteInput" placeholder="Go to a cluster or page" autocomplete="off" aria-label="Go to">
+  <ul id="paletteList" class="results"></ul>
+</dialog>
+
 <script src="app.js"></script>
 <script src="auth.js"></script>
 <script src="upgrade.js"></script>
@@ -791,5 +854,7 @@
 <script src="overview.js"></script>
 <script src="ctlstandby.js"></script>
 <script src="drills.js"></script>
+<script src="kit.js"></script>
+<script src="shell.js"></script>
 </body>
 </html>
