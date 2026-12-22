@@ -60,7 +60,7 @@ func TestSearchAuditAndCursor(t *testing.T) {
 	// Same second as the entries: since is inclusive at second precision.
 	eq(get(AuditFilter{Since: time.Now().Truncate(time.Second).Add(-time.Second)}), 4, 3, 2, 1)
 
-	actors, actions, err := s.AuditFacets(ctx)
+	actors, actions, err := s.AuditFacets(ctx, nil)
 	if err != nil || len(actors) != 3 || len(actions) != 4 {
 		t.Fatalf("facets %v %v %v", actors, actions, err)
 	}

@@ -85,8 +85,8 @@ func (s *Server) timescaleJob(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "primary": primary})
 }
 
-// timescaleOp runs one wizard step (create hypertable, compression,
-// retention or refresh policy) on the primary as a job: migrating the rows
+// timescaleOp runs one wizard step (create hypertable, enable
+// compression, a refresh policy) on the primary as a job: migrating the rows
 // of a large table into chunks takes a while.
 func (s *Server) timescaleOp(w http.ResponseWriter, r *http.Request) {
 	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
@@ -99,6 +99,11 @@ func (s *Server) timescaleOp(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := agent.TimescaleOpSQL(op); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	// Both would start on the whole table at once, without a preview.
+	if op.Op == "add_retention_policy" || op.Op == "add_compression_policy" {
+		writeErr(w, http.StatusBadRequest, errors.New("set compression and retention policies with timescale/lifetime: it shows their effect first"))
 		return
 	}
 	c, version, err := s.currentSpec(r)

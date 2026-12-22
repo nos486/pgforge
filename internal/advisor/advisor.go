@@ -78,7 +78,7 @@ func Advise(in Input) []Suggestion {
 			out = append(out, Suggestion{Source: "hardware", Level: "warning",
 				Reason: fmt.Sprintf("%s has %d MB of RAM but the spec says ram_mb %d: update the spec so memory settings follow the real size", s.Name, live, s.RAMMB)})
 		}
-		if s.NoFailover {
+		if !s.Promotable() {
 			continue
 		}
 		if minRAM == 0 || live < minRAM {

@@ -51,7 +51,7 @@ func (j *jobs) get(id string) (Job, bool) {
 		return Job{}, false
 	}
 	cp := *x
-	cp.Events = append([]orchestrator.Event(nil), x.Events...)
+	cp.Events = append([]orchestrator.Event{}, x.Events...) // never null: the panel maps over it
 	return cp, true
 }
 
@@ -104,7 +104,18 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	if rep := s.report(c); rep.Blocked {
+	if version != row.Version { // an old version may name servers that moved to another cluster
+		cur, _, err := parseSpec(strings.NewReader(row.Spec))
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		if err := s.checkSpecAccess(r.Context(), principalOf(r), cur, c); err != nil {
+			writeAccessErr(w, err)
+			return
+		}
+	}
+	if rep := s.report(r.Context(), c); rep.Blocked {
 		writeJSON(w, http.StatusUnprocessableEntity, rep)
 		return
 	}
@@ -212,7 +223,12 @@ func (s *Server) launchJobIn(ctx context.Context, slot, who, kind, name string, 
 	}
 	go func() {
 		var stored storedVersions
+		unmute := func() {}
+		if kind != "alert-settings" { // restarts nothing, and a test alert follows it
+			unmute = s.jobSilence(name, kind, who)
+		}
 		primary, err := run(context.WithValue(context.Background(), storedKey{}, &stored), emit)
+		unmute()
 		result := "ok"
 		if err != nil {
 			result = "failed: " + err.Error()
@@ -241,7 +257,7 @@ func (s *Server) launchJobIn(ctx context.Context, slot, who, kind, name string, 
 
 func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
 	j, ok := s.jobs.get(r.PathValue("id"))
-	if !ok {
+	if !ok || !sees(r, j.Cluster) {
 		writeErr(w, http.StatusNotFound, errors.New("no such job"))
 		return
 	}

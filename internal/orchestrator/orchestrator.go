@@ -311,6 +311,9 @@ func applyFiles(ctx context.Context, n Node, files []render.File, secrets map[st
 				if strings.HasPrefix(name, "repo2_s3_") {
 					return nil, fmt.Errorf("secret %q is not set: set the S3 credentials of repo2 (PUT /api/v1/clusters/{name}/backups/repo2/credentials) and apply again", name)
 				}
+				if name == spec.SecretSMTPPassword || name == spec.SecretTelegramToken {
+					return nil, fmt.Errorf("secret %q is not set: enter it under Monitoring, Alert settings (PUT /api/v1/clusters/{name}/alerts/settings) and apply again", name)
+				}
 				return nil, fmt.Errorf("secret %q is not set", name)
 			}
 			req.Secrets[name] = v
@@ -468,6 +471,15 @@ func LeaderPath(c *spec.Cluster) string {
 	return "/primary"
 }
 
+// ReplicaPath is the Patroni health endpoint of a replica. /replica answers
+// 503 for a server tagged noloadbalance, so that one is checked with /health.
+func ReplicaPath(s spec.Server) string {
+	if s.NoLoadBalance {
+		return "/health"
+	}
+	return "/replica"
+}
+
 // BootstrapNode picks the node that initialises a new cluster: the highest
 // failover priority among nodes allowed to become primary, first in the spec on ties.
 func BootstrapNode(c *spec.Cluster) (spec.Server, error) {
@@ -475,7 +487,7 @@ func BootstrapNode(c *spec.Cluster) (spec.Server, error) {
 	found := false
 	bestPrio := -1
 	for _, s := range c.With(spec.RoleDB) {
-		if s.NoFailover {
+		if !s.Promotable() {
 			continue
 		}
 		p := s.FailoverPriority
@@ -542,7 +554,7 @@ func (r *Rollout) postgres(ctx context.Context, changed map[string]map[string]bo
 			r.emit("postgres", s.Name, Failed, err.Error())
 			return primary, err
 		}
-		path, role := "/replica", "replica"
+		path, role := ReplicaPath(s), "replica"
 		if s.Name == primary {
 			path, role = LeaderPath(r.Cluster), "primary"
 		}

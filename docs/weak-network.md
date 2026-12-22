@@ -1,0 +1,118 @@
+# Replicas on a weak network
+
+For a replica whose link to the primary is slow, loses packets or is cut now and then, for
+example because it stands in another datacenter. Everything here is set in the panel under
+**Server settings → Replication and WAL**.
+
+## What happens when a replica is cut off
+
+1. The primary keeps working and keeps the WAL the replica has not received, in its own `pg_wal`.
+2. The link returns before the limit: the replica continues where it stopped. Nothing to do.
+3. The replica falls further behind than the limit: the primary drops the WAL to protect its
+   disk. Then:
+   - **with a backup repository** the replica reads the missing WAL from the repository and
+     returns to streaming on its own, as long as the archive has no gap;
+   - **without one it cannot continue.** It needs a full copy of the database. Patroni does not
+     start that by itself: the panel shows **needs a rebuild**, and until then the replica stays
+     at its old position and gets no reads.
+
+Patroni gives the replica a fresh slot after the old one is lost, so `pg_replication_slots`
+looks healthy again. The panel therefore remembers the last position each replica confirmed and
+checks that this WAL still exists.
+
+## The settings, and how they work together
+
+| Setting | Default | What it does |
+|---|---|---|
+| WAL limit (`max_slot_wal_keep_size`) | 50GB | The most WAL kept for a replica that is behind |
+| Time limit (`patroni.member_slots_ttl`) | 24h | How long an absent replica keeps its slot. After this the WAL is released, even below the WAL limit |
+| Read limit (`ro_max_lag`) | 64MB | A replica further behind gets no reads from the load balancer; it stays in the cluster |
+| Repository limit (`archive-push-queue-max`) | 20GiB | The most WAL kept while the backup repository is unreachable. Above it pgBackRest **skips** WAL, which leaves a gap in point-in-time recovery until the next backup |
+| `max_wal_size` | by RAM | Normal WAL between checkpoints. PostgreSQL enforces the WAL limit only at checkpoints, so up to this much comes on top |
+
+The most `pg_wal` can hold is the largest of the WAL limit, `wal_keep_size` and the repository
+limit, plus `max_wal_size`. They are not added up, because they keep the same WAL files.
+
+- Deleting tens of GB of WAL takes seconds to a minute, and what is written meanwhile also
+  comes on top. The panel warns when less than 10% of the disk would stay free at the limit.
+- The limit is per cluster; PostgreSQL has no limit per replica. Two absent replicas do not
+  double it.
+- Replicas that can become primary keep the same WAL for each other, so **every** such server
+  needs the disk space, not only the current primary. The panel checks each one and refuses a
+  limit that does not fit, naming one that does.
+- Raising or lowering the limit needs no restart. Lowering it below what an absent replica
+  already needs drops that WAL at the next checkpoint.
+
+### Choosing the limit
+
+Required limit = write rate × longest cut. The panel measures the write rate and shows how long
+the entered limit lasts, at the rate of the last hour and of the busiest hour of the last day.
+A limit of 300 GB lasts about:
+
+| WAL written | Lasts |
+|---|---|
+| 5 MB/s | 17 hours |
+| 20 MB/s | 4 hours |
+| 50 MB/s | 1.7 hours |
+
+The replica must also catch up afterwards: the link has to carry clearly more than the write
+rate. A 100 Mbit/s link moves at most about 12 MB/s, so 300 GB takes 7 hours or more, during
+which new WAL is still being written.
+
+## Clusters without a backup repository
+
+Set `backup.without_repository: true` to accept that there is no repository host. PGForge then
+turns archiving into a no-op. Without this, every archive attempt would fail and PostgreSQL
+would keep all WAL forever, whatever the WAL limit says. There are no backups and no
+point-in-time recovery, and a replica that passes the limit must be rebuilt.
+
+## The weak-network mark
+
+`weak_network: true` on a server changes three things:
+
+- **Commits never wait for it.** A synchronous replica on a slow link adds its round trip to
+  every commit, and a cut stops all commits until the replica is dropped from the synchronous
+  set. Measured in the lab: 21 ms per commit normally, 223 ms with a 200 ms round trip, and
+  21 seconds for the first commit after the cut. With the mark, a cut had no effect (20 ms).
+- **It never becomes primary by itself.** It may be behind, and clients would be across the
+  weak link.
+- **New replicas are not copied from it.**
+
+It still receives every change and can serve reads while it is within the read limit. At least
+two servers without the mark are needed for automatic failover.
+
+## etcd
+
+etcd needs a majority of its members to elect a primary. If the cut leaves the main datacenter
+without the majority, its primary becomes read-only. Keep the majority in the main datacenter,
+or spread three members over three datacenters. Never put two of three members behind the
+weak link.
+
+## Remote replica or DR site?
+
+| | Replica marked weak network | [DR site](dr-site.md) |
+|---|---|---|
+| Best for | Reads near the other site; one more copy | Losing the whole main datacenter |
+| Cluster | Same cluster, same etcd | Its own cluster and etcd |
+| Link is cut | Main site keeps working if it has the etcd majority | Main site keeps working |
+| Main site is lost | Read-only; no automatic failover | Promoted by hand with a checklist |
+| WAL while cut | Limited by the WAL limit | Same limit, through the slot `dr_site` on the main site |
+
+If the second datacenter exists for disasters, use a DR site. If it only needs a nearby read
+copy, use a marked replica: one server is enough.
+
+## What was tested
+
+In a lab with PostgreSQL 16, Patroni 4.1.6 and pgBackRest 2.50 on separate network namespaces:
+
+| Case | Result |
+|---|---|
+| Replica cut off, limit 50 GB, more than 60 GB written | `pg_wal` peaked at 50.2 GB (allowed: 52 GB) while writing 30 MB/s; the old WAL was then removed |
+| The same at about 450 MB/s | Peaked at 55.4 GB: new WAL was written during the 41 seconds it took to delete 3000 old files |
+| Replica cut off, limit 512 MB, 1.2 GB written | `pg_wal` peaked at 609 MB (allowed: 768 MB) |
+| Repository unreachable, 1.6 GB written, repository limit 256 MB | `pg_wal` stayed at or below 417 MB |
+| Two-minute cut, no repository, below the limit | Continued by streaming, no rebuild |
+| Past the limit, with a repository, 100 ms and 1% loss | Caught up from the archive, no rebuild |
+| Past the limit, without a repository | Stuck as expected; returned after a rebuild |
+
+Not yet exercised: PostgreSQL 18, several-hour cuts and real servers.

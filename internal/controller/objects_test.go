@@ -222,13 +222,17 @@ func TestTimescalePage(t *testing.T) {
 		t.Fatalf("bad interval: %d", resp.StatusCode)
 	}
 	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/timescale/ops", []byte(`{"database":"metrics","op":"add_retention_policy","schema":"public","table":"m","after":"90 days"}`), map[string]string{"X-PGForge-Reason": "keep 90 days"})
+	if resp.StatusCode != 400 || !strings.Contains(stringify(out), "timescale/lifetime") {
+		t.Fatalf("a retention policy without a preview: %d %v", resp.StatusCode, out)
+	}
+	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/timescale/ops", []byte(`{"database":"metrics","op":"remove_retention_policy","schema":"public","table":"m"}`), map[string]string{"X-PGForge-Reason": "keep all"})
 	if resp.StatusCode != 202 {
 		t.Fatalf("op: %d %v", resp.StatusCode, out)
 	}
 	if j := waitJob(t, ts.URL, out["job"].(string)); j["error"] != nil {
 		t.Fatal(j)
 	}
-	if len(db.ops) != 2 || db.ops[0].Op != "ts_run" || db.ops[1].Op != "ts_add_retention_policy" {
+	if len(db.ops) != 2 || db.ops[0].Op != "ts_run" || db.ops[1].Op != "ts_remove_retention_policy" {
 		t.Fatalf("%+v", db.ops)
 	}
 }

@@ -71,6 +71,16 @@ function alertsCell(a) {
   return td;
 }
 
+// sessionsCell shows the live users; the charts are on the Monitoring page.
+function sessionsCell(o) {
+  const s = o.sessions;
+  if (!s) return ovCell(el("span", "-", "muted"));
+  const a = el("a", s.clients + (s.clients === 1 ? " connection" : " connections"));
+  a.href = "#/c/" + encodeURIComponent(o.name) + "/monitoring/connections";
+  a.title = "Application connections to PgBouncer; click for users and charts";
+  return ovCell(a, el("div", s.users + (s.users === 1 ? " user, " : " users, ") + s.sessions + " on PostgreSQL", "muted small"));
+}
+
 function jobsCell(j) {
   const td = el("td");
   if (j.running) td.appendChild(badge(j.running.kind + " running", "update", "by " + j.running.actor + " since " + new Date(j.running.started).toLocaleString()));
@@ -141,6 +151,7 @@ function renderOverview(res) {
   for (const k of ["healthy", "degraded", "down", "unknown"]) if (s[k] && (res.live || k !== "unknown")) sum.appendChild(badge(s[k] + " " + k, "h-" + k));
   if (s.drifted) sum.appendChild(badge(s.drifted + " drifted", "differs"));
   if (s.alerts_firing) sum.appendChild(badge(s.alerts_firing + " alerts", s.alerts_critical ? "sev-critical" : "sev-warning"));
+  if (s.clients) sum.appendChild(badge(s.clients + " connections", ""));
   if (s.jobs_running) sum.appendChild(badge(s.jobs_running + (s.jobs_running === 1 ? " job running" : " jobs running"), "update"));
   if (s.not_applied) sum.appendChild(badge(s.not_applied + " not applied", "pending"));
   $("ovAt").textContent = (res.live ? "read " : "stored state, reading live... ") + new Date(res.generated_at).toLocaleTimeString();
@@ -159,7 +170,7 @@ function renderOverview(res) {
     tr.appendChild(name);
     if (o.error) {
       const td = el("td", o.error, "err");
-      td.colSpan = 8;
+      td.colSpan = 9;
       tr.appendChild(td);
       return tr;
     }
@@ -169,6 +180,7 @@ function renderOverview(res) {
     tr.appendChild(versionCell(o));
     tr.appendChild(driftCell(o.drift));
     tr.appendChild(alertsCell(o.alerts));
+    tr.appendChild(sessionsCell(o));
     tr.appendChild(jobsCell(o.jobs));
     tr.appendChild(templatesCell(o.templates));
     return tr;

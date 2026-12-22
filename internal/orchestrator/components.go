@@ -157,6 +157,33 @@ func DCSPatch(live, want map[string]any) (patch, revert map[string]any) {
 	return patch, revert
 }
 
+// archivePatch adds archive_command to the patch when the live one differs:
+// it follows from the topology (a repository was added or removed), so the
+// parameter editor never sends it, and WAL would silently not be archived.
+func archivePatch(c *spec.Cluster, live, patch, revert map[string]any) error {
+	params, err := render.ClusterParameters(c)
+	if err != nil {
+		return err
+	}
+	lpg, _ := live["postgresql"].(map[string]any)
+	lp, _ := lpg["parameters"].(map[string]any)
+	old, ok := lp["archive_command"]
+	if !ok || old == params["archive_command"] {
+		return nil
+	}
+	put := func(m map[string]any, v any) {
+		pg, _ := m["postgresql"].(map[string]any)
+		if pg == nil {
+			pg = map[string]any{}
+			m["postgresql"] = pg
+		}
+		pg["parameters"] = map[string]any{"archive_command": v}
+	}
+	put(patch, params["archive_command"])
+	put(revert, old)
+	return nil
+}
+
 // dcs brings Patroni's cluster-wide settings (timing, failover, synchronous
 // mode, pg_hba) in line with the spec, then checks that PostgreSQL accepted
 // pg_hba and every member is still running; otherwise the old values return.
@@ -182,6 +209,9 @@ func (r *Rollout) dcs(ctx context.Context) error {
 		return fmt.Errorf("dcs: %w", last)
 	}
 	patch, revert := DCSPatch(live, render.DCSSettings(r.Cluster))
+	if err := archivePatch(r.Cluster, live, patch, revert); err != nil {
+		return err
+	}
 	if len(patch) == 0 {
 		r.emit("dcs", "", OK, "Patroni settings and pg_hba match")
 		return nil
@@ -235,7 +265,7 @@ func (r *Rollout) dcsProblem(ctx context.Context, base string) string {
 		if m.IsLeader() {
 			leader = true
 		}
-		if !m.Healthy() {
+		if s, _ := r.Cluster.Server(m.Name); !m.Up() && !s.WeakNetwork {
 			return fmt.Sprintf("%s is %s", m.Name, m.State)
 		}
 	}
@@ -404,6 +434,8 @@ func PgRWUp(csvBody []byte) bool {
 	}
 }
 
+// pgRWUp reports whether HAProxy on s has a primary for pg_rw. A DR standby
+// site has none by design, so there it is enough that HAProxy answers.
 func (r *Rollout) pgRWUp(ctx context.Context, s spec.Server) bool {
 	url := fmt.Sprintf("https://%s:%d/stats;csv", s.IP, r.Cluster.Network.Ports.HAStats)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -417,7 +449,7 @@ func (r *Rollout) pgRWUp(ctx context.Context, s spec.Server) bool {
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	return resp.StatusCode == http.StatusOK && PgRWUp(body)
+	return resp.StatusCode == http.StatusOK && (r.Cluster.IsStandbyCluster() || PgRWUp(body))
 }
 
 // loadBalancers starts HAProxy and keepalived one LB at a time, the VIP
@@ -457,7 +489,11 @@ func (r *Rollout) loadBalancers(ctx context.Context, changed map[string]map[stri
 				if err := r.waitRW(ctx, s); err != nil {
 					return r.revertHAProxy(ctx, s, all[i+1:], err)
 				}
-				detail += ", pg_rw has a server UP"
+				if r.Cluster.IsStandbyCluster() {
+					detail += ", DR standby site: pg_rw stays without a server"
+				} else {
+					detail += ", pg_rw has a server UP"
+				}
 			}
 		}
 		if err := n.ComposeUp(ctx, "keepalived", false); err != nil {

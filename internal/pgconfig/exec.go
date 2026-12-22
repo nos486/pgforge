@@ -42,6 +42,10 @@ func (o *Options) defaults() {
 // ErrReverted means the change was undone automatically; the error text says why.
 var ErrReverted = errors.New("change reverted")
 
+// ErrIncomplete means the DCS holds the new values but not every server has
+// confirmed them; a server that is offline reads them when it returns.
+var ErrIncomplete = errors.New("incomplete")
+
 // Executor applies one Plan.
 type Executor struct {
 	Previous *spec.Cluster // state before the change (for revert)
@@ -296,7 +300,7 @@ func (e *Executor) converge(ctx context.Context) error {
 				}
 			}
 			// Plan §8b.8: an offline node picks the DCS value up when it returns.
-			return fmt.Errorf("incomplete: %d of %d nodes confirmed; not confirmed: %s", len(done), len(db), strings.Join(missing, ", "))
+			return fmt.Errorf("%w: %d of %d nodes confirmed; not confirmed: %s", ErrIncomplete, len(done), len(db), strings.Join(missing, ", "))
 		}
 		select {
 		case <-ctx.Done():

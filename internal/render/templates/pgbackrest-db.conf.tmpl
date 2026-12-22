@@ -1,11 +1,13 @@
 # Rendered by PGForge (plan §9.8): database node.
 [global]
+{{- if .Repo.IP }}
 repo1-host={{ .Repo.IP }}
 repo1-host-port={{ .P.PgBackRest }}
 repo1-host-type=tls
 repo1-host-cert-file=/etc/pgbackrest/certs/client.crt
 repo1-host-key-file=/etc/pgbackrest/certs/client.key
 repo1-host-ca-file=/etc/pgbackrest/certs/ca.crt
+{{- end }}
 {{- template "pgbackrest-repo2" . }}
 compress-type={{ .C.Backup.CompressType }}
 compress-level={{ .C.Backup.CompressLevel }}

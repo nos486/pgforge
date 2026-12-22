@@ -27,6 +27,9 @@ type AuditFilter struct {
 	Until  time.Time // exclusive, second precision
 	Before int64     // only entries with a smaller id (paging, newest first)
 	Limit  int
+	// Clusters limits the entries to these clusters; nil means every entry,
+	// an empty list none.
+	Clusters []string
 }
 
 const tsSecond = "2006-01-02T15:04:05"
@@ -75,6 +78,11 @@ func (f AuditFilter) where() (string, []any) {
 	if f.Before > 0 {
 		conds = append(conds, "id < ?")
 		args = append(args, f.Before)
+	}
+	if f.Clusters != nil {
+		c, a := clusterCond(f.Clusters)
+		conds = append(conds, c)
+		args = append(args, a...)
 	}
 	if len(conds) == 0 {
 		return "", nil
@@ -134,10 +142,12 @@ func (s *Store) AuditEntryByID(ctx context.Context, id int64) (*AuditEntry, erro
 	return &l[0], nil
 }
 
-// AuditFacets returns the distinct actors and actions, for filter lists.
-func (s *Store) AuditFacets(ctx context.Context) (actors, actions []string, err error) {
+// AuditFacets returns the distinct actors and actions, for filter lists
+// (clusters as in AuditFilter).
+func (s *Store) AuditFacets(ctx context.Context, clusters []string) (actors, actions []string, err error) {
+	w, args := AuditFilter{Clusters: clusters}.where()
 	col := func(c string) ([]string, error) {
-		rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT `+c+` FROM audit ORDER BY 1 LIMIT 500`)
+		rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT `+c+` FROM audit`+w+` ORDER BY 1 LIMIT 500`, args...)
 		if err != nil {
 			return nil, err
 		}

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nos486/pgforge/internal/agent"
 	"github.com/nos486/pgforge/internal/spec"
 	"github.com/nos486/pgforge/internal/store"
 )
@@ -50,23 +51,27 @@ var routeDocs = map[string]routeDoc{
 	"POST /api/v1/login": {Tag: "access", Summary: "Sign in", Public: true,
 		Desc: "Returns a session bearer value. Answers 401 with `totp_required: true` when a TOTP code is needed, 429 while the account is locked.",
 		Body: "`{user, password, code?}`"},
-	"GET /api/v1/me":                       {Tag: "access", Summary: "The caller: user, role, permissions, four-eyes state"},
-	"POST /api/v1/logout":                  {Tag: "access", Summary: "End the own session"},
-	"POST /api/v1/me/password":             {Tag: "access", Summary: "Change the own password", Body: "`{current, new}` (12 characters at least)"},
-	"POST /api/v1/me/totp":                 {Tag: "access", Summary: "Start TOTP enrollment; the secret and otpauth URI are shown once"},
-	"POST /api/v1/me/totp/confirm":         {Tag: "access", Summary: "Turn TOTP on with a code", Body: "`{code}`"},
-	"GET /api/v1/me/sessions":              {Tag: "access", Summary: "Own sessions and API tokens"},
-	"POST /api/v1/me/tokens":               {Tag: "access", Summary: "Create an API token (shown once)", Body: "`{name, days}` (365 days at most)"},
-	"DELETE /api/v1/me/sessions/{id}":      {Tag: "access", Summary: "Revoke an own session or token"},
-	"GET /api/v1/users":                    {Tag: "access", Summary: "Every panel user", Out: []store.User{}},
-	"PUT /api/v1/users/{user}":             {Tag: "access", Summary: "Create or change a user", Body: "`{role, password?, disabled?}`; disabling ends the user's sessions"},
-	"DELETE /api/v1/users/{user}":          {Tag: "access", Summary: "Delete a user"},
-	"POST /api/v1/users/{user}/reset-totp": {Tag: "access", Summary: "Turn a user's TOTP off"},
-	"GET /api/v1/sessions":                 {Tag: "access", Summary: "Every session and token"},
-	"DELETE /api/v1/sessions/{id}":         {Tag: "access", Summary: "Revoke any session or token"},
-	"GET /api/v1/settings/{setting}":       {Tag: "access", Summary: "Read a setting (`ldap`, `bootstrap_token_disabled`); write-only secrets are left out"},
-	"PUT /api/v1/settings/{setting}":       {Tag: "access", Summary: "Change a setting", Body: "`ldap`: the LDAP configuration; `bootstrap_token_disabled`: `{\"value\": \"true\"}`"},
-	"POST /api/v1/settings/ldap/test":      {Tag: "access", Summary: "Test the LDAP connection, or a user's role, without saving", Body: "the LDAP configuration and optionally `{user, password}`"},
+	"GET /api/v1/me":                     {Tag: "access", Summary: "The caller: user, role, permissions, four-eyes state"},
+	"POST /api/v1/logout":                {Tag: "access", Summary: "End the own session"},
+	"POST /api/v1/me/password":           {Tag: "access", Summary: "Change the own password", Body: "`{current, new}` (12 characters at least)"},
+	"POST /api/v1/me/totp":               {Tag: "access", Summary: "Start TOTP enrollment; the secret and otpauth URI are shown once"},
+	"POST /api/v1/me/totp/confirm":       {Tag: "access", Summary: "Turn TOTP on with a code", Body: "`{code}`"},
+	"GET /api/v1/me/sessions":            {Tag: "access", Summary: "Own sessions and API tokens"},
+	"POST /api/v1/me/tokens":             {Tag: "access", Summary: "Create an API token (shown once)", Body: "`{name, days}` (365 days at most)"},
+	"DELETE /api/v1/me/sessions/{id}":    {Tag: "access", Summary: "Revoke an own session or token"},
+	"GET /api/v1/clusters/{name}/access": {Tag: "access", Summary: "Everyone who can reach a cluster, with the role on it and on all clusters", Out: []ClusterAccess{}},
+	"PUT /api/v1/clusters/{name}/access/{user}": {Tag: "access", Summary: "Give a panel user a role on one cluster", Body: "`{role}`: viewer, auditor, operator, dba or admin",
+		Desc: "An admin of the cluster can do this. Roles on all clusters and on other clusters do not change."},
+	"DELETE /api/v1/clusters/{name}/access/{user}": {Tag: "access", Summary: "Take a user's role on one cluster away"},
+	"GET /api/v1/users":                            {Tag: "access", Summary: "Every panel user", Out: []store.User{}},
+	"PUT /api/v1/users/{user}":                     {Tag: "access", Summary: "Create or change a user", Body: "`{role, password?, disabled?, clusters?}`; `role` holds on all clusters (`none` for a user of single clusters), `clusters` maps cluster names to roles and replaces the list when given; disabling ends the user's sessions"},
+	"DELETE /api/v1/users/{user}":                  {Tag: "access", Summary: "Delete a user"},
+	"POST /api/v1/users/{user}/reset-totp":         {Tag: "access", Summary: "Turn a user's TOTP off"},
+	"GET /api/v1/sessions":                         {Tag: "access", Summary: "Every session and token"},
+	"DELETE /api/v1/sessions/{id}":                 {Tag: "access", Summary: "Revoke any session or token"},
+	"GET /api/v1/settings/{setting}":               {Tag: "access", Summary: "Read a setting (`ldap`, `bootstrap_token_disabled`); write-only secrets are left out"},
+	"PUT /api/v1/settings/{setting}":               {Tag: "access", Summary: "Change a setting", Body: "`ldap`: the LDAP configuration; `bootstrap_token_disabled`: `{\"value\": \"true\"}`"},
+	"POST /api/v1/settings/ldap/test":              {Tag: "access", Summary: "Test the LDAP connection, or a user's role, without saving", Body: "the LDAP configuration and optionally `{user, password}`"},
 	"GET /api/v1/approvals": {Tag: "approvals", Summary: "Requests held for a second approver", Query: []string{"status: pending | approved | rejected | ..."},
 		Out: []store.Approval{}},
 	"GET /api/v1/approvals/{id}":          {Tag: "approvals", Summary: "One held request with its stored body", Out: store.Approval{}},
@@ -133,7 +138,10 @@ var routeDocs = map[string]routeDoc{
 		Query: []string{"node: DB server (default: the primary)"}},
 	"POST /api/v1/clusters/{name}/activity/{pid}/{action}": {Tag: "operations", Summary: "Cancel the query of, or terminate, one client session (action: cancel | terminate)",
 		Reason: true, Query: []string{"node: DB server (default: the primary)"}},
-	"GET /api/v1/clusters/{name}/wal":       {Tag: "operations", Summary: "Why pg_wal is big on one DB node, with findings and fixes", Query: []string{"node: DB server (default: the primary)"}},
+	"GET /api/v1/clusters/{name}/wal":         {Tag: "operations", Summary: "Why pg_wal is big on one DB node, with findings and fixes", Query: []string{"node: DB server (default: the primary)"}},
+	"GET /api/v1/clusters/{name}/replication": {Tag: "operations", Summary: "WAL limit, replicas (how far behind, time left before their WAL is removed) and whether the limit fits every disk", Out: ReplicationView{}},
+	"PUT /api/v1/clusters/{name}/replication": {Tag: "operations", Summary: "Change the WAL limit, slot retention, read lag, archive queue or weak_network marks", In: ReplicationChange{}, Body: "the fields to change",
+		Reason: true, IfMatch: true, Job: true, Query: []string{"dry_run: 1 only checks the change against the live disks"}},
 	"GET /api/v1/clusters/{name}/diskguard": {Tag: "operations", Summary: "Disk guard state of every agent"},
 	"GET /api/v1/clusters/{name}/queries": {Tag: "operations", Summary: "Query insights from pg_stat_statements and pg_wait_sampling",
 		Query: []string{"node: DB server (default: the primary)", "database: filter", "role: filter", "order: total | mean | calls | io | temp | rows", "limit: default 50, at most 500"}},
@@ -141,7 +149,16 @@ var routeDocs = map[string]routeDoc{
 		Body: "`{database?, role?, queryid?, wait_sampling?}`", Reason: true, Query: []string{"node: DB server (default: the primary)"}},
 	"GET /api/v1/clusters/{name}/prometheus/{path...}": {Tag: "operations", Summary: "Read-only Prometheus API with this cluster's series only: query, query_range, series, labels, metadata and federate (Grafana data source, federation)"},
 	"GET /api/v1/clusters/{name}/alerts":               {Tag: "operations", Summary: "Firing and pending alerts of a cluster"},
-	"GET /api/v1/alerts":                               {Tag: "operations", Summary: "Firing and pending alerts of every cluster and of the controller"},
+	"GET /api/v1/clusters/{name}/alerts/rules":         {Tag: "operations", Summary: "Every alert rule of a cluster with its threshold, and the cluster's own changes (monitoring.alerts)"},
+	"GET /api/v1/clusters/{name}/alerts/settings":      {Tag: "operations", Summary: "Where the alerts of a cluster are sent, and its changes to single rules (no passwords)"},
+	"PUT /api/v1/clusters/{name}/alerts/settings": {Tag: "operations", Summary: "Store new alert settings and load them on the controller at once",
+		Body: "`{webhook_url, smtp_smarthost, smtp_from, smtp_username, smtp_tls, email_to, telegram, alerts, smtp_password?, telegram_token?}`; an empty or missing password keeps the stored one", Reason: true},
+	"POST /api/v1/clusters/{name}/alerts/test": {Tag: "operations", Summary: "Send a harmless test alert to the cluster's receivers"},
+	"GET /api/v1/clusters/{name}/silences":     {Tag: "operations", Summary: "Active silences of a cluster"},
+	"POST /api/v1/clusters/{name}/silences": {Tag: "operations", Summary: "Do not send an alert for a while (it still shows in the panel)",
+		Body: "`{alert, node?, minutes}`", Reason: true},
+	"DELETE /api/v1/clusters/{name}/silences/{id}": {Tag: "operations", Summary: "End a silence"},
+	"GET /api/v1/alerts":                           {Tag: "operations", Summary: "Firing and pending alerts of the clusters you can read; those of the controller need a role on all clusters"},
 	"GET /api/v1/clusters/{name}/metrics": {Tag: "operations", Summary: "Panel charts from VictoriaMetrics with rollouts as annotations",
 		Query: []string{"series: latency,tps,lag,temp_files,temp_bytes,checkpoints_req,checkpoints_timed", "from: unix seconds or RFC 3339", "to: unix seconds or RFC 3339", "step: resolution"}},
 	"GET /api/v1/clusters/{name}/correlation":       {Tag: "operations", Summary: "Configuration rollouts with their before/after reports", Query: []string{"limit: number of rollouts"}},
@@ -187,7 +204,13 @@ var routeDocs = map[string]routeDoc{
 	"POST /api/v1/clusters/{name}/timescale/jobs/{id}": {Tag: "objects", Summary: "Run, pause or resume a TimescaleDB job",
 		Body: "`{database, action: run | pause | resume}`", Reason: true},
 	"POST /api/v1/clusters/{name}/timescale/ops": {Tag: "objects", Summary: "Run a TimescaleDB wizard step as a job", Reason: true, Job: true,
-		Body: "`{op: create_hypertable | enable_compression | add_compression_policy | add_retention_policy | add_refresh_policy | remove_*_policy, database, ...}`"},
+		Body: "`{op: create_hypertable | enable_compression | add_refresh_policy | remove_*_policy, database, ...}`. Compression and retention policies are set with `timescale/lifetime`, which previews them."},
+	"GET /api/v1/clusters/{name}/storage": {Tag: "objects", Summary: "Data disk forecast per server, growth of every hypertable and what compression would free"},
+	"POST /api/v1/clusters/{name}/timescale/lifetime/preview": {Tag: "objects", Summary: "What a data lifetime would delete and compress now; changes nothing",
+		In: agent.LifetimeRequest{}, Out: agent.LifetimePreview{}},
+	"POST /api/v1/clusters/{name}/timescale/lifetime": {Tag: "objects", Summary: "Compress and delete old data of a hypertable by policy", Reason: true, Job: true,
+		Desc: "`drop` repeats the chunks of the preview. The request is refused when the chunks changed since, and nothing outside the list is deleted by the job.",
+		In:   LifetimeBody{}},
 
 	// Templates.
 	"GET /api/v1/templates":         {Tag: "templates", Summary: "Parameter templates", Out: []store.Template{}},
@@ -276,7 +299,8 @@ func OpenAPI(version string) map[string]any {
 			"title":   "PGForge controller API",
 			"version": version,
 			"description": "Every /api route except POST /api/v1/login needs `Authorization: Bearer <value>` (a session, an API token or the bootstrap token). " +
-				"`x-pgforge-permission` is the permission a route needs; routes with `x-pgforge-four-eyes` may answer 202 and wait for a second approver. " +
+				"`x-pgforge-permission` is the permission a route needs and `x-pgforge-scope` where it must hold: on the cluster in the path (`cluster`), on every cluster (`all-clusters`), or on some cluster (`any-cluster`; `filtered` leaves out what belongs to clusters the caller may not see). A cluster the caller may not read answers 404. " +
+				"routes with `x-pgforge-four-eyes` may answer 202 and wait for a second approver. " +
 				"Changes need `X-PGForge-Reason`; optimistic locking uses `If-Match: <base version>`.",
 		},
 		"servers":    []map[string]string{{"url": "/"}},
@@ -355,8 +379,9 @@ func (d routeDoc) operation(pattern, method, path string, comps schemaSet) map[s
 		op["security"] = []any{}
 	} else {
 		resp["401"] = map[string]any{"description": "No or an invalid bearer value", "content": errRef}
-		resp["403"] = map[string]any{"description": "The role lacks the permission", "content": errRef}
+		resp["403"] = map[string]any{"description": "The caller lacks the permission", "content": errRef}
 		op["x-pgforge-permission"] = RoutePermission(pattern)
+		op["x-pgforge-scope"] = scopeOf(pattern).String()
 	}
 	if _, ok := fourEyesRules[pattern]; ok {
 		op["x-pgforge-four-eyes"] = true

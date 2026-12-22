@@ -42,6 +42,7 @@ type Server struct {
 	Ops     *Ops
 	Backup  *Backup
 	Guard   *DiskGuard
+	Slots   *SlotWatch
 	PITR    *PITR
 	// Logical takes and restores table and database backups (logical.go).
 	Logical *Logical
@@ -272,6 +273,7 @@ func (s *Server) Handler() http.Handler {
 	s.vaultRoutes(mux)
 	s.upgradeRoutes(mux)
 	s.metricsRoutes(mux)
+	s.storageRoutes(mux)
 	s.rotateRoutes(mux)
 	s.queryRoutes(mux)
 	s.drRoutes(mux)

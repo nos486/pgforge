@@ -56,7 +56,7 @@ function pfSvg(tag, attrs) {
 function pfChart(series, opt) {
   opt = opt || {};
   const fmt = opt.format || ((v) => (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(2)) + (opt.unit ? " " + opt.unit : ""));
-  const W = 600, H = 180, L = 44, R = 8, T = 8, B = 20;
+  const W = 600, H = 180, L = 56, R = 8, T = 8, B = 20;
   const fig = el("figure", null, "pf-chart");
   const cap = el("figcaption");
   cap.appendChild(el("span", opt.title || ""));

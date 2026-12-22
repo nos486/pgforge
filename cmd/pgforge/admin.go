@@ -6,7 +6,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/nos486/pgforge/internal/controller"
@@ -22,7 +24,8 @@ func cmdAdmin(args []string) error {
 	fs := flag.NewFlagSet("admin "+args[0], flag.ExitOnError)
 	dataDir := fs.String("data", "/app/pgforge/data", "state directory")
 	name := fs.String("name", "", "user name")
-	role := fs.String("role", "", "viewer, auditor, operator, dba or admin")
+	role := fs.String("role", "", "role on all clusters: none, viewer, auditor, operator, dba or admin")
+	clusters := fs.String("clusters", "", `roles on single clusters, "main=dba,shop=viewer" (replaces the list; "-" clears it)`)
 	disable := fs.Bool("disable", false, "disable the user")
 	resetTOTP := fs.Bool("reset-totp", false, "turn off the user's two-factor sign-in")
 	fs.Parse(args[1:])
@@ -41,7 +44,13 @@ func cmdAdmin(args []string) error {
 			return err
 		}
 		for _, u := range l {
-			fmt.Printf("%-24s %-9s %-6s totp=%-5v disabled=%v last_login=%s\n", u.Name, u.Role, u.Source, u.TOTPEnabled, u.Disabled, u.LastLogin)
+			var on []string
+			for _, m := range []map[string]string{u.Clusters, u.LDAPClusters} {
+				for _, c := range slices.Sorted(maps.Keys(m)) {
+					on = append(on, c+"="+m[c])
+				}
+			}
+			fmt.Printf("%-24s %-9s %-6s totp=%-5v disabled=%v last_login=%s clusters=%s\n", u.Name, u.Role, u.Source, u.TOTPEnabled, u.Disabled, u.LastLogin, strings.Join(on, ","))
 		}
 		return nil
 	case "user":
@@ -61,8 +70,16 @@ func cmdAdmin(args []string) error {
 			}
 			u.Role = *role
 		}
+		if *clusters != "" {
+			if u.Clusters, err = parseClusterRoles(ctx, st, *clusters); err != nil {
+				return err
+			}
+			if u.Role == "" {
+				u.Role = controller.RoleNone
+			}
+		}
 		if u.Role == "" {
-			return errors.New("-role is required for a new user")
+			return errors.New("-role or -clusters is required for a new user")
 		}
 		u.Disabled = *disable
 		pw := ""
@@ -99,4 +116,23 @@ func cmdAdmin(args []string) error {
 		return st.PutSetting(ctx, "bootstrap_token_disabled", fmt.Sprint(v == "off"), who)
 	}
 	return fmt.Errorf("unknown admin command %q", args[0])
+}
+
+// parseClusterRoles reads "main=dba,shop=viewer" ("-" for none).
+func parseClusterRoles(ctx context.Context, st *store.Store, v string) (map[string]string, error) {
+	out := map[string]string{}
+	if v == "-" {
+		return out, nil
+	}
+	for _, p := range strings.Split(v, ",") {
+		c, role, ok := strings.Cut(strings.TrimSpace(p), "=")
+		if _, known := controller.Roles[role]; !ok || !known || role == controller.RoleNone {
+			return nil, fmt.Errorf("-clusters: %q is not cluster=role with viewer, auditor, operator, dba or admin", p)
+		}
+		if _, err := st.GetCluster(ctx, c); err != nil {
+			return nil, fmt.Errorf("cluster %q: %w", c, err)
+		}
+		out[c] = role
+	}
+	return out, nil
 }

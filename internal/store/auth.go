@@ -29,6 +29,11 @@ type User struct {
 	CreatedAt   string `json:"created_at"`
 	LastLogin   string `json:"last_login"`
 	LockedUntil string `json:"locked_until,omitempty"`
+	// Clusters are the roles on single clusters, next to Role, which holds
+	// on every cluster ("none": on no other cluster).
+	Clusters map[string]string `json:"clusters"`
+	// LDAPClusters are the cluster roles that come from directory groups.
+	LDAPClusters map[string]string `json:"ldap_clusters,omitempty"`
 }
 
 // ErrBadLogin hides whether the user or the password was wrong.
@@ -104,7 +109,11 @@ func (s *Store) Users(ctx context.Context) ([]User, error) {
 		}
 		out = append(out, *u)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close() // one connection: free it before the next query
+	return out, s.addAccess(ctx, "", out)
 }
 
 // GetUser returns one user.
@@ -113,11 +122,19 @@ func (s *Store) GetUser(ctx context.Context, name string) (*User, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
-	return u, err
+	if err != nil {
+		return nil, err
+	}
+	l := []User{*u}
+	if err := s.addAccess(ctx, name, l); err != nil {
+		return nil, err
+	}
+	return &l[0], nil
 }
 
 // PutUser creates or changes a user. An empty password keeps the current
-// one; a new local user needs a password.
+// one; a new local user needs a password. Clusters replaces the roles on
+// single clusters; nil keeps them.
 func (s *Store) PutUser(ctx context.Context, u User, password, actor string) error {
 	hash := ""
 	if password != "" {
@@ -125,6 +142,14 @@ func (s *Store) PutUser(ctx context.Context, u User, password, actor string) err
 		if hash, err = HashPassword(password); err != nil {
 			return err
 		}
+	}
+	var have map[string]string
+	if u.Clusters != nil {
+		acc, err := s.clusterAccess(ctx, u.Name)
+		if err != nil {
+			return err
+		}
+		have = acc[u.Name][AccessManual]
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -162,6 +187,11 @@ func (s *Store) PutUser(ctx context.Context, u User, password, actor string) err
 	if err := appendAudit(ctx, tx, actor, "user.put", u.Name, detail); err != nil {
 		return err
 	}
+	if u.Clusters != nil {
+		if err := setAccess(ctx, tx, u.Name, AccessManual, have, u.Clusters, actor); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }
 
@@ -180,6 +210,9 @@ func (s *Store) DeleteUser(ctx context.Context, name, actor string) error {
 		return ErrNotFound
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user=?`, name); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM cluster_access WHERE user=?`, name); err != nil {
 		return err
 	}
 	if err := appendAudit(ctx, tx, actor, "user.delete", name, ""); err != nil {

@@ -64,6 +64,7 @@ async function loadClusters() {
   const keep = sel.value;
   sel.replaceChildren(...rows.map((c) => { const o = el("option", c.name); o.value = c.name; return o; }));
   if (rows.length === 0) {
+    if (me && !can("read")) { report("You have no access to a cluster yet. Ask an administrator."); return; }
     report("No cluster yet. Use Add a cluster on the Clusters page.");
     return;
   }
@@ -81,6 +82,7 @@ async function selectCluster(name) {
     catch (e) { $("paramHint").textContent = "No catalog for PostgreSQL " + cluster.pg_major + "; values are checked by PostgreSQL only."; }
   }
   if (typeof loadComponents === "function") loadComponents();
+  if (typeof loadReplication === "function") loadReplication();
   if (typeof loadTemplates === "function") loadTemplates();
   if (typeof loadObjects === "function") loadObjects();
   if (typeof loadTimescale === "function") loadTimescale();
@@ -97,7 +99,9 @@ async function selectCluster(name) {
   if (typeof loadRotation === "function") loadRotation();
   if (typeof loadQueries === "function") loadQueries();
   if (typeof loadUpdates === "function") loadUpdates();
+  if (typeof loadReplicaWAL === "function") loadReplicaWAL();
   if (typeof loadDrills === "function") loadDrills();
+  if (typeof loadClusterAccess === "function") loadClusterAccess();
   if (typeof loadReadiness === "function") loadReadiness();
   await Promise.all([loadStatus(), loadHistory(), loadBackups(), loadDrift(false), loadScheduled()]);
 }
@@ -498,6 +502,7 @@ async function start() {
   const h = await (await fetch("/healthz")).json();
   $("ver").textContent = "v" + h.version;
   try {
+    if (typeof loadMe === "function") await loadMe(); // first: it decides what is shown
     await loadClusters();
     $("login").hidden = true;
     $("app").hidden = false;

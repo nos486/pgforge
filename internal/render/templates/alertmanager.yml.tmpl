@@ -1,6 +1,6 @@
 {{- define "receivers" }}
-{{- $webhook := false }}{{ $email := false }}
-{{- range . }}{{ if .Monitoring.WebhookURL }}{{ $webhook = true }}{{ end }}{{ if .Monitoring.SendsEmail }}{{ $email = true }}{{ end }}{{ end }}
+{{- $webhook := false }}{{ $email := false }}{{ $telegram := false }}
+{{- range . }}{{ if .Monitoring.WebhookURL }}{{ $webhook = true }}{{ end }}{{ if .Monitoring.SendsEmail }}{{ $email = true }}{{ end }}{{ if .Monitoring.Telegram.ChatID }}{{ $telegram = true }}{{ end }}{{ end }}
 {{- if $webhook }}
     webhook_configs:
 {{- range . }}{{ if .Monitoring.WebhookURL }}
@@ -14,9 +14,33 @@
       - to: "{{ . }}"
         smarthost: "{{ $c.Monitoring.SMTPSmarthost }}"
         from: "{{ $c.Monitoring.SMTPFrom }}"
+{{- if $c.Monitoring.SMTPUsername }}
+        auth_username: "{{ $c.Monitoring.SMTPUsername }}"
+        auth_password_file: "/etc/alertmanager/{{ $c.Name }}.smtp-password"
+{{- end }}
+{{- if or (eq $c.Monitoring.SMTPTLS "verify") (eq $c.Monitoring.SMTPTLS "skip-verify") }}
+        require_tls: true
+{{- if eq $c.Monitoring.SMTPTLS "skip-verify" }}
+        tls_config: { insecure_skip_verify: true }
+{{- end }}
+{{- else }}
         require_tls: false
+{{- end }}
         send_resolved: true
 {{- end }}{{ end }}{{ end }}
+{{- end }}
+{{- if $telegram }}
+    telegram_configs:
+{{- range . }}{{ if .Monitoring.Telegram.ChatID }}
+      - chat_id: {{ .Monitoring.Telegram.ChatID }}
+        bot_token_file: "/etc/alertmanager/{{ .Name }}.telegram-token"
+{{- with .Monitoring.Telegram.APIURL }}
+        api_url: "{{ . }}"
+{{- end }}
+        # Plain text: an underscore in a name would break Markdown.
+        parse_mode: ""
+        send_resolved: true
+{{- end }}{{ end }}
 {{- end }}
 {{- end -}}
 # Rendered by PGForge (plan §8 step 9) for every cluster of this controller:
