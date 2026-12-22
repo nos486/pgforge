@@ -30,6 +30,7 @@ const (
 	Done    StepStatus = "done"
 	Failed  StepStatus = "failed"
 	Skipped StepStatus = "skipped"
+	Started StepStatus = "started" // reported only to Progress
 )
 
 // Step is reported as the bootstrap progresses.
@@ -52,6 +53,11 @@ type Options struct {
 	Remote  sshx.Remote
 	// Force continues past failed required doctor checks (recorded in audit).
 	Force bool
+	// AllowSmall accepts a server below the CPU and RAM its roles need (tests).
+	AllowSmall bool
+	// Packages is the bundle's packages directory. When set, missing packages
+	// are installed from it.
+	Packages string
 	// SkipStandards leaves host settings alone (re-bootstrap of the agent only).
 	SkipStandards bool
 	// PullImage pulls the agent image from the registry; when false the image
@@ -112,15 +118,35 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 	c, s, r := o.Cluster, o.Server, o.Remote
 
 	// 1. Prerequisites Doctor over SSH.
-	if err := step("prerequisites", func() (string, error) {
+	examine := func() {
 		res.Report = doctor.Run(ctx, sshx.Host{R: r, Ctx: ctx}, doctor.Options{
 			Roles: s.Roles, Compat: o.Compat, PGMaj: c.PGMajor, Ports: c.PortsOn(s),
 			Clock: o.Now, Production: c.Profile == spec.ProfileProduction,
 			Firewall: c.FirewallOn(s),
 		})
+	}
+	examine()
+	if repo := Repo(o.Packages, res.Report.OS); repo != "" {
+		var pkgs []string
+		for _, ch := range res.Report.Checks {
+			pkgs = append(pkgs, Installable(ch)...)
+		}
+		if len(pkgs) > 0 {
+			if o.Progress != nil {
+				o.Progress(Step{Name: "packages", Status: Started, Detail: "installing " + strings.Join(pkgs, ", ")})
+			}
+			if err := step("packages", func() (string, error) {
+				return "installed " + strings.Join(pkgs, ", "), installPackages(ctx, r, repo, res.Report.OS.Family, pkgs)
+			}); err != nil {
+				return res, err
+			}
+			examine()
+		}
+	}
+	if err := step("prerequisites", func() (string, error) {
 		var failed []string
 		for _, ch := range res.Report.Checks {
-			if !o.SkipStandards && fixedByStandards[ch.ID] {
+			if !o.SkipStandards && fixedByStandards[ch.ID] || o.AllowSmall && ch.ID == doctor.SizeCheck {
 				continue
 			}
 			if ch.Required && ch.Status == doctor.Fail {

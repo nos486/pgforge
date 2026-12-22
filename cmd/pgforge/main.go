@@ -295,6 +295,7 @@ func cmdServe(args []string) error {
 	ae.register(fs)
 	bundleKeys := fs.String("bundle-keys", "", "comma-separated trusted bundle signing keys (default DATA/bundle-keys/*.pub)")
 	registryURL := fs.String("registry-url", "http://registry:5000", "the internal registry behind the gateway, on the controller host (empty disables pushing)")
+	packages := fs.String("packages", "", "directory with the bundle's offline host packages (the first setup installs them on new servers)")
 	registryUser := fs.String("registry-user", "", "registry user for pushes")
 	registryPass := fs.String("registry-password-file", "", "file with the registry password")
 	var rg registryGatewayFlags
@@ -363,6 +364,7 @@ func cmdServe(args []string) error {
 			return nil, err
 		}
 		srv.RegistryDataDir = cbf.registry // also the disk usage metric
+		srv.Packages = *packages
 		gw, err := rg.server(*dataDir, *registryURL, srv, log)
 		if err != nil {
 			return nil, err

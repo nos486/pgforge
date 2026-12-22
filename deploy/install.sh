@@ -76,10 +76,14 @@ docker compose version >/dev/null 2>&1 || die "docker compose plugin is missing"
 
 # ---- 3. images ----
 say "loading images"
+LOADED=$(mktemp)
 for img in "$BUNDLE_DIR"/images/*.tar.zst; do
   [ -e "$img" ] || continue
-  zstd -dc "$img" | docker load
+  zstd -dc "$img" | docker load | tee -a "$LOADED.log"
 done
+
+sed -n 's/^Loaded image: //p' "$LOADED.log" > "$LOADED"
+rm -f "$LOADED.log"
 
 # ---- 4. /app layout (plan §4.2) ----
 say "creating $APP layout"
@@ -95,6 +99,13 @@ install -d -o 1004 -g 1004 -m 0750 "$APP/victoriametrics/config"
 # The CLI (bootstrap, apply, admin, controller, restore) and the doctor.
 install -m 0755 "$BUNDLE_DIR/bin/pgforge" "$BUNDLE_DIR/bin/pgforge-check" /usr/bin/ # sudo on RHEL does not look in /usr/local/bin
 install -m 0644 "$BUNDLE_DIR/compat.yaml" "$APP/pgforge/config/compat.yaml"
+# The first setup from the panel installs Docker and the base tools on new
+# servers from here.
+if [ -d "$BUNDLE_DIR/packages" ]; then
+  rm -rf "$APP/pgforge/packages"
+  cp -r "$BUNDLE_DIR/packages" "$APP/pgforge/packages"
+  chmod -R a+rX "$APP/pgforge/packages"
+fi
 cp "$BUNDLE_DIR"/catalog/*.json "$APP/pgforge/config/catalog/" 2>/dev/null || true
 install -m 0640 "$BUNDLE_DIR/deploy/controller/docker-compose.yml" "$APP/pgforge/docker-compose.yml"
 [ -f "$APP/alertmanager/config/alertmanager.yml" ] || printf 'route:\n  receiver: default\nreceivers:\n  - name: default\n' > "$APP/alertmanager/config/alertmanager.yml"
@@ -124,7 +135,21 @@ fi
 say "starting the controller"
 (cd "$APP/pgforge" && docker compose up -d)
 
-# ---- 6. one-time admin token ----
+# ---- 6. the bundle's images in the internal registry: new servers pull them ----
+say "filling the internal registry"
+for ref in $(sort -u "$LOADED"); do
+  docker tag "$ref" "127.0.0.1:5001/$ref"
+  i=0
+  until docker push -q "127.0.0.1:5001/$ref"; do
+    i=$((i+1))
+    [ $i -lt 10 ] || die "the internal registry did not take $ref; see: docker logs registry"
+    sleep 2
+  done
+  docker rmi "127.0.0.1:5001/$ref" >/dev/null
+done
+rm -f "$LOADED"
+
+# ---- 7. one-time admin token ----
 i=0
 while [ ! -s "$APP/pgforge/data/admin.token" ] && [ $i -lt 30 ]; do sleep 1; i=$((i+1)); done
 say "PGForge is running: https://$MGMT_IP/"

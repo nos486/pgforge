@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"os"
@@ -121,6 +122,14 @@ func (e *RunError) Error() string {
 
 // Run executes cmd with sudo when needed.
 func (c *Client) Run(ctx context.Context, cmd string, stdin []byte) (string, error) {
+	if stdin == nil {
+		return c.Stream(ctx, cmd, nil)
+	}
+	return c.Stream(ctx, cmd, bytes.NewReader(stdin))
+}
+
+// Stream is Run with standard input read as the command takes it.
+func (c *Client) Stream(ctx context.Context, cmd string, stdin io.Reader) (string, error) {
 	s, err := c.conn.NewSession()
 	if err != nil {
 		return "", err
@@ -129,7 +138,7 @@ func (c *Client) Run(ctx context.Context, cmd string, stdin []byte) (string, err
 	var out, errb bytes.Buffer
 	s.Stdout, s.Stderr = &out, &errb
 	if stdin != nil {
-		s.Stdin = bytes.NewReader(stdin)
+		s.Stdin = stdin
 	}
 	full := cmd
 	if c.sudo {

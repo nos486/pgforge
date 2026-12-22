@@ -15,7 +15,9 @@ services:
               # recognised by source IP; the firewall opens it to the cluster
               # servers and to registered consumers only.
               "-registry-url", "http://127.0.0.1:5001", "-registry-listen", "${MGMT_IP:-127.0.0.1}:5000",
-              "-registry-data", "/app/registry/data"]
+              "-registry-data", "/app/registry/data",
+              # The bundle's host packages: the first setup installs them on new servers.
+              "-packages", "/app/pgforge/packages"]
     # Host network: Docker sends the traffic of published ports past the host's
     # input rules, so PGForge's firewall could not limit the panel and the
     # registry to the networks of the cluster file. install.sh lets a non-root
@@ -36,6 +38,7 @@ services:
       - /app/pgforge/logs:/app/pgforge/logs
       - /app/pgforge/backups:/app/pgforge/backups
       - /app/registry/data:/app/registry/data:ro
+      - /app/pgforge/packages:/app/pgforge/packages:ro
     logging:
       driver: json-file
       options: { max-size: "50m", max-file: "5", compress: "true" }
