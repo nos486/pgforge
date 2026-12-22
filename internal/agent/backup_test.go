@@ -142,3 +142,28 @@ func TestRestoreTest(t *testing.T) {
 		t.Fatalf("%+v", run)
 	}
 }
+
+// Archiving on a busy database holds the lock stanza-create needs.
+func TestStanzaCreateWhileArchiving(t *testing.T) {
+	const pg = "docker exec pgbackrest pgbackrest --stanza=pgf-main "
+	for info, want := range map[string]bool{
+		`[{"name":"pgf-main","status":{"code":0}}]`: true,
+		`[{"name":"pgf-main","status":{"code":2}}]`: true,
+		`[{"name":"pgf-main","status":{"code":1}}]`: false,
+		`[]`: false,
+	} {
+		x := &fakeExec{fail: map[string]error{pg + "stanza-create": errors.New("exit status 50: [050]: unable to acquire lock on file")},
+			out: map[string]string{pg + "--output=json info": info}}
+		run, err := newBackup(t, x).Start(context.Background(), BackupRequest{Kind: KindStanzaCreate, Wait: true}, "controller")
+		if err != nil || run.OK != want {
+			t.Errorf("%s: %v %+v", info, err, run)
+		}
+	}
+}
+
+func TestPgbackrestErrorReason(t *testing.T) {
+	err := withPgbackrestError("P00   INFO: check\nP00  ERROR: [027]: primary database not found\n  HINT: check pg-path\n", errors.New("exit status 27:"))
+	if err.Error() != "exit status 27: [027]: primary database not found HINT: check pg-path" {
+		t.Fatal(err)
+	}
+}

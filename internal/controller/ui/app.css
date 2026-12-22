@@ -223,6 +223,7 @@ td .dbrole input:not([type]) { margin-left: .3rem; width: 7.5rem; display: inlin
 .qibar { display: inline-block; height: .6rem; background: var(--side); vertical-align: middle; }
 #ovClusters td.pick { cursor: pointer; font-weight: 600; font-size: 15px; color: var(--accent); }
 #ovClusters td.pick:hover { text-decoration: underline; }
+#ovClusters td .why { overflow-wrap: anywhere; white-space: normal; }
 #ovClusters tr.current td { background: #f3f6fa; }
 #ovSummary .badge { margin-right: .2rem; }
 #ovSync table { width: auto; min-width: 60%; }
