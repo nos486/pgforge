@@ -401,6 +401,15 @@ func (a cagg) policySQL(ts string, p pgcopy.Policy) (sql, why string) {
 	return "", p.Proc + " is not copied, add it by hand"
 }
 
+// foreignKeyNote explains the one failure that needs no action: TimescaleDB
+// has no VALIDATE CONSTRAINT for hypertables with columnstore.
+func foreignKeyNote(err error) error {
+	if strings.Contains(err.Error(), "columnstore enabled") || strings.Contains(err.Error(), "compression enabled") {
+		return errors.New("stays marked NOT VALID, because TimescaleDB cannot check existing rows of a hypertable with columnstore. New rows are checked, and the copied rows equal those of the source, where the key is valid. Nothing to do")
+	}
+	return err
+}
+
 // afterSwitch does what takes long while the application already works: it
 // checks the foreign keys and refreshes the large materialized views.
 func (e *Engine) afterSwitch(ctx context.Context) error {
@@ -427,8 +436,11 @@ func (e *Engine) afterSwitch(ctx context.Context) error {
 				continue
 			}
 		}
-		if err := e.try(ctx, what, q); err != nil {
-			return err
+		if _, err := e.Dst.Query(ctx, q+";"); err != nil {
+			if ctx.Err() != nil || unreachable(err) {
+				return err
+			}
+			e.note(what, foreignKeyNote(err))
 		}
 	}
 	for _, v := range e.run.Later {
