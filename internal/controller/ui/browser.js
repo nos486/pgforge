@@ -200,7 +200,7 @@ async function brDatabases() {
   ns.value = br.node;
   const dbs = r.databases;
   $("brDb").replaceChildren(...dbs.map((d) => { const o = el("option", d.name + " (" + bytes(d.size_bytes) + ")"); o.value = d.name; return o; }));
-  if (!dbs.some((d) => d.name === br.db)) br.db = (dbs.find((d) => d.name !== "postgres") || dbs[0] || {}).name || "";
+  if (!dbs.some((d) => d.name === br.db)) br.db = ([...dbs].sort((x, y) => (x.name === "postgres") - (y.name === "postgres") || y.size_bytes - x.size_bytes)[0] || {}).name || "";
   $("brDb").value = br.db;
   await brTree();
 }
@@ -291,13 +291,14 @@ async function brDraw() {
     if (t.hypertable) tabs.push(["chunks", "Chunks"]);
   }
   tabs.push(["sql", "Query"], ["live", "Connections"]);
-  if (!tabs.some(([k]) => k === br.view)) br.view = tabs[0][0];
+  // A table that is still loading may have asked for a tab this one lacks.
+  const view = tabs.some(([k]) => k === br.view) ? br.view : tabs[0][0];
   const bar = [];
   if (t) bar.push(el("span", brName(t), "br-name"));
   for (const [k, label] of tabs) {
-    const b = brButton(label, () => { br.view = k; return brDraw(); }, k === br.view ? "on" : "");
+    const b = brButton(label, () => { br.view = k; return brDraw(); }, k === view ? "on" : "");
     b.setAttribute("role", "tab");
-    b.setAttribute("aria-selected", String(k === br.view));
+    b.setAttribute("aria-selected", String(k === view));
     bar.push(b);
   }
   if (t) {
@@ -307,7 +308,7 @@ async function brDraw() {
     bar.push(more);
   }
   $("brTabs").replaceChildren(...bar);
-  await ({ rows: brRowsPane, structure: brStructure, indexes: brIndexes, access: brAccess, chunks: brChunks, sql: brSQL, live: brLive }[br.view])();
+  await ({ rows: brRowsPane, structure: brStructure, indexes: brIndexes, access: brAccess, chunks: brChunks, sql: brSQL, live: brLive }[view])();
 }
 
 function brPane(...nodes) { $("brPane").replaceChildren(...nodes.filter(Boolean)); }

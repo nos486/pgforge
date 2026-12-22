@@ -137,8 +137,19 @@ func (n browseFake) DataSpace(context.Context) (agent.FSUsage, error) {
 	return agent.FSUsage{SizeBytes: 100 << 30, AvailBytes: 90 << 30}, nil
 }
 
-func (n browseFake) Timescale(context.Context) ([]agent.TSDatabase, error)  { return nil, nil }
-func (n browseFake) TimescaleJob(context.Context, agent.TSJobRequest) error { return nil }
+func (n browseFake) Timescale(context.Context) ([]agent.TSDatabase, error)     { return nil, nil }
+func (n browseFake) TimescaleJob(context.Context, agent.TSJobRequest) error    { return nil }
+func (n browseFake) DropChunks(context.Context, agent.DropChunksRequest) error { return nil }
+func (n browseFake) Replicas(context.Context) ([]agent.ReplicaState, error)    { return nil, nil }
+func (n browseFake) LifetimePreview(context.Context, agent.LifetimeRequest) (*agent.LifetimePreview, error) {
+	return &agent.LifetimePreview{LifetimeFacts: agent.LifetimeFacts{DropAfter: "1 year"}}, nil
+}
+
+func (n browseFake) SetLifetime(_ context.Context, r agent.LifetimeRequest) error {
+	n.db.log("lifetime " + r.CompressAfter + "/" + r.DropAfter)
+	return nil
+}
+
 func (n browseFake) TimescaleOp(_ context.Context, op agent.TSOp) error {
 	n.db.log(n.name + " ts " + op.Op + " " + op.After)
 	return nil
@@ -289,7 +300,7 @@ func TestBrowserCompression(t *testing.T) {
 	}
 	j := start(`{"database":"shop","schema":"public","table":"m","action":"compress","older_than_days":7,"segment_by":["dev"],"policy_days":14}`)
 	calls := db.text()
-	if j.Error != "" || !strings.Contains(calls, "compress_chunk m c1") || strings.Contains(calls, "m c3") || !strings.Contains(calls, "ts enable_compression") || !strings.Contains(calls, "ts add_compression_policy 14 days") {
+	if j.Error != "" || !strings.Contains(calls, "compress_chunk m c1") || strings.Contains(calls, "m c3") || !strings.Contains(calls, "ts enable_compression") || !strings.Contains(calls, "lifetime 14 days/1 year") {
 		t.Fatalf("%+v\n%s", j, calls)
 	}
 	j = start(`{"database":"shop","schema":"public","table":"m","action":"compress"}`)

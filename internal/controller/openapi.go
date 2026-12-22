@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nos486/pgforge/internal/agent"
 	"github.com/nos486/pgforge/internal/spec"
 	"github.com/nos486/pgforge/internal/store"
 )
@@ -133,7 +134,10 @@ var routeDocs = map[string]routeDoc{
 		Query: []string{"node: DB server (default: the primary)"}},
 	"POST /api/v1/clusters/{name}/activity/{pid}/{action}": {Tag: "operations", Summary: "Cancel the query of, or terminate, one client session (action: cancel | terminate)",
 		Reason: true, Query: []string{"node: DB server (default: the primary)"}},
-	"GET /api/v1/clusters/{name}/wal":       {Tag: "operations", Summary: "Why pg_wal is big on one DB node, with findings and fixes", Query: []string{"node: DB server (default: the primary)"}},
+	"GET /api/v1/clusters/{name}/wal":         {Tag: "operations", Summary: "Why pg_wal is big on one DB node, with findings and fixes", Query: []string{"node: DB server (default: the primary)"}},
+	"GET /api/v1/clusters/{name}/replication": {Tag: "operations", Summary: "WAL limit, replicas (how far behind, time left before their WAL is removed) and whether the limit fits every disk", Out: ReplicationView{}},
+	"PUT /api/v1/clusters/{name}/replication": {Tag: "operations", Summary: "Change the WAL limit, slot retention, read lag, archive queue or weak_network marks", In: ReplicationChange{}, Body: "the fields to change",
+		Reason: true, IfMatch: true, Job: true, Query: []string{"dry_run: 1 only checks the change against the live disks"}},
 	"GET /api/v1/clusters/{name}/diskguard": {Tag: "operations", Summary: "Disk guard state of every agent"},
 	"GET /api/v1/clusters/{name}/queries": {Tag: "operations", Summary: "Query insights from pg_stat_statements and pg_wait_sampling",
 		Query: []string{"node: DB server (default: the primary)", "database: filter", "role: filter", "order: total | mean | calls | io | temp | rows", "limit: default 50, at most 500"}},
@@ -141,7 +145,16 @@ var routeDocs = map[string]routeDoc{
 		Body: "`{database?, role?, queryid?, wait_sampling?}`", Reason: true, Query: []string{"node: DB server (default: the primary)"}},
 	"GET /api/v1/clusters/{name}/prometheus/{path...}": {Tag: "operations", Summary: "Read-only Prometheus API with this cluster's series only: query, query_range, series, labels, metadata and federate (Grafana data source, federation)"},
 	"GET /api/v1/clusters/{name}/alerts":               {Tag: "operations", Summary: "Firing and pending alerts of a cluster"},
-	"GET /api/v1/alerts":                               {Tag: "operations", Summary: "Firing and pending alerts of every cluster and of the controller"},
+	"GET /api/v1/clusters/{name}/alerts/rules":         {Tag: "operations", Summary: "Every alert rule of a cluster with its threshold, and the cluster's own changes (monitoring.alerts)"},
+	"GET /api/v1/clusters/{name}/alerts/settings":      {Tag: "operations", Summary: "Where the alerts of a cluster are sent, and its changes to single rules (no passwords)"},
+	"PUT /api/v1/clusters/{name}/alerts/settings": {Tag: "operations", Summary: "Store new alert settings and load them on the controller at once",
+		Body: "`{webhook_url, smtp_smarthost, smtp_from, smtp_username, smtp_tls, email_to, telegram, alerts, smtp_password?, telegram_token?}`; an empty or missing password keeps the stored one", Reason: true},
+	"POST /api/v1/clusters/{name}/alerts/test": {Tag: "operations", Summary: "Send a harmless test alert to the cluster's receivers"},
+	"GET /api/v1/clusters/{name}/silences":     {Tag: "operations", Summary: "Active silences of a cluster"},
+	"POST /api/v1/clusters/{name}/silences": {Tag: "operations", Summary: "Do not send an alert for a while (it still shows in the panel)",
+		Body: "`{alert, node?, minutes}`", Reason: true},
+	"DELETE /api/v1/clusters/{name}/silences/{id}": {Tag: "operations", Summary: "End a silence"},
+	"GET /api/v1/alerts":                           {Tag: "operations", Summary: "Firing and pending alerts of every cluster and of the controller"},
 	"GET /api/v1/clusters/{name}/metrics": {Tag: "operations", Summary: "Panel charts from VictoriaMetrics with rollouts as annotations",
 		Query: []string{"series: latency,tps,lag,temp_files,temp_bytes,checkpoints_req,checkpoints_timed", "from: unix seconds or RFC 3339", "to: unix seconds or RFC 3339", "step: resolution"}},
 	"GET /api/v1/clusters/{name}/correlation":       {Tag: "operations", Summary: "Configuration rollouts with their before/after reports", Query: []string{"limit: number of rollouts"}},
@@ -187,7 +200,13 @@ var routeDocs = map[string]routeDoc{
 	"POST /api/v1/clusters/{name}/timescale/jobs/{id}": {Tag: "objects", Summary: "Run, pause or resume a TimescaleDB job",
 		Body: "`{database, action: run | pause | resume}`", Reason: true},
 	"POST /api/v1/clusters/{name}/timescale/ops": {Tag: "objects", Summary: "Run a TimescaleDB wizard step as a job", Reason: true, Job: true,
-		Body: "`{op: create_hypertable | enable_compression | add_compression_policy | add_retention_policy | add_refresh_policy | remove_*_policy, database, ...}`"},
+		Body: "`{op: create_hypertable | enable_compression | add_refresh_policy | remove_*_policy, database, ...}`. Compression and retention policies are set with `timescale/lifetime`, which previews them."},
+	"GET /api/v1/clusters/{name}/storage": {Tag: "objects", Summary: "Data disk forecast per server, growth of every hypertable and what compression would free"},
+	"POST /api/v1/clusters/{name}/timescale/lifetime/preview": {Tag: "objects", Summary: "What a data lifetime would delete and compress now; changes nothing",
+		In: agent.LifetimeRequest{}, Out: agent.LifetimePreview{}},
+	"POST /api/v1/clusters/{name}/timescale/lifetime": {Tag: "objects", Summary: "Compress and delete old data of a hypertable by policy", Reason: true, Job: true,
+		Desc: "`drop` repeats the chunks of the preview. The request is refused when the chunks changed since, and nothing outside the list is deleted by the job.",
+		In:   LifetimeBody{}},
 
 	// Templates.
 	"GET /api/v1/templates":         {Tag: "templates", Summary: "Parameter templates", Out: []store.Template{}},

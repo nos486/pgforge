@@ -67,6 +67,7 @@
       <a data-nav="c:tuning">Server settings</a>
       <a data-nav="c:databases">Databases and users</a>
       <a data-nav="c:browser" data-need="data.read">Database browser</a>
+      <a data-nav="c:storage">Storage and data lifetime</a>
       <a data-nav="c:nodes" data-detail>Nodes and components</a>
       <a data-nav="c:security" data-detail>Credentials and certificates</a>
       <a data-nav="c:migration">Migration</a>
@@ -363,6 +364,62 @@
       <div id="monServers"></div>
     </section>
 
+    <section data-page="c:monitoring" data-tab="Alert history">
+      <div class="row"><h2>Alert history</h2><span class="spacer"></span><span id="alHistRange"></span></div>
+      <p class="help">Every alert that fired in the chosen time, when it started and how long it lasted. Use it to see what happened at night, or which problem keeps coming back.</p>
+      <p id="alHistMsg" class="muted"></p>
+      <div id="alHistory"></div>
+    </section>
+
+    <section data-page="c:monitoring" data-tab="Alert settings" id="alertReceivers">
+      <div class="row"><h2>Where alerts are sent</h2><span class="spacer"></span>
+        <button id="alTest" data-need="ops" title="Sends one harmless alert to every receiver below">Send a test alert</button>
+        <button id="alSave" class="primary" data-need="config.apply">Save</button>
+      </div>
+      <p class="help">Choose who is told when something goes wrong. Fill in one or more of the ways below, save, then send a test alert to see that it arrives. Saving loads the settings at once and does not touch the databases.</p>
+      <p id="alMsg" class="muted"></p>
+      <h3>Webhook</h3>
+      <div class="grid2">
+        <label for="alWebhook">Address</label><input id="alWebhook" placeholder="https://chat.internal/hooks/alerts" autocomplete="off">
+      </div>
+      <h3>E-mail</h3>
+      <div class="grid2">
+        <label for="alTo">Send to</label><input id="alTo" placeholder="ops@example.com, dba@example.com" autocomplete="off">
+        <label for="alHost">Mail server and port</label><input id="alHost" placeholder="mail.internal:587" autocomplete="off">
+        <label for="alFrom">From address</label><input id="alFrom" placeholder="pgforge@example.com" autocomplete="off">
+        <label for="alTLS">Encryption</label><select id="alTLS">
+          <option value="none">None (a relay in your own network)</option>
+          <option value="verify">TLS, check the certificate</option>
+          <option value="skip-verify">TLS, accept any certificate</option></select>
+        <label for="alUser">User name</label><input id="alUser" placeholder="empty: no login" autocomplete="off">
+        <label for="alPass">Password</label><input id="alPass" type="password" autocomplete="new-password">
+      </div>
+      <h3>Messenger bot</h3>
+      <p class="muted">Telegram, or a messenger with the same bot API at its own address. The controller must be able to reach that address.</p>
+      <div class="grid2">
+        <label for="alChat">Chat id</label><input id="alChat" placeholder="-1001234567890" inputmode="numeric" autocomplete="off">
+        <label for="alToken">Bot token</label><input id="alToken" type="password" autocomplete="new-password">
+        <label for="alAPI">API address</label><input id="alAPI" placeholder="empty: https://api.telegram.org" autocomplete="off">
+      </div>
+    </section>
+
+    <section data-page="c:monitoring" data-tab="Alert settings">
+      <h2>Silenced alerts</h2>
+      <p class="help">A silenced alert is not sent, but the panel still shows it. Silence one with its button in the Services tab, for example during planned work. While PGForge itself changes the cluster, warnings are silenced on their own and critical alerts are still sent.</p>
+      <p id="alSilMsg" class="muted"></p>
+      <div id="alSilences"></div>
+    </section>
+
+    <section data-detail data-page="c:monitoring" data-tab="Alert settings">
+      <div class="row"><h2>Alert rules</h2><span class="spacer"></span>
+        <input id="alFilter" placeholder="Filter rules" autocomplete="off">
+        <button id="alRulesSave" class="primary" data-need="config.apply" disabled>Save changes</button>
+      </div>
+      <p class="help">Every rule that is checked for this cluster. Change its limit, how long it must last, or how serious it is; clear a field to return to the default. Turn a rule off only when you are sure that nobody needs it.</p>
+      <p id="alRulesMsg" class="muted"></p>
+      <div id="alRules"></div>
+    </section>
+
     <section data-detail data-page="c:monitoring" data-tab="Changes" id="correlation">
       <div class="row">
         <h2>Changes and metrics</h2>
@@ -541,6 +598,43 @@
       <div id="tunPlanOut"></div>
     </section>
 
+    <section data-page="c:tuning" data-tab="Replication and WAL" id="replicaWAL">
+      <h2>Replication and WAL</h2>
+      <p class="help">When a replica loses its network, the primary keeps the changes (WAL) it missed, so it can continue where it stopped. The limit below decides how much is kept. Below the limit the replica returns on its own; above it the primary protects its disk and drops the WAL.</p>
+      <p id="rwalMsg" class="muted"></p>
+      <table id="rwalServers"><thead><tr><th>Server</th><th>State</th><th>Behind</th><th>WAL runs out in</th><th>Disk free at the limit</th><th>Weak network</th></tr></thead><tbody></tbody></table>
+      <p class="muted">Weak network: the server still gets every change and can serve reads, but commits never wait for it and it never becomes primary by itself.</p>
+      <div class="row">
+        <label><span>Keep at most</span> <input id="rwalLimit" type="number" min="1" step="1" style="width: 7rem"> GB of WAL for a replica that is behind</label>
+        <label><span>and at most</span> <input id="rwalTTL" type="number" min="1" step="1" style="width: 6rem"> hours</label>
+      </div>
+      <p id="rwalLasts"></p>
+      <div class="row" data-detail>
+        <label><span>Send no reads to a replica more than</span> <input id="rwalLag" type="number" min="1" step="1" style="width: 7rem"> MB behind</label>
+        <label id="rwalQueueBox"><span>If the backup repository is unreachable, keep at most</span> <input id="rwalQueue" type="number" min="1" step="1" style="width: 7rem"> GB</label>
+      </div>
+      <ul id="rwalFindings" class="findings"></ul>
+      <div class="row">
+        <button id="rwalCheck">Check</button>
+        <button id="rwalApply" class="primary" data-need="config.apply">Apply</button>
+        <button id="rwalRefresh">Refresh</button>
+      </div>
+      <details>
+        <summary>Server in another datacenter: replica or DR site?</summary>
+        <table>
+          <thead><tr><th></th><th>Replica marked weak network</th><th>DR site (own cluster)</th></tr></thead>
+          <tbody>
+            <tr><td>Best for</td><td>Reads near the other site, one more copy</td><td>Losing the whole main datacenter</td></tr>
+            <tr><td>Link is cut</td><td>The main site keeps working if most etcd members are there</td><td>The main site keeps working; the sites share no etcd</td></tr>
+            <tr><td>Main site is lost</td><td>The replica stays read-only until someone acts by hand</td><td>Promote it with the checklist under Failover and DR</td></tr>
+            <tr><td>WAL while cut</td><td>Limited by this page</td><td>Limited by this page, on the main site</td></tr>
+            <tr><td>Servers needed there</td><td>One</td><td>Its own database servers and its own etcd</td></tr>
+          </tbody>
+        </table>
+        <p class="muted">Keep the etcd majority in the main datacenter, or in three separate ones. Never put half of the members behind the weak link.</p>
+      </details>
+    </section>
+
     <section data-page="c:databases">
       <div class="row">
         <h2>Users, databases and extensions</h2>
@@ -585,11 +679,7 @@
           <select id="twStep">
             <option value="create_hypertable">Turn a table into a hypertable</option>
             <option value="enable_compression">Enable compression (columnstore)</option>
-            <option value="add_compression_policy">Add a compression policy</option>
-            <option value="add_retention_policy">Add a retention policy</option>
             <option value="add_refresh_policy">Add a continuous aggregate refresh policy</option>
-            <option value="remove_compression_policy">Remove the compression policy</option>
-            <option value="remove_retention_policy">Remove the retention policy</option>
             <option value="remove_refresh_policy">Remove the refresh policy</option>
           </select>
           <label for="twTarget">Table</label><select id="twTarget"></select>
@@ -597,13 +687,59 @@
           <label for="twChunk" data-for="create_hypertable">Chunk interval</label><input id="twChunk" data-for="create_hypertable" placeholder="1 day (empty = 7 days)">
           <label for="twSeg" data-for="enable_compression">Segment by</label><input id="twSeg" data-for="enable_compression" placeholder="device_id, region (columns queried with =)">
           <label for="twOrder" data-for="enable_compression">Order by</label><input id="twOrder" data-for="enable_compression" placeholder="ts DESC">
-          <label for="twAfter" data-for="add_compression_policy add_retention_policy">Older than</label><input id="twAfter" data-for="add_compression_policy add_retention_policy" placeholder="7 days">
           <label for="twStart" data-for="add_refresh_policy">Start offset</label><input id="twStart" data-for="add_refresh_policy" placeholder="3 days">
           <label for="twEnd" data-for="add_refresh_policy">End offset</label><input id="twEnd" data-for="add_refresh_policy" placeholder="1 hour">
           <label for="twEvery" data-for="add_refresh_policy">Run every</label><input id="twEvery" data-for="add_refresh_policy" placeholder="1 hour">
         </div>
         <p id="twHint" class="muted"></p>
+        <p class="muted">When old data is compressed or deleted is set under <a id="twLifetime" href="#/clusters">Storage and data lifetime</a>, which shows the effect first.</p>
         <button id="twRun">Run on the primary</button>
+      </details>
+    </section>
+
+    <section data-page="c:storage" id="storageBox">
+      <div class="row">
+        <h2>Disk forecast</h2>
+        <span class="spacer"></span>
+        <button id="stRefresh">Refresh</button>
+      </div>
+      <p class="help">When the data disk of each server fills up if it keeps growing as it did. A full disk stops the database, so add space or shorten the data lifetime before that.</p>
+      <p id="stMsg" class="muted"></p>
+      <div id="stHead"></div>
+      <div id="stDisks"></div>
+      <div id="stCharts" class="st-charts" data-detail></div>
+    </section>
+
+    <section data-page="c:storage">
+      <h2>Data lifetime</h2>
+      <p class="help">Old data of a time series table can be compressed after some time and deleted after a longer time. Compressing keeps every row in much less space. Deleting is final. Both are off until you set them, and you see the exact effect first.</p>
+      <div id="stTables"></div>
+      <div id="ltBox" class="lt-box" hidden>
+        <h3 id="ltTitle"></h3>
+        <p id="ltNote" class="warn" hidden></p>
+        <div class="grid">
+          <label for="ltCompress">Compress data older than</label>
+          <span><input id="ltCompress" type="number" min="1" max="99999" placeholder="never"> <select id="ltCompressUnit" aria-label="Unit"></select></span>
+          <label for="ltDrop">Delete data older than</label>
+          <span><input id="ltDrop" type="number" min="1" max="99999" placeholder="never"> <select id="ltDropUnit" aria-label="Unit"></select></span>
+          <label for="ltSeg" class="ltNew">Segment by</label><input id="ltSeg" class="ltNew" placeholder="device_id (columns your queries filter on with =)">
+          <label for="ltOrder" class="ltNew" data-detail>Order by</label><input id="ltOrder" class="ltNew" data-detail placeholder="empty = time, newest first">
+          <label for="ltPace" data-detail>Chunks compressed per hour</label><input id="ltPace" data-detail type="number" min="1" max="10000" placeholder="chosen from the free WAL space">
+        </div>
+        <p class="muted">Leave a field empty for never.</p>
+        <button id="ltPreview">Show the effect</button>
+        <button id="ltClose">Close</button>
+        <p id="ltMsg" class="muted"></p>
+        <div id="ltOut" hidden></div>
+        <div id="ltApplyRow" class="row" data-need="config.apply" hidden>
+          <label id="ltConfirmRow">Type <strong id="ltConfirmName"></strong> to delete the data above <input id="ltConfirm" autocomplete="off"></label>
+          <button id="ltApply" class="primary">Set this lifetime</button>
+        </div>
+      </div>
+      <details data-detail>
+        <summary>Largest other tables</summary>
+        <p class="muted">These are not hypertables, so they have no data lifetime. One with a time column can be turned into a hypertable under Databases and users.</p>
+        <div id="stPlain"></div>
       </details>
     </section>
 
@@ -794,6 +930,36 @@
       <p id="pitrMsg" class="muted"></p>
       <table id="pitrRequests" hidden><thead><tr><th>In-place request</th><th>Target</th><th>Node</th><th>Requested by</th><th>Reason</th><th>Expires</th><th></th></tr></thead><tbody></tbody></table>
       <div id="pitrSide"></div>
+    </section>
+
+    <section data-page="c:hadr" data-tab="Replication" id="replBox">
+      <div class="row">
+        <h2>Replication and failover</h2>
+        <span class="spacer"></span>
+        <button id="replSave" class="primary" data-need="config.edit" title="Store the choices as a new version; Apply version rolls it out">Save as new version</button>
+      </div>
+      <p class="help">How safely changes are copied to the other database servers, and what protects the cluster when the leading server hangs. Choose, save as a new version, then press Apply version on the Overview page. Nothing changes on the servers before Apply.</p>
+      <div class="grid2">
+        <label for="replMode">Confirmed changes</label>
+        <select id="replMode">
+          <option value="off">Do not wait for another server (fastest, a crash can lose the last changes)</option>
+          <option value="quorum">Wait for one other server, whichever answers first (recommended)</option>
+          <option value="on">Wait for named standby servers in order</option>
+        </select>
+        <span></span><span id="replModeHelp" class="muted"></span>
+        <label for="replCount" data-detail>Servers to wait for</label>
+        <input id="replCount" data-detail type="number" min="1" max="8">
+        <label for="replStrict" data-detail>Strict</label>
+        <label data-detail><input id="replStrict" type="checkbox"> Stop accepting writes when no other server can confirm, instead of continuing alone</label>
+        <label for="replWatchdog">Watchdog</label>
+        <select id="replWatchdog">
+          <option value="off">Off</option>
+          <option value="automatic">Automatic: use it on servers that have one</option>
+          <option value="required">Required: a server without one cannot lead</option>
+        </select>
+        <span></span><span id="replWdHelp" class="muted"></span>
+      </div>
+      <ul id="replFindings" class="findings"></ul>
     </section>
 
     <section data-page="c:hadr" data-tab="Failover drill" id="drills">
@@ -1021,10 +1187,14 @@
 <script src="readiness.js"></script>
 <script src="ctlstandby.js"></script>
 <script src="drills.js"></script>
+<script src="replicawal.js"></script>
+<script src="replication.js"></script>
 <script src="kit.js"></script>
+<script src="storage.js"></script>
 <script src="shell.js"></script>
 <script src="browser.js"></script>
 <script src="monitoring.js"></script>
+<script src="alertsettings.js"></script>
 <script src="alerts.js"></script>
 </body>
 </html>

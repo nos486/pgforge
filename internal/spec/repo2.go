@@ -59,6 +59,7 @@ func (c *Cluster) OperatorSecrets() []string {
 	if c.Backup.Repo2.Type == Repo2S3 {
 		out = append(out, SecretRepo2Key, SecretRepo2KeySecret)
 	}
+	out = append(out, c.Monitoring.ReceiverSecrets()...)
 	// A DR site's shared secrets come from the primary site (copied by the
 	// controller), never generated.
 	if c.IsStandbyCluster() {

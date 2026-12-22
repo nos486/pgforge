@@ -96,7 +96,7 @@ Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer 
 | --- | --- |
 | `POST /api/v1/validate` | Check a spec (YAML/JSON): topology rules, parameters, memory bar |
 | `POST /api/v1/preview` | Wizard review: validation, spec with defaults, YAML, rendered files per node, DCS patch and ports, without storing anything |
-| `PUT /api/v1/clusters/{name}` | Store a new desired-state version; `If-Match: <base version>` and `X-PGForge-Reason` are required |
+| `PUT /api/v1/clusters/{name}` | Store a new desired-state version; `If-Match: <base version>` and `X-PGForge-Reason` are required. Clusters may share only their controller server, and only one of them may have more roles there (such as `repo`): any other shared server, or a VIP in use by another cluster, is a blocker |
 | `GET /api/v1/clusters/{name}/plan` | Plan: rendered files per node (hash, owner, mode, required secrets) and the `PATCH /config` body |
 | `GET /api/v1/clusters/{name}/history` | Version history |
 | `GET /api/v1/clusters/{name}/diff` | Rendered-file diff between two versions (`?from=&to=`, default the current one and the one before) with the rollout action of each file, plus the Patroni DCS patch |
@@ -133,7 +133,9 @@ Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer 
 | `POST /api/v1/clusters/{name}/objects/drop` | `{kind: user\|database\|extension, name, database?, cascade?, confirm}`: drop an object that is not in the spec; `confirm` repeats the name |
 | `GET /api/v1/clusters/{name}/extensions/deps`, `POST .../extensions/update` | DROP EXTENSION dry run (`?database=&name=`); `ALTER EXTENSION ... UPDATE` once every node runs the new image |
 | `POST /api/v1/clusters/{name}/users/{user}/password` | Set a new generated password for a declared login user and return it once |
-| `GET /api/v1/clusters/{name}/timescale`, `POST .../timescale/jobs/{id}` | TimescaleDB on the primary: hypertables, compression, jobs with their last error, continuous aggregates; `{database, action: run\|pause\|resume}` for a job (reason required); `POST .../timescale/ops` runs a wizard step (`create_hypertable`, `enable_compression`, `add_compression_policy`, `add_retention_policy`, `add_refresh_policy`, `remove_*_policy`) as a job |
+| `GET /api/v1/clusters/{name}/timescale`, `POST .../timescale/jobs/{id}` | TimescaleDB on the primary: hypertables, compression, jobs with their last error, continuous aggregates; `{database, action: run\|pause\|resume}` for a job (reason required); `POST .../timescale/ops` runs a wizard step (`create_hypertable`, `enable_compression`, `add_refresh_policy`, `remove_*_policy`) as a job |
+| `GET /api/v1/clusters/{name}/storage` | When the data disk of each DB server is full (trend of the last 30 days and of the last week in VictoriaMetrics; the growth of the hypertables until there are 3 days of history), size and growth of every hypertable, and which one compression would shrink most |
+| `POST /api/v1/clusters/{name}/timescale/lifetime/preview`, `POST .../timescale/lifetime` | Data lifetime of a hypertable: `{database, schema, table, compress_after, drop_after}` (empty = never). The preview lists every chunk that would be deleted, the space and WAL of the compression and what blocks it. Setting it repeats the preview's chunks in `drop` and the table's name in `confirm`, needs a reason (and a second person when it deletes), and is refused if the chunks changed |
 | `GET /api/v1/clusters/{name}/suggestions` | Auto-tune suggestions from the live RAM of every DB server and the primary's counters (temp files, checkpoints, autovacuum, TimescaleDB workers, connections); read only |
 | `GET /api/v1/clusters/{name}/effective` | `?name=&database=&role=`: the value a session gets on each DB server and the layer it comes from |
 | `GET /api/v1/clusters/{name}/migration`, `PUT`/`DELETE .../migration/{source}` | Sources to migrate from (other PostgreSQL servers, with or without TimescaleDB), each with its last check, trial and time estimate. Passwords are stored encrypted and never returned |
@@ -141,6 +143,7 @@ Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer 
 | `GET /api/v1/clusters/{name}/activity` | `pg_stat_activity` of one DB node (`?node=`, default the primary), the lock tree from `pg_blocking_pids` and the node's PgBouncer pools (`SHOW POOLS`) |
 | `POST /api/v1/clusters/{name}/activity/{pid}/{cancel\|terminate}?node=` | Cancel the query of, or terminate, one client session (reason required, audited with user, database and query; other backend types are refused) |
 | `GET /api/v1/clusters/{name}/wal` | Why `pg_wal` is big on one DB node: size, archive backlog and last archived WAL, archive failures, WAL kept by each replication slot, old prepared transactions, WAL disk usage, with findings and fixes |
+| `GET\|PUT /api/v1/clusters/{name}/replication` | WAL limit and replicas on weak networks: how far each replica is behind, how long the limit lasts at the current write rate, whether it fits every disk. `PUT` takes `{wal_limit?, slot_ttl?, ro_max_lag?, archive_queue?, weak?: {server: bool}}` (`?dry_run=1` only checks; see [docs/weak-network.md](docs/weak-network.md)) |
 | `GET /api/v1/clusters/{name}/diskguard` | Disk guard state of every agent: guarded paths, engaged or not, paused jobs, problems |
 | `GET /api/v1/clusters/{name}/queries` | Query insights on one DB node (`?node=`, default the primary): top `pg_stat_statements` entries filtered by `database` and `role`, ranked by `order=total\|mean\|calls\|io\|temp\|rows`, `limit` (default 50, at most 500); with totals, evictions, `stats_reset` and the `pg_wait_sampling` profile (wait events and samples per statement) when the extension is created |
 | `POST /api/v1/clusters/{name}/queries/reset?node=` | `{database?, role?, queryid?, wait_sampling?}`: reset the statistics of everything, a database, a role or one statement (a `queryid` needs its database and role) on that node, optionally with the wait profile; unknown names are refused, never widened to a full reset (reason required, audited) |
@@ -253,6 +256,20 @@ In Grafana add a Prometheus data source with the URL `https://<controller>/api/v
 ### Alert receivers
 
 `monitoring.webhook_url` and `monitoring.email_to` (with `smtp_smarthost` and `smtp_from`) are set per cluster. Clusters that share a controller share its Alertmanager: the file is rendered from all of them, and each cluster's alerts go only to its own receivers.
+
+In the panel this is Monitoring, Alert settings: webhook, e-mail and a Telegram-compatible bot (`monitoring.telegram` with `chat_id`, and `api_url` for a messenger with the same bot API). Saving loads only the alert files on the controller; the databases are not touched. The mail password and the bot token are stored encrypted, never in the cluster file, and "Send a test alert" checks the whole way. E-mail with a login needs `smtp_tls: verify` or `skip-verify`.
+
+`monitoring.alerts` changes single rules of a cluster:
+
+```yaml
+monitoring:
+  alerts:
+    NodeCpuHigh: { threshold: 0.95, for: 30m }
+    PgTempFilesHigh: { disabled: true }
+    BackupAnyTooOld: { severity: critical }
+```
+
+An alert can be silenced for up to 30 days from Monitoring, Services; it still shows in the panel. While a PGForge job runs on a cluster its warnings are silenced, critical alerts are not. The history of alerts comes from VictoriaMetrics and goes back as far as its retention.
 
 ### Central logs with Loki (optional)
 

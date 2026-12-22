@@ -81,6 +81,7 @@ async function selectCluster(name) {
     catch (e) { $("paramHint").textContent = "No catalog for PostgreSQL " + cluster.pg_major + "; values are checked by PostgreSQL only."; }
   }
   if (typeof loadComponents === "function") loadComponents();
+  if (typeof loadReplication === "function") loadReplication();
   if (typeof loadTemplates === "function") loadTemplates();
   if (typeof loadObjects === "function") loadObjects();
   if (typeof loadTimescale === "function") loadTimescale();
@@ -95,6 +96,7 @@ async function selectCluster(name) {
   if (typeof loadRotation === "function") loadRotation();
   if (typeof loadQueries === "function") loadQueries();
   if (typeof loadUpdates === "function") loadUpdates();
+  if (typeof loadReplicaWAL === "function") loadReplicaWAL();
   if (typeof loadDrills === "function") loadDrills();
   if (typeof loadReadiness === "function") loadReadiness();
   await Promise.all([loadStatus(), loadHistory(), loadBackups(), loadDrift(false), loadScheduled()]);

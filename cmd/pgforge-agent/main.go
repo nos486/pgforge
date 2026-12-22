@@ -94,6 +94,7 @@ func run() error {
 		srv.Metrics = &correlate.Client{URL: *vmURL}
 	}
 	srv.Guard = &agent.DiskGuard{X: agent.OSExec{}, Root: *filesRoot, Log: log}
+	srv.Slots = &agent.SlotWatch{X: agent.OSExec{}, Root: *filesRoot, Log: log}
 	srv.Backup = &agent.Backup{X: agent.OSExec{}, Root: *filesRoot, Log: log, Hold: srv.Guard.Engaged}
 	// A drill fault left behind by a crash or restart is undone first (plan §17).
 	srv.Chaos = &agent.Chaos{X: agent.OSExec{}, Root: *filesRoot, Log: log}
@@ -115,6 +116,7 @@ func run() error {
 	go srv.Backup.Loop(ctx)
 	// The disk guard works without the controller (plan §11.8).
 	go srv.Guard.Loop(ctx, 30*time.Second)
+	go srv.Slots.Loop(ctx, 30*time.Second)
 	go srv.Monitor.Loop(ctx)
 	go (&agent.Watch{Root: *filesRoot, Roots: pool, Log: log}).Loop(ctx)
 	log.Info("pgforge-agent listening", "addr", *listen, "version", version.Version)

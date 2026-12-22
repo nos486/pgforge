@@ -391,6 +391,12 @@ func (s *Server) storeGitOpsVersion(ctx context.Context, cp ClusterPlan, reason 
 	if err != nil {
 		return 0, err
 	}
+	// The plan compared the files with the stored clusters, not with each other.
+	for _, f := range s.overlap(ctx, c) {
+		if f.Severity == spec.Blocker {
+			return 0, errors.New(f.Message)
+		}
+	}
 	v, err := s.Store.PutCluster(ctx, c.Name, text, cp.BaseVersion, "gitops", reason)
 	if err != nil {
 		return 0, err

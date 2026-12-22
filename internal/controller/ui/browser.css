@@ -37,4 +37,4 @@
 #brDlg .br-checks { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 #brDlg .br-checks label { font-weight: 400; }
 .br-facts { display: flex; flex-wrap: wrap; gap: 6px 24px; margin: 6px 0; }
-@media (max-width: 900px) { .br-grid { grid-template-columns: 1fr; } .br-side { max-height: 34vh; } }
+@media (max-width: 900px) { .br-grid { grid-template-columns: minmax(0, 1fr); } .br-side { max-height: 34vh; } }

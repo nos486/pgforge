@@ -47,20 +47,26 @@ var Roles = map[string][]string{
 // that is not listed needs PermRead; any other unlisted method needs
 // PermAdmin, so a new write route is closed until it is classified here.
 var routePerms = map[string]string{
-	"GET /api/v1/audit":                         PermAudit,
-	"POST /api/v1/validate":                     PermRead,
-	"POST /api/v1/preview":                      PermRead,
-	"POST /api/v1/catalog/{major}/check":        PermRead,
-	"POST /api/v1/clusters/{name}/config/plan":  PermRead,
-	"POST /api/v1/clusters/{name}/hba/simulate": PermRead,
-	"POST /api/v1/clusters/{name}/pitr/check":   PermRead,
-	"POST /api/v1/templates/{tname}/plan":       PermRead,
-	"POST /api/v1/gitops/plan":                  PermRead,
+	"GET /api/v1/audit":                                       PermAudit,
+	"POST /api/v1/validate":                                   PermRead,
+	"POST /api/v1/preview":                                    PermRead,
+	"POST /api/v1/catalog/{major}/check":                      PermRead,
+	"POST /api/v1/clusters/{name}/config/plan":                PermRead,
+	"POST /api/v1/clusters/{name}/hba/simulate":               PermRead,
+	"POST /api/v1/clusters/{name}/pitr/check":                 PermRead,
+	"POST /api/v1/templates/{tname}/plan":                     PermRead,
+	"POST /api/v1/clusters/{name}/timescale/lifetime/preview": PermRead,
+	"POST /api/v1/gitops/plan":                                PermRead,
 
 	// The first setup logs in to servers over SSH and creates a cluster.
 	"POST /api/v1/setup/probe":   PermAdmin,
 	"POST /api/v1/setup/propose": PermAdmin,
 	"POST /api/v1/setup/install": PermAdmin,
+
+	"PUT /api/v1/clusters/{name}/alerts/settings":  PermConfigApply,
+	"POST /api/v1/clusters/{name}/alerts/test":     PermOps,
+	"POST /api/v1/clusters/{name}/silences":        PermOps,
+	"DELETE /api/v1/clusters/{name}/silences/{id}": PermOps,
 
 	"POST /api/v1/clusters/{name}/secrets/{secret}/rotate": PermConfigApply,
 	"POST /api/v1/clusters/{name}/certs/reissue":           PermConfigApply,
@@ -107,6 +113,7 @@ var routePerms = map[string]string{
 	"POST /api/v1/clusters/{name}/objects/drop":               PermConfigApply,
 	"POST /api/v1/clusters/{name}/extensions/update":          PermConfigApply,
 	"POST /api/v1/clusters/{name}/timescale/ops":              PermConfigApply,
+	"POST /api/v1/clusters/{name}/timescale/lifetime":         PermConfigApply,
 	"POST /api/v1/clusters/{name}/users/{user}/password":      PermConfigApply,
 	"POST /api/v1/clusters/{name}/pitr/in-place":              PermConfigApply,
 	"PUT /api/v1/clusters/{name}/backups/repo2/credentials":   PermConfigApply,
@@ -119,6 +126,7 @@ var routePerms = map[string]string{
 	"POST /api/v1/clusters/{name}/upgrade":                    PermConfigApply,
 	"POST /api/v1/clusters/{name}/upgrade/finalize":           PermConfigApply,
 	"POST /api/v1/clusters/{name}/upgrade/rollback":           PermConfigApply,
+	"PUT /api/v1/clusters/{name}/replication":                 PermConfigApply,
 	"PUT /api/v1/clusters/{name}/etcd":                        PermConfigApply,
 	"POST /api/v1/clusters/{name}/dr/sync":                    PermConfigApply,
 	"POST /api/v1/clusters/{name}/dr/promote":                 PermConfigApply,

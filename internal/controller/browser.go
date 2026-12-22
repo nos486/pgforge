@@ -686,6 +686,22 @@ func (s *Server) browseCompression(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// keepCompressing sets the compression half of the table's lifetime and
+// leaves its retention as it is.
+func keepCompressing(ctx context.Context, ts timescaleNode, req BrowserCompressionRequest) error {
+	n, ok := ts.(lifetimeNode)
+	if !ok {
+		return errors.New("the agent of the primary is too old for it, update it")
+	}
+	want := agent.LifetimeRequest{Database: req.Database, Schema: req.Schema, Table: req.Table, CompressAfter: fmt.Sprintf("%d days", req.PolicyDays)}
+	now, err := n.LifetimePreview(ctx, want)
+	if err != nil {
+		return err
+	}
+	want.DropAfter = now.DropAfter
+	return n.SetLifetime(ctx, want)
+}
+
 // compression works through the chunks one at a time: each is its own
 // transaction, so other work on the table waits for one chunk at most and
 // the job can stop, or fail, without losing what is done.
@@ -762,9 +778,8 @@ func (t *browserTarget) compression(ctx context.Context, ts timescaleNode, req B
 	}
 	ev(orchestrator.OK, "%d chunks done", len(todo))
 	if req.Action == "compress" && req.PolicyDays > 0 {
-		policy.Op, policy.After = "add_compression_policy", fmt.Sprintf("%d days", req.PolicyDays)
-		if err := ts.TimescaleOp(ctx, policy); err != nil {
-			return err
+		if err := keepCompressing(ctx, ts, req); err != nil {
+			return fmt.Errorf("the chunks are compressed, but automatic compression was not turned on: %w", err)
 		}
 		ev(orchestrator.OK, "chunks older than %d days will be compressed automatically", req.PolicyDays)
 	}

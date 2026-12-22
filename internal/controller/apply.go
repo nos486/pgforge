@@ -51,7 +51,7 @@ func (j *jobs) get(id string) (Job, bool) {
 		return Job{}, false
 	}
 	cp := *x
-	cp.Events = append([]orchestrator.Event{}, x.Events...)
+	cp.Events = append([]orchestrator.Event{}, x.Events...) // never null: the panel maps over it
 	return cp, true
 }
 
@@ -208,7 +208,12 @@ func (s *Server) launchJobIn(ctx context.Context, slot, who, kind, name string, 
 	}
 	go func() {
 		var stored storedVersions
+		unmute := func() {}
+		if kind != "alert-settings" { // restarts nothing, and a test alert follows it
+			unmute = s.jobSilence(name, kind, who)
+		}
 		primary, err := run(context.WithValue(context.Background(), storedKey{}, &stored), emit)
+		unmute()
 		result := "ok"
 		if err != nil {
 			result = "failed: " + err.Error()

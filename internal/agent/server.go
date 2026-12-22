@@ -42,6 +42,7 @@ type Server struct {
 	Ops     *Ops
 	Backup  *Backup
 	Guard   *DiskGuard
+	Slots   *SlotWatch
 	PITR    *PITR
 	// Vault keeps controller backups and desired states (nil: DefaultVaultDir).
 	Vault *ControllerVault
@@ -270,6 +271,7 @@ func (s *Server) Handler() http.Handler {
 	s.vaultRoutes(mux)
 	s.upgradeRoutes(mux)
 	s.metricsRoutes(mux)
+	s.storageRoutes(mux)
 	s.rotateRoutes(mux)
 	s.queryRoutes(mux)
 	s.drRoutes(mux)

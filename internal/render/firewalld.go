@@ -179,6 +179,9 @@ func firewallServices(d data) []fwService {
 			add("tcp", spec.LokiPort, "", nodes)
 		}
 	}
+	for _, g := range d.Guests {
+		out = append(out, firewallServices(g)...)
+	}
 	return out
 }
 

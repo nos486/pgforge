@@ -86,7 +86,7 @@ func baseParameters(c *spec.Cluster) map[string]string {
 		"synchronous_commit":                  "on",
 		"archive_mode":                        "on",
 		"archive_timeout":                     "300s",
-		"archive_command":                     fmt.Sprintf("pgbackrest --stanza=%s archive-push %%p", c.Backup.Stanza),
+		"archive_command":                     archiveCommand(c),
 		"autovacuum_vacuum_cost_limit":        "2000",
 		"autovacuum_naptime":                  "15s",
 		"autovacuum_vacuum_scale_factor":      "0.05",

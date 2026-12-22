@@ -5,6 +5,7 @@
 package controller
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -167,6 +168,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/clusters/{name}/timescale", s.getTimescale)
 	api.HandleFunc("POST /api/v1/clusters/{name}/timescale/jobs/{id}", s.timescaleJob)
 	api.HandleFunc("POST /api/v1/clusters/{name}/timescale/ops", s.timescaleOp)
+	api.HandleFunc("GET /api/v1/clusters/{name}/storage", s.getStorage)
+	api.HandleFunc("POST /api/v1/clusters/{name}/timescale/lifetime/preview", s.lifetimePreview)
+	api.HandleFunc("POST /api/v1/clusters/{name}/timescale/lifetime", s.setLifetime)
 	api.HandleFunc("GET /api/v1/clusters/{name}/readiness", s.getReadiness)
 	api.HandleFunc("GET /api/v1/clusters/{name}/migration", s.getMigration)
 	api.HandleFunc("PUT /api/v1/clusters/{name}/migration/{source}", s.putMigrationSource)
@@ -179,11 +183,20 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/clusters/{name}/activity", s.getActivity)
 	api.HandleFunc("POST /api/v1/clusters/{name}/activity/{pid}/{action}", s.signalSession)
 	api.HandleFunc("GET /api/v1/clusters/{name}/wal", s.getWAL)
+	api.HandleFunc("GET /api/v1/clusters/{name}/replication", s.getReplication)
+	api.HandleFunc("PUT /api/v1/clusters/{name}/replication", s.putReplication)
 	api.HandleFunc("GET /api/v1/clusters/{name}/diskguard", s.getDiskGuard)
 	api.HandleFunc("GET /api/v1/clusters/{name}/metrics", s.getMetrics)
 	api.HandleFunc("GET /api/v1/clusters/{name}/prometheus/{path...}", s.getPrometheus)
 	api.HandleFunc("GET /api/v1/clusters/{name}/alerts", s.getClusterAlerts)
 	api.HandleFunc("GET /api/v1/alerts", s.getAlerts)
+	api.HandleFunc("GET /api/v1/clusters/{name}/alerts/rules", s.getAlertRules)
+	api.HandleFunc("GET /api/v1/clusters/{name}/alerts/settings", s.getAlertSettings)
+	api.HandleFunc("PUT /api/v1/clusters/{name}/alerts/settings", s.putAlertSettings)
+	api.HandleFunc("POST /api/v1/clusters/{name}/alerts/test", s.postTestAlert)
+	api.HandleFunc("GET /api/v1/clusters/{name}/silences", s.getSilences)
+	api.HandleFunc("POST /api/v1/clusters/{name}/silences", s.postSilence)
+	api.HandleFunc("DELETE /api/v1/clusters/{name}/silences/{id}", s.deleteSilence)
 	api.HandleFunc("GET /api/v1/clusters/{name}/correlation", s.getCorrelation)
 	api.HandleFunc("GET /api/v1/clusters/{name}/correlation/{job}", s.getCorrelationOne)
 	api.HandleFunc("GET /api/v1/clusters/{name}/secrets", s.getSecrets)
@@ -302,6 +315,7 @@ type ValidationReport struct {
 
 func (s *Server) report(c *spec.Cluster) ValidationReport {
 	rep := ValidationReport{Findings: append([]spec.Finding{}, c.Validate()...), Params: []tune.Issue{}}
+	rep.Findings = append(rep.Findings, s.overlap(context.Background(), c)...)
 	if _, ok := s.Compat.Find(c.PGMajor); !ok {
 		rep.Findings = append(rep.Findings, spec.Finding{Severity: spec.Blocker, Rule: "compat", Message: fmt.Sprintf("PostgreSQL %d is not in compat.yaml", c.PGMajor)})
 	}
