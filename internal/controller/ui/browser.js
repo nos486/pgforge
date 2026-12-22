@@ -178,7 +178,7 @@ $("brMenu").addEventListener("keydown", (e) => {
 
 // ---- databases and tables ----------------------------------------------------
 
-function brActive() { return !$("app").hidden && route.scope === "c" && route.page === "browser" && cluster && cluster.name === route.cluster; }
+function brActive() { return !$("app").hidden && me && route.scope === "c" && route.page === "browser" && cluster && cluster.name === route.cluster; }
 
 async function brShow() {
   clearTimeout(br.timer);
@@ -846,6 +846,9 @@ async function brLive() {
 const brSelect = selectCluster;
 selectCluster = async function (name) { try { return await brSelect(name); } finally { brSafe(brShow)(); } };
 window.addEventListener("hashchange", brSafe(brShow));
+// The page can be opened by its address: wait until the app shows and the
+// permissions of the user are known.
+for (const id of ["app", "whoami"]) new MutationObserver(brSafe(brShow)).observe($(id), { attributes: true, attributeFilter: ["hidden"] });
 $("brRefresh").addEventListener("click", brSafe(async () => { if (br.rows) br.rows.res = null; br.chunks = null; const t = br.table; await brDatabases(); if (t && br.table) await brOpen(t, br.view); }));
 $("brFind").addEventListener("input", brDrawTree);
 $("brDb").addEventListener("change", brSafe(() => { Object.assign(br, { db: $("brDb").value, table: null, rows: null, result: null, write: false, open: {} }); if (br.view !== "live") br.view = "sql"; return brTree(); }));
