@@ -51,7 +51,7 @@ func (j *jobs) get(id string) (Job, bool) {
 		return Job{}, false
 	}
 	cp := *x
-	cp.Events = append([]orchestrator.Event(nil), x.Events...)
+	cp.Events = append([]orchestrator.Event{}, x.Events...)
 	return cp, true
 }
 

@@ -5,7 +5,7 @@
 // activity.js (ago) and shell.js (route, toast).
 
 const br = { cluster: "", node: "", nodes: [], primary: "", db: "", tree: null, table: null, view: "sql", rows: null, chunks: null,
-  sql: "", write: false, result: null, abort: null, timer: null, seq: 0, open: {} };
+  sql: "", write: false, result: null, abort: null, timer: null, seq: 0, rowSeq: 0, open: {} };
 
 const brCan = (perm) => can(perm, cluster && cluster.name);
 const brName = (t) => t.schema + "." + t.name;
@@ -257,11 +257,11 @@ async function brDetail(t) {
 
 async function brOpen(t, view) {
   const seq = ++br.seq;
+  br.view = view; // a tab chosen while the table loads wins
   const d = await brDetail(t);
   if (seq !== br.seq) return;
   const same = br.table && brName(br.table) === brName(d);
   br.table = d;
-  br.view = view;
   br.chunks = null;
   if (!same) {
     const h = d.hypertable;
@@ -273,9 +273,9 @@ async function brOpen(t, view) {
 }
 
 async function brReload() {
-  const t = br.table;
+  const t = br.table, seq = br.seq;
   await brTree();
-  if (t && br.table) await brOpen(t, br.view);
+  if (t && br.table && seq === br.seq) await brOpen(t, br.view); // unless another table was opened meanwhile
 }
 
 // ---- panes -------------------------------------------------------------------
@@ -291,6 +291,7 @@ async function brDraw() {
     if (t.hypertable) tabs.push(["chunks", "Chunks"]);
   }
   tabs.push(["sql", "Query"], ["live", "Connections"]);
+  if (!tabs.some(([k]) => k === br.view)) br.view = tabs[0][0];
   const bar = [];
   if (t) bar.push(el("span", brName(t), "br-name"));
   for (const [k, label] of tabs) {
@@ -370,7 +371,7 @@ async function brChunks() {
   const c = br.chunks;
   const bar = el("div", null, "row");
   if (brCan("config.apply")) bar.append(brButton("Compress", () => brCompress(t), "primary"), brButton("Decompress", () => brDecompress(t)), brButton("Chunk interval", () => brInterval(t)));
-  brPane(bar, el("p", c.length + " chunks, " + c.filter((k) => k.compressed).length + " compressed. Newest first" + (c.length > 500 ? ", the first 500 are shown" : "") + ".", "muted"),
+  brPane(bar, el("p", brChunkCount(c.length) + ", " + c.filter((k) => k.compressed).length + " compressed. Newest first" + (c.length > 500 ? ", the first 500 are shown" : "") + ".", "muted"),
     brTable(["From", "To", "State", "Size", "Before compression", "Chunk"], [...c].reverse().slice(0, 500).map((k) => [k.from, k.to,
       el("span", k.compressed ? "compressed" : k.open ? "receives new rows" : "not compressed", "badge " + (k.compressed ? "ok" : "")), bytes(k.size_bytes), k.compressed ? bytes(k.before_bytes) : "", k.name])));
 }
@@ -394,14 +395,14 @@ async function brRowsPane() {
   const t = br.table, v = br.rows;
   if (!v.res) {
     brPane(el("p", "Reading rows...", "muted"));
-    const seq = ++br.seq;
+    const seq = ++br.rowSeq;
     try {
       const res = await api("POST", brURL("rows"), { database: br.db, schema: t.schema, table: t.name, sort: v.sort, desc: v.desc, filters: v.filters, limit: v.limit, offset: v.offset });
-      if (seq !== br.seq || br.view !== "rows") return;
+      if (seq !== br.rowSeq || br.view !== "rows") return;
       v.res = res;
       v.error = "";
     } catch (e) {
-      if (seq !== br.seq || br.view !== "rows") return;
+      if (seq !== br.rowSeq || br.view !== "rows") return;
       v.error = e.message;
     }
   }
@@ -595,6 +596,11 @@ function brOp(t, op, o) {
   }));
 }
 
+// brJobName: "table.create_index" reads as "Create index".
+function brJobName(kind) { const t = kind.replace(/^table\./, "").replace(/_/g, " "); return t[0].toUpperCase() + t.slice(1); }
+
+function brChunkCount(n) { return n === 1 ? "1 chunk" : brNum(n) + " chunks"; }
+
 // brWatch follows a job of this page and reloads the table at its end.
 function brWatch(id, canStop) {
   followJob(id);
@@ -602,14 +608,14 @@ function brWatch(id, canStop) {
   const tick = brSafe(async () => {
     const j = await api("GET", "/api/v1/jobs/" + id);
     if (br.cluster !== at) return;
-    const last = [...j.events].reverse().find((e) => e.detail);
+    const what = brJobName(j.kind), last = [...j.events].reverse().find((e) => e.detail);
     if (!j.running) {
       br.chunks = null;
-      if (brActive()) await brReload();
-      brMsg(j.error ? j.kind + " failed: " + j.error : j.kind + ": done.", j.error ? "err" : "ok");
+      if (brActive() && !document.activeElement.closest(".br-data td")) await brReload();
+      brMsg(j.error ? what + " failed: " + j.error : what + ": done.", j.error ? "err" : "ok");
       return;
     }
-    brMsg(j.kind + " is running. " + (last ? last.detail + " " : ""));
+    brMsg(what + " is running. " + (last ? last.detail + " " : ""));
     if (canStop) $("brMsg").appendChild(brButton("Stop after this chunk", () => api("POST", brURL("jobs/" + id + "/stop"))));
     setTimeout(tick, 2000);
   });
@@ -680,7 +686,7 @@ async function brCompress(t) {
     fields: [{ key: "days", label: "Older than (days)", type: "number", value: 7, hint: "0 takes every chunk that no longer receives rows." },
       ...(setup ? [{ key: "seg", label: "Group by column", placeholder: "device_id", hint: "The column your queries filter by, such as a device or customer. Separate several with commas. May stay empty." }, { key: "order", label: "Order by", value: h.time_column + " DESC" }] : []),
       ...(auto ? [] : [{ key: "keep", label: "Do this automatically from now on", type: "check", value: true }]),
-      { key: "sum", label: "This run", type: "note", text: (v) => { const c = pick(v); return c.length + " chunks, " + bytes(c.reduce((n, k) => n + k.size_bytes, 0)) + ". Free space is checked on every server before each chunk."; } }],
+      { key: "sum", label: "This run", type: "note", text: (v) => { const c = pick(v); return brChunkCount(c.length) + ", " + bytes(c.reduce((n, k) => n + k.size_bytes, 0)) + ". Free space is checked on every server before each chunk."; } }],
     submit: "Compress",
     run: async (v, head) => {
       const r = await api("POST", brURL("compression"), { database: br.db, schema: t.schema, table: t.name, action: "compress", older_than_days: v.days || 0,
@@ -700,7 +706,7 @@ async function brDecompress(t) {
     title: "Decompress " + brName(t),
     help: "Brings chunks back to normal rows, one after another. The table grows on the primary and on every replica.",
     fields: [{ key: "which", label: "Chunks", type: "select", options: [["new", "Only the newest"], ["all", "All"]] }, { key: "n", label: "How many", type: "number", min: 1, value: 1, show: (v) => v.which === "new" },
-      { key: "sum", label: "This run", type: "note", text: (v) => { if (!chunks.length) return "No chunk is compressed."; const c = newest(v); return c.length + " chunks grow from " + bytes(c.reduce((n, k) => n + k.size_bytes, 0)) + " to about " + bytes(c.reduce((n, k) => n + (k.before_bytes || 0), 0)) + ". The job stops before a disk gets full."; } },
+      { key: "sum", label: "This run", type: "note", text: (v) => { if (!chunks.length) return "No chunk is compressed."; const c = newest(v); return brChunkCount(c.length) + (c.length === 1 ? " grows from " : " grow from ") + bytes(c.reduce((n, k) => n + k.size_bytes, 0)) + " to about " + bytes(c.reduce((n, k) => n + (k.before_bytes || 0), 0)) + ". The job stops before a disk gets full."; } },
       ...(auto ? [{ key: "off", label: "Turn automatic compression off", type: "check", value: true, hint: "Otherwise the chunks are compressed again on its next run." }] : [])],
     submit: "Decompress",
     run: async (v, head) => {
@@ -714,6 +720,7 @@ async function brDecompress(t) {
 // ---- query -------------------------------------------------------------------
 
 function brSQL() {
+  const old = document.activeElement, typing = old.classList.contains("br-sql") ? [old.selectionStart, old.selectionEnd] : null;
   const area = el("textarea", null, "br-sql");
   area.value = br.sql;
   area.spellcheck = false;
@@ -758,6 +765,7 @@ function brSQL() {
   }
   brPane(el("p", "One statement at a time, in database " + br.db + ". Ctrl+Enter runs it; select a part to run only that part.", "muted"), area, bar,
     br.write ? el("p", "Changes are allowed. The next statement can change or delete data on the primary.", "br-write") : null, brResult());
+  if (typing) { area.focus(); area.setSelectionRange(...typing); }
 }
 
 function brResult() {
