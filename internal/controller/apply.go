@@ -40,7 +40,7 @@ type Job struct {
 type jobs struct {
 	mu     sync.Mutex
 	byID   map[string]*Job
-	active map[string]string // slot (the cluster, or cluster/part for jobs that run next to others) -> running job id
+	active map[string]string // slot (the cluster name, or finer) -> running job id
 }
 
 func (j *jobs) get(id string) (Job, bool) {
@@ -198,6 +198,8 @@ func (s *Server) launchJob(ctx context.Context, who, kind, name string, version 
 	return s.launchJobIn(ctx, name, who, kind, name, version, reason, run)
 }
 
+// launchJobIn is launchJob with its own slot: jobs in different slots run side
+// by side. Work on one table takes hours and must not block a switchover.
 func (s *Server) launchJobIn(ctx context.Context, slot, who, kind, name string, version int, reason string, run jobFunc) (string, error) {
 	s.jobs.mu.Lock()
 	if s.jobs.byID == nil {

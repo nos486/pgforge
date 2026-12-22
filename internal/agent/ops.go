@@ -71,6 +71,8 @@ type Ops struct {
 	rollback *time.Timer
 	// pending is the backend waiting for a confirmation.
 	pending string
+
+	tableRuns tableRuns // database browser operations (browser_ops.go)
 }
 
 // ComposeRequest starts or inspects a compose project under /app/<project>.

@@ -218,6 +218,15 @@ func (s *Server) Handler() http.Handler {
 		out, err := s.Ops.Sandbox(r.Context(), req)
 		s.reply(w, r, "", out, err)
 	})
+	mux.HandleFunc("POST /v1/pg/extension-trial", func(w http.ResponseWriter, r *http.Request) {
+		var req ExtensionTrialRequest
+		if err := decode(r, &req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		out, err := s.Ops.ExtensionTrial(r.Context(), req)
+		s.reply(w, r, "", out, err)
+	})
 	mux.HandleFunc("GET /v1/pg/objects", func(w http.ResponseWriter, r *http.Request) {
 		out, err := s.Ops.Objects(r.Context())
 		s.reply(w, r, "", out, err)
@@ -268,6 +277,7 @@ func (s *Server) Handler() http.Handler {
 		s.reply(w, r, "postgresql.auto.conf reset", map[string]bool{"reset": true}, s.Ops.ResetAutoConf(r.Context()))
 	})
 	s.activityRoutes(mux)
+	s.browserRoutes(mux)
 	s.pitrRoutes(mux)
 	s.logicalRoutes(mux)
 	s.vaultRoutes(mux)
@@ -493,6 +503,12 @@ func (c *Client) ResetAutoConf(ctx context.Context) error {
 func (c *Client) Sandbox(ctx context.Context, req SandboxRequest) (*SandboxResult, error) {
 	var out SandboxResult
 	return &out, c.do(ctx, http.MethodPost, "/v1/pg/sandbox", req, &out)
+}
+
+// ExtensionTrial creates extensions in a throwaway server of an image.
+func (c *Client) ExtensionTrial(ctx context.Context, req ExtensionTrialRequest) (*ExtensionTrialResult, error) {
+	var out ExtensionTrialResult
+	return &out, c.do(ctx, http.MethodPost, "/v1/pg/extension-trial", req, &out)
 }
 
 // RestartContainer restarts an allow-listed container on the node.

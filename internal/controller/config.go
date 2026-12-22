@@ -322,8 +322,14 @@ func (s *Server) runChangeSet(w http.ResponseWriter, r *http.Request, kind, name
 		writeStoreErr(w, err)
 		return
 	}
-	who := actor(r)
-	s.startJob(w, r, kind, name, newVersion, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+	s.startJob(w, r, kind, name, newVersion, reason, s.changeJob(old, cur, plan, conn, secrets, newVersion, actor(r), reason, restart, after))
+}
+
+// changeJob applies a stored parameter change (see runChangeSet).
+func (s *Server) changeJob(old, cur *spec.Cluster, plan pgconfig.Plan, conn *orchestrator.Conn, secrets map[string]string, newVersion int, who, reason, restart string,
+	after func(ctx context.Context, ex *pgconfig.Executor) error) jobFunc {
+	name := cur.Name
+	return func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		ex := s.executor(old, cur, plan, conn, secrets, emit)
 		err := ex.Apply(ctx)
 		if err == nil && after != nil {
@@ -352,7 +358,7 @@ func (s *Server) runChangeSet(w http.ResponseWriter, r *http.Request, kind, name
 			}
 		}
 		return "", err
-	})
+	}
 }
 
 // rollingRestart restarts members with a pending restart (all=1: every member).

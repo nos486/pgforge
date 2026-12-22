@@ -1,0 +1,41 @@
+/* Database browser (browser.js). */
+.br-grid { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 16px; align-items: start; }
+.br-side { border: 1px solid var(--line); border-radius: 8px; padding: 8px; max-height: 74vh; overflow: auto; }
+.br-side input { width: 100%; }
+.br-side details > summary { color: var(--ink); font-weight: 600; margin: 8px 4px 4px; }
+.br-side ul { list-style: none; margin: 0; padding: 0; }
+.br-item { width: 100%; height: auto; min-height: 30px; border: 0; background: none; padding: 4px 8px; display: flex; gap: 6px; justify-content: space-between; font-weight: 400; font-size: 13px; text-align: start; }
+.br-item > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.br-item small { color: var(--muted); flex: none; }
+.br-item.on { background: var(--info-bg); font-weight: 600; }
+.br-kind { font-size: 11px; color: var(--muted); margin-inline-start: 6px; }
+.br-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 10px; }
+.br-tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--muted); }
+.br-tabs button.br-more { border: 1px solid var(--line); border-radius: 6px; color: var(--ink); align-self: center; margin-bottom: 4px; }
+.br-tabs button.on { color: var(--ink); font-weight: 600; border-bottom-color: var(--accent); }
+.br-tabs .br-name { align-self: center; font-weight: 600; margin-inline-end: 8px; overflow-wrap: anywhere; }
+.br-scroll { overflow: auto; max-height: 62vh; border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; }
+.br-scroll table { margin: 0; }
+.br-scroll th { position: sticky; top: 0; z-index: 1; }
+.br-data td { padding: 6px 10px; font-family: var(--mono); font-size: 12.5px; max-width: 320px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.br-data th button { border: 0; background: none; height: auto; padding: 0; font-size: 12px; font-weight: 600; color: inherit; }
+.br-data th small { display: block; font-weight: 400; }
+.br-data td.null { color: var(--muted); font-style: italic; }
+.br-data td.changed { background: var(--warn-bg); }
+.br-data tr.gone td { background: var(--crit-bg); text-decoration: line-through; }
+.br-data td input { width: 100%; min-width: 9rem; height: 26px; font: inherit; }
+.br-sql { min-height: 9rem; }
+.br-write { background: var(--warn-bg); color: var(--warn); border-radius: 8px; padding: 6px 12px; }
+.br-menu:not([hidden]) { display: flex; flex-direction: column; }
+.br-menu { position: fixed; z-index: 30; width: max-content; min-width: 220px; max-width: 92vw; max-height: 80vh; overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 4px; box-shadow: 0 10px 30px rgba(0, 0, 0, .2); }
+.br-menu button { flex: none; width: 100%; border: 0; background: none; height: 32px; font-weight: 400; justify-content: flex-start; }
+.br-menu hr { width: 100%; flex: none; border: 0; border-top: 1px solid var(--line-soft); margin: 4px 0; }
+#brDlg { width: min(620px, 94vw); }
+#brDlg .grid { margin: 10px 0; }
+#brDlg .grid input[type=checkbox] { justify-self: start; width: auto; }
+#brDlg .grid .hint { margin-top: -.2rem; }
+#brDlg pre { max-height: 50vh; white-space: pre-wrap; overflow-wrap: anywhere; }
+#brDlg .br-checks { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+#brDlg .br-checks label { font-weight: 400; }
+.br-facts { display: flex; flex-wrap: wrap; gap: 6px 24px; margin: 6px 0; }
+@media (max-width: 900px) { .br-grid { grid-template-columns: minmax(0, 1fr); } .br-side { max-height: 34vh; } }

@@ -245,6 +245,15 @@ td .dbrole input:not([type]) { margin-left: .3rem; width: 7.5rem; display: inlin
 #rdCardItems li { margin: .3rem 0; }
 @media (max-width: 760px) { .rd-item { flex-wrap: wrap; } .rd-side { flex-basis: 100%; } }
 
+/* Extensions: the panel with the steps of an addition or a removal. */
+.extpanel { border: 1px solid var(--accent); border-radius: 10px; padding: 14px 16px; margin: .6rem 0 1rem; }
+.extpanel h3 { margin-top: 0; }
+.extpanel .dbs { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: .4rem 0; }
+.extpanel ol { margin: .4rem 0; padding-inline-start: 1.4rem; }
+.extpanel li { margin: .2rem 0; }
+#extRows td:nth-child(3) .badge { margin: 0 4px 4px 0; }
+.extpanel > .check { display: block; margin: .3rem 0; }
+#extSources input[type=checkbox] { justify-self: start; }
 /* Hidden because the user lacks the permission (access.js). */
 body[data-lacks~="read"] [data-need="read"],
 body[data-lacks~="read"] [data-need-buttons="read"] button,
