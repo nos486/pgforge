@@ -3,8 +3,10 @@ package orchestrator
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/nos486/pgforge/internal/render"
 	"github.com/nos486/pgforge/internal/spec"
 )
 
@@ -71,4 +73,20 @@ func (r *Rollout) entryOff(ctx context.Context) error {
 		}
 		return "stopped", n.ComposeDown(ctx, spec.EntryProject, false)
 	})
+}
+
+// WriteEntry writes the shared address' files of one load balancer without
+// loading them. A move does it while it holds the database's queries, long
+// before a whole rollout would be done.
+func WriteEntry(ctx context.Context, c *spec.Cluster, n Node, s spec.Server, secrets map[string]string) error {
+	files, err := render.Server(c, s)
+	if err != nil {
+		return err
+	}
+	files = slices.DeleteFunc(files, func(f render.File) bool { return !strings.HasPrefix(f.Path, entryDir) })
+	if len(files) == 0 {
+		return fmt.Errorf("%s does not have the shared address", s.Name)
+	}
+	_, err = applyFiles(ctx, n, files, secrets)
+	return err
 }

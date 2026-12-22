@@ -231,6 +231,9 @@ func (c *Cluster) HBA() []string {
 			fmt.Sprintf("hostssl replication     replicator   %-20s scram-sha-256", n),
 			fmt.Sprintf("hostssl all             rewind_user  %-20s scram-sha-256", n))
 	}
+	for _, ip := range c.Network.MoveReaders {
+		hba = append(hba, fmt.Sprintf("hostssl all             %s %-20s scram-sha-256", MoveRole, ip+"/32"))
+	}
 	return append(hba, fmt.Sprintf("hostssl all             all          %-20s scram-sha-256", c.Network.ClusterCIDR))
 }
 
