@@ -272,8 +272,11 @@ func TestAccessMixedRoles(t *testing.T) {
 	if code, body := w.raw(t, ada, "DELETE", "/api/v1/clusters/alpha/access/dan", ""); code != 204 {
 		t.Fatalf("%d %s", code, body)
 	}
-	if code, _ := w.raw(t, tok, "GET", "/api/v1/clusters/alpha", ""); code != 404 {
-		t.Errorf("the token kept its access: %d", code)
+	// Without any cluster left, a real name and a made-up one answer alike.
+	code, body := w.raw(t, tok, "GET", "/api/v1/clusters/alpha", "")
+	code2, body2 := w.raw(t, tok, "GET", "/api/v1/clusters/no-such", "")
+	if code != 403 || code2 != code || body != body2 {
+		t.Errorf("the token kept its access: %d %s, %d %s", code, body, code2, body2)
 	}
 	if code, body := w.raw(t, ada, "PUT", "/api/v1/clusters/alpha/access/nobody", `{"role":"viewer"}`); code != 200 {
 		t.Fatalf("%d %s", code, body)

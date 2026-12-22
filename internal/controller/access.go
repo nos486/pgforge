@@ -259,6 +259,9 @@ func (s *Server) authorize(p *Principal, r *http.Request, pattern string) error 
 		if p.Can(perm) {
 			return nil
 		}
+		if !p.CanAny(PermRead) { // no cluster at all, such as the token of a standby controller
+			return forbidden
+		}
 		name := r.PathValue("name")
 		notFound := errAccess{http.StatusNotFound, store.ErrNotFound.Error()}
 		if name == "" || !p.CanOn(PermRead, name) {
