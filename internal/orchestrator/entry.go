@@ -36,11 +36,14 @@ func (r *Rollout) entry(ctx context.Context, changed map[string]map[string]bool)
 			switch {
 			case !ok:
 				return fail(fmt.Errorf("the agent does not know the shared address; upgrade it"))
-			case len(keys) > 0:
+			case prev == nil || len(keys) > 0: // a container that just started may not take a signal yet
 				if err := n.RestartContainer(ctx, spec.EntryProject); err != nil {
 					return fail(err)
 				}
-				detail = "restarted for " + strings.Join(keys, ", ")
+				detail = "started"
+				if len(keys) > 0 {
+					detail = "restarted for " + strings.Join(keys, ", ")
+				}
 			default:
 				if err := x.ReloadEntry(ctx); err != nil {
 					return fail(err)
