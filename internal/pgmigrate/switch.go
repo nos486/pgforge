@@ -37,6 +37,7 @@ func (e *Engine) switchOver(ctx context.Context, o SwitchOptions) (done bool, er
 		}
 		return false, nil
 	}
+	e.set(func(s *Status) { s.Switch.Copied = true })
 	e.run.Phase = PhaseSwitching
 	if err := e.saveRun(ctx); err != nil {
 		return false, err
@@ -89,12 +90,19 @@ func (e *Engine) lastCopy(ctx context.Context, o SwitchOptions) error {
 		return err
 	}
 	e.step("last check of the source")
-	if n, err := e.passN(ctx, true, false); err != nil {
-		return err
-	} else if n > 0 {
-		return errors.New("the source changed during the switch: something still writes to it")
+	for i := 0; ; i++ {
+		if n, err := e.passN(ctx, true, false); err != nil {
+			return err
+		} else if n > 0 {
+			return errors.New("the source changed during the switch: something still writes to it")
+		}
+		// Monitoring may just look at the source. When such a session has
+		// gone, its counters are checked like everybody's.
+		err := e.quiet(ctx, 0)
+		if err == nil || i == 2 || e.quiet(ctx, 5*time.Second) != nil {
+			return err
+		}
 	}
-	return e.quiet(ctx, 0)
 }
 
 type session struct {

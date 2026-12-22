@@ -90,3 +90,36 @@ func TestEntrySources(t *testing.T) {
 		t.Errorf("%s", s)
 	}
 }
+
+// While a database moves away, the servers it moves to may read it.
+func TestMoveReaders(t *testing.T) {
+	c := example(t)
+	plain, _ := DCSConfig(c)
+	if strings.Contains(string(plain), "ignore_slots") || strings.Contains(string(plain), spec.MoveRole) {
+		t.Error("a cluster without a move has traces of one")
+	}
+	c.Network.MoveReaders = []string{"10.99.0.11", "10.99.0.12"}
+	if fs := c.Validate(); spec.Blocked(fs) {
+		t.Fatal(fs)
+	}
+	cfg, err := DCSConfig(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"ignore_slots":[{"plugin":"pgoutput","type":"logical"}]`, `hostssl all             pgforge_move 10.99.0.12/32`} {
+		if !strings.Contains(string(cfg), want) {
+			t.Errorf("no %s in %s", want, cfg)
+		}
+	}
+	files, err := Server(c, c.With(spec.RoleDB)[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nft := string(find(files, "/app/pgforge-agent/config/nftables.nft").Content); !strings.Contains(nft, "tcp dport 5432 ip saddr @move_readers accept") {
+		t.Errorf("%s", nft)
+	}
+	c.Network.MoveReaders = []string{"everyone"}
+	if !spec.Blocked(c.Validate()) {
+		t.Error("a name passed as an address")
+	}
+}

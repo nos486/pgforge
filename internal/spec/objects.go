@@ -4,7 +4,7 @@ import "strings"
 
 // ReservedRoles and ReservedDatabases belong to PGForge and Patroni.
 var (
-	ReservedRoles     = map[string]bool{"postgres": true, "replicator": true, "rewind_user": true, "pgbouncer_auth": true, "pgforge_monitor": true, "pgforge_browse_read": true, "pgforge_browse_write": true}
+	ReservedRoles     = map[string]bool{"postgres": true, "replicator": true, "rewind_user": true, "pgbouncer_auth": true, "pgforge_monitor": true, "pgforge_browse_read": true, "pgforge_browse_write": true, MoveRole: true}
 	ReservedDatabases = map[string]bool{"postgres": true, "template0": true, "template1": true}
 )
 
