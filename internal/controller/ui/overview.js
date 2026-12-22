@@ -41,7 +41,7 @@ function healthCell(h, live) {
     if (h.paused) parts.push(" ", badge("paused", "pending"));
     if (h.pending_restart) parts.push(" ", badge(h.pending_restart + " pending restart", "pending"));
   } else if (h.error) {
-    parts.push(el("div", h.error, "muted small"));
+    parts.push(el("div", h.error, "muted small why"));
   }
   return ovCell(...parts);
 }

@@ -294,13 +294,30 @@ func tail(s string, n int) string {
 	return "..." + s[len(s)-n:]
 }
 
+// withPgbackrestError adds the reason pgBackRest logged to its standard
+// output; the exit status alone does not say what is wrong.
+func withPgbackrestError(out string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if i := strings.Index(out, "ERROR: "); i >= 0 {
+		msg := strings.Join(strings.Fields(out[i+len("ERROR: "):]), " ")
+		if len(msg) > 600 {
+			msg = msg[:600] + "..."
+		}
+		return fmt.Errorf("%w %s", err, msg)
+	}
+	return err
+}
+
 func (b *Backup) do(ctx context.Context, j *render.BackupJobSpec, kind string, repo int) (string, error) {
 	pgbr := func(args ...string) (string, error) {
 		full := []string{"exec", "pgbackrest", "pgbackrest", "--stanza=" + j.Stanza}
 		if repo > 0 {
 			full = append(full, "--repo="+strconv.Itoa(repo))
 		}
-		return b.X.Exec(ctx, "docker", append(full, args...)...)
+		out, err := b.X.Exec(ctx, "docker", append(full, args...)...)
+		return out, withPgbackrestError(out, err)
 	}
 	switch kind {
 	case KindStanzaCreate:

@@ -180,7 +180,8 @@ async function planUpdate(query, body, title) {
 }
 
 // imageCell lists images with short digests; the full references are the title.
-function imageCell(refs) {
+function imageCell(all) {
+  const refs = [...new Set(all)];
   const td = el("td", refs.map((r) => r.replace(/@sha256:([0-9a-f]{12})[0-9a-f]+/, "@$1…")).join(", "));
   td.title = refs.join("\n");
   return td;
