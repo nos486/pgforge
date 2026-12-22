@@ -39,8 +39,13 @@ type Kernel struct {
 	OvercommitRatio  int `json:"overcommit_ratio"`
 }
 
+// minStrictRAMMB is an 8 GB server, less what its firmware and kernel keep.
+const minStrictRAMMB = 7000
+
 // ComputeKernel derives hugepages and overcommit from RAM, swap and
-// shared_buffers. overcommit_memory=2 is only for dedicated DB nodes (§5.2).
+// shared_buffers. overcommit_memory=2 is only for dedicated DB nodes (§5.2)
+// with at least minStrictRAMMB: on a smaller one the commit limit is below what
+// the containers reserve, and PostgreSQL cannot map its shared memory.
 func ComputeKernel(c *spec.Cluster, h Host, params map[string]string) Kernel {
 	k := Kernel{OvercommitMemory: 0}
 	s := h.Server
@@ -50,7 +55,7 @@ func ComputeKernel(c *spec.Cluster, h Host, params map[string]string) Kernel {
 			k.NrHugepages = int(math.Ceil(float64(sb) * 1.05 / HugePageSize))
 		}
 	}
-	if dedicatedDB && s.RAMMB > 0 {
+	if dedicatedDB && s.RAMMB >= minStrictRAMMB {
 		k.OvercommitMemory = 2
 		ram := float64(s.RAMMB)
 		huge := float64(k.NrHugepages*HugePageSize) / (1 << 20)
@@ -83,6 +88,8 @@ func Files(c *spec.Cluster, h Host) ([]render.File, Kernel, error) {
 	b.WriteString("# ---- memory ----\nvm.swappiness = 1\n")
 	if k.OvercommitMemory == 2 {
 		fmt.Fprintf(&b, "vm.overcommit_memory = 2\nvm.overcommit_ratio = %d\n", k.OvercommitRatio)
+	} else if s.Has(spec.RoleDB) && s.RAMMB > 0 && s.RAMMB < minStrictRAMMB {
+		b.WriteString("vm.overcommit_memory = 0\n") // resets a server that had 2
 	}
 	b.WriteString("vm.dirty_background_bytes = 67108864\nvm.dirty_bytes = 536870912\nvm.zone_reclaim_mode = 0\n")
 	fmt.Fprintf(&b, "vm.nr_hugepages = %d\nvm.max_map_count = 262144\n", k.NrHugepages)
