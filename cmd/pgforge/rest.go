@@ -127,6 +127,7 @@ var restCmds = []restCmd{
 	{Use: "gitops poll", Route: "POST /api/v1/gitops/poll"},
 	// Phase 3-4 features.
 	{Use: "overview", Route: "GET /api/v1/overview"},
+	{Use: "readiness", Route: "GET /api/v1/clusters/{name}/readiness"},
 	{Use: "template sync", Route: "GET /api/v1/templates/{tname}/sync"},
 	{Use: "template share", Route: "PUT /api/v1/templates/{tname}/shared"},
 	{Use: "template plan", Route: "POST /api/v1/templates/{tname}/plan"},

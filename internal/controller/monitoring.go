@@ -236,3 +236,37 @@ func (s *Server) writeAlerts(w http.ResponseWriter, r *http.Request, cluster str
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"alerts": l})
 }
+
+// alertRules counts the alert rules that vmalert has loaded for a cluster,
+// and how many of them are broken: never evaluated, or failing.
+func (s *Server) alertRules(ctx context.Context, cluster string) (total, broken int, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var res struct {
+		Data struct {
+			Groups []struct {
+				Rules []struct {
+					Type           string            `json:"type"`
+					Labels         map[string]string `json:"labels"`
+					LastError      string            `json:"lastError"`
+					LastEvaluation time.Time         `json:"lastEvaluation"`
+				} `json:"rules"`
+			} `json:"groups"`
+		} `json:"data"`
+	}
+	if err := getJSON(ctx, s.MonitoringURLs.rules()+"/api/v1/rules", &res); err != nil {
+		return 0, 0, err
+	}
+	for _, g := range res.Data.Groups {
+		for _, r := range g.Rules {
+			if r.Type != "alerting" || r.Labels["cluster"] != cluster {
+				continue
+			}
+			total++
+			if r.LastError != "" || r.LastEvaluation.IsZero() {
+				broken++
+			}
+		}
+	}
+	return total, broken, nil
+}

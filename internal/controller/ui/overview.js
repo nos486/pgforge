@@ -159,11 +159,12 @@ function renderOverview(res) {
     tr.appendChild(name);
     if (o.error) {
       const td = el("td", o.error, "err");
-      td.colSpan = 7;
+      td.colSpan = 8;
       tr.appendChild(td);
       return tr;
     }
     tr.appendChild(healthCell(o.health, res.live));
+    tr.appendChild(readinessCell(o));
     tr.appendChild(ovCell(String(o.pg_major), el("div", o.servers + " servers", "muted small")));
     tr.appendChild(versionCell(o));
     tr.appendChild(driftCell(o.drift));

@@ -11,7 +11,7 @@ const PAGES = {
   "c:queries": "Query insights", "c:config": "Configuration", "c:tuning": "Server settings", "c:databases": "Databases and users",
   "c:storage": "Storage and data lifetime",
   "c:nodes": "Nodes and components", "c:security": "Credentials and certificates",
-  "c:backups": "Backups and restore", "c:migration": "Migration", "c:hadr": "Failover and DR", "c:updates": "Updates and upgrades",
+  "c:readiness": "Production readiness", "c:backups": "Backups and restore", "c:migration": "Migration", "c:hadr": "Failover and DR", "c:updates": "Updates and upgrades",
   "c:history": "Jobs and versions",
 };
 let route = { scope: "f", page: "clusters", tab: "" };

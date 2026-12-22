@@ -70,6 +70,7 @@
       <a data-nav="c:security" data-detail>Credentials and certificates</a>
       <a data-nav="c:migration">Migration</a>
       <div class="cap">Protect</div>
+      <a data-nav="c:readiness">Production readiness</a>
       <a data-nav="c:backups">Backups and restore</a>
       <a data-nav="c:hadr" data-detail>Failover and DR</a>
       <a data-nav="c:updates">Updates and upgrades</a>
@@ -115,7 +116,7 @@
       </div>
       <div id="ovAttention" hidden></div>
       <table id="ovClusters">
-        <thead><tr><th>Cluster</th><th>Health</th><th>PostgreSQL</th><th>Version</th><th>Drift</th><th>Alerts</th><th>Jobs</th><th>Shared templates</th></tr></thead>
+        <thead><tr><th>Cluster</th><th>Health</th><th>Readiness</th><th>PostgreSQL</th><th>Version</th><th>Drift</th><th>Alerts</th><th>Jobs</th><th>Shared templates</th></tr></thead>
         <tbody></tbody>
       </table>
       <div id="ovShared" hidden>
@@ -290,6 +291,33 @@
         </div>
         <p id="tokOut"></p>
         <p id="acctMsg" class="muted"></p>
+    </section>
+
+    <section data-page="c:overview" id="readinessCard">
+      <div class="row">
+        <h2>Production readiness</h2>
+        <span class="spacer"></span>
+        <a id="rdCardLink"></a>
+      </div>
+      <p class="help">Whether this cluster can carry real work, and what stands in the way.</p>
+      <div id="rdCardVerdict" class="row"></div>
+      <ul id="rdCardItems" class="results"></ul>
+    </section>
+
+    <section data-page="c:readiness" id="readinessBox">
+      <div class="row">
+        <h2>Production readiness</h2>
+        <span class="spacer"></span>
+        <button id="rdRefresh" title="Read the servers again and repeat every check">Check again</button>
+      </div>
+      <p class="help">Everything a cluster needs before real users depend on it, checked for you. Work through the list from the top: each item says what happens without it and opens the page that fixes it. The check changes nothing. The score is 100 when every check passed; critical items weigh most.</p>
+      <div id="rdVerdict" class="row"></div>
+      <p id="rdMsg" class="muted"></p>
+      <div id="rdOpenItems"></div>
+      <details id="rdPassed" hidden>
+        <summary id="rdPassedCount"></summary>
+        <table><thead><tr><th>Result</th><th>Area</th><th>Check</th><th>What was found</th></tr></thead><tbody id="rdPassedRows"></tbody></table>
+      </details>
     </section>
 
     <section data-page="c:overview">
@@ -989,6 +1017,7 @@
 <script src="update.js"></script>
 <script src="registry.js"></script>
 <script src="overview.js"></script>
+<script src="readiness.js"></script>
 <script src="ctlstandby.js"></script>
 <script src="drills.js"></script>
 <script src="kit.js"></script>
