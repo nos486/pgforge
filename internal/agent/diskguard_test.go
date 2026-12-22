@@ -62,6 +62,9 @@ func TestDiskGuardPausesAndResumes(t *testing.T) {
 		t.Fatal("a database name with '=' reached psql as a connection string")
 	}
 	for _, c := range x.calls {
+		if strings.HasSuffix(c, "|"+timescaleSQL) {
+			continue // reads the catalog; names functions like drop_chunks
+		}
 		if strings.Contains(strings.ToLower(c), "delete") || strings.Contains(strings.ToLower(c), "drop") {
 			t.Fatalf("destructive statement: %s", c)
 		}
