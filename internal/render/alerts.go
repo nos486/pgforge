@@ -176,3 +176,29 @@ func checkAlerts(c *spec.Cluster) []spec.Finding {
 	}
 	return fs
 }
+
+func (d data) dbWhere(keep func(spec.Server) bool) []spec.Server {
+	var out []spec.Server
+	for _, s := range d.DB {
+		if keep(s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// Weak are the database servers behind a weak network. They are expected to
+// fall behind now and then, so only the alerts that need a person cover them.
+func (d data) Weak() []spec.Server {
+	return d.dbWhere(func(s spec.Server) bool { return s.WeakNetwork })
+}
+
+// Strong are the other database servers.
+func (d data) Strong() []spec.Server {
+	return d.dbWhere(func(s spec.Server) bool { return !s.WeakNetwork })
+}
+
+// Promotable are the database servers that may take over as primary.
+func (d data) Promotable() []spec.Server {
+	return d.dbWhere(func(s spec.Server) bool { return s.Promotable() })
+}

@@ -238,6 +238,14 @@ var funcs = template.FuncMap{
 		}
 		return strings.Join(out, "|")
 	},
+	// slots are the replication slot names Patroni gives these members.
+	"slots": func(ss []spec.Server) string {
+		var out []string
+		for _, s := range ss {
+			out = append(out, regexp.QuoteMeta(strings.NewReplacer("-", "_", ".", "_").Replace(strings.ToLower(s.Name))))
+		}
+		return strings.Join(out, "|")
+	},
 	"ips": func(ss []spec.Server) string {
 		var out []string
 		for _, s := range ss {

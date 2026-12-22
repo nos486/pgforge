@@ -134,7 +134,11 @@ func (d data) DRArchivePort() int {
 // SlotAlertBytes is the PgSlotRetainedBytes threshold: 80% of
 // max_slot_wal_keep_size, after which PostgreSQL invalidates the slot and
 // the DR site (or a replica) must be rebuilt. 0 when the size is unlimited.
-func (d data) SlotAlertBytes() int64 {
+func (d data) SlotAlertBytes() int64 { return d.SlotShare(80) }
+
+// SlotShare is a percentage of max_slot_wal_keep_size in bytes, 0 when the
+// size is unlimited.
+func (d data) SlotShare(percent int64) int64 {
 	params, err := ClusterParameters(d.C)
 	if err != nil {
 		return 0
@@ -147,7 +151,7 @@ func (d data) SlotAlertBytes() int64 {
 	if err != nil || b <= 0 {
 		return 0
 	}
-	return b / 10 * 8
+	return b / 100 * percent
 }
 
 // StandbyClusterConfig is the standby_cluster value for PATCH /config
