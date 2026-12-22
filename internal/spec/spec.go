@@ -64,6 +64,8 @@ type Server struct {
 	Firewall string `yaml:"firewall,omitempty" json:"firewall,omitempty"`
 	// Per-node PostgreSQL overrides (rendered into the local patroni.yml).
 	Overrides map[string]string `yaml:"overrides,omitempty" json:"overrides,omitempty"`
+	// PgBouncer holds the connection limits this server has of its own (tuning.go).
+	PgBouncer PoolLimits `yaml:"pgbouncer,omitempty" json:"pgbouncer,omitzero"`
 }
 
 // Has reports whether the server has role r.
@@ -504,7 +506,7 @@ func (c *Cluster) ApplyDefaults() {
 		im.PgBouncerExporter = "pgforge/pgbouncer-exporter:v0.12.1"
 	}
 	if c.Monitoring.ScrapeInterval == "" {
-		c.Monitoring.ScrapeInterval = "30s"
+		c.Monitoring.ScrapeInterval = "15s"
 	}
 	c.lokiDefaults()
 	c.repo2Defaults()
@@ -850,6 +852,7 @@ func (c *Cluster) Validate() []Finding {
 		add(Warning, "watchdog", "watchdog is off: split-brain protection relies on Patroni alone")
 	}
 	c.validateComponents(add)
+	c.validateTuning(add)
 	c.validateObjects(add)
 	c.validateChaos(add)
 	if _, err := window.ParseAll(c.Maintenance.Windows); err != nil {

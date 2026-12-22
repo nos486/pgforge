@@ -43,13 +43,12 @@ async function api(method, path, body, headers) {
   return data;
 }
 
+// reason returns the reason for the change being made. The shell (shell.js)
+// asks for it in a dialog when the action starts and repeats the click.
 function reason() {
-  const v = $("reason").value.trim();
-  if (!v) {
-    $("reason").focus();
-    throw new Error("Enter a reason for the change first.");
-  }
-  return v;
+  if (typeof reasonOnce === "string" && reasonOnce) return reasonOnce;
+  if (typeof askReason === "function") askReason();
+  throw new Error("Enter a reason for the change to continue.");
 }
 
 function report(msg, cls) {
@@ -65,7 +64,7 @@ async function loadClusters() {
   const keep = sel.value;
   sel.replaceChildren(...rows.map((c) => { const o = el("option", c.name); o.value = c.name; return o; }));
   if (rows.length === 0) {
-    report("No cluster stored yet. PUT a spec to /api/v1/clusters/{name} (the wizard comes later).");
+    report("No cluster yet. Use Add a cluster on the Clusters page.");
     return;
   }
   if (keep && rows.some((c) => c.name === keep)) sel.value = keep;
@@ -85,11 +84,13 @@ async function selectCluster(name) {
   if (typeof loadTemplates === "function") loadTemplates();
   if (typeof loadObjects === "function") loadObjects();
   if (typeof loadTimescale === "function") loadTimescale();
+  if (typeof loadMigration === "function") loadMigration();
   if (typeof loadUpgrade === "function") loadUpgrade();
   if (typeof loadDR === "function") loadDR();
   if (typeof loadActivity === "function") loadActivity();
   if (typeof loadPITR === "function") loadPITR();
   if (typeof loadNodes === "function") loadNodes();
+  if (typeof loadTuning === "function") loadTuning();
   if (typeof loadCorrelation === "function") loadCorrelation();
   if (typeof loadRotation === "function") loadRotation();
   if (typeof loadQueries === "function") loadQueries();
@@ -244,8 +245,8 @@ function changeSet() {
   return cs;
 }
 
-function showPlan(res) {
-  const out = $("planOut");
+// planView shows a plan in out and returns whether it must not be applied.
+function planView(res, out) {
   out.replaceChildren();
   const plan = res.plan;
   const t = el("table");
@@ -273,6 +274,11 @@ function showPlan(res) {
   const sandboxFailed = (res.sandbox || []).some((r) => !r.result.ok);
   const blocked = plan.problems.length > 0 || rep.blocked || plan.changes.length === 0 || sandboxFailed;
   if (plan.changes.length === 0) out.appendChild(el("p", "Nothing changes.", "muted"));
+  return blocked;
+}
+
+function showPlan(res) {
+  const blocked = planView(res, $("planOut"));
   plannedBase = res.base_version;
   $("cfgApplyBtn").disabled = blocked;
 }

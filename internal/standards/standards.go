@@ -45,7 +45,7 @@ func ComputeKernel(c *spec.Cluster, h Host, params map[string]string) Kernel {
 	k := Kernel{OvercommitMemory: 0}
 	s := h.Server
 	dedicatedDB := s.Has(spec.RoleDB) && !s.Has(spec.RoleController) && !s.Has(spec.RoleLB) && !s.Has(spec.RoleRepo)
-	if s.Has(spec.RoleDB) && params["huge_pages"] != "off" && s.RAMMB >= 32*1024 {
+	if s.Has(spec.RoleDB) && params["huge_pages"] != "off" && (s.RAMMB >= 32*1024 || params["huge_pages"] == "on") {
 		if sb, err := tune.ParseBytes(params["shared_buffers"], 8192); err == nil {
 			k.NrHugepages = int(math.Ceil(float64(sb) * 1.05 / HugePageSize))
 		}
@@ -66,7 +66,7 @@ func ComputeKernel(c *spec.Cluster, h Host, params map[string]string) Kernel {
 
 // Files renders the host files of one server.
 func Files(c *spec.Cluster, h Host) ([]render.File, Kernel, error) {
-	params, err := render.ClusterParameters(c)
+	params, err := render.ServerParameters(c, h.Server)
 	if err != nil {
 		return nil, Kernel{}, err
 	}

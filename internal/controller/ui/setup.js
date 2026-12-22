@@ -1,0 +1,307 @@
+"use strict";
+// First setup: name the servers, PGForge checks them and proposes a layout,
+// one review, then install with live progress. The ten-step wizard stays the
+// place for every detail; "Change the details" hands the layout over to it.
+const tokenKey = "pgforge.token";
+const formKey = "pgforge.setup.form";       // name, addresses, user: never the login secret
+const yamlKey = "pgforge.setup.yaml";       // a description edited in the wizard
+const wizardDraft = "pgforge.wizard.draft";
+const jobKey = "pgforge.setup.job";
+const $ = (id) => document.getElementById(id);
+
+const RUNS = { db: "Database", etcd: "Leader vote", lb: "Load balancer", repo: "Backups", controller: "This panel" };
+const RUNS_HELP = {
+  db: "PostgreSQL. One database server leads, the others follow.",
+  etcd: "A small service the cluster uses to agree on who leads. It needs an odd number of voters.",
+  lb: "Sends applications to the current leader and holds the address they connect to.",
+  repo: "Keeps the backups, away from the database servers.",
+  controller: "PGForge itself: the panel, monitoring and the image registry.",
+};
+
+let probed = [];        // answer of the last probe
+let proposal = null;    // { yaml, spec, notes, needs, report }
+let timer = null;
+
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text !== undefined && text !== null) e.textContent = String(text);
+  if (cls) e.className = cls;
+  return e;
+}
+
+async function api(method, path, body, headers) {
+  const h = Object.assign({ Authorization: "Bearer " + (sessionStorage.getItem(tokenKey) || "") }, headers || {});
+  const opt = { method, headers: h };
+  if (body !== undefined) { h["Content-Type"] = "application/json"; opt.body = typeof body === "string" ? body : JSON.stringify(body); }
+  const r = await fetch(path, opt);
+  const t = await r.text();
+  let d = null;
+  try { d = t ? JSON.parse(t) : null; } catch (e) { d = { error: t }; }
+  if (!r.ok) { const err = new Error((d && d.error) || r.statusText); err.data = d; err.status = r.status; throw err; }
+  return d;
+}
+
+function show(step) {
+  for (const n of [1, 2, 3]) $("step" + n).hidden = n !== step;
+  for (const li of $("setupSteps").children) li.classList.toggle("on", Number(li.dataset.step) === step);
+  window.scrollTo(0, 0);
+}
+
+function login() {
+  const key = $("suAuth").value === "key";
+  return { user: $("suUser").value.trim() || "root", port: Number($("suPort").value) || 22, key: key ? $("suKey").value : "", password: key ? "" : $("suPass").value };
+}
+function hasLogin() { const l = login(); return !!(l.key.trim() || l.password); }
+
+function addresses() { return $("suIPs").value.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean); }
+
+function saveForm() {
+  localStorage.setItem(formKey, JSON.stringify({ name: $("suName").value, ips: $("suIPs").value, user: $("suUser").value, auth: $("suAuth").value, port: $("suPort").value, vip: $("suVIP").value }));
+}
+function loadForm() {
+  try {
+    const f = JSON.parse(localStorage.getItem(formKey)) || {};
+    $("suName").value = f.name || ""; $("suIPs").value = f.ips || ""; $("suUser").value = f.user || "root";
+    $("suAuth").value = f.auth || "password"; $("suPort").value = f.port || 22; $("suVIP").value = f.vip || "";
+  } catch (e) { /* a broken draft is dropped */ }
+}
+function authFields() {
+  for (const n of document.querySelectorAll("[data-auth]")) n.hidden = n.dataset.auth !== $("suAuth").value;
+}
+
+// ---- step 1: check the servers -------------------------------------------------
+
+function ramText(mb) { return mb ? (mb >= 1024 ? Math.round(mb / 1024) + " GB" : mb + " MB") : ""; }
+
+function showProbe() {
+  const tb = $("probeTable").querySelector("tbody");
+  $("probeTable").hidden = probed.length === 0;
+  tb.replaceChildren(...probed.map((p) => {
+    const tr = el("tr");
+    tr.appendChild(el("td", p.ip));
+    tr.appendChild(el("td", (p.name || "") + (p.controller ? " (this panel)" : "")));
+    tr.appendChild(el("td", p.os || ""));
+    tr.appendChild(el("td", p.cpus || ""));
+    tr.appendChild(el("td", ramText(p.ram_mb)));
+    const res = el("td");
+    if (!p.ok) {
+      res.append(el("span", "cannot log in", "badge sev-critical"), el("div", p.error, "err small"));
+    } else if ((p.problems || []).length) {
+      res.appendChild(el("span", p.problems.length + " to fix first", "badge sev-warning"));
+      for (const c of p.problems) {
+        const d = el("div", c.title + ": " + c.detail, "small");
+        if (c.fix) d.append(el("br"), el("code", c.fix));
+        res.appendChild(d);
+      }
+    } else {
+      res.appendChild(el("span", "ready", "badge ok"));
+      if (p.warnings) res.appendChild(el("div", p.warnings + " thing(s) the setup will adjust or that are worth a look later", "muted small"));
+    }
+    tr.appendChild(res);
+    return tr;
+  }));
+}
+
+async function probe() {
+  const name = $("suName").value.trim();
+  const msg = $("probeMsg");
+  msg.className = "err";
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) { msg.textContent = "Give the cluster a name: lower case letters, digits and dashes."; $("suName").focus(); return; }
+  if (addresses().length === 0) { msg.textContent = "Add at least one server address."; $("suIPs").focus(); return; }
+  if (!hasLogin()) { msg.textContent = "Enter the password or the private key."; return; }
+  saveForm();
+  $("probeBtn").disabled = true;
+  msg.className = "muted";
+  msg.textContent = "Logging in to " + addresses().length + " server(s) and looking at them. This takes up to a minute.";
+  try {
+    const r = await api("POST", "/api/v1/setup/probe", { servers: addresses(), ssh: login() });
+    probed = r.servers;
+    showProbe();
+    const bad = probed.filter((p) => !p.ok || (p.problems || []).length);
+    if (bad.length) {
+      msg.className = "err";
+      msg.textContent = bad.length + " server(s) need attention. Fix what the table shows, then check again.";
+    } else if (!probed.some((p) => p.controller)) {
+      msg.className = "err";
+      msg.textContent = "None of these is the server this panel runs on. Add its address to the list, then check again.";
+    } else {
+      msg.textContent = "";
+      await propose(true);
+    }
+  } catch (e) {
+    msg.className = "err";
+    msg.textContent = e.message;
+  } finally {
+    $("probeBtn").disabled = false;
+  }
+}
+
+// ---- step 2: the proposal ------------------------------------------------------
+
+async function propose(open) {
+  const edited = localStorage.getItem(yamlKey);
+  try {
+    if (edited) {
+      const r = await api("POST", "/api/v1/preview", edited);
+      proposal = { yaml: r.yaml, spec: r.spec, report: r.report, needs: [], notes: ["This layout was changed in the detailed wizard."] };
+    } else {
+      proposal = await api("POST", "/api/v1/setup/propose", { name: $("suName").value.trim(), vip: $("suVIP").value.trim(), servers: probed.filter((p) => p.ok) });
+    }
+    showProposal();
+    if (open) show(2);
+  } catch (e) {
+    const m = open ? $("probeMsg") : $("reviewMsg");
+    m.className = "err";
+    m.textContent = e.message;
+  }
+}
+
+function showProposal() {
+  const p = proposal;
+  const lab = p.spec.profile === "lab";
+  $("vipBox").hidden = lab || !!localStorage.getItem(yamlKey);
+  $("layout").querySelector("tbody").replaceChildren(...p.spec.servers.map((s) => {
+    const tr = el("tr");
+    tr.appendChild(el("td", s.name));
+    tr.appendChild(el("td", s.ip));
+    tr.appendChild(el("td", [s.cpus ? s.cpus + " CPUs" : "", ramText(s.ram_mb)].filter(Boolean).join(", ")));
+    const td = el("td");
+    for (const r of s.roles) {
+      const b = el("span", RUNS[r] || r, "badge " + (r === "db" ? "leader" : ""));
+      b.title = RUNS_HELP[r] || "";
+      td.append(b, " ");
+    }
+    tr.appendChild(td);
+    return tr;
+  }));
+  $("notes").replaceChildren(...(p.notes || []).map((n) => el("li", n)));
+  const items = (p.report.findings || []).map((f) => ({ sev: f.severity, msg: f.message }))
+    .concat((p.report.params || []).map((x) => ({ sev: x.level, msg: x.message })));
+  const needsVIP = (p.needs || []).includes("vip");
+  const shown = items.filter((f) => !(needsVIP && /VIP/.test(f.msg)));
+  $("findHead").hidden = shown.length === 0;
+  $("suFindings").replaceChildren(...shown.map((f) => el("li", f.msg, f.sev === "blocker" ? "problem" : "warn")));
+  $("suYaml").textContent = p.yaml;
+  const m = $("reviewMsg");
+  m.className = "muted";
+  if (needsVIP) m.textContent = "Enter the address for applications to continue.";
+  else if ((p.needs || []).length) { m.className = "err"; m.textContent = "The servers are not in one network. Use Change the details to finish the layout by hand."; }
+  else if (p.exists) m.textContent = "A cluster with this name exists already; Install continues its setup.";
+  else m.textContent = "";
+  $("installBtn").disabled = p.report.blocked || (p.needs || []).length > 0;
+}
+
+// ---- step 3: install -----------------------------------------------------------
+
+async function install() {
+  const m = $("reviewMsg");
+  if (!hasLogin()) { show(1); $("probeMsg").className = "err"; $("probeMsg").textContent = "Enter the login again and check the servers; it is not kept after a reload."; return; }
+  const keys = {};
+  for (const p of probed) if (p.host_key) keys[p.ip] = p.host_key;
+  try {
+    $("installBtn").disabled = true;
+    const r = await api("POST", "/api/v1/setup/install", { yaml: proposal.yaml, ssh: login(), host_keys: keys });
+    sessionStorage.setItem(jobKey, JSON.stringify({ job: r.job, name: proposal.spec.name, servers: proposal.spec.servers.map((s) => s.name) }));
+    follow();
+  } catch (e) {
+    m.className = "err";
+    m.textContent = e.status === 409 ? "Another operation is running on this cluster. Wait for it, then try again." : e.message;
+    $("installBtn").disabled = false;
+  }
+}
+
+const PREPARE = ["connect", "prepare", "prerequisites", "standards", "certificates", "agent", "selinux-probe", "agent-verify"];
+
+function follow() {
+  const st = JSON.parse(sessionStorage.getItem(jobKey) || "null");
+  if (!st) return;
+  show(3);
+  $("retryBtn").hidden = true; $("back2").hidden = true; $("openCluster").hidden = true;
+  $("instTitle").textContent = "Installing " + st.name;
+  clearTimeout(timer);
+  const tick = async () => {
+    let j;
+    try { j = await api("GET", "/api/v1/jobs/" + st.job); }
+    catch (e) { $("instMsg").className = "err"; $("instMsg").textContent = e.message + ". The job is no longer known; look at the cluster in the panel."; $("back2").hidden = false; return; }
+    const per = {};
+    const later = [];
+    for (const e of j.events) {
+      if (e.node && PREPARE.includes(e.stage) && !later.length) (per[e.node] = per[e.node] || []).push(e);
+      else later.push(e);
+    }
+    $("instServers").querySelector("tbody").replaceChildren(...st.servers.map((name) => {
+      const ev = per[name] || [];
+      const last = ev[ev.length - 1];
+      const failed = ev.some((e) => e.status === "failed");
+      const done = ev.some((e) => (e.stage === "agent-verify" && e.status === "ok") || e.stage === "prepare");
+      const tr = el("tr");
+      tr.appendChild(el("td", name));
+      const s = el("td");
+      s.appendChild(el("span", failed ? "failed" : done ? "ready" : !j.running ? "not finished" : last ? "working" : "waiting", "badge " + (failed ? "sev-critical" : done ? "ok" : last && j.running ? "update" : "")));
+      tr.appendChild(s);
+      const d = el("td");
+      for (const e of failed ? ev.filter((x) => x.status === "failed") : last ? [last] : []) d.appendChild(el("div", e.stage + ": " + (e.detail || e.status), e.status === "failed" ? "err small" : "muted small"));
+      tr.appendChild(d);
+      return tr;
+    }));
+    $("instEvents").querySelector("tbody").replaceChildren(...later.map((e) => {
+      const tr = el("tr");
+      tr.appendChild(el("td", new Date(e.time).toLocaleTimeString()));
+      tr.appendChild(el("td", e.stage));
+      tr.appendChild(el("td", e.node || ""));
+      tr.appendChild(el("td", e.status, e.status === "failed" ? "err" : (e.status === "ok" ? "ok" : "")));
+      tr.appendChild(el("td", e.detail || ""));
+      return tr;
+    }));
+    const m = $("instMsg");
+    if (j.running) {
+      m.className = "muted";
+      m.textContent = later.length ? "Installing and starting the services." : "Preparing the servers.";
+      timer = setTimeout(tick, 2000);
+      return;
+    }
+    if (j.error) {
+      m.className = "err";
+      m.textContent = "The setup stopped: " + j.error + ". Nothing is lost: fix the cause and press Try again, and the setup continues where it stopped.";
+      $("retryBtn").hidden = false; $("back2").hidden = false;
+    } else {
+      m.className = "ok";
+      m.textContent = "The cluster is installed" + (j.primary ? " and " + j.primary + " leads" : "") + ".";
+      $("instTitle").textContent = st.name + " is ready";
+      $("openCluster").href = "./#/c/" + encodeURIComponent(st.name) + "/overview";
+      $("openCluster").hidden = false;
+      localStorage.removeItem(formKey); localStorage.removeItem(yamlKey); sessionStorage.removeItem(jobKey);
+    }
+  };
+  tick();
+}
+
+// ---- wiring --------------------------------------------------------------------
+
+$("suAuth").addEventListener("change", authFields);
+$("probeBtn").addEventListener("click", probe);
+$("back1").addEventListener("click", () => show(1));
+$("back2").addEventListener("click", () => { sessionStorage.removeItem(jobKey); show(proposal ? 2 : 1); });
+$("installBtn").addEventListener("click", install);
+$("retryBtn").addEventListener("click", () => {
+  if (!proposal || !hasLogin()) { sessionStorage.removeItem(jobKey); show(1); $("probeMsg").className = "err"; $("probeMsg").textContent = "Enter the login again and check the servers; then Install continues the setup."; return; }
+  install();
+});
+$("suVIP").addEventListener("input", () => { saveForm(); clearTimeout(timer); timer = setTimeout(() => propose(false), 500); });
+$("dropEdited").addEventListener("click", () => { localStorage.removeItem(yamlKey); $("editedBox").hidden = true; });
+$("toWizard").addEventListener("click", () => {
+  if (!proposal) return;
+  localStorage.setItem(wizardDraft, JSON.stringify(proposal.spec));
+  location.href = "wizard.html?from=setup";
+});
+
+(async () => {
+  try { await api("GET", "/api/v1/clusters"); }
+  catch (e) { $("needLogin").hidden = false; return; }
+  document.body.classList.toggle("simple", localStorage.getItem("pgforge.view") !== "detailed");
+  loadForm();
+  authFields();
+  $("editedBox").hidden = !localStorage.getItem(yamlKey);
+  if (sessionStorage.getItem(jobKey)) follow();
+  else show(1);
+})();

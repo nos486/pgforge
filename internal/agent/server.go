@@ -15,8 +15,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/nos486/pgforge/internal/correlate"
@@ -50,7 +48,9 @@ type Server struct {
 	// Vault keeps controller backups and desired states (nil: DefaultVaultDir).
 	Vault *ControllerVault
 	// Chaos injects and undoes failover drill faults (chaos.go).
-	Chaos   *Chaos
+	Chaos *Chaos
+	// Monitor collects the metrics no exporter has.
+	Monitor *Monitor
 	Upgrade *Upgrade
 	// Epoch fences older controllers (nil: no fencing).
 	Epoch *EpochGuard
@@ -164,8 +164,8 @@ func (s *Server) Handler() http.Handler {
 			root = s.Files.Root
 		}
 		s.WriteMetrics(w, root, time.Now())
-		if _, err := os.Stat(filepath.Join(root, "app/postgres/docker-compose.yml")); err == nil && s.Ops != nil {
-			s.Ops.WriteSlotMetrics(r.Context(), w) // database nodes only
+		if s.Monitor != nil {
+			s.Monitor.WriteMetrics(w)
 		}
 	})
 	mux.HandleFunc("POST /v1/monitoring/reload", func(w http.ResponseWriter, r *http.Request) {
@@ -207,6 +207,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/pgbouncer/reload", func(w http.ResponseWriter, r *http.Request) {
 		s.reply(w, r, "pgbouncer reloaded", map[string]bool{"reloaded": true}, s.Ops.ReloadPgBouncer(r.Context()))
 	})
+	mux.HandleFunc("POST /v1/host/memory", s.setHostMemory)
 	mux.HandleFunc("POST /v1/pg/sandbox", func(w http.ResponseWriter, r *http.Request) {
 		var req SandboxRequest
 		if err := decode(r, &req); err != nil {
@@ -275,6 +276,7 @@ func (s *Server) Handler() http.Handler {
 	s.queryRoutes(mux)
 	s.drRoutes(mux)
 	s.chaosRoutes(mux)
+	s.migrateRoutes(mux)
 	if s.Epoch != nil {
 		s.epochRoutes(mux)
 		return requireController(s.Epoch.wrap(mux, s.Log))

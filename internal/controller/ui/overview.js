@@ -99,7 +99,38 @@ async function pickCluster(name) {
   $("cluster").value = name;
   await selectCluster(name);
   for (const tr of $("ovClusters").querySelector("tbody").children) tr.classList.toggle("current", tr.dataset.name === name);
-  $("clusterNav").scrollIntoView({ behavior: "smooth", block: "start" });
+  if (typeof go === "function") go("c:overview", "", name);
+}
+
+// attention lists what needs a person, worst first, above the cluster table.
+function attention(clusters) {
+  const rows = [];
+  const add = (rank, cls, word, name, text) => rows.push({ rank, cls, word, name, text });
+  for (const o of clusters) {
+    if (o.error) { add(0, "h-down", "error", o.name, o.error); continue; }
+    const h = o.health;
+    if (h.status === "down") add(0, "h-down", "down", o.name, h.running + " of " + h.expected + " members running");
+    else if (h.status === "degraded") add(1, "h-degraded", "degraded", o.name, h.running + " of " + h.expected + " members running" + (h.leader ? ", leader " + h.leader : ""));
+    else if (h.status === "unknown") add(1, "h-unknown", "unknown", o.name, h.error || "the cluster does not answer");
+    if (o.alerts && o.alerts.firing) add(o.alerts.critical ? 0 : 2, o.alerts.critical ? "sev-critical" : "sev-warning", o.alerts.firing + " firing", o.name, o.alerts.critical ? o.alerts.critical + " critical alert(s)" : "alerts are firing");
+    if (o.applied_version && o.applied_version < o.version) add(3, "pending", "not applied", o.name, "version v" + o.version + " is stored, the nodes run v" + o.applied_version);
+    if (o.drift && o.drift.items) add(3, "differs", "drift", o.name, o.drift.items + " item(s) differ from the desired state");
+    if (o.jobs && o.jobs.approvals) add(3, "pending", "approval", o.name, o.jobs.approvals + " operation(s) wait for approval");
+  }
+  rows.sort((a, b) => a.rank - b.rank);
+  const box = $("ovAttention");
+  box.hidden = rows.length === 0;
+  box.replaceChildren(...rows.map((r) => {
+    const d = el("div");
+    d.appendChild(badge(r.word, r.cls));
+    const what = el("span", null, "what");
+    what.append(el("b", r.name), " · " + r.text);
+    d.appendChild(what);
+    const b = el("button", "Open cluster");
+    b.addEventListener("click", () => pickCluster(r.name));
+    d.appendChild(b);
+    return d;
+  }));
 }
 
 function renderOverview(res) {
@@ -113,13 +144,16 @@ function renderOverview(res) {
   if (s.not_applied) sum.appendChild(badge(s.not_applied + " not applied", "pending"));
   $("ovAt").textContent = (res.live ? "read " : "stored state, reading live... ") + new Date(res.generated_at).toLocaleTimeString();
 
+  attention(res.clusters);
+  $("ovEmpty").hidden = res.clusters.length > 0;
+  $("ovClusters").hidden = res.clusters.length === 0;
   const tb = $("ovClusters").querySelector("tbody");
   tb.replaceChildren(...res.clusters.map((o) => {
     const tr = el("tr");
     tr.dataset.name = o.name;
     if (cluster && cluster.name === o.name) tr.className = "current";
     const name = el("td", o.name, "pick");
-    name.title = "Open " + o.name + " below";
+    name.title = "Open " + o.name;
     name.addEventListener("click", () => pickCluster(o.name));
     tr.appendChild(name);
     if (o.error) {

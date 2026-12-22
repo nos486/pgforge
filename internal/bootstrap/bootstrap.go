@@ -83,6 +83,10 @@ type Result struct {
 // and the watchdog (it fails if they cannot be loaded).
 var fixedByStandards = map[string]bool{"time.skew": true, "kernel.modules": true, "kernel.watchdog": true}
 
+// FixedByStandards reports whether the Standards step repairs a failed doctor
+// check by itself, so it does not hold a bootstrap back.
+func FixedByStandards(id string) bool { return fixedByStandards[id] }
+
 // ErrNotReady is returned when required prerequisites fail and Force is off.
 var ErrNotReady = errors.New("bootstrap: server is not ready; fix the failed prerequisites or rerun with force")
 
