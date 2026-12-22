@@ -100,7 +100,7 @@ Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer 
 | `POST /api/v1/validate` | Check a spec (YAML/JSON): topology rules, parameters, memory bar |
 | `GET /api/v1/write-load?range=24h` | Write distribution: WAL, rows and size of every database per cluster, how busy each primary is (disk, CPU) and a conclusion. In the panel under Fleet when there are two or more clusters |
 | `POST /api/v1/preview` | Wizard review: validation, spec with defaults, YAML, rendered files per node, DCS patch and ports, without storing anything |
-| `PUT /api/v1/clusters/{name}` | Store a new desired-state version; `If-Match: <base version>` and `X-PGForge-Reason` are required. Clusters may share only their controller server, and only one of them may have more roles there (such as `repo`): any other shared server, or a VIP in use by another cluster, is a blocker |
+| `PUT /api/v1/clusters/{name}` | Store a new desired-state version; `If-Match: <base version>` and `X-PGForge-Reason` are required. Clusters may share only their controller server, and no other role may be there for two of them, except `repo` with `backup.own_instance`: any other shared server, or a VIP in use by another cluster, is a blocker |
 | `GET /api/v1/clusters/{name}/plan` | Plan: rendered files per node (hash, owner, mode, required secrets) and the `PATCH /config` body |
 | `GET /api/v1/clusters/{name}/history` | Version history |
 | `GET /api/v1/clusters/{name}/diff` | Rendered-file diff between two versions (`?from=&to=`, default the current one and the one before) with the rollout action of each file, plus the Patroni DCS patch |
@@ -296,6 +296,23 @@ Apply renders and starts:
 - On every server, `/app/alloy` (`alloy` compose project): Grafana Alloy tails the role's `/app/*/logs` directories and the containers' json-file logs (read-only mounts, `DAC_READ_SEARCH` only) and pushes to Loki with a `log-shipper` client certificate. Labels: `cluster`, `host`, `component` (the `/app` directory, or `docker` with `container_id`), `filename`, and `level` for PostgreSQL.
 
 Each compose file carries a hash of its configuration, so a configuration change recreates the container. Turning Loki off again stops rendering the files but leaves the containers running until they are removed by hand. Query Loki with any client that presents a certificate from the internal CA (for example Grafana).
+
+### Backups of several clusters on one controller server
+
+The first setup keeps the backups on the controller server for most sizes. A second cluster there
+gets a pgBackRest instance of its own: `/app/pgbackrest-repo-<cluster>` with its own container,
+certificates, encryption key, schedule, history and port, so an update or a full schedule of one
+cluster does not touch the other. The panel's setup chooses this by itself. In `cluster.yaml`:
+
+```yaml
+network:
+  ports: {pgbackrest: 8433}   # any free port on the controller server
+backup:
+  own_instance: true          # fixed once the cluster exists
+```
+
+The clusters still share the disk of that server: plan for the sum of their backups. In the
+runbooks, read `pgbackrest-repo-<cluster>` for the `pgbackrest` container of such a cluster.
 
 ### Second backup repository (optional)
 

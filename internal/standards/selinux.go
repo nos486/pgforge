@@ -64,7 +64,7 @@ func selinuxScript(c *spec.Cluster, h Host) string {
 
 	b.WriteString("\n# ---- SELinux booleans: only for storage that cannot carry labels ----\n")
 	var dirs []string
-	for _, d := range appDirs(s) {
+	for _, d := range appDirs(c, s) {
 		if strings.Contains(d.path, "/data") {
 			dirs = append(dirs, d.path)
 		}
@@ -90,9 +90,9 @@ func firewalldScript(c *spec.Cluster, s spec.Server) string {
 // on the node: a throwaway container (container_t, no network) writes to every
 // service directory under /app, then the audit log is searched for container
 // denials. Any denial fails the bootstrap with the AVC lines.
-func SELinuxProbe(s spec.Server, image string) string {
+func SELinuxProbe(c *spec.Cluster, s spec.Server, image string) string {
 	var mounts, paths []string
-	for _, d := range appDirs(s) {
+	for _, d := range appDirs(c, s) {
 		if d.uid == 0 {
 			continue // Docker's data-root, the agent and keepalived: not written by confined containers
 		}

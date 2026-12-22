@@ -113,7 +113,7 @@ func run() error {
 		_ = hs.Shutdown(sctx)
 	}()
 	// The schedule exists only on the repository host; elsewhere Tick is a no-op.
-	go srv.Backup.Loop(ctx)
+	go srv.BackupLoop(ctx)
 	// The disk guard works without the controller (plan §11.8).
 	go srv.Guard.Loop(ctx, 30*time.Second)
 	go srv.Slots.Loop(ctx, 30*time.Second)

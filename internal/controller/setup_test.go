@@ -54,24 +54,43 @@ func TestProposeValid(t *testing.T) {
 	}
 }
 
-// A second cluster leaves the controller server to the first one.
+// A second cluster shares the controller server and keeps its backups there
+// in a repository of its own.
 func TestProposeBesideAnotherCluster(t *testing.T) {
-	for n := 0; n <= 9; n++ {
-		p, err := Propose(SetupRequest{Name: "second", Servers: setupServers(n), VIP: "10.10.0.100", ControllerUsedBy: "main"})
-		if n < 2 {
-			if err == nil || !strings.Contains(err.Error(), "at least two servers") {
-				t.Errorf("n=%d: %v", n, err)
-			}
-			continue
+	shared := func(ports []int, roles ...spec.Role) *SharedController {
+		s := &SharedController{Clusters: []string{"main"}, Roles: map[spec.Role]bool{spec.RoleController: true}, BackupPorts: map[int]bool{}}
+		for _, r := range roles {
+			s.Roles[r] = true
 		}
+		for _, p := range ports {
+			s.BackupPorts[p] = true
+		}
+		return s
+	}
+	for n := 1; n <= 9; n++ {
+		p, err := Propose(SetupRequest{Name: "third", Servers: setupServers(n), VIP: "10.10.0.100", Shared: shared([]int{8432, 8433}, spec.RoleRepo)})
 		if err != nil {
 			t.Fatalf("n=%d: %v", n, err)
 		}
 		if fs := p.Spec.Validate(); spec.Blocked(fs) {
 			t.Errorf("n=%d: %v", n, fs)
 		}
-		if len(p.Spec.Servers) != n+1 || len(p.Spec.With(spec.RoleRepo)) != 1 || !onlyController(p.Spec.With(spec.RoleController)[0]) {
-			t.Errorf("n=%d: %+v", n, p.Spec.Servers)
+		onCtl := p.Spec.With(spec.RoleRepo)[0].Has(spec.RoleController)
+		if p.Spec.Backup.OwnInstance != onCtl || (p.Spec.Network.Ports.PgBackRest == 8434) != onCtl {
+			t.Errorf("n=%d: own instance %v on port %d", n, p.Spec.Backup.OwnInstance, p.Spec.Network.Ports.PgBackRest)
+		}
+	}
+	for name, x := range map[string]struct {
+		n    int
+		s    *SharedController
+		want string
+	}{
+		"no server for the database": {0, shared(nil), "at least one server"},
+		"the vote is taken":          {2, shared(nil, spec.RoleEtcd), "one small server"},
+		"their database is there":    {3, shared(nil, spec.RoleDB), "move that database"},
+	} {
+		if _, err := Propose(SetupRequest{Name: "second", Servers: setupServers(x.n), VIP: "10.10.0.100", Shared: x.s}); err == nil || !strings.Contains(err.Error(), x.want) {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }
@@ -90,9 +109,8 @@ func TestSetupSecondCluster(t *testing.T) {
 	for i := range servers[1:] {
 		servers[i+1].IP = fmt.Sprintf("10.10.0.%d", 31+i)
 	}
-	for name, want := range map[string]bool{"main": true, "second": false} { // controller also holds backups
-		in := SetupRequest{Name: name, Servers: servers, VIP: "10.10.0.101"}
-		body, _ := json.Marshal(in)
+	for name, own := range map[string]bool{"main": false, "second": true} {
+		body, _ := json.Marshal(SetupRequest{Name: name, Servers: servers, VIP: "10.10.0.101"})
 		resp, out := req(t, "POST", ts.URL+"/api/v1/setup/propose", body, nil)
 		if resp.StatusCode != 200 {
 			t.Fatalf("%s: %d %v", name, resp.StatusCode, out)
@@ -100,8 +118,9 @@ func TestSetupSecondCluster(t *testing.T) {
 		if out["report"].(map[string]any)["blocked"] == true {
 			t.Errorf("%s: blocked: %v", name, out["report"])
 		}
-		if got := strings.Contains(out["yaml"].(string), "- controller\n        - repo"); got != want {
-			t.Errorf("%s: repository on the controller: %v\n%s", name, got, out["yaml"])
+		y := out["yaml"].(string)
+		if !strings.Contains(y, "- controller\n        - repo") || strings.Contains(y, "own_instance: true") != own || strings.Contains(y, "pgbackrest: 8433") != own {
+			t.Errorf("%s: want its own repository: %v\n%s", name, own, y)
 		}
 	}
 }

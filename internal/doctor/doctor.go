@@ -614,7 +614,7 @@ func (c *collector) conflictChecks() {
 	known := map[string]bool{"postgres": true, "pgbackrest": true, "etcd": true, "pgbouncer": true, "haproxy": true, "keepalived": true, "exporters": true, "pgforge-agent": true, "docker": true, "pgforge": true, "registry": true, "chrony": true, "victoriametrics": true, "vmalert": true, "alertmanager": true, "grafana": true, "loki": true, "alloy": true, "minio": true, "lost+found": true}
 	if err == nil {
 		for _, e := range ents {
-			if !known[e.Name()] {
+			if !known[e.Name()] && !strings.HasPrefix(e.Name(), "pgbackrest-repo-") {
 				foreign = append(foreign, e.Name())
 			}
 		}

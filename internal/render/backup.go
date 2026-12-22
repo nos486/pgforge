@@ -10,6 +10,14 @@ import (
 // BackupJobPath is where the repository host's agent reads its schedule.
 const BackupJobPath = "/app/pgforge-agent/config/backup.json"
 
+// BackupJobFile is the schedule of one pgBackRest instance.
+func BackupJobFile(instance string) string {
+	if instance == "" {
+		return BackupJobPath
+	}
+	return "/app/pgforge-agent/config/backup-" + instance + ".json"
+}
+
 // BackupJobSpec is the schedule and context the agent on the repository host
 // needs to run pgBackRest on its own (plan §8 step 7: schedules live on the
 // agent, so backups continue while the controller is down).

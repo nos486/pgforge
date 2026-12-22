@@ -1,9 +1,9 @@
 # Rendered by PGForge: pgBackRest repository host (TLS server, no SSH).
-name: pgbackrest
+name: {{ .C.RepoProject }}
 services:
   pgbackrest:
     image: {{ .Image .C.Images.Postgres }}
-    container_name: pgbackrest
+    container_name: {{ .C.RepoProject }}
     network_mode: host
     user: "999:999"
     command: ["pgbackrest", "server"]

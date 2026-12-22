@@ -18,9 +18,14 @@ import (
 // /app/*/config/certs (plan §12: BackupLastSuccessAge, BackupFailed,
 // RestoreTestStale, CertExpiresSoon).
 func (s *Server) WriteMetrics(w io.Writer, root string, now time.Time) {
+	s.writeMetrics(w, root, now, true)
+}
+
+// writeMetrics leaves the backups out when they are another cluster's.
+func (s *Server) writeMetrics(w io.Writer, root string, now time.Time, backups bool) {
 	fmt.Fprintf(w, "# HELP pgforge_agent_info Agent build information.\n# TYPE pgforge_agent_info gauge\npgforge_agent_info{version=%q} 1\n", s.Version)
 
-	if s.Backup != nil {
+	if s.Backup != nil && backups {
 		st := s.Backup.Status(now)
 		// repo="1" holds repo1's backups and the operations that are not
 		// per repository; repo="2" the backups on backup.repo2.
@@ -66,7 +71,11 @@ func (s *Server) WriteMetrics(w io.Writer, root string, now time.Time) {
 		}
 		fmt.Fprintf(w, "# HELP pgforge_backup_running 1 while a pgBackRest operation runs.\n# TYPE pgforge_backup_running gauge\npgforge_backup_running %d\n", running)
 	}
-	writeRepoFS(w, root, statfs)
+	repo := ""
+	if s.Backup != nil && backups {
+		repo = s.Backup.dir() + "/data/repo"
+	}
+	writeRepoFS(w, root, repo, statfs)
 
 	if s.Guard != nil {
 		s.Guard.WriteMetrics(w)
@@ -137,22 +146,19 @@ func (o *Ops) ReloadMonitoring(ctx context.Context) ([]string, error) {
 	return done, nil
 }
 
-// repoDirs are the repository data directories by repository: repo1 on the
-// repository host, MinIO's data (repo2) on the minio server.
-var repoDirs = []struct{ repo, dir string }{
-	{"1", "/app/pgbackrest/data/repo"},
-	{"2", "/app/minio/data"},
-}
-
 // writeRepoFS reports the filesystem of each repository directory on this
-// host, for the RepoDiskUsage alerts (plan §11.18).
-func writeRepoFS(w io.Writer, root string, stat func(string) (FSUsage, error)) {
+// host, for the RepoDiskUsage alerts (plan §11.18): repo1 in the directory
+// repo1 ("" when there is none to report), MinIO's data (repo2) on its server.
+func writeRepoFS(w io.Writer, root, repo1 string, stat func(string) (FSUsage, error)) {
 	type row struct {
 		repo string
 		u    FSUsage
 	}
 	var rows []row
-	for _, d := range repoDirs {
+	for _, d := range []struct{ repo, dir string }{{"1", repo1}, {"2", "/app/minio/data"}} {
+		if d.dir == "" {
+			continue
+		}
 		p := filepath.Join(root, d.dir)
 		if fi, err := os.Stat(p); err != nil || !fi.IsDir() {
 			continue

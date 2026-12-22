@@ -25,7 +25,7 @@ var dataDirs = map[string]string{
 // ComposeDown runs "docker compose down" for an allow-listed project and,
 // when asked, empties its data directory (the directory itself stays).
 func (o *Ops) ComposeDown(ctx context.Context, r ComposeDownRequest) error {
-	if !Projects[r.Project] {
+	if !ManagedProject(r.Project) {
 		return fmt.Errorf("project %q is not managed by PGForge", r.Project)
 	}
 	dir, wipable := dataDirs[r.Project]

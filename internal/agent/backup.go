@@ -15,6 +15,7 @@ import (
 
 	"github.com/nos486/pgforge/internal/cron"
 	"github.com/nos486/pgforge/internal/render"
+	"github.com/nos486/pgforge/internal/spec"
 )
 
 // Backup runs pgBackRest on the repository host: on the controller's
@@ -28,6 +29,9 @@ type Backup struct {
 	// Hold, when it returns true, skips the scheduled restore test (the
 	// disk guard is engaged).
 	Hold func() bool
+	// Instance is the cluster whose own pgBackRest instance this is; "" is
+	// the host's first one (spec.Backup.OwnInstance).
+	Instance string
 
 	mu      sync.Mutex
 	running string
@@ -49,7 +53,6 @@ const (
 )
 
 const (
-	restoreDir       = "/app/pgbackrest/data/restore-test"
 	restoreContainer = "pgforge-restore-test"
 	backupStatePath  = "/app/pgforge-agent/data/backup-state.json"
 )
@@ -93,10 +96,25 @@ var ErrNoRepo2 = errors.New("this cluster has no second repository (backup.repo2
 // ErrBusy means another pgBackRest operation is running.
 var ErrBusy = errors.New("another backup operation is running")
 
+// project is the instance's container, dir its directory under /app.
+func (b *Backup) project() string { return spec.RepoProject(b.Instance) }
+func (b *Backup) dir() string     { return "/app/" + b.project() }
+
+// own makes a container name or a state file the instance's own.
+func (b *Backup) own(name string) string {
+	if b.Instance == "" {
+		return name
+	}
+	if s, ok := strings.CutSuffix(name, ".json"); ok {
+		return s + "-" + b.Instance + ".json"
+	}
+	return name + "-" + b.Instance
+}
+
 func (b *Backup) path(p string) string { return filepath.Join(b.Root, p) }
 
 func (b *Backup) job() (*render.BackupJobSpec, error) {
-	raw, err := os.ReadFile(b.path(render.BackupJobPath))
+	raw, err := os.ReadFile(b.path(render.BackupJobFile(b.Instance)))
 	if err != nil {
 		return nil, fmt.Errorf("no backup schedule on this node: %w", err)
 	}
@@ -116,7 +134,7 @@ func (b *Backup) loadState() {
 	}
 	b.loaded = true
 	b.state.Last = map[string]*BackupRun{}
-	if raw, err := os.ReadFile(b.path(backupStatePath)); err == nil {
+	if raw, err := os.ReadFile(b.path(b.own(backupStatePath))); err == nil {
 		_ = json.Unmarshal(raw, &b.state)
 		if b.state.Last == nil {
 			b.state.Last = map[string]*BackupRun{}
@@ -130,7 +148,7 @@ func (b *Backup) loadState() {
 
 func (b *Backup) saveState() {
 	raw, _ := json.MarshalIndent(b.state, "", "  ")
-	p := b.path(backupStatePath)
+	p := b.path(b.own(backupStatePath))
 	_ = os.MkdirAll(filepath.Dir(p), 0o750)
 	tmp := p + ".tmp"
 	if os.WriteFile(tmp, raw, 0o640) == nil {
@@ -312,7 +330,7 @@ func withPgbackrestError(out string, err error) error {
 
 func (b *Backup) do(ctx context.Context, j *render.BackupJobSpec, kind string, repo int) (string, error) {
 	pgbr := func(args ...string) (string, error) {
-		full := []string{"exec", "pgbackrest", "pgbackrest", "--stanza=" + j.Stanza}
+		full := []string{"exec", b.project(), "pgbackrest", "--stanza=" + j.Stanza}
 		if repo > 0 {
 			full = append(full, "--repo="+strconv.Itoa(repo))
 		}
@@ -375,7 +393,7 @@ func (b *Backup) InfoRepo(ctx context.Context, repo int) (json.RawMessage, error
 	if err != nil {
 		return nil, err
 	}
-	args := []string{"exec", "pgbackrest", "pgbackrest", "--stanza=" + j.Stanza, "--output=json"}
+	args := []string{"exec", b.project(), "pgbackrest", "--stanza=" + j.Stanza, "--output=json"}
 	if repo > 0 {
 		args = append(args, "--repo="+strconv.Itoa(repo))
 	}
@@ -396,6 +414,7 @@ func (b *Backup) InfoRepo(ctx context.Context, repo int) (json.RawMessage, error
 func (b *Backup) restoreTest(ctx context.Context, j *render.BackupJobSpec) (string, error) {
 	var log strings.Builder
 	step := func(format string, a ...any) { fmt.Fprintf(&log, format+"\n", a...) }
+	restoreDir, restoreContainer := b.dir()+"/data/restore-test", b.own(restoreContainer)
 	dir := b.path(restoreDir)
 	cleanup := func() {
 		_, _ = b.X.Exec(context.Background(), "docker", "rm", "-f", restoreContainer)
@@ -414,8 +433,8 @@ func (b *Backup) restoreTest(ctx context.Context, j *render.BackupJobSpec) (stri
 		_ = os.Chown(p, 999, 999)
 	}
 	mounts := []string{
-		"-v", "/app/pgbackrest/config/restore-test.conf:/etc/pgbackrest/pgbackrest.conf:ro",
-		"-v", "/app/pgbackrest/data/repo:" + j.RepoPath + ":ro",
+		"-v", b.dir() + "/config/restore-test.conf:/etc/pgbackrest/pgbackrest.conf:ro",
+		"-v", b.dir() + "/data/repo:" + j.RepoPath + ":ro",
 		"-v", restoreDir + ":/restore",
 	}
 	repo := []string{}
@@ -506,19 +525,5 @@ func (b *Backup) Tick(t time.Time) {
 			return
 		}
 		start(KindRestoreTest)
-	}
-}
-
-// Loop calls Tick at the start of every minute until ctx ends.
-func (b *Backup) Loop(ctx context.Context) {
-	for {
-		now := time.Now()
-		next := now.Truncate(time.Minute).Add(time.Minute)
-		select {
-		case <-ctx.Done():
-			return
-		case t := <-time.After(next.Sub(now)):
-			b.Tick(t)
-		}
 	}
 }

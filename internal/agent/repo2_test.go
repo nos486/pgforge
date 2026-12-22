@@ -124,7 +124,7 @@ func TestSignS3(t *testing.T) {
 
 func writeConf(t *testing.T, root, body string) {
 	t.Helper()
-	p := filepath.Join(root, pgbackrestConfPath)
+	p := filepath.Join(root, "app/pgbackrest", pgbackrestConfPath)
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestEnsureBucket(t *testing.T) {
 	writeConf(t, root, "[global]\nrepo1-path=/x\nrepo2-type=s3\nrepo2-s3-endpoint="+host+"\nrepo2-storage-port="+port+
 		"\nrepo2-s3-bucket=pgbackrest\nrepo2-s3-region=us-east-1\nrepo2-s3-uri-style=path\nrepo2-s3-key=k\nrepo2-s3-key-secret=s\n"+
 		"repo2-storage-ca-file=/etc/pgbackrest/certs/ca.crt\n\n[pgf-main]\nrepo2-type=ignored\n")
-	r, err := readRepo2(root)
+	r, err := readRepo2(root, "/app/pgbackrest")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestEnsureBucket(t *testing.T) {
 	}
 	// No repo2 in the configuration.
 	writeConf(t, root, "[global]\nrepo1-path=/x\n")
-	if _, err := readRepo2(root); err != ErrNoRepo2 {
+	if _, err := readRepo2(root, "/app/pgbackrest"); err != ErrNoRepo2 {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -236,7 +236,7 @@ func TestRepoFSMetrics(t *testing.T) {
 	root := t.TempDir()
 	_ = os.MkdirAll(filepath.Join(root, "app/minio/data"), 0o755)
 	var sb strings.Builder
-	writeRepoFS(&sb, root, func(string) (FSUsage, error) { return FSUsage{SizeBytes: 100, AvailBytes: 20}, nil })
+	writeRepoFS(&sb, root, "/app/pgbackrest/data/repo", func(string) (FSUsage, error) { return FSUsage{SizeBytes: 100, AvailBytes: 20}, nil })
 	if !strings.Contains(sb.String(), `pgforge_repo_fs_avail_bytes{repo="2"} 20`) || strings.Contains(sb.String(), `repo="1"`) {
 		t.Fatal(sb.String())
 	}

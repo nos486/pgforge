@@ -221,7 +221,7 @@ func (r *Rollout) run(ctx context.Context) (string, error) {
 	if err := r.etcd(ctx, changed, etcdWasHealthy); err != nil {
 		return "", err
 	}
-	if err := r.compose(ctx, "repository", spec.RoleRepo, "pgbackrest"); err != nil {
+	if err := r.compose(ctx, "repository", spec.RoleRepo, r.Cluster.RepoProject()); err != nil {
 		return "", err
 	}
 	// repo2 before PostgreSQL: WAL archiving pushes to both repositories.

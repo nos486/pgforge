@@ -14,8 +14,8 @@ import (
 // overlap checks c against the other stored clusters. A server has one
 // /app/postgres, one /app/haproxy, one pgBackRest repository and one firewall,
 // so a second cluster on it would overwrite the files of the first. Only the
-// controller server can be shared (SameController), and only one of its
-// clusters can have more roles on it, such as the backup repository.
+// controller server can be shared (SameController), by clusters that do not
+// have the same other role there; each can keep its own backup repository.
 //
 // An overlap that is already stored must not lock the cluster that was there
 // first out of its own changes: it gets a warning, and so does a stored
@@ -52,6 +52,10 @@ func (s *Server) overlap(ctx context.Context, c *spec.Cluster) []spec.Finding {
 	}
 
 	var fs []spec.Finding
+	if stored != nil && len(stored.With(spec.RoleRepo)) > 0 && stored.RepoInstance() != c.RepoInstance() {
+		fs = append(fs, spec.Finding{Severity: spec.Blocker, Rule: "backup.own_instance",
+			Message: "backup.own_instance is chosen when the cluster is created: changing it would start an empty repository and leave the backups behind"})
+	}
 	for _, row := range rows {
 		if row.Name == c.Name {
 			continue
@@ -114,12 +118,18 @@ func clashes(c, o *spec.Cluster, named bool) []clash {
 	}
 	for _, s := range c.Servers {
 		t, ok := theirs[addr(s.IP)]
-		if !ok || canShare(s, t) {
+		if !ok || canShare(c, o, s, t) {
 			continue
 		}
 		x := clash{key: "server " + addr(s.IP), rule: "server.shared", controller: s.Has(spec.RoleController) && t.Has(spec.RoleController)}
 		if x.controller {
-			x.msg = fmt.Sprintf("server %q (%s) is the controller of %s too, and only one of them can use it for more than that (%s); move that role to another server", s.Name, s.IP, other, extraRoles(s, t))
+			x.msg = fmt.Sprintf("server %q (%s) is the controller of %s too, and a database cannot run there", s.Name, s.IP, other)
+			if both := bothRun(c, o, s, t); len(both) > 0 {
+				x.msg = fmt.Sprintf("server %q (%s) is the controller of %s too, and both use it for %s; move that role to another server", s.Name, s.IP, other, strings.Join(both, ", "))
+				if both[0] == string(spec.RoleRepo) {
+					x.msg += ", or give this cluster its own repository there (backup.own_instance and another network.ports.pgbackrest)"
+				}
+			}
 		} else {
 			x.msg = fmt.Sprintf("server %q (%s) already belongs to %s; installing a second cluster there would overwrite it", s.Name, s.IP, other)
 		}
@@ -148,30 +158,31 @@ func clashes(c, o *spec.Cluster, named bool) []clash {
 }
 
 // canShare reports whether two clusters can have this server: it is the
-// controller of both, and at most one of them runs more there. A database
-// always needs its own server (its exporters use the controller's file).
-func canShare(a, b spec.Server) bool {
+// controller of both, and no other role is there for both of them. Two backup
+// repositories fit when they are separate instances on their own ports. A
+// database always needs its own server (its exporters use the controller's file).
+func canShare(c, o *spec.Cluster, a, b spec.Server) bool {
 	if !a.Has(spec.RoleController) || !b.Has(spec.RoleController) || a.Has(spec.RoleDB) || b.Has(spec.RoleDB) {
 		return false
 	}
-	return onlyController(a) || onlyController(b)
+	return len(bothRun(c, o, a, b)) == 0
+}
+
+// bothRun names the roles besides controller that get in each other's way.
+func bothRun(c, o *spec.Cluster, a, b spec.Server) []string {
+	var out []string
+	for _, r := range a.Roles {
+		if r == spec.RoleController || !b.Has(r) ||
+			r == spec.RoleRepo && c.RepoInstance() != o.RepoInstance() && c.Network.Ports.PgBackRest != o.Network.Ports.PgBackRest {
+			continue
+		}
+		out = append(out, string(r))
+	}
+	return out
 }
 
 func onlyController(s spec.Server) bool {
 	return len(s.Roles) == 1 && s.Roles[0] == spec.RoleController
-}
-
-// extraRoles names the roles besides controller on the two entries of a server.
-func extraRoles(a, b spec.Server) string {
-	var out []string
-	seen := map[spec.Role]bool{spec.RoleController: true}
-	for _, r := range append(append([]spec.Role{}, a.Roles...), b.Roles...) {
-		if !seen[r] {
-			seen[r] = true
-			out = append(out, string(r))
-		}
-	}
-	return strings.Join(out, ", ")
 }
 
 // addr is the canonical text of an IP address.
