@@ -57,21 +57,22 @@ func cmdAdopt(args []string) error {
 	}
 	var mu sync.Mutex
 	recorded := map[string]string{}
-	dial := func(ctx context.Context, name, host string) (adopt.Remote, error) {
+	dial := func(ctx context.Context, _, host string) (adopt.Remote, error) {
+		ip, _, err := net.SplitHostPort(host)
 		addr := host
-		if _, _, err := net.SplitHostPort(host); err != nil {
-			addr = net.JoinHostPort(host, strconv.Itoa(*port))
+		if err != nil {
+			ip, addr = host, net.JoinHostPort(host, strconv.Itoa(*port))
 		}
 		mu.Lock()
-		pin := pins[name]
+		pin := pins[ip]
 		mu.Unlock()
 		cl, err := sshx.Dial(ctx, sshx.Config{Addr: addr, User: *user, Signer: signer, HostKey: pin})
 		if err != nil {
 			return nil, err
 		}
-		if name != "" && pin == "" {
+		if pin == "" {
 			mu.Lock()
-			pins[name], recorded[name] = cl.HostKey, cl.HostKey
+			pins[ip], recorded[ip] = cl.HostKey, cl.HostKey
 			mu.Unlock()
 		}
 		return adopt.SSH{R: cl}, nil

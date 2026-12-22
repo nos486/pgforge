@@ -25,8 +25,8 @@ import (
 )
 
 // cmdBootstrap prepares servers over SSH: doctor, Standards step, certificates,
-// agent (plan §5, §5c, §1b.3). Host key fingerprints are pinned in
-// <ca-dir>/hostkeys.json on first contact.
+// agent (plan §5, §5c, §1b.3). Host key fingerprints are pinned by
+// address in <ca-dir>/hostkeys.json on first contact.
 func cmdBootstrap(args []string) error {
 	fs := flag.NewFlagSet("bootstrap", flag.ExitOnError)
 	f := fs.String("f", "", "cluster spec")
@@ -38,6 +38,7 @@ func cmdBootstrap(args []string) error {
 	force := fs.Bool("force", false, "continue past failed required prerequisites")
 	pull := fs.Bool("pull", true, "pull the agent image from the registry")
 	skipStd := fs.Bool("skip-standards", false, "do not touch host settings")
+	newHost := fs.Bool("new-host-key", false, "the server is a new or reinstalled machine: record its SSH host key again")
 	asJSON := fs.Bool("json", false, "print results as JSON")
 	fs.Parse(args)
 	defer keepOwner(*caDir)()
@@ -92,14 +93,17 @@ func cmdBootstrap(args []string) error {
 			continue
 		}
 		fmt.Fprintf(os.Stderr, "==> %s (%s)\n", s.Name, s.IP)
-		cl, err := sshx.Dial(ctx, sshx.Config{Addr: net.JoinHostPort(s.IP, strconv.Itoa(*port)), User: *user, Signer: signer, HostKey: pins[s.Name]})
+		if *newHost {
+			delete(pins, s.IP)
+		}
+		cl, err := sshx.Dial(ctx, sshx.Config{Addr: net.JoinHostPort(s.IP, strconv.Itoa(*port)), User: *user, Signer: signer, HostKey: pins[s.IP]})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "    ssh: %v\n", err)
 			failed = append(failed, s.Name)
 			continue
 		}
-		if pins[s.Name] == "" {
-			pins[s.Name] = cl.HostKey
+		if pins[s.IP] == "" {
+			pins[s.IP] = cl.HostKey
 			fmt.Fprintf(os.Stderr, "    recorded host key %s\n", cl.HostKey)
 		}
 		res, err := bootstrap.Run(ctx, bootstrap.Options{

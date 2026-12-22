@@ -157,7 +157,7 @@ Commands:
   tune -ram-mb N            RAM-based PostgreSQL starting values
   standards -f spec.yaml -o DIR [-server NAME] [-rhel] [-selinux]
                             render the host Standards step (sysctl, THP, chrony, ...) and apply.sh
-  bootstrap -f spec.yaml -ssh-key KEY [-ca DIR] [-ssh-user U] [-server NAME] [-force]
+  bootstrap -f spec.yaml -ssh-key KEY [-ca DIR] [-ssh-user U] [-server NAME] [-force] [-new-host-key]
                             over SSH: prerequisites, Standards step, certificates, agent
   apply -cluster NAME -reason TEXT [-version N]
                             roll a stored version out through the agents and follow it

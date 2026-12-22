@@ -99,7 +99,7 @@ func cmdNode(args []string) error {
 			if *ip != "" {
 				sv.IP = *ip
 			}
-			if err := bootstrapNew(api, *cluster, sv, *sshKey, *sshUser, *caDir); err != nil {
+			if err := bootstrapNew(api, *cluster, sv, *sshKey, *sshUser, *caDir, "-new-host-key"); err != nil {
 				return err
 			}
 		}
@@ -240,7 +240,7 @@ func currentServer(api *apiClient, cluster, name string) (spec.Server, error) {
 // bootstrapNew runs the bootstrap command for the new machine against the
 // stored spec with the server in place: Standards, pre-flight checks,
 // certificates and the agent.
-func bootstrapNew(api *apiClient, cluster string, sv spec.Server, key, user, caDir string) error {
+func bootstrapNew(api *apiClient, cluster string, sv spec.Server, key, user, caDir string, more ...string) error {
 	c, err := storedSpec(api, cluster)
 	if err != nil {
 		return err
@@ -268,5 +268,5 @@ func bootstrapNew(api *apiClient, cluster string, sv spec.Server, key, user, caD
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "==> bootstrapping %s before it joins\n", sv.Name)
-	return cmdBootstrap([]string{"-f", f, "-server", sv.Name, "-ssh-key", key, "-ssh-user", user, "-ca", caDir})
+	return cmdBootstrap(append([]string{"-f", f, "-server", sv.Name, "-ssh-key", key, "-ssh-user", user, "-ca", caDir}, more...))
 }
