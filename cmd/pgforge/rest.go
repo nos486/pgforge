@@ -187,6 +187,7 @@ var restCmds = []restCmd{
 	{Use: "secret rotate", Route: "POST /api/v1/clusters/{name}/secrets/{secret}/rotate"},
 	{Use: "cert list", Route: "GET /api/v1/clusters/{name}/certs"},
 	{Use: "cert reissue", Route: "POST /api/v1/clusters/{name}/certs/reissue"},
+	{Use: "cert rescue", Route: "POST /api/v1/clusters/{name}/certs/rescue"},
 	{Use: "backup repo2-credentials", Route: "PUT /api/v1/clusters/{name}/backups/repo2/credentials"},
 	{Use: "bundle show", Route: "GET /api/v1/bundles/{id}"},
 	{Use: "bundle delete", Route: "DELETE /api/v1/bundles/{id}"},

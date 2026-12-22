@@ -25,6 +25,7 @@ type rotWorld struct {
 	reloads   []string // "node pw"
 	patroniPW string   // password the Patroni members accept
 	certs     map[string][]agent.CertInfo
+	stopped   string // DB member Patroni reports as stopped
 }
 
 // rotNode adds the rotation methods to fakeNode.
@@ -85,6 +86,9 @@ func (p rotPatroni) Cluster(context.Context, string) (*patroni.Cluster, error) {
 		m := patroni.Member{Name: s.Name, Role: "replica", State: "streaming"}
 		if s.Name == p.rw.primary {
 			m.Role, m.State = "leader", "running"
+		}
+		if s.Name == p.rw.stopped {
+			m.State = "stopped"
 		}
 		ms = append(ms, m)
 	}

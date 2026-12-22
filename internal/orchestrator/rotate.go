@@ -415,8 +415,11 @@ type CertReissue struct {
 	Targets []string
 	// Patroni authenticates with the Patroni REST password.
 	Patroni PatroniAPI
-	Options Options
-	OnEvent func(Event)
+	// HealthGate checks the whole cluster before each server and stops with
+	// ErrPaused when it is not healthy (automatic renewal).
+	HealthGate bool
+	Options    Options
+	OnEvent    func(Event)
 }
 
 // Run re-issues and reloads. It stops at the first failure: servers done
@@ -449,6 +452,12 @@ func (x *CertReissue) Run(ctx context.Context) error {
 		}
 	}
 	for _, s := range append(append(first, etcdLeader...), last...) {
+		if x.HealthGate {
+			if err := x.clusterHealthy(ctx, r); err != nil {
+				r.emit("health", s.Name, Skipped, "paused before this server: "+err.Error())
+				return &ErrPaused{Server: s.Name, Cause: err}
+			}
+		}
 		if err := x.server(ctx, r, s); err != nil {
 			return err
 		}
@@ -458,9 +467,23 @@ func (x *CertReissue) Run(ctx context.Context) error {
 }
 
 func (x *CertReissue) server(ctx context.Context, r *Rollout, s spec.Server) error {
-	files, err := pki.Server(x.CA, x.Cluster, s)
+	files, issued, err := x.write(ctx, r, s)
 	if err != nil {
 		return err
+	}
+	if err := x.reload(ctx, r, s, issued, false); err != nil {
+		return err
+	}
+	// The agent, the exporters and VictoriaMetrics read their certificate files
+	// on each new connection, so they need no reload.
+	return x.check(ctx, r, s, files)
+}
+
+// write issues the server's certificate set and writes it, the CA excepted.
+func (x *CertReissue) write(ctx context.Context, r *Rollout, s spec.Server) ([]render.File, map[string]bool, error) {
+	files, err := pki.Server(x.CA, x.Cluster, s)
+	if err != nil {
+		return nil, nil, err
 	}
 	req := agent.ApplyRequest{}
 	issued := map[string]bool{}
@@ -473,14 +496,23 @@ func (x *CertReissue) server(ctx context.Context, r *Rollout, s spec.Server) err
 	}
 	n := r.Nodes[s.Name]
 	if n == nil {
-		return fmt.Errorf("no agent connection for server %s", s.Name)
+		return nil, nil, fmt.Errorf("no agent connection for server %s", s.Name)
 	}
 	r.emit("certs", s.Name, Started, fmt.Sprintf("%d files", len(req.Files)))
 	if _, err := n.Apply(ctx, req); err != nil {
 		r.emit("certs", s.Name, Failed, err.Error())
-		return fmt.Errorf("certificates on %s: %w", s.Name, err)
+		return nil, nil, fmt.Errorf("certificates on %s: %w", s.Name, err)
 	}
 	r.emit("certs", s.Name, OK, "written")
+	return files, issued, nil
+}
+
+// reload makes every service of the server read its new certificate. In a
+// rescue, etcd is restarted without waiting for a healthy cluster: with
+// expired peer certificates it cannot be healthy, and the caller restarts
+// every member and waits afterwards.
+func (x *CertReissue) reload(ctx context.Context, r *Rollout, s spec.Server, issued map[string]bool, rescue bool) error {
+	n := r.Nodes[s.Name]
 	has := func(dir string) bool {
 		for p := range issued {
 			if strings.HasPrefix(p, dir) {
@@ -495,6 +527,9 @@ func (x *CertReissue) server(ctx context.Context, r *Rollout, s spec.Server) err
 	}
 	steps := []step{
 		{"/app/etcd/config/certs/", "etcd-restart", "restart with the new certificate", func() error {
+			if rescue {
+				return n.RestartContainer(ctx, "etcd")
+			}
 			if !r.etcdHealthy(ctx) {
 				return errors.New("the etcd cluster is not healthy; not restarting a member")
 			}
@@ -544,9 +579,7 @@ func (x *CertReissue) server(ctx context.Context, r *Rollout, s spec.Server) err
 	if has("/app/registry/config/certs/") {
 		r.emit("registry", s.Name, Skipped, "the registry serves the new certificate after its next restart")
 	}
-	// The agent, the exporters and VictoriaMetrics read their certificate files
-	// on each new connection, so they need no reload.
-	return x.check(ctx, r, s, files)
+	return nil
 }
 
 // check reads the certificates back from the node and compares serials.
