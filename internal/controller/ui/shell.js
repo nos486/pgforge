@@ -57,7 +57,9 @@ function showRoute() {
     }
   }
 
-  const mine = [...document.querySelectorAll("[data-page]")].filter((s) => s.dataset.page === key);
+  // In the simple view a tab made only of detail sections is left out.
+  const simple = document.body.classList.contains("simple");
+  const mine = [...document.querySelectorAll("[data-page]")].filter((s) => s.dataset.page === key && !(simple && s.hasAttribute("data-detail")));
   const tabs = [...new Set(mine.map((s) => s.dataset.tab).filter(Boolean))];
   const tab = tabs.find((t) => slug(t) === route.tab) || tabs[0] || "";
   for (const s of document.querySelectorAll("[data-page]")) {
@@ -80,6 +82,7 @@ function showRoute() {
   $("pageTitle").textContent = route.scope === "c" ? route.cluster + " · " + PAGES[key] : PAGES[key];
   $("clusterVer").hidden = route.scope !== "c";
   document.title = $("pageTitle").textContent + " · PGForge";
+  applyAccess();
   window.scrollTo(0, 0);
 }
 
@@ -100,6 +103,44 @@ for (const [box, key] of [["adminBox", "f:users"], ["accountBox", "f:account"]])
 new MutationObserver(() => {
   if ($("planOut").children.length && $("planOut").offsetParent === null && cluster) go("c:config", "Parameters");
 }).observe($("planOut"), { childList: true });
+
+// ---- simple and detailed view, explanations, access --------------------------
+// One pattern for every page:
+//   data-detail  on a section, a row, a tab or a menu entry: shown only in the
+//                detailed view. A page whose menu entry is detail still opens
+//                by link or from the palette.
+//   class="help" on a paragraph under a heading: the plain explanation of that
+//                section, shown while Explanations is on.
+//   data-can     on anything: shown only when can(permission, cluster) allows it.
+
+function setView(v) {
+  localStorage.setItem("pgforge.view", v);
+  document.body.classList.toggle("simple", v !== "detailed");
+  $("viewSimple").classList.toggle("on", v !== "detailed");
+  $("viewDetailed").classList.toggle("on", v === "detailed");
+  if (!$("app").hidden) showRoute();
+}
+$("viewSimple").addEventListener("click", () => setView("simple"));
+$("viewDetailed").addEventListener("click", () => setView("detailed"));
+setView(localStorage.getItem("pgforge.view") || "simple");
+
+function setHelp(on) {
+  localStorage.setItem("pgforge.help", on ? "on" : "off");
+  document.body.classList.toggle("nohelp", !on);
+  $("helpBtn").setAttribute("aria-pressed", String(on));
+  $("helpBtn").classList.toggle("on", on);
+}
+$("helpBtn").addEventListener("click", () => setHelp(document.body.classList.contains("nohelp")));
+setHelp(localStorage.getItem("pgforge.help") !== "off");
+
+// applyAccess hides what the session may not use. can() of auth.js gets the
+// permission and the open cluster, so access can differ per cluster.
+function applyAccess() {
+  if (typeof can !== "function") return;
+  const name = route.scope === "c" ? route.cluster : "";
+  for (const n of document.querySelectorAll("[data-can]")) n.classList.toggle("denied", !can(n.dataset.can, name));
+}
+new MutationObserver(applyAccess).observe($("whoami"), { childList: true, characterData: true, subtree: true });
 
 // ---- toasts and the job pill -------------------------------------------------
 
