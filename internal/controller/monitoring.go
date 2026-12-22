@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nos486/pgforge/internal/readiness"
 )
 
 // MonitoringURLs are the services next to the controller. Empty fields mean
@@ -238,6 +240,33 @@ func (s *Server) alerts(ctx context.Context, cluster string) ([]Alert, error) {
 		return a.Since.After(b.Since)
 	})
 	return out, nil
+}
+
+// countAlerts asks vmalert, not the ALERTS series: that series is also empty
+// when vmalert is down or has no rules, which looks like "no alert".
+func (s *Server) countAlerts(ctx context.Context, cluster string) (readiness.Alerts, error) {
+	rules, broken, err := s.alertRules(ctx, cluster)
+	if err != nil {
+		return readiness.Alerts{}, err
+	}
+	if rules == 0 {
+		return readiness.Alerts{}, errors.New("vmalert has no alert rules for this cluster")
+	}
+	l, err := s.alerts(ctx, cluster)
+	if err != nil {
+		return readiness.Alerts{}, err
+	}
+	a := readiness.Alerts{Broken: broken}
+	for _, x := range l {
+		if x.State != "firing" {
+			continue
+		}
+		a.Firing++
+		if x.Severity == "critical" {
+			a.Critical++
+		}
+	}
+	return a, nil
 }
 
 // getAlerts lists the alerts of every cluster and of the controller that the

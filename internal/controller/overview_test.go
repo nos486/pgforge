@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/nos486/pgforge/internal/compat"
-	"github.com/nos486/pgforge/internal/correlate"
 	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/patroni"
 	"github.com/nos486/pgforge/internal/pgconfig"
@@ -28,27 +27,6 @@ type statePG struct {
 }
 
 func (p *statePG) Cluster(context.Context, string) (*patroni.Cluster, error) { return p.cl, p.err }
-
-// alertNode is the controller host's agent with fixed alert counts.
-type alertNode struct {
-	okNode
-	firing, critical float64
-	err              error
-}
-
-func (n alertNode) Series(_ context.Context, r correlate.Request) (*correlate.Result, error) {
-	if n.err != nil {
-		return nil, n.err
-	}
-	if err := r.Check(); err != nil {
-		return nil, err
-	}
-	v := n.firing
-	if r.Series == "alerts_critical" {
-		v = n.critical
-	}
-	return &correlate.Result{Series: r.Series, Points: []correlate.Point{{T: r.Start, V: 0}, {T: r.End, V: v}}}, nil
-}
 
 func TestHealthOf(t *testing.T) {
 	lag := func(s string) []byte { return []byte(s) }
@@ -85,18 +63,21 @@ func TestOverview(t *testing.T) {
 			{Name: "pg-node1", Role: "replica", State: "running"}}}},
 		"broken": {err: errors.New("connection refused")},
 	}
-	alerts := map[string]alertNode{
-		"main":    {firing: 3, critical: 1},
-		"reports": {},
-		"broken":  {err: errors.New("victoriametrics: timeout")},
+	rule := func(c string) string {
+		return `{"type":"alerting","labels":{"cluster":"` + c + `"},"lastEvaluation":"2026-12-22T10:00:00Z"}`
 	}
+	alert := func(state, severity string) string {
+		return `{"state":"` + state + `","name":"X","labels":{"severity":"` + severity + `","cluster":"main"}}`
+	}
+	va := fakeVMAlert(t, rule("main")+","+rule("reports"),
+		alert("firing", "critical")+","+alert("firing", "warning")+","+alert("firing", "warning")+","+alert("pending", "critical"))
 	s := &Server{Store: st, Compat: cf, Token: "t0ken", Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		MonitoringURLs: MonitoringURLs{Rules: va},
 		Connect: func(c *spec.Cluster) (*orchestrator.Conn, error) {
 			nodes := map[string]orchestrator.Node{}
 			for _, sv := range c.Servers {
 				nodes[sv.Name] = okNode{}
 			}
-			nodes["controller"] = alerts[c.Name]
 			return &orchestrator.Conn{Nodes: nodes, Probe: okProbe{}, Patroni: views[c.Name]}, nil
 		}}
 	ts := httptest.NewServer(s.Handler())
@@ -157,7 +138,7 @@ func TestOverview(t *testing.T) {
 	}
 	bh := rows["broken"]["health"].(map[string]any)
 	if bh["status"] != HealthUnknown || !strings.Contains(bh["error"].(string), "connection refused") ||
-		!strings.Contains(rows["broken"]["alerts"].(map[string]any)["error"].(string), "timeout") {
+		!strings.Contains(rows["broken"]["alerts"].(map[string]any)["error"].(string), "no alert rules") {
 		t.Fatalf("broken: %v", rows["broken"])
 	}
 	sum := out["summary"].(map[string]any)

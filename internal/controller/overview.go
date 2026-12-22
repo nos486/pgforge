@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/correlate"
 	"github.com/nos486/pgforge/internal/patroni"
 	"github.com/nos486/pgforge/internal/pgconfig"
 	"github.com/nos486/pgforge/internal/readiness"
@@ -19,8 +18,7 @@ import (
 // The fleet overview (plan §8b.6 "several clusters in one panel"): one row
 // per cluster with health, version, drift, alerts and jobs, plus the shared
 // templates and how many clusters differ from each. It only reads: the
-// health comes from Patroni, the alerts from the VictoriaMetrics of each
-// cluster's controller host, the drift from the last background check.
+// health comes from Patroni, the alerts from vmalert, the drift from the last background check.
 
 // Health states of a cluster on the overview.
 const (
@@ -164,33 +162,13 @@ func (s *Server) jobsOf(name string) (running, last *JobBrief) {
 	return running, last
 }
 
-// liveAlerts reads the firing alerts of a cluster from its VictoriaMetrics.
+// liveAlerts counts the firing alerts of a cluster.
 func (s *Server) liveAlerts(ctx context.Context, c *spec.Cluster) *ClusterAlerts {
-	a := &ClusterAlerts{}
-	fetch, err := s.metricsSource(ctx, c)
+	a, err := s.countAlerts(ctx, c.Name)
 	if err != nil {
-		a.Error = err.Error()
-		return a
+		return &ClusterAlerts{Error: err.Error()}
 	}
-	end := s.now().Unix()
-	for _, sr := range correlate.Status {
-		res, err := fetch(ctx, correlate.Request{Series: sr.Name, Cluster: c.Name, Start: end - 300, End: end, Step: 60})
-		if err != nil {
-			a.Error = err.Error()
-			return a
-		}
-		n := 0
-		if len(res.Points) > 0 {
-			n = int(res.Points[len(res.Points)-1].V)
-		}
-		switch sr.Name {
-		case "alerts_firing":
-			a.Firing = n
-		case "alerts_critical":
-			a.Critical = n
-		}
-	}
-	return a
+	return &ClusterAlerts{Firing: a.Firing, Critical: a.Critical}
 }
 
 // liveHealth reads Patroni through the cluster's agents.

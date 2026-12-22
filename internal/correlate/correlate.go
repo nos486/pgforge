@@ -71,15 +71,10 @@ var Catalog = []Series{
 		Query: `3600 * (sum(rate(pg_stat_checkpointer_num_timed_total$C[5m])) or sum(rate(pg_stat_bgwriter_checkpoints_timed_total$C[5m])))`},
 }
 
-// Status lists series that the panel overview and the storage page read but that are not
-// charted or compared after a change: the alerts vmalert writes back to
-// VictoriaMetrics as ALERTS. $L stands for the bare cluster matcher
+// Status lists series that the storage page reads but that are not charted or
+// compared after a change. $L stands for the bare cluster matcher
 // (cluster="name") inside a selector that has other matchers.
 var Status = []Series{
-	{Name: "alerts_firing", Title: "Firing alerts", Unit: "alerts",
-		Query: `count(ALERTS{alertstate="firing",$L})`},
-	{Name: "alerts_critical", Title: "Firing critical alerts", Unit: "alerts",
-		Query: `count(ALERTS{alertstate="firing",severity="critical",$L})`},
 	{Name: "disk_data", Title: "Used space of the data disk", Unit: "ratio",
 		Query: `max(pgforge_diskguard_used_ratio{path="/app/postgres/data/pgdata",$L})`},
 }
