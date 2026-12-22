@@ -54,6 +54,9 @@ func TestLokiEnabled(t *testing.T) {
 		!strings.Contains(string(comp.Content), "registry.pgforge.local:5000/pgforge/loki:3.7.0") {
 		t.Fatalf("loki compose:\n%s", comp.Content)
 	}
+	if vm := string(find(ctrl, "/app/victoriametrics/config/scrape.yml").Content); !strings.Contains(vm, `targets: ["10.10.0.5:3100"]`) {
+		t.Fatalf("Loki is not scraped:\n%s", vm)
+	}
 	if find(all["pg-node1"], "/app/loki/docker-compose.yml") != nil {
 		t.Fatal("Loki outside the controller")
 	}

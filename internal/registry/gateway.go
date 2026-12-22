@@ -28,6 +28,9 @@ const (
 type Gateway struct {
 	Backend   *url.URL
 	Transport http.RoundTripper
+	// Health answers GET /healthz without a login: this is the one port of
+	// the controller that every managed node may reach (nil: not served).
+	Health http.Handler
 	// Authorize identifies the caller; who is "" when nobody could be identified.
 	Authorize func(r *http.Request) (who string, access Access)
 	// ReadOnly refuses writes (garbage collection runs).
@@ -67,6 +70,10 @@ func (s *statusWriter) Flush() {
 }
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/healthz" && g.Health != nil && r.Method == http.MethodGet {
+		g.Health.ServeHTTP(w, r)
+		return
+	}
 	if r.URL.Path != "/v2" && !strings.HasPrefix(r.URL.Path, "/v2/") {
 		http.NotFound(w, r)
 		return

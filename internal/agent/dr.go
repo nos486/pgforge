@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -57,38 +56,6 @@ func (o *Ops) Position(ctx context.Context) (*Position, error) {
 		return nil, fmt.Errorf("unexpected psql output: %w", err)
 	}
 	return &p, nil
-}
-
-const slotMetricsSQL = `SELECT coalesce(json_agg(json_build_object('slot', slot_name, 'active', active,
-  'retained', pg_wal_lsn_diff(CASE WHEN pg_is_in_recovery() THEN pg_last_wal_replay_lsn() ELSE pg_current_wal_lsn() END, restart_lsn)::bigint)), '[]')
-FROM pg_replication_slots WHERE restart_lsn IS NOT NULL`
-
-type slotMetric struct {
-	Slot     string `json:"slot"`
-	Active   bool   `json:"active"`
-	Retained *int64 `json:"retained"`
-}
-
-// WriteSlotMetrics writes the WAL each replication slot keeps
-// (PgSlotRetainedBytes). Nothing is written when PostgreSQL does not answer.
-func (o *Ops) WriteSlotMetrics(ctx context.Context, w io.Writer) {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	out, err := o.psql(ctx, "postgres", slotMetricsSQL)
-	if err != nil {
-		return
-	}
-	var slots []slotMetric
-	if json.Unmarshal([]byte(strings.TrimSpace(out)), &slots) != nil {
-		return
-	}
-	fmt.Fprint(w, "# HELP pgforge_pg_replication_slot_retained_bytes WAL a replication slot keeps.\n# TYPE pgforge_pg_replication_slot_retained_bytes gauge\n")
-	for _, s := range slots {
-		if s.Retained == nil {
-			continue
-		}
-		fmt.Fprintf(w, "pgforge_pg_replication_slot_retained_bytes{slot=%q,active=%q} %d\n", s.Slot, fmt.Sprint(s.Active), *s.Retained)
-	}
 }
 
 // SetAsideData moves a stopped node's data directory to

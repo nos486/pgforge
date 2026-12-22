@@ -502,7 +502,7 @@ func (c *Cluster) ApplyDefaults() {
 		im.PgBouncerExporter = "pgforge/pgbouncer-exporter:v0.12.1"
 	}
 	if c.Monitoring.ScrapeInterval == "" {
-		c.Monitoring.ScrapeInterval = "30s"
+		c.Monitoring.ScrapeInterval = "15s"
 	}
 	c.lokiDefaults()
 	c.repo2Defaults()

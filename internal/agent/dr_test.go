@@ -24,15 +24,6 @@ func TestPosition(t *testing.T) {
 	}
 }
 
-func TestSlotMetrics(t *testing.T) {
-	x := &sqlExec{rules: []sqlRule{{match: "pg_replication_slots", out: `[{"slot":"dr_site","active":false,"retained":123456},{"slot":"pg_node2","active":true,"retained":null}]`}}}
-	var b strings.Builder
-	(&Ops{X: x}).WriteSlotMetrics(context.Background(), &b)
-	if !strings.Contains(b.String(), `pgforge_pg_replication_slot_retained_bytes{slot="dr_site",active="false"} 123456`) || strings.Contains(b.String(), "pg_node2") {
-		t.Fatalf("%s", b.String())
-	}
-}
-
 func TestSetAsideData(t *testing.T) {
 	x := &fakeExec{out: map[string]string{"docker inspect -f {{.State.Running}} postgres": "false\n"}}
 	p := &PITR{B: &Backup{X: x, Root: t.TempDir()}}

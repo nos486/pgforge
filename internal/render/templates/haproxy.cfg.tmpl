@@ -24,7 +24,7 @@ listen pg_rw
     bind {{ .C.Network.VIP }}:{{ .P.RW }}
     maxconn {{ .C.HAProxy.ListenMaxConn }}
 {{- if .C.HAProxy.AllowedNetworks }}
-    tcp-request connection reject if !{ src {{ joinsp .C.HAProxy.AllowedNetworks }} }
+    tcp-request connection reject if !{ src {{ joinsp .C.HAProxy.AllowedNetworks }} {{ joinsp .Controllers }} }
 {{- end }}
     option httpchk
     http-check send meth GET uri /primary
@@ -39,7 +39,7 @@ frontend pg_ro
     bind {{ .C.Network.VIP }}:{{ .P.RO }}
     maxconn {{ .C.HAProxy.ListenMaxConn }}
 {{- if .C.HAProxy.AllowedNetworks }}
-    tcp-request connection reject if !{ src {{ joinsp .C.HAProxy.AllowedNetworks }} }
+    tcp-request connection reject if !{ src {{ joinsp .C.HAProxy.AllowedNetworks }} {{ joinsp .Controllers }} }
 {{- end }}
 {{- if .C.Replication.ROFallbackToPrimary }}
     use_backend pg_ro_primary if { nbsrv(pg_ro_replicas) eq 0 }
