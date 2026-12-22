@@ -90,6 +90,7 @@ async function selectCluster(name) {
   if (typeof loadActivity === "function") loadActivity();
   if (typeof loadPITR === "function") loadPITR();
   if (typeof loadNodes === "function") loadNodes();
+  if (typeof loadTuning === "function") loadTuning();
   if (typeof loadCorrelation === "function") loadCorrelation();
   if (typeof loadRotation === "function") loadRotation();
   if (typeof loadQueries === "function") loadQueries();
@@ -244,8 +245,8 @@ function changeSet() {
   return cs;
 }
 
-function showPlan(res) {
-  const out = $("planOut");
+// planView shows a plan in out and returns whether it must not be applied.
+function planView(res, out) {
   out.replaceChildren();
   const plan = res.plan;
   const t = el("table");
@@ -273,6 +274,11 @@ function showPlan(res) {
   const sandboxFailed = (res.sandbox || []).some((r) => !r.result.ok);
   const blocked = plan.problems.length > 0 || rep.blocked || plan.changes.length === 0 || sandboxFailed;
   if (plan.changes.length === 0) out.appendChild(el("p", "Nothing changes.", "muted"));
+  return blocked;
+}
+
+function showPlan(res) {
+  const blocked = planView(res, $("planOut"));
   plannedBase = res.base_version;
   $("cfgApplyBtn").disabled = blocked;
 }

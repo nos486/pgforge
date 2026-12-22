@@ -147,9 +147,39 @@ func ClusterParameters(c *spec.Cluster) (map[string]string, error) {
 	// Recompute the worker floor if the operator changed worker inputs but not the total.
 	if _, set := c.Parameters["max_worker_processes"]; !set {
 		need := tune.RequiredWorkers(p)
+		// The value is the same on every server, so it covers the server
+		// whose own overrides ask for the most workers.
+		for _, s := range c.With(spec.RoleDB) {
+			need = max(need, tune.RequiredWorkers(merge(p, s.Overrides)))
+		}
 		p["max_worker_processes"] = fmt.Sprint(need)
 	}
 	return p, nil
+}
+
+func merge(p, over map[string]string) map[string]string {
+	out := make(map[string]string, len(p)+len(over))
+	for k, v := range p {
+		out[k] = v
+	}
+	for k, v := range over {
+		out[k] = v
+	}
+	return out
+}
+
+// ServerParameters returns the parameters PostgreSQL runs with on s: the
+// cluster-wide ones with the server's overrides on top.
+func ServerParameters(c *spec.Cluster, s spec.Server) (map[string]string, error) {
+	p, err := ClusterParameters(c)
+	if err != nil {
+		return nil, err
+	}
+	node, err := NodeParameters(s)
+	if err != nil {
+		return nil, err
+	}
+	return merge(p, node), nil
 }
 
 // NodeParameters returns the per-node local parameters rendered into

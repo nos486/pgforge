@@ -53,6 +53,8 @@ type Executor struct {
 	Secrets  map[string]string
 	Options  Options
 	Emit     func(stage, node string, st orchestrator.Status, detail string)
+
+	poolsDone map[string]bool // servers whose pgbouncer.ini was written
 }
 
 func (e *Executor) emit(stage, node string, st orchestrator.Status, detail string) {
@@ -103,9 +105,21 @@ func (e *Executor) Apply(ctx context.Context) error {
 		// Plan §8b.8: no partial apply and no local edits while the DCS is unreachable.
 		return err
 	}
+	// Huge pages first: PostgreSQL may restart with the new shared_buffers at
+	// any moment after the files are written.
+	if err := e.reserveHostMemory(ctx, true); err != nil {
+		return e.revert(ctx, err.Error())
+	}
+	// Fewer connections come before anything that counts on them.
+	if err := e.writePools(ctx, e.Cluster, poolsLower); err != nil {
+		return e.revert(ctx, err.Error())
+	}
 	// Database/role settings run in one transaction first: if PostgreSQL
 	// rejects one, nothing else has changed yet.
 	if err := e.applyDBRole(ctx, agentChanges(e.Plan.DBRole, false)); err != nil {
+		if len(e.poolsDone) > 0 {
+			return e.revert(ctx, err.Error())
+		}
 		return err
 	}
 	if err := e.writeNodes(ctx, e.Cluster); err != nil {
@@ -119,7 +133,10 @@ func (e *Executor) Apply(ctx context.Context) error {
 		}
 		e.emit("dcs", "", orchestrator.OK, fmt.Sprintf("%d cluster-wide changes written", e.clusterChanges()))
 	}
-	return e.converge(ctx)
+	if err := e.converge(ctx); err != nil {
+		return err
+	}
+	return e.writePools(ctx, e.Cluster, poolsRaise)
 }
 
 func (e *Executor) clusterChanges() int {
@@ -146,32 +163,12 @@ func (e *Executor) patch(ctx context.Context, body map[string]any) error {
 // asks Patroni to reload it.
 func (e *Executor) writeNodes(ctx context.Context, c *spec.Cluster) error {
 	for _, name := range e.Plan.Nodes {
-		var s spec.Server
-		found := false
-		for _, x := range c.Servers {
-			if x.Name == name {
-				s, found = x, true
-			}
-		}
+		s, found := c.Server(name)
 		if !found {
 			continue
 		}
-		files, err := render.Server(c, s)
-		if err != nil {
-			return err
-		}
-		req := agent.ApplyRequest{Secrets: map[string]string{}}
-		for _, f := range files {
-			if f.Path != "/app/postgres/config/patroni.yml" {
-				continue
-			}
-			req.Files = append(req.Files, agent.FileSpec{Path: f.Path, Mode: f.Mode, UID: f.UID, GID: f.GID, Content: f.Content})
-			for _, n := range render.SecretNames(f.Content) {
-				req.Secrets[n] = e.Secrets[n]
-			}
-		}
 		e.emit("node-config", name, orchestrator.Started, "")
-		if _, err := e.Nodes[name].Apply(ctx, req); err != nil {
+		if err := e.writeFile(ctx, c, s, "/app/postgres/config/patroni.yml"); err != nil {
 			e.emit("node-config", name, orchestrator.Failed, err.Error())
 			return err
 		}
@@ -182,6 +179,26 @@ func (e *Executor) writeNodes(ctx context.Context, c *spec.Cluster) error {
 		e.emit("node-config", name, orchestrator.OK, "patroni.yml written and reloaded")
 	}
 	return nil
+}
+
+// writeFile renders one file of a server and writes it there.
+func (e *Executor) writeFile(ctx context.Context, c *spec.Cluster, s spec.Server, path string) error {
+	files, err := render.Server(c, s)
+	if err != nil {
+		return err
+	}
+	req := agent.ApplyRequest{Secrets: map[string]string{}}
+	for _, f := range files {
+		if f.Path != path {
+			continue
+		}
+		req.Files = append(req.Files, agent.FileSpec{Path: f.Path, Mode: f.Mode, UID: f.UID, GID: f.GID, Content: f.Content})
+		for _, n := range render.SecretNames(f.Content) {
+			req.Secrets[n] = e.Secrets[n]
+		}
+	}
+	_, err = e.Nodes[s.Name].Apply(ctx, req)
+	return err
 }
 
 // desired returns the value each changed parameter should have on a node
@@ -333,6 +350,9 @@ func (e *Executor) revert(ctx context.Context, why string) error {
 	}
 	if e.Previous != nil {
 		if err := e.writeNodes(ctx, e.Previous); err != nil {
+			errs = append(errs, err)
+		}
+		if err := e.writePools(ctx, e.Previous, poolsRevert); err != nil {
 			errs = append(errs, err)
 		}
 	}
