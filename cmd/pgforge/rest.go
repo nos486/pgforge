@@ -168,6 +168,8 @@ var restCmds = []restCmd{
 	// Phase 3-4 features.
 	{Use: "overview", Route: "GET /api/v1/overview"},
 	{Use: "write-load", Route: "GET /api/v1/write-load"},
+	{Use: "shared-address show", Route: "GET /api/v1/clusters/{name}/entry"},
+	{Use: "shared-address set", Route: "PUT /api/v1/clusters/{name}/entry"},
 	{Use: "readiness", Route: "GET /api/v1/clusters/{name}/readiness"},
 	{Use: "template sync", Route: "GET /api/v1/templates/{tname}/sync"},
 	{Use: "template share", Route: "PUT /api/v1/templates/{tname}/shared"},

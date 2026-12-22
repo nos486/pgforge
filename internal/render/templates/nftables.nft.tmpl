@@ -28,6 +28,9 @@ table inet pgforge {
 {{- if and (.S.Has "controller") .C.Network.RegistryConsumerNets }}
   set registry_consumers { type ipv4_addr; flags interval; auto-merge; elements = { {{ join .C.Network.RegistryConsumerNets }} } }
 {{- end }}
+{{- if .EntryFrom }}
+  set entry_sources { type ipv4_addr; elements = { {{ join .EntryFrom }} } }
+{{- end }}
 {{- if .C.DR.SiteNets }}
   set dr_site_nets  { type ipv4_addr; flags interval; auto-merge; elements = { {{ join .C.DR.SiteNets }} } }
 {{- end }}
@@ -53,6 +56,16 @@ table inet pgforge {
     ip daddr {{ .C.Network.VIP }} tcp dport { {{ .P.RW }}, {{ .P.RO }} } ip saddr @client_nets accept
     # the controller's probe connects like a client
     ip daddr {{ .C.Network.VIP }} tcp dport { {{ .P.RW }}, {{ .P.RO }} } ip saddr @controller accept
+{{- if .EntryFrom }}
+    # the shared address (entry) leads here
+    ip daddr {{ .C.Network.VIP }} tcp dport {{ .P.RW }} ip saddr @entry_sources accept
+{{- end }}
+{{- if .C.Entry.Enabled }}
+    # the shared address, and its pooler for the other load balancer
+    ip daddr {{ .C.Network.VIP }} tcp dport {{ .C.Entry.Port }} ip saddr @client_nets accept
+    ip daddr {{ .C.Network.VIP }} tcp dport {{ .C.Entry.Port }} ip saddr @controller accept
+    tcp dport {{ .EntryPoolPort }} ip saddr @lb_nodes accept
+{{- end }}
 {{- if and .C.Network.EnableRWDirect .C.Network.AdminNets }}
     ip daddr {{ .C.Network.VIP }} tcp dport {{ .P.RWDirect }} ip saddr @admin_nets accept
 {{- end }}

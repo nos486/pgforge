@@ -213,6 +213,9 @@ func (d data) NodeSets() []string {
 // PgBouncer returns this server's pooler settings (its own limits included).
 func (d data) PgBouncer() spec.PgBouncerSettings { return d.C.PgBouncerFor(d.S) }
 
+// EntryPoolPort is the port of the shared address' pooler.
+func (d data) EntryPoolPort() int { return spec.EntryPoolPort }
+
 // Image returns the full registry reference of an image.
 func (d data) Image(ref string) string { return d.C.Images.Registry + "/" + ref }
 
@@ -220,7 +223,8 @@ func (d data) Image(ref string) string { return d.C.Images.Registry + "/" + ref 
 func (d data) EtcdQuorum() int { return len(d.Etcd)/2 + 1 }
 
 var funcs = template.FuncMap{
-	"secret": Secret,
+	"secret":      Secret,
+	"entrySecret": spec.EntrySecret, "entryRole": spec.EntryRole, "entryAlias": spec.EntryAlias,
 	// one wraps a cluster for templates that take a list.
 	"one": func(c *spec.Cluster) []*spec.Cluster { return []*spec.Cluster{c} },
 	"inc": func(i int) int { return i + 1 },
@@ -368,6 +372,14 @@ func Server(c *spec.Cluster, s spec.Server) ([]File, error) {
 			item{"/app/keepalived/config/keepalived.conf", "keepalived.conf.tmpl", 0o600, 0},
 			item{"/app/keepalived/config/check_haproxy.sh", "check_haproxy.sh", 0o700, 0},
 		)
+		if c.Entry.Enabled {
+			dir := "/app/" + spec.EntryProject
+			items = append(items,
+				item{dir + "/docker-compose.yml", "entry-compose.yml.tmpl", 0o640, 0},
+				item{dir + "/config/pgbouncer.ini", "entry.ini.tmpl", 0o600, UIDPgBouncer},
+				item{dir + "/config/userlist.txt", "entry-userlist.txt.tmpl", 0o600, UIDPgBouncer},
+			)
+		}
 	}
 	if s.Has(spec.RoleRepo) {
 		items = append(items,

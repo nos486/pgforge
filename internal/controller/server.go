@@ -268,6 +268,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/v1/templates/{tname}/plan", s.templateBulkPlan)
 	api.HandleFunc("GET /api/v1/overview", s.getOverview)
 	api.HandleFunc("GET /api/v1/write-load", s.getWriteLoad)
+	api.HandleFunc("GET /api/v1/clusters/{name}/entry", s.getEntry)
+	api.HandleFunc("PUT /api/v1/clusters/{name}/entry", s.putEntry)
 	api.HandleFunc("GET /api/v1/catalog/{major}", s.getCatalog)
 	api.HandleFunc("POST /api/v1/catalog/{major}/check", s.checkParam)
 	api.HandleFunc("GET /api/v1/audit", s.audit)
@@ -344,6 +346,7 @@ type ValidationReport struct {
 func (s *Server) report(ctx context.Context, c *spec.Cluster) ValidationReport {
 	rep := ValidationReport{Findings: append([]spec.Finding{}, c.Validate()...), Params: []tune.Issue{}}
 	rep.Findings = append(rep.Findings, s.overlap(ctx, c)...)
+	rep.Findings = append(rep.Findings, s.entryFindings(ctx, c)...)
 	if _, ok := s.Compat.Find(c.PGMajor); !ok {
 		rep.Findings = append(rep.Findings, spec.Finding{Severity: spec.Blocker, Rule: "compat", Message: fmt.Sprintf("PostgreSQL %d is not in compat.yaml", c.PGMajor)})
 	}

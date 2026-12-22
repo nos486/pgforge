@@ -137,7 +137,10 @@ func TestFirewalldMatchesNftables(t *testing.T) {
 	c := example(t)
 	c.Network.EnableRWDirect = true
 	c.Network.StandbyControllers = []string{"10.50.0.8"}
+	c.Entry = spec.Entry{Enabled: true}
+	c.ApplyDefaults()
 	other := *c
+	other.Entry, other.Network.EntrySources = spec.Entry{}, []string{"10.99.0.21"}
 	other.Servers = []spec.Server{{Name: "x1", IP: "10.60.0.11", Roles: []spec.Role{spec.RoleDB}}}
 	other.Network.AdminNets = []string{"10.60.9.0/24"}
 	ctl := c.With(spec.RoleController)[0]

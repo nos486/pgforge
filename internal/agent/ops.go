@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nos486/pgforge/internal/spec"
 )
 
 // Executor runs a program without a shell. Tests replace it.
@@ -50,6 +52,8 @@ var Projects = map[string]bool{
 	"loki": true, "alloy": true,
 	// The second backup repository (backup.repo2).
 	"minio": true,
+	// The shared address (entry).
+	spec.EntryProject: true,
 }
 
 var repoInstanceRE = regexp.MustCompile(`^pgbackrest-repo-[a-z0-9][a-z0-9_-]*$`)

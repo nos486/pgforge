@@ -108,6 +108,9 @@ func (c *Cluster) PortsOn(s Server) []int {
 		if !s.Has(RoleDB) { // on colocated nodes HAProxy binds only the VIP address
 			add(p.RW, p.RO)
 		}
+		if c.Entry.Enabled {
+			add(EntryPoolPort)
+		}
 	}
 	if s.Has(RoleRepo) {
 		add(p.PgBackRest)
@@ -162,8 +165,11 @@ type Network struct {
 	// (plan §11.15). Every server's firewall lets them in like the
 	// controller, so a promoted one reaches the agents at once.
 	StandbyControllers []string `yaml:"standby_controllers,omitempty" json:"standby_controllers,omitempty"`
-	EnableRWDirect     bool     `yaml:"enable_rw_direct" json:"enable_rw_direct"`
-	Ports              Ports    `yaml:"ports" json:"ports"`
+	// EntrySources are the load balancers of the cluster whose shared address
+	// (entry) leads to databases of this one. They may use the VIP.
+	EntrySources   []string `yaml:"entry_sources,omitempty" json:"entry_sources,omitempty"`
+	EnableRWDirect bool     `yaml:"enable_rw_direct" json:"enable_rw_direct"`
+	Ports          Ports    `yaml:"ports" json:"ports"`
 	// Firewall is the host firewall backend: "nftables" (default, the inet
 	// pgforge table) or "firewalld" (a pgforge policy next to the
 	// organization's zones, plan §5b.4).
@@ -297,6 +303,8 @@ type Cluster struct {
 	Chaos Chaos `yaml:"chaos,omitempty" json:"chaos,omitempty"`
 	// DR is the standby cluster / DR site configuration (plan §11.24).
 	DR DR `yaml:"dr,omitempty" json:"dr,omitzero"`
+	// Entry is the optional shared address for databases of several clusters (entry.go).
+	Entry Entry `yaml:"entry,omitempty" json:"entry,omitzero"`
 }
 
 // User is an application role. A login role gets a generated password,
@@ -572,6 +580,7 @@ func (c *Cluster) ApplyDefaults() {
 	setStr(&e.AutoCompactionRetention, "1h")
 	setInt(&e.SnapshotCount, 10000)
 	setStr(&e.LogLevel, "info")
+	c.Entry.defaults(c)
 }
 
 func setInt(p *int, v int) {
@@ -921,6 +930,7 @@ func (c *Cluster) Validate() []Finding {
 	fs = append(fs, c.validateLoki()...)
 	fs = append(fs, c.validateDR()...)
 	fs = append(fs, c.validateLogical()...)
+	fs = append(fs, c.validateEntry()...)
 	return append(fs, c.validateRepo2()...)
 }
 

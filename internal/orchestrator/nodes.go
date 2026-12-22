@@ -1109,6 +1109,9 @@ func (m *Membership) decommission(ctx context.Context, name string) error {
 	projects := []string{"exporters"}
 	if s.Has(spec.RoleLB) {
 		projects = append(projects, "keepalived", "haproxy")
+		if m.Before.Entry.Enabled {
+			projects = append(projects, spec.EntryProject)
+		}
 	}
 	if s.Has(spec.RoleDB) {
 		projects = append(projects, "pgbouncer", "postgres")

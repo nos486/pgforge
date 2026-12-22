@@ -47,7 +47,7 @@ func (c *Cluster) validateObjects(add func(Severity, string, string, ...any)) {
 		switch {
 		case u.Name == "" || !validIdent(u.Name):
 			add(Blocker, "users", "user %q needs a plain name (at most 63 characters, no double quote)", u.Name)
-		case ReservedRoles[u.Name] || strings.HasPrefix(u.Name, "pg_"):
+		case ReservedRoles[u.Name] || strings.HasPrefix(u.Name, "pg_") || strings.HasPrefix(u.Name, EntryRolePrefix):
 			add(Blocker, "users", "user %s is reserved for PGForge or PostgreSQL", u.Name)
 		case users[u.Name]:
 			add(Blocker, "users", "user %s is listed twice", u.Name)

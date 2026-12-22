@@ -134,6 +134,15 @@ func Server(root *ca.CA, c *spec.Cluster, s spec.Server) ([]render.File, error) 
 			func() error { return i.pair(d, "peer", etcd, host(s, ca.ServerClient)) },
 		)
 	}
+	if s.Has(spec.RoleLB) && c.Entry.Enabled {
+		steps = append(steps, func() error {
+			b := "/app/" + spec.EntryProject + "/config/certs"
+			i.put(b+"/ca.crt", bouncr, 0o644, root.PEM)
+			req := host(s, ca.Server)
+			req.IPs = append(req.IPs, c.Network.VIP)
+			return i.pair(b, "server", bouncr, req)
+		})
+	}
 	if s.Has(spec.RoleLB) {
 		d := "/app/haproxy/config/certs"
 		steps = append(steps,

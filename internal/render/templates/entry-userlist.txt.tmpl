@@ -1,0 +1,4 @@
+"{{ entryRole .C.Name }}" "{{ secret (entrySecret .C.Name) }}"
+{{- range .C.EntryTargets }}
+"{{ entryRole .Cluster }}" "{{ secret (entrySecret .Cluster) }}"
+{{- end }}

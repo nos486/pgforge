@@ -617,7 +617,7 @@ func (c *collector) conflictChecks() {
 	app := Check{ID: "conflict.app", Category: "conflicts", Title: "/app is empty or owned by PGForge", Required: true}
 	ents, err := c.h.ReadDir(c.o.AppPath)
 	var foreign []string
-	known := map[string]bool{"postgres": true, "pgbackrest": true, "etcd": true, "pgbouncer": true, "haproxy": true, "keepalived": true, "exporters": true, "pgforge-agent": true, "docker": true, "pgforge": true, "registry": true, "chrony": true, "victoriametrics": true, "vmalert": true, "alertmanager": true, "grafana": true, "loki": true, "alloy": true, "minio": true, "lost+found": true}
+	known := map[string]bool{"postgres": true, "pgbackrest": true, "etcd": true, "pgbouncer": true, "haproxy": true, "keepalived": true, "exporters": true, "pgforge-agent": true, "docker": true, "pgforge": true, "registry": true, "chrony": true, "victoriametrics": true, "vmalert": true, "alertmanager": true, "grafana": true, "loki": true, "alloy": true, "minio": true, spec.EntryProject: true, "lost+found": true}
 	if err == nil {
 		for _, e := range ents {
 			if !known[e.Name()] && !strings.HasPrefix(e.Name(), "pgbackrest-repo-") {

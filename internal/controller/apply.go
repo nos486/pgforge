@@ -162,6 +162,9 @@ func (s *Server) rolloutJob(ctx context.Context, c *spec.Cluster, name string, v
 		if err := s.vipCerts(ctx, c, conn, ro.Patroni, emit); err != nil {
 			return rep.Primary, err
 		}
+		if err := s.syncEntry(ctx, c, emit); err != nil {
+			return rep.Primary, err
+		}
 		return rep.Primary, s.syncObjects(ctx, c, emit)
 	}, nil
 }

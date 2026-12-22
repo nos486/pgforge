@@ -350,10 +350,12 @@ func (s *Server) changeJob(old, cur *spec.Cluster, plan pgconfig.Plan, conn *orc
 		} else if err == nil && plan.Restart {
 			emit(orchestrator.Event{Stage: "restart", Status: orchestrator.Skipped, Detail: "a restart is pending; run a rolling restart to finish this change"})
 		}
+		noteStored(ctx, name, newVersion-1, newVersion) // counts only when the job succeeds
 		if errors.Is(err, pgconfig.ErrReverted) {
 			// The DCS holds the old values again; record that as a version too.
 			prevText, _ := yaml.Marshal(old)
 			if v, perr := s.Store.PutCluster(context.Background(), name, string(prevText), newVersion, who, "automatic revert of version "+strconv.Itoa(newVersion)+": "+err.Error()); perr == nil {
+				_ = s.Store.LinkApplied(context.Background(), name, newVersion-1, v) // the same text the servers already ran
 				emit(orchestrator.Event{Stage: "revert", Status: orchestrator.OK, Detail: fmt.Sprintf("stored as version %d", v)})
 			}
 		}

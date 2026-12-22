@@ -147,7 +147,7 @@ function attention(clusters, live) {
 function renderOverview(res) {
   const s = res.summary;
   const sum = $("ovSummary");
-  sum.replaceChildren(badge(s.clusters + " clusters", ""));
+  sum.replaceChildren(badge(s.clusters + (s.clusters === 1 ? " cluster" : " clusters"), ""));
   for (const k of ["healthy", "degraded", "down", "unknown"]) if (s[k] && (res.live || k !== "unknown")) sum.appendChild(badge(s[k] + " " + k, "h-" + k));
   if (s.drifted) sum.appendChild(badge(s.drifted + " drifted", "differs"));
   if (s.alerts_firing) sum.appendChild(badge(s.alerts_firing + " alerts", s.alerts_critical ? "sev-critical" : "sev-warning"));

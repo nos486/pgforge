@@ -41,7 +41,7 @@ type ImageChange struct {
 }
 
 // composeProjects lists the projects the update restarts, in order.
-var composeProjects = []string{"etcd", "postgres", "pgbouncer", "haproxy", "keepalived", "exporters"}
+var composeProjects = []string{"etcd", "postgres", "pgbouncer", spec.EntryProject, "haproxy", "keepalived", "exporters"}
 
 func composePath(project string) string { return "/app/" + project + "/docker-compose.yml" }
 
@@ -147,7 +147,7 @@ func UpdateSteps(after *spec.Cluster, changes []ImageChange) []string {
 		}
 	}
 	for _, s := range after.With(spec.RoleLB) {
-		if by[s.Name]["haproxy"] || by[s.Name]["keepalived"] {
+		if by[s.Name]["haproxy"] || by[s.Name]["keepalived"] || by[s.Name][spec.EntryProject] {
 			add("%s: HAProxy and keepalived with the new image, pg_rw checked (the VIP holder goes last)", s.Name)
 		}
 	}
@@ -580,7 +580,7 @@ func (u *MinorUpdate) balancers(ctx context.Context) error {
 	var order, holders []spec.Server
 	work := map[string][]string{}
 	for _, s := range u.Cluster.With(spec.RoleLB) {
-		if work[s.Name] = u.pending(ctx, s, "load-balancers", "haproxy", "keepalived"); len(work[s.Name]) == 0 {
+		if work[s.Name] = u.pending(ctx, s, "load-balancers", spec.EntryProject, "haproxy", "keepalived"); len(work[s.Name]) == 0 {
 			continue
 		}
 		if u.holdsVIP(ctx, s) {
