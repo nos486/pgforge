@@ -12,6 +12,7 @@ import (
 
 	"github.com/nos486/pgforge/internal/agent"
 	"github.com/nos486/pgforge/internal/orchestrator"
+	"github.com/nos486/pgforge/internal/spec"
 )
 
 // Data lifetime of a hypertable: compress after some time, delete after a
@@ -210,7 +211,7 @@ func (s *Server) setLifetime(w http.ResponseWriter, r *http.Request) {
 		}
 		done, freed := 0, int64(0)
 		for _, batch := range dropBatches(drops, dropBatch) {
-			if err := s.waitReplicas(ctx, n, ev); err != nil {
+			if err := s.waitReplicas(ctx, c, n, ev); err != nil {
 				return fail("delete", fmt.Errorf("%w; %d of %d chunks are deleted and no policy is set", err, done, len(drops)))
 			}
 			req := agent.DropChunksRequest{Database: b.Database, Schema: b.Schema, Table: b.Table, Before: batch[len(batch)-1].To}
@@ -240,8 +241,10 @@ func (s *Server) setLifetime(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// waitReplicas holds the next batch back while a standby is far behind.
-func (s *Server) waitReplicas(ctx context.Context, n lifetimeNode, ev func(string, orchestrator.Status, string, ...any)) error {
+// waitReplicas holds the next batch back while a standby is far behind. It
+// does not wait for one marked weak_network: that one is expected to fall
+// behind, and the WAL limit protects the primary from it.
+func (s *Server) waitReplicas(ctx context.Context, c *spec.Cluster, n lifetimeNode, ev func(string, orchestrator.Status, string, ...any)) error {
 	deadline := time.Now().Add(lifetimeWait)
 	said := false
 	for {
@@ -251,7 +254,7 @@ func (s *Server) waitReplicas(ctx context.Context, n lifetimeNode, ev func(strin
 		}
 		behind := ""
 		for _, r := range rs {
-			if !r.Slot && r.LagBytes > dropLag {
+			if !r.Slot && r.LagBytes > dropLag && !weakReplica(c, r.Name) {
 				behind = r.Name
 			}
 		}
@@ -271,4 +274,8 @@ func (s *Server) waitReplicas(ctx context.Context, n lifetimeNode, ev func(strin
 		case <-time.After(s.pitrPoll()):
 		}
 	}
+}
+
+func weakReplica(c *spec.Cluster, name string) bool {
+	return slices.ContainsFunc(c.Servers, func(sv spec.Server) bool { return sv.WeakNetwork && sv.Name == name })
 }

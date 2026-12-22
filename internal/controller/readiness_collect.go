@@ -127,6 +127,28 @@ func collectPatroni(ctx context.Context, r *readinessRun) {
 	wctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	r.ev.WAL = readiness.From(n.WAL(wctx))
+	r.ev.Conversions = readiness.From(r.conversions(wctx, leader.Name))
+}
+
+// conversions lists the unfinished table conversions that no job works on.
+func (r *readinessRun) conversions(ctx context.Context, primary string) ([]string, error) {
+	n, ok := r.node(primary).(interface {
+		OpenConversions(ctx context.Context) ([]agent.OpenConversion, error)
+	})
+	if !ok {
+		return nil, errors.New("the agent of " + primary + " is too old")
+	}
+	l, err := n.OpenConversions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []string{}
+	for _, c := range l {
+		if !r.s.jobs.busy(r.s.tableSlot(r.c.Name, c.Database, c.Schema, c.Table)) {
+			out = append(out, c.Schema+"."+c.Table+" in "+c.Database)
+		}
+	}
+	return out, nil
 }
 
 func collectBackups(ctx context.Context, r *readinessRun) {

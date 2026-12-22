@@ -165,6 +165,18 @@ func (s *Server) clusterSessions(ctx context.Context, cluster string) *ClusterSe
 	return out
 }
 
+// openConversions counts the unfinished table conversions of a cluster. After
+// a failover two servers report the same table for some minutes.
+func (s *Server) openConversions(ctx context.Context, cluster string) int {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	m, err := s.instant(ctx, cluster, `count(count by (datname, table) (pgforge_convert_running))`, "")
+	if err != nil {
+		return 0
+	}
+	return int(m[""])
+}
+
 // Alert is one alert that is firing or waiting for its delay.
 type Alert struct {
 	Name     string            `json:"name"`

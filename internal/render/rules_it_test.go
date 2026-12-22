@@ -54,6 +54,7 @@ func healthySeries() series {
 		}
 		s[name+`{cluster="main"`+labels+`}`] = f
 	}
+	add("pgforge_convert_running", `node="pg-node1",datname="app",table="public.t"`, func(_, m float64) float64 { return b2f(int(-m)%3 == 0) }) // steps with pauses
 	for _, n := range []string{"pg-node1", "pg-node2", "pg-node3", "lb-a", "lb-b", "controller", "repo"} {
 		l := `node="` + n + `"`
 		add("up", l+`,job="node"`, flat(1))
@@ -398,12 +399,13 @@ func TestRulesIT(t *testing.T) {
 		"DiskGuardFailing":      set(ago(900), n("pgforge_diskguard_checked_timestamp_seconds", "pg-node1", "")),
 		"ChaosFaultNotUndone":   set(flat(1), n("pgforge_chaos_undo_failed", "pg-node1", "")),
 
-		"TsdbJobFailing":          set(flat(1), n("pgforge_tsdb_job_failed", "pg-node1", ts)),
-		"TsdbJobsLagging":         set(flat(4000), n("pgforge_tsdb_job_late_seconds", "pg-node1", ts)),
-		"TsdbUncompressedBacklog": set(flat(12), n("pgforge_tsdb_uncompressed_chunks", "pg-node1", `datname="app",hypertable="public.h"`)),
-		"TsdbBgwExhausted":        set(flat(15), p("background_workers")),
-		"TsdbCaggStale":           set(flat(9000), n("pgforge_tsdb_job_since_success_seconds", "pg-node1", ts)),
-		"ConfigApplyFailed":       set(flat(0), `pgforge_config_last_apply_ok{cluster="main"}`),
+		"TsdbJobFailing":            set(flat(1), n("pgforge_tsdb_job_failed", "pg-node1", ts)),
+		"TsdbJobsLagging":           set(flat(4000), n("pgforge_tsdb_job_late_seconds", "pg-node1", ts)),
+		"TsdbUncompressedBacklog":   set(flat(12), n("pgforge_tsdb_uncompressed_chunks", "pg-node1", `datname="app",hypertable="public.h"`)),
+		"TableConversionUnfinished": set(flat(0), n("pgforge_convert_running", "pg-node1", `datname="app",table="public.t"`)),
+		"TsdbBgwExhausted":          set(flat(15), p("background_workers")),
+		"TsdbCaggStale":             set(flat(9000), n("pgforge_tsdb_job_since_success_seconds", "pg-node1", ts)),
+		"ConfigApplyFailed":         set(flat(0), `pgforge_config_last_apply_ok{cluster="main"}`),
 
 		"ClusterWriteFailed":     set(flat(0), `pgforge_probe_up{cluster="main",service="rw"}`),
 		"ClusterReadFailed":      set(flat(0), `pgforge_probe_up{cluster="main",service="ro"}`),
