@@ -34,6 +34,9 @@ a registry that no longer gets new bundles.
   register it on the new controller, start it, wait for a verified pull, then promote it again
   (a planned switchover: the promotion demotes the other side first and takes a final archive, so
   nothing is lost).
+- If the controller that superseded this one is gone for good, make this one active again:
+  `pgforge controller activate -data /app/pgforge/data -reason "..." -confirm-other-stopped`, then
+  restart it. It gets a higher epoch, so every agent follows it.
 - Or decommission this host.
 
 ## Prevent

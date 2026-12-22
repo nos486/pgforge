@@ -3,6 +3,7 @@ package ctlbackup
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -275,5 +276,50 @@ func TestNext(t *testing.T) {
 	}
 	if ValidateAt("25:00") == nil || ValidateAt("2:3x") == nil {
 		t.Fatal("bad time accepted")
+	}
+}
+
+// A fault of the audit log must not keep the clusters without a controller.
+func TestRestoreWithABrokenAuditChain(t *testing.T) {
+	ctx, dir := context.Background(), t.TempDir()
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for range 3 {
+		if err := st.Audit(ctx, "a", "x", "t", "d"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, dbFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE audit SET actor='b' WHERE id=2`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	plain, m, err := Create(ctx, Options{Store: st, DataDir: dir})
+	if err != nil || m.AuditID != 3 {
+		t.Fatal(m, err)
+	}
+	k := Key{Passphrase: []byte("a long passphrase")}
+	sealed, err := Seal(plain, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	to := filepath.Join(t.TempDir(), "data")
+	res, err := Restore(ctx, sealed, k, RestoreOptions{DataDir: to})
+	if err != nil || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "entry 2") {
+		t.Fatalf("%+v %v", res, err)
+	}
+	st2, err := store.Open(to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st2.Close()
+	if l, err := st2.AuditLog(ctx, 1); err != nil || !strings.Contains(l[0].Detail, "warning: audit chain broken at entry 2") {
+		t.Fatalf("%+v %v", l, err)
 	}
 }

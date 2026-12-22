@@ -35,6 +35,16 @@ func (s *Store) IntegrityCheck(ctx context.Context) error {
 	return nil
 }
 
+// SnapshotAuditHead is AuditHead of a snapshot file.
+func SnapshotAuditHead(ctx context.Context, path string) (int64, string, error) {
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	if err != nil {
+		return 0, "", err
+	}
+	defer db.Close()
+	return (&Store{db: db}).AuditHead(ctx)
+}
+
 // CheckDatabase runs the integrity check on the database of dir without its
 // keys, for a state with a sealed master key.
 func CheckDatabase(ctx context.Context, dir string) error {

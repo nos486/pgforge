@@ -81,8 +81,9 @@ pgforge controller promote -data /app/pgforge/data -reason "site A lost" \
 3. **Changes after the newest archive may be lost** when the old controller
    could not be demoted: at most one pull interval.
 
-The command restores the newest verified archive (integrity and audit chain
-checked), records `controller.promote` in the audit log, and writes the new
+Before it demotes the old controller, the command proves that the newest
+archive restores; `-dry-run` does that check too and changes nothing. Then it
+restores the newest archive, records `controller.promote` in the audit log, and writes the new
 role and epoch. A running `pgforge serve` on the host restarts itself as the
 active controller within 15 seconds. Within 5 minutes it calls every agent,
 which then follows the new epoch; the panel lists any agent that does not.
@@ -111,6 +112,22 @@ before it is started, so it never acts: `pgforge controller demote -data
 If the old controller is gone for good, put the new address in the `controller`
 server entry of every cluster file, take it out of `standby_controllers`,
 bootstrap that server (its agent, certificates and monitoring) and apply.
+
+## A fenced controller without a successor
+
+A controller turns read-only as soon as one agent follows a higher epoch. When
+the controller with that epoch is gone for good, and also when a fresh
+controller took the clusters over with `pgforge adopt` and the agents still
+remember an earlier promotion, make this one active again:
+
+```sh
+pgforge controller activate -data /app/pgforge/data -confirm-other-stopped \
+  -reason "ctl2 is gone"
+cd /app/pgforge && docker compose restart pgforge
+```
+
+It gets a higher epoch than the one that fenced it. Every agent follows it from
+its first call, and refuses the other one should it come back.
 
 ## Limits
 

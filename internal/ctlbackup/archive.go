@@ -150,7 +150,7 @@ func Create(ctx context.Context, o Options) ([]byte, *Manifest, error) {
 	for _, c := range clusters {
 		m.Clusters = append(m.Clusters, ClusterInfo{Name: c.Name, Version: c.Version})
 	}
-	if m.AuditID, m.AuditHash, err = o.Store.AuditHead(ctx); err != nil {
+	if m.AuditID, m.AuditHash, err = store.SnapshotAuditHead(ctx, snap); err != nil {
 		return nil, nil, err
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
@@ -384,11 +384,15 @@ type RestoreResult struct {
 	MovedTo  string   `json:"moved_to,omitempty"`
 	Files    int      `json:"files"`
 	Config   int      `json:"config_files"`
+	// Warnings are faults of the audit log in the archive. They do not stop
+	// the restore: without it the clusters stay without a controller.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // Restore writes a verified archive into an empty (or, with Force, moved
 // aside) state directory, then opens the store and checks the database
-// integrity and the audit chain before recording the restore in it.
+// integrity before recording the restore in it, with what is wrong with the
+// audit chain, if anything.
 func Restore(ctx context.Context, sealed []byte, k Key, o RestoreOptions) (*RestoreResult, error) {
 	if o.Now == nil {
 		o.Now = time.Now
@@ -452,15 +456,21 @@ func Restore(ctx context.Context, sealed []byte, k Key, o RestoreOptions) (*Rest
 	if err := st.IntegrityCheck(ctx); err != nil {
 		return nil, err
 	}
-	if id, err := st.VerifyAudit(ctx); err != nil {
-		return nil, fmt.Errorf("ctlbackup: restored audit chain (entry %d): %w", id, err)
-	}
-	if id, hash, err := st.AuditHead(ctx); err != nil {
+	v, err := st.VerifyAuditChain(ctx)
+	if err != nil {
 		return nil, err
-	} else if id != c.Manifest.AuditID || hash != c.Manifest.AuditHash {
-		return nil, fmt.Errorf("ctlbackup: audit head %d/%s does not match the manifest %d/%s", id, hash, c.Manifest.AuditID, c.Manifest.AuditHash)
+	}
+	if !v.OK {
+		res.Warnings = append(res.Warnings, v.Error+": an entry was changed or removed after it was written")
+	}
+	// Archives of older versions name the newest entry of a moment later.
+	if v.HeadID > c.Manifest.AuditID || v.HeadID == c.Manifest.AuditID && v.HeadHash != c.Manifest.AuditHash {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("the newest audit entry is %d, and the archive names %d", v.HeadID, c.Manifest.AuditID))
 	}
 	detail := fmt.Sprintf("archive created %s on %s (pgforge %s), %d clusters", c.Manifest.CreatedAt, c.Manifest.Host, c.Manifest.Version, len(c.Manifest.Clusters))
+	if len(res.Warnings) > 0 {
+		detail += "; warning: " + strings.Join(res.Warnings, "; ")
+	}
 	if err := st.Audit(ctx, o.Actor, "controller.restore", "controller", detail); err != nil {
 		return nil, err
 	}

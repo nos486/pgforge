@@ -179,7 +179,7 @@ func (s *Server) restoreController(w http.ResponseWriter, r *http.Request) {
 	if !empty() { // the upload took a while
 		return
 	}
-	res, err := ctlbackup.Stage(context.WithoutCancel(r.Context()), sealed, key, s.CtlBackup.DataDir, actor(r), raiseEpoch)
+	res, err := ctlbackup.Stage(context.WithoutCancel(r.Context()), sealed, key, s.CtlBackup.DataDir, actor(r), func(dir string) error { _, err := ctlha.RaiseEpoch(dir); return err })
 	if errors.Is(err, ctlbackup.ErrWrongKey) {
 		writeErr(w, http.StatusUnprocessableEntity, fmt.Errorf("%w; the backup is encrypted with %s", err, desc))
 		return
@@ -196,18 +196,4 @@ func (s *Server) restoreController(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"clusters": clusters, "created_at": res.Manifest.CreatedAt,
 		"host": res.Manifest.Host, "version": res.Manifest.Version, "restarting": true})
 	time.AfterFunc(time.Second, s.Restart) // after the answer
-}
-
-// raiseEpoch makes the agents follow the restored controller: should the old
-// one come back, they refuse it and it turns read-only.
-func raiseEpoch(dir string) error {
-	r, err := ctlha.LoadRole(dir)
-	if err != nil {
-		return err
-	}
-	if r.Role != ctlha.RoleActive {
-		return nil
-	}
-	r.Epoch++
-	return ctlha.SaveRole(dir, r)
 }

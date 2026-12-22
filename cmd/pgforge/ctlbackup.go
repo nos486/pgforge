@@ -13,6 +13,7 @@ import (
 
 	"github.com/nos486/pgforge/internal/controller"
 	"github.com/nos486/pgforge/internal/ctlbackup"
+	"github.com/nos486/pgforge/internal/ctlha"
 	"github.com/nos486/pgforge/internal/store"
 	"github.com/nos486/pgforge/internal/version"
 )
@@ -212,6 +213,10 @@ func cmdRestore(args []string) error {
 	if err != nil {
 		return err
 	}
+	role, err := ctlha.RaiseEpoch(*data)
+	if err != nil {
+		return fmt.Errorf("the state is restored, but its role file is not readable: %w", err)
+	}
 	m := res.Manifest
 	fmt.Printf("restored %d files into %s from the archive of %s (host %s, pgforge %s)\n", res.Files, *data, m.CreatedAt, m.Host, m.Version)
 	if res.Config > 0 {
@@ -219,6 +224,14 @@ func cmdRestore(args []string) error {
 	}
 	if res.MovedTo != "" {
 		fmt.Printf("the previous state is in %s\n", res.MovedTo)
+	}
+	for _, w := range res.Warnings {
+		fmt.Printf("WARNING: %s\n", w)
+	}
+	if role.Role == ctlha.RoleActive {
+		fmt.Printf("this controller has epoch %d now: every agent refuses the old one, should it come back\n", role.Epoch)
+	} else {
+		fmt.Printf("this controller is %s; to work with it: pgforge controller activate -data %s -reason ... -confirm-other-stopped\n", role.Role, *data)
 	}
 	for _, c := range m.Clusters {
 		fmt.Printf("  cluster %s version %d\n", c.Name, c.Version)

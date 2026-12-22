@@ -102,8 +102,10 @@ pgforge restore -data /app/pgforge/data -config /app/pgforge/config -key recover
 
 `restore` refuses a directory that already holds a state unless `-force`,
 which moves it to `<data>.pre-restore-<time>`. It verifies every checksum,
-runs `PRAGMA integrity_check`, verifies the audit chain against the head
-recorded in the manifest, and records `controller.restore` in the audit log.
+runs `PRAGMA integrity_check` and records `controller.restore` in the audit
+log. A fault in the audit chain does not stop it: the command names the entry,
+and so does the audit log. The epoch rises by one, so the agents refuse the old
+controller should it come back.
 
 4. If `/app/registry/data` was lost too, re-import the signed bundle. Images with added extensions
    follow by themselves within a minute, from the servers that keep a copy. This also holds for a

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -13,6 +14,37 @@ import (
 // hash of the previous entry ("" for the first entry).
 func (e AuditEntry) Valid(prev string) bool {
 	return e.PrevHash == prev && auditHash(prev, e.TS, e.Actor, e.Action, e.Target, e.Detail) == e.Hash
+}
+
+// overlapWindow is how many entries back another one may be followed twice.
+const overlapWindow = 64
+
+// AuditChain checks audit entries in the order of the log. Every entry follows
+// the hash of the one before it.
+//
+// Older versions read that hash and added the entry in two steps, so two
+// entries of the same moment could follow the same one. Both are whole, and
+// what they follow is there: that is an overlap, and not a broken chain.
+type AuditChain struct {
+	Overlaps int64
+	recent   []string
+}
+
+// NewAuditChain starts after the entry with the given hash ("" for the first).
+func NewAuditChain(prev string) *AuditChain { return &AuditChain{recent: []string{prev}} }
+
+// Next takes the next entry and reports whether it is as it was written and
+// follows the entry before it.
+func (c *AuditChain) Next(e AuditEntry) bool {
+	ok := e.Valid(c.recent[len(c.recent)-1])
+	if !ok && slices.Contains(c.recent, e.PrevHash) && e.Valid(e.PrevHash) {
+		c.Overlaps++
+		ok = true
+	}
+	if c.recent = append(c.recent, e.Hash); len(c.recent) > overlapWindow {
+		c.recent = c.recent[1:]
+	}
+	return ok
 }
 
 // AuditFilter selects audit entries for the viewer. Empty fields match
@@ -187,11 +219,13 @@ type AuditVerification struct {
 	HeadID   int64  `json:"head_id"`
 	HeadHash string `json:"head_hash,omitempty"`
 	BrokenAt int64  `json:"broken_at,omitempty"`
+	// Overlaps counts the entries written at the same moment as another by an
+	// older version (see AuditChain); they are whole.
+	Overlaps int64  `json:"overlaps,omitempty"`
 	Error    string `json:"error,omitempty"`
 }
 
-// VerifyAuditChain recomputes the whole chain like VerifyAudit and also
-// reports how many entries were checked and the head, so a viewer can compare
+// VerifyAuditChain recomputes the whole chain and reports how many entries were checked and the head, so a viewer can compare
 // the head hash with the one shipped to the SIEM.
 func (s *Store) VerifyAuditChain(ctx context.Context) (AuditVerification, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id,ts,actor,action,target,detail,prev_hash,hash FROM audit ORDER BY id`)
@@ -200,21 +234,21 @@ func (s *Store) VerifyAuditChain(ctx context.Context) (AuditVerification, error)
 	}
 	defer rows.Close()
 	v := AuditVerification{OK: true}
-	prev := ""
+	chain := NewAuditChain("")
 	for rows.Next() {
 		var e AuditEntry
 		if err := rows.Scan(&e.ID, &e.TS, &e.Actor, &e.Action, &e.Target, &e.Detail, &e.PrevHash, &e.Hash); err != nil {
 			return v, err
 		}
 		v.Checked++
-		if v.OK && !e.Valid(prev) {
+		if !chain.Next(e) && v.OK {
 			v.OK = false
 			v.BrokenAt = e.ID
 			v.Error = fmt.Sprintf("audit chain broken at entry %d", e.ID)
 		}
-		prev = e.Hash
 		v.HeadID, v.HeadHash = e.ID, e.Hash
 	}
+	v.Overlaps = chain.Overlaps
 	return v, rows.Err()
 }
 
