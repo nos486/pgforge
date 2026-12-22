@@ -152,6 +152,9 @@ func TestTuning(t *testing.T) {
 	if tn.Recommended.Hardware["pg-node3"].RAMMB != 131072 || tn.Recommended.Overrides["pg-node3"]["shared_buffers"] == nil {
 		t.Fatalf("%+v", tn.Recommended)
 	}
+	if h := tn.Recommended.Hardware; h["pg-node3"].ShmMB != 16384 || h["pg-node1"].ShmMB != 8192 {
+		t.Fatalf("shared memory: %+v", h)
+	}
 	if s := setting(t, tn, "max_connections"); s.PerServer || s.Apply != "restart" {
 		t.Fatalf("%+v", s)
 	}

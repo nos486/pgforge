@@ -84,9 +84,13 @@ func (e *Executor) rollingRestart(ctx context.Context, r RestartRequest) error {
 	}
 	sort.SliceStable(replicas, func(i, j int) bool { return rank(replicas[i]) < rank(replicas[j]) })
 
+	stale := e.staleContainers(ctx)
 	first := true
 	restart := func(m patroni.Member, wantLeader bool) error {
-		if !needsRestart(m, r.All) {
+		// The primary's container is recreated only where it has no replica to
+		// hand over to; otherwise its turn comes after the switchover.
+		recreate := stale[m.Name] && (!wantLeader || len(replicas) == 0)
+		if !recreate && !needsRestart(m, r.All) {
 			e.emit("restart", m.Name, orchestrator.Skipped, "no restart pending")
 			return nil
 		}
@@ -100,8 +104,21 @@ func (e *Executor) rollingRestart(ctx context.Context, r RestartRequest) error {
 		if canary {
 			label = "restarting (canary)"
 		}
+		if recreate {
+			label += " in a new container"
+		}
+		if wantLeader {
+			label += "; the primary restarts in place: short outage"
+		}
 		e.emit("restart", m.Name, orchestrator.Started, label)
-		if err := e.Patroni.Restart(ctx, e.base(s), !r.All); err != nil {
+		var err error
+		if recreate {
+			err = e.recreate(ctx, s)
+			delete(stale, m.Name)
+		} else {
+			err = e.Patroni.Restart(ctx, e.base(s), !r.All)
+		}
+		if err != nil {
 			e.emit("restart", m.Name, orchestrator.Failed, err.Error())
 			return err
 		}
@@ -117,6 +134,9 @@ func (e *Executor) rollingRestart(ctx context.Context, r RestartRequest) error {
 		return nil
 	}
 
+	if len(replicas) == 0 {
+		return restart(leader, true)
+	}
 	if r.Order == PrimaryFirst {
 		if err := restart(leader, true); err != nil {
 			return err
@@ -126,15 +146,17 @@ func (e *Executor) rollingRestart(ctx context.Context, r RestartRequest) error {
 				return err
 			}
 		}
-		return nil
-	}
-
-	for _, m := range replicas {
-		if err := restart(m, false); err != nil {
-			return err
+		if !stale[leader.Name] {
+			return nil
+		}
+	} else {
+		for _, m := range replicas {
+			if err := restart(m, false); err != nil {
+				return err
+			}
 		}
 	}
-	if !needsRestart(leader, r.All) {
+	if !stale[leader.Name] && !needsRestart(leader, r.All) {
 		e.emit("restart", leader.Name, orchestrator.Skipped, "no restart pending on the primary")
 		return nil
 	}

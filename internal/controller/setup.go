@@ -33,6 +33,7 @@ import (
 	"github.com/nos486/pgforge/internal/bootstrap"
 	"github.com/nos486/pgforge/internal/doctor"
 	"github.com/nos486/pgforge/internal/orchestrator"
+	"github.com/nos486/pgforge/internal/sizing"
 	"github.com/nos486/pgforge/internal/spec"
 	"github.com/nos486/pgforge/internal/sshx"
 	"github.com/nos486/pgforge/internal/store"
@@ -513,9 +514,10 @@ func Propose(in SetupRequest) (*Proposal, error) {
 		}
 	}
 	if minRAM > 0 {
-		c.Parameters = tune.Recommend(minRAM)
-		note("Memory settings are sized for %d GB of RAM, the smallest database server.", (minRAM+512)/1024)
+		c.Parameters = tune.Starting(minRAM)
+		note("Memory settings are sized for %d GB of RAM, the smallest database server.", (tune.Nominal(minRAM)+512)/1024)
 	}
+	sizing.SetShm(c.Servers)
 	c.ApplyDefaults()
 	if sh := in.Shared; sh != nil && sh.Roles[spec.RoleRepo] && slices.Contains(roles[ctl.IP], spec.RoleRepo) {
 		c.Backup.OwnInstance = true

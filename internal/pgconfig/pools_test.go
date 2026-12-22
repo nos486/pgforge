@@ -20,8 +20,10 @@ type memNode struct {
 
 type hostState struct {
 	pages, free map[string]int
+	shm         map[string]int
 	fail        string // server whose kernel cannot reserve
 	log         []string
+	cur         *spec.Cluster
 }
 
 func (n memNode) ReloadPgBouncer(context.Context) error {
@@ -32,7 +34,7 @@ func (n memNode) ReloadPgBouncer(context.Context) error {
 func (n memNode) RestartContainer(context.Context, string) error { return nil }
 
 func (n memNode) Facts(context.Context) (agent.Facts, error) {
-	return agent.Facts{HugePagesTotal: n.host.pages[n.name], HugePagesFree: n.host.free[n.name]}, nil
+	return agent.Facts{HugePagesTotal: n.host.pages[n.name], HugePagesFree: n.host.free[n.name], PostgresShmMB: n.host.shm[n.name]}, nil
 }
 
 func (n memNode) SetHostMemory(_ context.Context, r agent.HostMemoryRequest) (*agent.HostMemory, error) {
@@ -44,11 +46,21 @@ func (n memNode) SetHostMemory(_ context.Context, r agent.HostMemoryRequest) (*a
 	return &agent.HostMemory{HugePagesTotal: r.NrHugepages}, nil
 }
 
+// ComposeUp recreates the container with the size in the desired state; what
+// waited for a restart is active afterwards.
+func (n memNode) ComposeUp(ctx context.Context, project string, _ bool) error {
+	n.host.log = append(n.host.log, "up "+project+" "+n.name)
+	sv, _ := n.host.cur.Server(n.name)
+	n.host.shm[n.name] = sv.Shm()
+	return n.s.Restart(ctx, "https://"+sv.IP+":8008", false)
+}
+
 func memExecutor(t *testing.T, old, cur *spec.Cluster) (*Executor, *sim, *hostState, *[]string) {
 	e, s, log := executor(t, old, cur)
-	h := &hostState{pages: map[string]int{}, free: map[string]int{}}
+	h := &hostState{pages: map[string]int{}, free: map[string]int{}, shm: map[string]int{}, cur: cur}
 	for _, sv := range cur.With(spec.RoleDB) {
 		e.Nodes[sv.Name] = memNode{simNode{s, sv.Name}, h}
+		h.shm[sv.Name] = 2048
 	}
 	return e, s, h, log
 }

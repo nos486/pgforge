@@ -50,6 +50,9 @@ type Server struct {
 	Roles     []Role `yaml:"roles" json:"roles"`
 	RAMMB     int    `yaml:"ram_mb,omitempty" json:"ram_mb,omitempty"`
 	CPUs      int    `yaml:"cpus,omitempty" json:"cpus,omitempty"`
+	// ShmMB is the size of /dev/shm in the PostgreSQL container; 0 is
+	// DefaultShmMB. A change recreates the container, in a rolling restart.
+	ShmMB int `yaml:"shm_mb,omitempty" json:"shm_mb,omitempty"`
 	// Patroni tags (plan §8b.7).
 	NoFailover       bool `yaml:"nofailover,omitempty" json:"nofailover,omitempty"`
 	NoLoadBalance    bool `yaml:"noloadbalance,omitempty" json:"noloadbalance,omitempty"`

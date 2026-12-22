@@ -36,6 +36,15 @@ func (h Hardware) usable() int {
 	return n
 }
 
+// ShmMB is the size of /dev/shm in the PostgreSQL container: an eighth of the
+// memory, in whole GB. Parallel queries keep their hash tables there and a
+// parallel VACUUM its list of dead rows (up to maintenance_work_mem), and they
+// fail with "could not resize shared memory segment" when it is full. It is an
+// upper limit; only what is used takes memory.
+func ShmMB(ramMB int) int {
+	return min(max(Nominal(ramMB)/8/1024*1024, 2048), 64*1024)
+}
+
 // Connections is the connection count of the plan §10 table for this server.
 func (h Hardware) Connections() int {
 	n, _ := strconv.Atoi(Recommend(h.usable())["max_connections"])

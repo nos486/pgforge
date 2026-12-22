@@ -104,6 +104,11 @@ func (p *Plan) diffServer(o, s spec.Server) bool {
 	if s.CPUs != o.CPUs {
 		p.Changes = append(p.Changes, Change{Name: "cpus", Scope: "server/" + s.Name, Before: strconv.Itoa(o.CPUs), After: strconv.Itoa(s.CPUs), Apply: "none"})
 	}
+	if s.Shm() != o.Shm() {
+		p.Changes = append(p.Changes, Change{Name: "shm_mb", Scope: "server/" + s.Name, Before: strconv.Itoa(o.Shm()), After: strconv.Itoa(s.Shm()), Apply: "restart"})
+		p.Containers = append(p.Containers, s.Name)
+		p.Restart = true
+	}
 	if s.NoFailover || prio(o) == prio(s) {
 		return false
 	}

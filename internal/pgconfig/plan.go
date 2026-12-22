@@ -51,6 +51,9 @@ type Plan struct {
 	Revert map[string]any `json:"-"`
 	// Nodes get a new local patroni.yml (per-node overrides changed).
 	Nodes []string `json:"nodes,omitempty"`
+	// Containers get a new postgres compose file (shared memory changed); the
+	// rolling restart recreates the container with it.
+	Containers []string `json:"containers,omitempty"`
 	// DBRole are ALTER DATABASE/ROLE ... SET changes run on the primary.
 	DBRole []DBRoleChange `json:"db_role,omitempty"`
 	// Pools get a new pgbouncer.ini (connection limits changed).

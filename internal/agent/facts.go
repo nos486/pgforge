@@ -22,16 +22,19 @@ type Facts struct {
 	CPUs       int    `json:"cpus"`
 	MemTotalMB int    `json:"mem_total_mb"`
 	// MemAvailableMB is what the kernel can hand out without swapping.
-	MemAvailableMB int    `json:"mem_available_mb,omitempty"`
-	SwapTotalMB    int    `json:"swap_total_mb,omitempty"`
-	SwapFreeMB     int    `json:"swap_free_mb,omitempty"`
-	HugePagesTotal int    `json:"huge_pages_total,omitempty"`
-	HugePagesFree  int    `json:"huge_pages_free,omitempty"`
-	CgroupV2       bool   `json:"cgroup_v2"`
-	SELinux        string `json:"selinux"`
-	Watchdog       bool   `json:"watchdog"`
-	AppFreeMB      int64  `json:"app_free_mb"`
-	AgentVer       string `json:"agent_version"`
+	MemAvailableMB int `json:"mem_available_mb,omitempty"`
+	SwapTotalMB    int `json:"swap_total_mb,omitempty"`
+	SwapFreeMB     int `json:"swap_free_mb,omitempty"`
+	HugePagesTotal int `json:"huge_pages_total,omitempty"`
+	HugePagesFree  int `json:"huge_pages_free,omitempty"`
+	// PostgresShmMB is /dev/shm of the PostgreSQL container that exists now
+	// (0: none, or not known).
+	PostgresShmMB int    `json:"postgres_shm_mb,omitempty"`
+	CgroupV2      bool   `json:"cgroup_v2"`
+	SELinux       string `json:"selinux"`
+	Watchdog      bool   `json:"watchdog"`
+	AppFreeMB     int64  `json:"app_free_mb"`
+	AgentVer      string `json:"agent_version"`
 	// Addresses are the host's IP addresses (the agent uses host networking),
 	// so the controller can tell which load balancer holds the VIP.
 	Addresses []string `json:"addresses,omitempty"`

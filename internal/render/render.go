@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"text/template"
 
@@ -111,6 +112,14 @@ type data struct {
 	// Guests are the roles other than controller that the clusters in Others
 	// have on this server; its firewall and monitor job cover them too.
 	Guests []data
+}
+
+// ShmSize is /dev/shm of the PostgreSQL container as compose writes it.
+func (d data) ShmSize() string {
+	if n := d.S.Shm(); n%1024 != 0 {
+		return strconv.Itoa(n) + "mb"
+	}
+	return strconv.Itoa(d.S.Shm()/1024) + "gb"
 }
 
 // SameController returns the other clusters that name the same controller

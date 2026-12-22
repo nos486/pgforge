@@ -51,6 +51,12 @@ func Recommend(ramMB int) map[string]string {
 	return out
 }
 
+// Starting is Recommend for the memory a server reports: a 64 GB server
+// reports a few percent less and still gets the 64 GB values. The rendered
+// defaults of a cluster without values of its own keep using Recommend, so an
+// upgrade of PGForge does not change them.
+func Starting(ramMB int) map[string]string { return Recommend(Nominal(ramMB)) }
+
 // RequiredWorkers is 3 + timescaledb.max_background_workers + max_parallel_workers
 // + cron.max_running_jobs + reserve (plan §7.2, §8b.3).
 func RequiredWorkers(p map[string]string) int {

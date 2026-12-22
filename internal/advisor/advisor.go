@@ -114,7 +114,7 @@ func Advise(in Input) []Suggestion {
 
 	// pgtune: explicit memory values against the table for the smallest node.
 	if minRAM > 0 {
-		rec := tune.Recommend(minRAM)
+		rec := tune.Starting(minRAM)
 		for _, k := range []string{"shared_buffers", "effective_cache_size", "maintenance_work_mem", "work_mem", "max_wal_size", "wal_buffers"} {
 			if v, set := c.Parameters[k]; set && rec[k] != "" && bytesOf(v, 1024) != bytesOf(rec[k], 1024) {
 				out = append(out, Suggestion{Source: "pgtune", Level: "suggest", Scope: "cluster", Name: k, Current: v, Suggested: rec[k],

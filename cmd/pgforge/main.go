@@ -661,7 +661,7 @@ func cmdTune(args []string) error {
 	if *ram <= 0 {
 		return errors.New("-ram-mb is required")
 	}
-	p := tune.Recommend(*ram)
+	p := tune.Starting(*ram)
 	keys := make([]string, 0, len(p))
 	for k := range p {
 		keys = append(keys, k)

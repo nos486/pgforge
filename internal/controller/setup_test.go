@@ -125,6 +125,31 @@ func TestSetupSecondCluster(t *testing.T) {
 	}
 }
 
+// A 64 GB server reports less than 64 GB and still gets the 64 GB values.
+func TestProposeMeasuredMemory(t *testing.T) {
+	servers := setupServers(3)
+	for i := range servers[1:] {
+		servers[i+1].RAMMB = 63400
+	}
+	p, err := Propose(SetupRequest{Name: "main", Servers: servers, VIP: "10.10.0.100"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Spec.Parameters["shared_buffers"] != "16GB" || !strings.Contains(strings.Join(p.Notes, " "), "64 GB") {
+		t.Fatalf("%s %v", p.Spec.Parameters["shared_buffers"], p.Notes)
+	}
+	for _, s := range p.Spec.Servers {
+		if want := map[bool]int{true: 8192}[s.Has(spec.RoleDB)]; s.ShmMB != want {
+			t.Errorf("%s: shm_mb %d, want %d", s.Name, s.ShmMB, want)
+		}
+	}
+	for _, f := range p.Spec.Validate() {
+		if f.Severity == spec.Blocker {
+			t.Errorf("%+v", f)
+		}
+	}
+}
+
 func TestProposeLayout(t *testing.T) {
 	p, err := Propose(SetupRequest{Name: "main", Servers: setupServers(6), VIP: "10.10.0.100"})
 	if err != nil {
