@@ -593,7 +593,12 @@ func (s *Server) verifyImageArchive(w http.ResponseWriter, b *Bundles, st *Bundl
 		writeErr(w, http.StatusConflict, errors.New("the upload is busy"))
 		return
 	}
-	defer b.release(st.ID)
+	done := false
+	defer func() {
+		if !done {
+			b.release(st.ID)
+		}
+	}()
 	content := b.path(st.ID, "content")
 	_ = os.MkdirAll(content, 0o700)
 	archive := b.path(st.ID, "content", "image.tar")
@@ -615,7 +620,7 @@ func (s *Server) verifyImageArchive(w http.ResponseWriter, b *Bundles, st *Bundl
 	}
 	if err != nil {
 		st.Status, st.Error = BundleRejected, err.Error()
-		_ = b.save(st)
+		_, done = b.finish(st), true
 		_ = s.Store.Audit(context.Background(), who, "image.reject", st.ID, err.Error())
 		writeJSON(w, http.StatusUnprocessableEntity, st)
 		return
@@ -628,7 +633,7 @@ func (s *Server) verifyImageArchive(w http.ResponseWriter, b *Bundles, st *Bundl
 		st.Images = append(st.Images, BundleImage{Image: bundle.Image{Ref: t, File: "image.tar"}, Arch: arch})
 	}
 	st.Status = BundleVerified
-	_ = b.save(st)
+	_, done = b.finish(st), true
 	_ = s.Store.Audit(context.Background(), who, "image.verify", st.ID, "unverified upload: "+strings.Join(arches, ", ")+": "+reason)
 	writeJSON(w, http.StatusOK, st)
 }

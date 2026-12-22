@@ -153,21 +153,31 @@ func (b *Bundles) release(id string) {
 
 // interrupted marks a verify or push that a controller restart cut off.
 func (b *Bundles) interrupted(st *BundleState) {
+	if st.Status != BundleVerifying && st.Status != BundlePushing {
+		return
+	}
+	// Under the lock, and from disk: the job may have just finished (finish
+	// saves its final state and ends the claim under the same lock).
 	b.mu.Lock()
-	busy := b.busy[st.ID]
-	b.mu.Unlock()
-	if busy {
+	defer b.mu.Unlock()
+	if b.busy[st.ID] {
 		return
 	}
-	switch st.Status {
+	cur, err := b.load(st.ID)
+	if err != nil {
+		return
+	}
+	switch cur.Status {
 	case BundleVerifying:
-		st.Status, st.Error = BundleRejected, "verification was interrupted; verify again"
+		cur.Status, cur.Error = BundleRejected, "verification was interrupted; verify again"
 	case BundlePushing:
-		st.Status, st.Error = BundlePushFailed, "the push was interrupted; push again"
+		cur.Status, cur.Error = BundlePushFailed, "the push was interrupted; push again"
 	default:
+		*st = *cur
 		return
 	}
-	_ = b.save(st)
+	_ = b.save(cur)
+	*st = *cur
 }
 
 // List returns every bundle, newest first.
