@@ -195,7 +195,7 @@ func (o *Ops) migrationPause(ctx context.Context) string {
 	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &w); err != nil {
 		return ""
 	}
-	conf, _ := os.ReadFile(rp("/app/pgbackrest/config/pgbackrest.conf"))
+	conf, _ := os.ReadFile(appPath("/app/pgbackrest/config/pgbackrest.conf"))
 	return w.why(archiveQueueMax(conf))
 }
 

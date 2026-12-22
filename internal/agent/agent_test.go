@@ -58,6 +58,20 @@ func TestOSRelease(t *testing.T) {
 	}
 }
 
+// In its container the agent sees the host's /proc under -host-root, but /app
+// at its own path: the checks for free space read zero before.
+func TestAppPathOutsideHostRoot(t *testing.T) {
+	root = t.TempDir()
+	defer func() { root = "/" }()
+	if p := appPath("/tmp"); p != "/tmp" {
+		t.Fatalf("got %s", p)
+	}
+	_ = os.Mkdir(filepath.Join(root, "tmp"), 0o755)
+	if p := appPath("/tmp"); p != filepath.Join(root, "tmp") {
+		t.Fatalf("got %s", p)
+	}
+}
+
 func TestMTLSOnlyController(t *testing.T) {
 	root, _ := ca.New("test")
 	srvLeaf, _ := root.Issue(ca.Request{CommonName: "pg-node1", IPs: []string{"127.0.0.1"}, Usage: ca.Server})

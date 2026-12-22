@@ -46,6 +46,15 @@ var root = "/"
 // SetHostRoot points fact gathering at the host filesystem (e.g. "/host" in the agent container).
 func SetHostRoot(r string) { root = r }
 
+// appPath finds a path under /app. The agent's container has /app where the
+// host has it, not below the host root.
+func appPath(p string) string {
+	if _, err := os.Stat(rp(p)); err != nil {
+		return p
+	}
+	return rp(p)
+}
+
 func rp(p string) string { return strings.TrimSuffix(root, "/") + p }
 
 // Gather collects host facts. Missing sources leave fields empty.
@@ -78,7 +87,7 @@ func Gather(version string) Facts {
 		f.Watchdog = true
 	}
 	var st syscall.Statfs_t
-	if err := syscall.Statfs(rp("/app"), &st); err == nil {
+	if err := syscall.Statfs(appPath("/app"), &st); err == nil {
 		f.AppFreeMB = int64(st.Bavail) * int64(st.Bsize) >> 20
 	}
 	if addrs, err := net.InterfaceAddrs(); err == nil {
