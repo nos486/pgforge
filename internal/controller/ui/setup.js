@@ -97,6 +97,7 @@ function showProbe() {
       res.appendChild(el("span", "ready", "badge ok"));
       if (p.warnings) res.appendChild(el("div", p.warnings + " thing(s) the setup will adjust or that are worth a look later", "muted small"));
     }
+    if (p.ok && (p.installs || []).length) res.appendChild(el("div", "setup installs: " + p.installs.join(", "), "muted small"));
     tr.appendChild(res);
     return tr;
   }));
@@ -172,8 +173,11 @@ function showProposal() {
       td.append(b, " ");
     }
     tr.appendChild(td);
+    const pr = probed.find((x) => x.ip === s.ip);
+    tr.appendChild(el("td", pr && (pr.installs || []).length ? pr.installs.join(", ") : "nothing"));
     return tr;
   }));
+  showSmall(p.small);
   $("notes").replaceChildren(...(p.notes || []).map((n) => el("li", n)));
   const items = (p.report.findings || []).map((f) => ({ sev: f.severity, msg: f.message }))
     .concat((p.report.params || []).map((x) => ({ sev: x.level, msg: x.message })));
@@ -188,7 +192,16 @@ function showProposal() {
   else if ((p.needs || []).length) { m.className = "err"; m.textContent = "The servers are not in one network. Use Change the details to finish the layout by hand."; }
   else if (p.exists) m.textContent = "A cluster with this name exists already; Install continues its setup.";
   else m.textContent = "";
-  $("installBtn").disabled = p.report.blocked || (p.needs || []).length > 0;
+  installState();
+}
+
+// Servers below the size their roles need: possible for a test, but only on purpose.
+function showSmall(list) {
+  $("smallBox").hidden = !(list || []).length;
+  $("smallList").replaceChildren(...(list || []).map((t) => el("li", t, "warn")));
+}
+function installState() {
+  $("installBtn").disabled = !proposal || proposal.report.blocked || (proposal.needs || []).length > 0 || (!$("smallBox").hidden && !$("smallOK").checked);
 }
 
 // ---- step 3: install -----------------------------------------------------------
@@ -200,17 +213,19 @@ async function install() {
   for (const p of probed) if (p.host_key) keys[p.ip] = p.host_key;
   try {
     $("installBtn").disabled = true;
-    const r = await api("POST", "/api/v1/setup/install", { yaml: proposal.yaml, ssh: login(), host_keys: keys });
+    const r = await api("POST", "/api/v1/setup/install", { yaml: proposal.yaml, ssh: login(), host_keys: keys, small: $("smallOK").checked });
     sessionStorage.setItem(jobKey, JSON.stringify({ job: r.job, name: proposal.spec.name, servers: proposal.spec.servers.map((s) => s.name) }));
     follow();
   } catch (e) {
+    if (e.data && e.data.small) showSmall(e.data.small);
+    show(2);
     m.className = "err";
     m.textContent = e.status === 409 ? "Another operation is running on this cluster. Wait for it, then try again." : e.message;
-    $("installBtn").disabled = false;
+    installState();
   }
 }
 
-const PREPARE = ["connect", "prepare", "prerequisites", "standards", "certificates", "agent", "selinux-probe", "agent-verify"];
+const PREPARE = ["connect", "prepare", "packages", "prerequisites", "standards", "certificates", "agent", "selinux-probe", "agent-verify"];
 
 function follow() {
   const st = JSON.parse(sessionStorage.getItem(jobKey) || "null");
@@ -283,6 +298,7 @@ $("probeBtn").addEventListener("click", probe);
 $("back1").addEventListener("click", () => show(1));
 $("back2").addEventListener("click", () => { sessionStorage.removeItem(jobKey); show(proposal ? 2 : 1); });
 $("installBtn").addEventListener("click", install);
+$("smallOK").addEventListener("change", installState);
 $("retryBtn").addEventListener("click", () => {
   if (!proposal || !hasLogin()) { sessionStorage.removeItem(jobKey); show(1); $("probeMsg").className = "err"; $("probeMsg").textContent = "Enter the login again and check the servers; then Install continues the setup."; return; }
   install();

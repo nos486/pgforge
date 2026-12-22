@@ -108,7 +108,9 @@ type ProbedServer struct {
 	Controller bool `json:"controller,omitempty"`
 	// Problems are failed required checks that setup does not repair itself.
 	Problems []doctor.Check `json:"problems,omitempty"`
-	Warnings int            `json:"warnings,omitempty"`
+	// Installs are the packages setup will add from the bundle.
+	Installs []string `json:"installs,omitempty"`
+	Warnings int      `json:"warnings,omitempty"`
 }
 
 type probeRequest struct {
@@ -180,9 +182,13 @@ func (s *Server) probeOne(ctx context.Context, ip string, login SetupSSH) Probed
 	p.HostKey = rm.HostKey
 	rep := doctor.Run(ctx, sshx.Host{R: rm, Ctx: ctx}, doctor.Options{Compat: s.Compat, PGMaj: 18, Clock: s.now})
 	p.OS, p.CPUs, p.RAMMB = rep.OS.Pretty, rep.CPUs, rep.MemMB
+	repo := bootstrap.Repo(s.Packages, rep.OS)
 	for _, ch := range rep.Checks {
+		pkgs := bootstrap.Installable(ch)
 		switch {
-		case ch.Status == doctor.Fail && ch.Required && !ch.AutoFix && !bootstrap.FixedByStandards(ch.ID):
+		case repo != "" && len(pkgs) > 0:
+			p.Installs = append(p.Installs, pkgs...)
+		case ch.Status == doctor.Fail && ch.Required && !bootstrap.FixedByStandards(ch.ID):
 			p.Problems = append(p.Problems, ch)
 		case ch.Status == doctor.Fail || ch.Status == doctor.Warn:
 			p.Warnings++
@@ -579,7 +585,7 @@ func (s *Server) setupPropose(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	out := map[string]any{"spec": p.Spec, "yaml": string(text), "notes": p.Notes, "needs": p.Needs, "report": s.report(r.Context(), p.Spec)}
+	out := map[string]any{"spec": p.Spec, "yaml": string(text), "notes": p.Notes, "needs": p.Needs, "small": tooSmall(p.Spec), "report": s.report(r.Context(), p.Spec)}
 	if _, err := s.Store.GetCluster(r.Context(), in.Name); err == nil {
 		out["exists"] = true
 	}
@@ -595,6 +601,22 @@ type installRequest struct {
 	HostKeys map[string]string `json:"host_keys"`
 	// Force continues past failed required prerequisites.
 	Force bool `json:"force,omitempty"`
+	// Small accepts servers below the size their roles need, for a test setup.
+	Small bool `json:"small,omitempty"`
+}
+
+// tooSmall lists the servers below the size their roles need.
+func tooSmall(c *spec.Cluster) []string {
+	var out []string
+	for _, sv := range c.Servers {
+		if sv.CPUs == 0 && sv.RAMMB == 0 {
+			continue // not known; the prerequisites step measures it
+		}
+		if m := doctor.TooSmall(sv.Roles, sv.CPUs, sv.RAMMB); m != "" {
+			out = append(out, sv.Name+": "+m)
+		}
+	}
+	return out
 }
 
 // setupInstall stores the cluster and starts the setup job: bootstrap every
@@ -621,6 +643,11 @@ func (s *Server) setupInstall(w http.ResponseWriter, r *http.Request) {
 	}
 	if rep := s.report(r.Context(), c); rep.Blocked {
 		writeJSON(w, http.StatusUnprocessableEntity, rep)
+		return
+	}
+	if small := tooSmall(c); len(small) > 0 && !in.Small && !in.Force {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"small": small,
+			"error": "some servers are smaller than their roles need: " + strings.Join(small, "; ") + ". Use larger servers, or confirm that this is a test setup"})
 		return
 	}
 	for _, sv := range c.Servers {
@@ -673,7 +700,8 @@ func (s *Server) setupInstall(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	dial, login, pins, force := s.setupDial(), in.SSH, in.HostKeys, in.Force
+	dial, login, pins := s.setupDial(), in.SSH, in.HostKeys
+	opts := bootstrap.Options{Force: in.Force, AllowSmall: in.Small, Packages: s.Packages}
 	s.startJob(w, r, "setup", c.Name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		var failed []string
 		var mu sync.Mutex
@@ -682,7 +710,7 @@ func (s *Server) setupInstall(w http.ResponseWriter, r *http.Request) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				if err := s.bootstrapOne(ctx, c, sv, conn, dial, login, pins[sv.IP], force, emit); err != nil {
+				if err := s.bootstrapOne(ctx, c, sv, conn, dial, login, pins[sv.IP], opts, emit); err != nil {
 					mu.Lock()
 					failed = append(failed, sv.Name)
 					mu.Unlock()
@@ -699,7 +727,7 @@ func (s *Server) setupInstall(w http.ResponseWriter, r *http.Request) {
 }
 
 // bootstrapOne prepares one server and reports each step as a job event.
-func (s *Server) bootstrapOne(ctx context.Context, c *spec.Cluster, sv spec.Server, conn *orchestrator.Conn, dial SetupDialer, login SetupSSH, pin string, force bool, emit func(orchestrator.Event)) error {
+func (s *Server) bootstrapOne(ctx context.Context, c *spec.Cluster, sv spec.Server, conn *orchestrator.Conn, dial SetupDialer, login SetupSSH, pin string, opts bootstrap.Options, emit func(orchestrator.Event)) error {
 	fail := func(stage string, err error) error {
 		emit(orchestrator.Event{Stage: stage, Node: sv.Name, Status: orchestrator.Failed, Detail: err.Error()})
 		return err
@@ -720,24 +748,26 @@ func (s *Server) bootstrapOne(ctx context.Context, c *spec.Cluster, sv spec.Serv
 		return fail("connect", errors.New(sshHint(err)))
 	}
 	defer rm.Close()
-	res, err := bootstrap.Run(ctx, bootstrap.Options{
-		Cluster: c, Server: sv, CA: s.CA, Compat: s.Compat, Remote: rm, Force: force, PullImage: true,
-		Probe: func(ctx context.Context, sv spec.Server) (string, error) {
-			f, err := conn.Nodes[sv.Name].Facts(ctx)
-			if err != nil {
-				return "", err
-			}
-			return fmt.Sprintf("agent %s on %s %s", f.AgentVer, f.OSID, f.OSVersion), nil
-		},
-		Progress: func(st bootstrap.Step) {
-			status := orchestrator.OK
-			if st.Status == bootstrap.Failed {
-				status = orchestrator.Failed
-			}
-			emit(orchestrator.Event{Stage: st.Name, Node: sv.Name, Status: status, Detail: st.Detail})
-		},
-		Now: s.now,
-	})
+	opts.Cluster, opts.Server, opts.CA, opts.Compat, opts.Remote = c, sv, s.CA, s.Compat, rm.Remote
+	opts.PullImage, opts.Now = true, s.now
+	opts.Probe = func(ctx context.Context, sv spec.Server) (string, error) {
+		f, err := conn.Nodes[sv.Name].Facts(ctx)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("agent %s on %s %s", f.AgentVer, f.OSID, f.OSVersion), nil
+	}
+	opts.Progress = func(st bootstrap.Step) {
+		status := orchestrator.OK
+		switch st.Status {
+		case bootstrap.Failed:
+			status = orchestrator.Failed
+		case bootstrap.Started:
+			status = orchestrator.Started
+		}
+		emit(orchestrator.Event{Stage: st.Name, Node: sv.Name, Status: status, Detail: st.Detail})
+	}
+	res, err := bootstrap.Run(ctx, opts)
 	if err != nil && errors.Is(err, bootstrap.ErrNotReady) && res != nil {
 		for _, ch := range res.Report.Checks {
 			if ch.Required && ch.Status == doctor.Fail && !bootstrap.FixedByStandards(ch.ID) {

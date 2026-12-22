@@ -189,6 +189,14 @@ func TestSetupAPI(t *testing.T) {
 		t.Errorf("host name accepted: %d", resp.StatusCode)
 	}
 
+	// Small servers are named in the proposal.
+	tiny := setupServers(3)
+	tiny[1].RAMMB, tiny[1].CPUs = 2048, 2
+	body, _ = json.Marshal(SetupRequest{Name: "main", Servers: tiny, VIP: "10.10.0.100"})
+	if _, out = req(t, "POST", ts.URL+"/api/v1/setup/propose", body, nil); len(out["small"].([]any)) != 1 {
+		t.Errorf("small: %v", out["small"])
+	}
+
 	body, _ = json.Marshal(SetupRequest{Name: "main", Servers: setupServers(3), VIP: "10.10.0.100"})
 	resp, out = req(t, "POST", ts.URL+"/api/v1/setup/propose", body, nil)
 	if resp.StatusCode != 200 || out["yaml"] == "" || out["report"].(map[string]any)["blocked"] != false {

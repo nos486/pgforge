@@ -23,7 +23,7 @@
 
   <section id="step1">
     <h2>Which servers?</h2>
-    <p class="help">List the servers of the new cluster, and include the server this panel runs on. PGForge logs in to each one, looks at its size and system, and proposes what should run where. Nothing is changed on the servers in this step.</p>
+    <p class="help">List the servers of the new cluster, and include the server this panel runs on. PGForge logs in to each one, looks at its size and system, and proposes what should run where. The servers may be blank: Docker and the other tools that are missing are installed from the PGForge bundle after your review. Nothing is changed on the servers in this step.</p>
     <p id="editedBox" class="secret" hidden>You changed the layout in the detailed wizard. Enter the login and check the servers to continue with your version. <button id="dropEdited">Use the proposal instead</button></p>
     <div class="grid">
       <label for="suName">Cluster name</label>
@@ -61,11 +61,16 @@
       <input id="suVIP" placeholder="10.10.0.100" autocomplete="off">
       <span class="muted hint">A free address in the servers' network. Applications connect to it, and it moves to a healthy load balancer by itself. Ask your network administrator for one that no machine uses.</span>
     </div>
-    <table id="layout"><thead><tr><th>Server</th><th>Address</th><th>Size</th><th>Runs</th></tr></thead><tbody></tbody></table>
+    <table id="layout"><thead><tr><th>Server</th><th>Address</th><th>Size</th><th>Runs</th><th>Setup installs</th></tr></thead><tbody></tbody></table>
     <h3>Why this layout</h3>
     <ul id="notes" class="findings"></ul>
     <h3 id="findHead" hidden>Checks</h3>
     <ul id="suFindings" class="findings"></ul>
+    <div id="smallBox" class="secret" hidden>
+      <p>These servers are smaller than PGForge asks for:</p>
+      <ul id="smallList" class="findings"></ul>
+      <label><input id="smallOK" type="checkbox"> Install anyway. This is a test setup, not for production.</label>
+    </div>
     <details data-detail>
       <summary>The full description (cluster.yaml)</summary>
       <pre id="suYaml"></pre>

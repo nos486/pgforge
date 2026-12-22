@@ -75,6 +75,9 @@ type Server struct {
 
 	// Bundles stores uploaded bundles and pushes their images; nil disables them.
 	Bundles *Bundles
+	// Packages is the directory with the bundle's offline host packages, from
+	// which the first setup installs Docker and the base tools on new servers.
+	Packages string
 	// RegistryDataDir is the registry storage directory, for disk usage.
 	RegistryDataDir string
 

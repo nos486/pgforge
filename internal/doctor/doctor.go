@@ -112,6 +112,9 @@ func minimumFor(roles []spec.Role) minimum {
 	return need
 }
 
+// SizeCheck is the id of the check TooSmall stands for.
+const SizeCheck = "res.cpu_ram"
+
 // TooSmall says what a server lacks for its roles ("" when it is enough). It
 // is the same rule as the res.cpu_ram check, for facts read by the agent.
 func TooSmall(roles []spec.Role, cpus, memMB int) string {
@@ -327,7 +330,7 @@ func (c *collector) osChecks() {
 
 func (c *collector) resourceChecks() {
 	need := minimumFor(c.o.Roles)
-	ch := Check{ID: "res.cpu_ram", Category: "resources", Title: "CPU and RAM for the server's roles", Required: true}
+	ch := Check{ID: SizeCheck, Category: "resources", Title: "CPU and RAM for the server's roles", Required: true}
 	switch {
 	case need.CPU == 0:
 		ch.Status, ch.Detail = Skip, "no role given"
@@ -353,13 +356,16 @@ func (c *collector) resourceChecks() {
 	c.add(sw)
 }
 
+// DockerMissing is the detail of docker.engine on a server without Docker.
+const DockerMissing = "docker is not installed"
+
 var dockerVersionRE = regexp.MustCompile(`(\d+\.\d+\.\d+)`)
 
 func (c *collector) dockerChecks() {
 	pkgs := []string{"docker-ce", "docker-ce-cli", "containerd.io", "docker-compose-plugin"}
 	d := Check{ID: "docker.engine", Category: "docker", Title: "Docker Engine 29.x and compose plugin", Required: true, AutoFix: true}
 	if !c.h.LookPath("docker") {
-		d.Status, d.Detail = Fail, "docker is not installed"
+		d.Status, d.Detail = Fail, DockerMissing
 		d.Install, d.Fix = pkgs, c.installCmd(pkgs...)
 	} else {
 		out, _ := c.h.Run(c.ctx, "docker", "version", "--format", "{{.Server.Version}}")
