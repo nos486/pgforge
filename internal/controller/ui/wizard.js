@@ -279,6 +279,7 @@ function stepBackup() {
   field(g, "Differential", ["backup", "diff_schedule"], { placeholder: "0 1 * * 1-6" });
   field(g, "Incremental (optional)", ["backup", "incr_schedule"], { placeholder: "e.g. 0 * * * *" });
   field(g, "Restore test", ["backup", "restore_test_schedule"], { placeholder: "0 4 * * 3, or off" });
+  field(g, "Restore test restores", ["backup", "restore_test_mode"], { options: ["auto", "full", "sample"], def: "auto", hint: "auto: the whole backup up to 1 TB when it fits on the disk, otherwise a sample; a sample restores the small databases and compares the checksums of the rest" });
   field(g, "Full backups kept", ["backup", "retention_full"], { number: true });
   field(g, "Differential backups kept", ["backup", "retention_diff"], { number: true });
   field(g, "Encrypt repository (aes-256-cbc)", ["backup", "cipher"], { bool: true, hint: "the passphrase is generated and kept in the controller's secret store" });

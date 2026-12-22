@@ -15,6 +15,7 @@ S3 store (plan §2, §11.9, §11.18):
 | WAL archiving | `archive-push` on the database nodes pushes every segment to **both** repositories. PostgreSQL keeps a segment until it reached both, so a repo2 outage grows `pg_wal` like a repo1 outage would (runbook §11.9, `archive_push_queue_max`). |
 | Scheduled backups | Each full/diff/incr runs on repo1 and then on repo2 (repo2 runs even when repo1 failed). The backup window roughly doubles. |
 | Retention | Per repository: `backup.retention_full`/`retention_diff` for repo1, `backup.repo2.retention_full`/`retention_diff` for repo2 (default: repo1's). Each backup expires old sets of its own repository. |
+| Missing WAL | Both repositories are checked for dropped WAL (repo2 every 30 minutes). A gap that is only in repo2 is closed with a backup to repo2 only. |
 | Encryption | With `backup.cipher: true` repo2 is encrypted too, with its own passphrase (`pgbackrest_cipher_repo2`). |
 | Restore test | Stays on repo1 (the local, network-less restore). Restore repo2 through PITR into a side instance to test it. |
 | PITR | The restore wizard has a **Repository** choice. The pre-check, the side instance and the in-place restore read the repository you pick (`target.repo: 1 | 2` in the API); with repo2 configured an unset repo means repo1, never both mixed. |

@@ -27,7 +27,7 @@ checks that this WAL still exists.
 | WAL limit (`max_slot_wal_keep_size`) | 50GB | The most WAL kept for a replica that is behind |
 | Time limit (`patroni.member_slots_ttl`) | 24h | How long an absent replica keeps its slot. After this the WAL is released, even below the WAL limit |
 | Read limit (`ro_max_lag`) | 64MB | A replica further behind gets no reads from the load balancer; it stays in the cluster |
-| Repository limit (`archive-push-queue-max`) | 20GiB | The most WAL kept while the backup repository is unreachable. Above it pgBackRest **skips** WAL, which leaves a gap in point-in-time recovery until the next backup; the alert WalArchiveGap says so |
+| Repository limit (`archive-push-queue-max`) | 20GiB | The most WAL kept while the backup repository is unreachable. Above it pgBackRest **skips** WAL, which leaves a gap in point-in-time recovery until the next backup. The alerts WalArchiveStalled and WalArchiveGap say so, and PGForge takes an incremental backup by itself when WAL arrives again |
 | `max_wal_size` | by RAM | Normal WAL between checkpoints. PostgreSQL enforces the WAL limit only at checkpoints, so up to this much comes on top |
 
 The most `pg_wal` can hold is the largest of the WAL limit, `wal_keep_size` and the repository

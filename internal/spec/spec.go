@@ -205,11 +205,15 @@ type Backup struct {
 	IncrSchedule string `yaml:"incr_schedule,omitempty" json:"incr_schedule,omitempty"`
 	// RestoreTestSchedule runs the automatic restore test on the repository host; "off" disables it.
 	RestoreTestSchedule string `yaml:"restore_test_schedule" json:"restore_test_schedule"`
-	BackupStandby       bool   `yaml:"backup_standby" json:"backup_standby"`
-	CompressType        string `yaml:"compress_type" json:"compress_type"`
-	CompressLevel       int    `yaml:"compress_level" json:"compress_level"`
-	RepoPath            string `yaml:"repo_path" json:"repo_path"`
-	CipherRequired      bool   `yaml:"cipher" json:"cipher"`
+	// RestoreTestMode is auto (default), full or sample: how much of the backup
+	// the restore test restores. auto restores all of it up to 1 TiB when the
+	// repository host has the room, and a sample otherwise.
+	RestoreTestMode string `yaml:"restore_test_mode,omitempty" json:"restore_test_mode,omitempty"`
+	BackupStandby   bool   `yaml:"backup_standby" json:"backup_standby"`
+	CompressType    string `yaml:"compress_type" json:"compress_type"`
+	CompressLevel   int    `yaml:"compress_level" json:"compress_level"`
+	RepoPath        string `yaml:"repo_path" json:"repo_path"`
+	CipherRequired  bool   `yaml:"cipher" json:"cipher"`
 	// WithoutRepository accepts a cluster that has no repository host: no
 	// backups, no point-in-time restore, and a replica that falls behind
 	// max_slot_wal_keep_size must be rebuilt.
@@ -222,6 +226,18 @@ type Backup struct {
 	Repo2 Repo2 `yaml:"repo2,omitempty" json:"repo2,omitzero"`
 	// Logical are the scheduled table and database backups.
 	Logical []LogicalBackup `yaml:"logical,omitempty" json:"logical,omitempty"`
+}
+
+// Restore test modes (backup.restore_test_mode).
+const (
+	RestoreTestAuto   = "auto"
+	RestoreTestFull   = "full"
+	RestoreTestSample = "sample"
+)
+
+// ValidRestoreTestMode reports whether m is one of the modes.
+func ValidRestoreTestMode(m string) bool {
+	return m == RestoreTestAuto || m == RestoreTestFull || m == RestoreTestSample
 }
 
 // Images pins the container image references (by digest after bundle build).
@@ -839,6 +855,9 @@ func (c *Cluster) Validate() []Finding {
 		if _, err := cron.Parse(expr); err != nil {
 			add(Blocker, "backup."+name, "%v", err)
 		}
+	}
+	if m := c.Backup.RestoreTestMode; m != "" && !ValidRestoreTestMode(m) {
+		add(Blocker, "backup.restore_test_mode", "restore_test_mode must be auto, full or sample, not %q", m)
 	}
 	switch {
 	case len(repo) == 0 && c.Backup.WithoutRepository:

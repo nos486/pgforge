@@ -15,6 +15,8 @@ const (
 	fullBackupMaxAge  = 8 * 24 * time.Hour
 	restoreTestMaxAge = 14 * 24 * time.Hour
 	archiveBacklog    = 16 // segments
+	// archiveNotReceived: the agent looks at the archive every 5 minutes.
+	archiveNotReceived = 30 * time.Minute
 )
 
 // inClusterFile explains a setting that has no form in the panel yet.
@@ -140,6 +142,10 @@ func archiving(e *Evidence) Result {
 		return unknown("the archive state of the primary (%s).", e.WAL.Err())
 	}
 	a := w.Archiver
+	var kept *agent.ArchiveGap
+	if st, ok := e.BackupState.Get(); ok {
+		kept = st.Archive["1"]
+	}
 	switch {
 	case w.ArchiveMode == "off":
 		return fail("Archiving is turned off (archive_mode).")
@@ -147,10 +153,23 @@ func archiving(e *Evidence) Result {
 		return fail("Archiving fails; %d log files wait on the primary.", w.ReadyFiles)
 	case w.ReadyFiles > archiveBacklog:
 		return fail("Archiving is behind: %d log files wait on the primary.", w.ReadyFiles)
+	case kept != nil && kept.Missing > 0:
+		return walGap(e, kept, "the backup server")
+	case kept != nil && kept.Newest != nil && a.LastArchivedTime != nil && a.LastArchivedTime.Sub(*kept.Newest) > archiveNotReceived:
+		return fail("The primary reports its changes as archived, but the last one reached the backup server %s. The backup server was away for too long, so changes are being dropped.", ago(e.Now, *kept.Newest))
 	case a.LastArchivedTime == nil:
 		return unknown("nothing was archived since the statistics were last reset, so there is no proof yet.")
 	}
 	return pass("The last change log file was archived %s.", ago(e.Now, *a.LastArchivedTime))
+}
+
+// walGap: point-in-time restore is broken since the newest backup.
+func walGap(e *Evidence, g *agent.ArchiveGap, where string) Result {
+	until := ""
+	if g.Until != nil {
+		until = fmt.Sprintf(" A restore works up to %s, and not to a later moment.", ago(e.Now, *g.Until))
+	}
+	return fail("%d change log files are missing on %s since the last backup, because it was away for too long.%s The next backup closes the gap; PGForge takes one by itself when the server is back.", g.Missing, where, until)
 }
 
 func secondCopy(e *Evidence) Result {
@@ -165,14 +184,19 @@ func secondCopy(e *Evidence) Result {
 		return fail("This cluster has no backup server, so there are no backups.")
 	case !r2.Enabled():
 		return fail("No backup outside this server: every backup is only on %s.", repo[0].Name)
-	case r2.Type == spec.Repo2MinIO:
+	}
+	where := r2.Endpoint
+	if r2.Type == spec.Repo2MinIO {
 		m := c.With(spec.RoleMinIO)
 		if len(m) == 0 || m[0].Name == repo[0].Name {
 			return fail("Both backup copies are on the same server, %s.", repo[0].Name)
 		}
-		return repoFresh(e, 2, m[0].Name)
+		where = m[0].Name
 	}
-	return repoFresh(e, 2, r2.Endpoint)
+	if st, ok := e.BackupState.Get(); ok && st.Archive["2"] != nil && st.Archive["2"].Missing > 0 {
+		return walGap(e, st.Archive["2"], where)
+	}
+	return repoFresh(e, 2, where)
 }
 
 func restoreTested(e *Evidence) Result {
@@ -194,6 +218,9 @@ func restoreTested(e *Evidence) Result {
 		return fail("The last restore test, %s, failed.", ago(e.Now, *run.Finished))
 	case e.Now.Sub(*run.Finished) > restoreTestMaxAge:
 		return fail("The last restore test was %s; it should be at most 14 days old.", ago(e.Now, *run.Finished))
+	}
+	if run.Mode == spec.RestoreTestSample {
+		return pass("A sample of a backup was restored %s: it recovered and started, and every file of the backup was read and its checksum compared.", ago(e.Now, *run.Finished))
 	}
 	return pass("A backup was restored successfully %s.", ago(e.Now, *run.Finished))
 }

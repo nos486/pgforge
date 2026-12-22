@@ -1048,11 +1048,24 @@
         <button data-backup="incr">Incr</button>
         <button data-backup="check">Check archiving</button>
         <button data-backup="restore-test">Restore test</button>
+        <select id="restoreMode" aria-label="How much the restore test restores" title="How much the restore test restores">
+          <option value="">as set for the cluster</option><option value="full">the whole backup</option><option value="sample">a sample</option>
+        </select>
       </div>
-      <p class="help">These backups hold the whole server: every database, all roles and settings. They run on a schedule to the backup repository; here you see the last runs, start one by hand, and run a restore test, which proves that a backup can really be restored. For one table or one database, use the next tab.</p>
+      <p class="help">These backups hold the whole server: every database, all roles and settings. They run on a schedule to the backup repository; here you see the last runs, start one by hand, and run a restore test, which proves that a backup can really be restored. A sample is for large databases: it restores the small databases, starts the server, and compares the checksum of every file of the rest, so it needs little disk space. For one table or one database, use the next tab.</p>
       <p id="backupMsg" class="muted"></p>
+      <div id="backupGap"></div>
       <table id="backupRuns"><thead><tr><th>Operation</th><th>Last run</th><th>Result</th><th>Next scheduled</th></tr></thead><tbody></tbody></table>
       <table id="backupSets"><thead><tr><th>Backup</th><th>Repo</th><th>Type</th><th>Started</th><th>Finished</th><th>Size</th><th>In repository</th></tr></thead><tbody></tbody></table>
+      <h3>Disk space for the backups</h3>
+      <p class="help">What the backup server needs for the size of your data, the schedule and the number of backups kept. Enter another size to plan ahead.</p>
+      <div class="row">
+        <label for="spaceData">Data size</label>
+        <input id="spaceData" placeholder="like 4TB" size="10">
+        <button id="spaceCalc">Calculate</button>
+        <span id="spaceMsg" class="muted"></span>
+      </div>
+      <table id="spaceParts" hidden><thead><tr><th>For</th><th>Space</th><th>How</th><th>Based on</th></tr></thead><tbody></tbody></table>
     </section>
 
     <section data-page="c:backups" data-tab="Tables and databases" id="logical">

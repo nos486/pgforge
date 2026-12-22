@@ -1,6 +1,10 @@
 package agent
 
 import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -18,19 +22,20 @@ func TestArchiveGap(t *testing.T) {
 	}
 	now := diff.Add(time.Hour)
 	repo.seg("00000001", 0x112, now.Add(-time.Minute)) // 0x111 may still arrive
-	gap, ok, err := p.archiveGap("pgf-main", pitrInfo(), now)
-	if err != nil || !ok || gap.Missing != 2 || gap.First != segName("", 0xF8) {
+	gap, ok, err := archiveGap("pgf-main", pitrInfo(), now, p.listWAL)
+	if err != nil || !ok || gap.Missing != 2 || gap.First != segName("", 0xF8) ||
+		!gap.Until.Equal(diff.Add(0xF7*time.Second)) || !gap.Newest.Equal(now.Add(-time.Minute)) {
 		t.Fatalf("%+v %v %v", gap, ok, err)
 	}
-	if gap, _, _ = p.archiveGap("pgf-main", pitrInfo(), now.Add(time.Hour)); gap.Missing != 3 {
+	if gap, _, _ = archiveGap("pgf-main", pitrInfo(), now.Add(time.Hour), p.listWAL); gap.Missing != 3 {
 		t.Fatalf("0x111 never came: %+v", gap)
 	}
 	repo.seg("00000002", 0xF8, now) // the new primary archived it on its timeline
 	repo.seg("00000002", 0xF9, now)
-	if gap, _, _ = p.archiveGap("pgf-main", pitrInfo(), now); gap.Missing != 0 {
+	if gap, _, _ = archiveGap("pgf-main", pitrInfo(), now, p.listWAL); gap.Missing != 0 {
 		t.Fatalf("%+v", gap)
 	}
-	if _, ok, err := p.archiveGap("pgf-main", nil, now); ok || err != nil {
+	if _, ok, err := archiveGap("pgf-main", nil, now, p.listWAL); ok || err != nil {
 		t.Fatal("no backup, nothing to compare")
 	}
 	var b strings.Builder
@@ -38,8 +43,140 @@ func TestArchiveGap(t *testing.T) {
 	if b.Len() != 0 {
 		t.Fatal("no metric before the first check")
 	}
-	p.B.gap = &ArchiveGap{Missing: 2}
-	if p.B.writeArchiveGap(&b); !strings.Contains(b.String(), "\npgforge_archive_missing_segments 2\n") {
+	p.B.archive = map[int]*archiveStatus{1: {gap: &ArchiveGap{}}, 2: {gap: &ArchiveGap{Missing: 2, Newest: &now}}}
+	if p.B.writeArchiveGap(&b); !strings.Contains(b.String(), "\npgforge_archive_missing_segments{repo=\"1\"} 0\npgforge_archive_missing_segments{repo=\"2\"} 2\n") {
 		t.Fatal(b.String())
+	}
+}
+
+func TestArchiveGrowth(t *testing.T) {
+	now := t0
+	var segs []walSeg
+	for h := 1; h <= 10*24; h++ { // ten days, 1000 bytes an hour
+		segs = append(segs, walSeg{index: uint64(h), mtime: now.Add(-time.Duration(h) * time.Hour), size: 1000})
+	}
+	if newest, n := archiveGrowth(segs, now); !newest.Equal(now.Add(-time.Hour)) || n < 23000 || n > 24000 {
+		t.Fatal(newest, n)
+	}
+	if _, n := archiveGrowth(segs[:5], now); n != 0 {
+		t.Fatal("five hours say nothing about a day", n)
+	}
+}
+
+// gapHost is a repository host whose archive misses a segment since the newest backup.
+func gapHost(t *testing.T) (*Backup, *fakeExec, time.Time) {
+	t.Helper()
+	raw, _ := json.Marshal(pitrInfo())
+	x := &fakeExec{out: map[string]string{"docker exec pgbackrest pgbackrest --stanza=pgf-main --output=json": string(raw)}}
+	b := newBackup(t, x)
+	at := time.Now().Add(-2 * time.Hour)
+	for i := uint64(0xF3); i <= 0xF9; i++ {
+		if i != 0xF5 {
+			fakeRepo{t, b.Root}.seg("00000001", i, at)
+		}
+	}
+	return b, x, time.Now()
+}
+
+func backups(x *fakeExec) (l []string) {
+	for _, c := range x.lines() {
+		if strings.HasSuffix(c, " backup") {
+			l = append(l, c)
+		}
+	}
+	return l
+}
+
+func TestGapTakesABackup(t *testing.T) {
+	b, x, now := gapHost(t)
+	b.TickArchive(now)
+	waitIdle(t, b)
+	if l := backups(x); len(l) != 1 || !strings.Contains(l[0], "--type=incr") {
+		t.Fatalf("%v", l)
+	}
+	st := b.Status(now)
+	if st.Archive["1"].Missing != 1 || st.Last[KindIncr].Trigger != TriggerGap {
+		t.Fatalf("%+v", st)
+	}
+	// The backup finished after the check, so the next minute checks again.
+	// The fake backup closed nothing: the agent waits before the next try.
+	b.TickArchive(now.Add(time.Minute))
+	b.TickArchive(now.Add(gapRepeat - time.Minute))
+	waitIdle(t, b)
+	if l := backups(x); len(l) != 1 {
+		t.Fatalf("%v", l)
+	}
+	b.TickArchive(now.Add(gapRepeat + 10*time.Minute))
+	waitIdle(t, b)
+	if l := backups(x); len(l) != 2 {
+		t.Fatalf("%v", l)
+	}
+}
+
+func TestGapBackupWaits(t *testing.T) {
+	b, x, now := gapHost(t)
+	b.Hold = func() bool { return true }
+	b.TickArchive(now)
+	b.Hold = nil
+	b.running = KindFull
+	b.TickArchive(now)
+	b.running = ""
+	if l := backups(x); l != nil {
+		t.Fatalf("disk guard or a running backup ignored: %v", l)
+	}
+	x.fail = map[string]error{"docker exec pgbackrest pgbackrest --stanza=pgf-main --type=incr": errors.New("unreachable")}
+	b.TickArchive(now)
+	waitIdle(t, b)
+	b.TickArchive(now.Add(30 * time.Minute))
+	waitIdle(t, b)
+	if l := backups(x); len(l) != 1 {
+		t.Fatalf("a failed try is repeated after an hour: %v", l)
+	}
+	b.TickArchive(now.Add(gapRetry + time.Minute))
+	waitIdle(t, b)
+	if l := backups(x); len(l) != 2 {
+		t.Fatalf("%v", l)
+	}
+
+	// Without a schedule (a DR site) the agent takes no backup of its own.
+	b, x, now = gapHost(t)
+	p := filepath.Join(b.Root, "/app/pgforge-agent/config/backup.json")
+	if err := os.WriteFile(p, []byte(`{"stanza":"pgf-main"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.TickArchive(now)
+	if l := backups(x); l != nil || b.Status(now).Archive["1"].Missing != 1 {
+		t.Fatalf("%v", l)
+	}
+}
+
+// A gap that is only in the second repository is found there and closed there.
+func TestGapInRepo2(t *testing.T) {
+	b, x, now := gapHost(t)
+	fakeRepo{t, b.Root}.seg("00000001", 0xF5, now.Add(-2*time.Hour)) // repo1 has it
+	raw, _ := json.Marshal(pitrInfo())
+	ls := map[string]repoLsEntry{}
+	for i := uint64(0xF3); i <= 0xF9; i++ {
+		if i != 0xF5 && i != 0xF6 {
+			n := segName("00000001", i)
+			ls[n[:16]+"/"+n+"-0123456789abcdef0123456789abcdef01234567.zst"] = repoLsEntry{Type: "file", Size: 9, Time: now.Add(-time.Hour).Unix()}
+		}
+	}
+	lsRaw, _ := json.Marshal(ls)
+	x.out = map[string]string{
+		"docker exec pgbackrest pgbackrest --stanza=pgf-main --output=json": string(raw),
+		"docker exec pgbackrest pgbackrest --repo=2 --output=json":          string(lsRaw),
+	}
+	p := filepath.Join(b.Root, "/app/pgforge-agent/config/backup.json")
+	if err := os.WriteFile(p, []byte(`{"stanza":"pgf-main","full":"0 1 * * 0","repo2":"s3"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.TickArchive(now)
+	waitIdle(t, b)
+	if st := b.Status(now); st.Archive["1"].Missing != 0 || st.Archive["2"].Missing != 2 || st.Repo2[KindIncr].Trigger != TriggerGap {
+		t.Fatalf("%+v", st)
+	}
+	if l := backups(x); len(l) != 1 || !strings.Contains(l[0], "--repo=2 --type=incr") {
+		t.Fatalf("%v", l)
 	}
 }

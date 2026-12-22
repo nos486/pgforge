@@ -181,6 +181,9 @@ func healthySeries() series {
 		add("pgforge_backup_last_success_timestamp_seconds", `node="repo",repo="1",kind="`+k+`"`, ago(3600))
 		add("pgforge_backup_last_run_ok", `node="repo",repo="1",kind="`+k+`"`, flat(1))
 	}
+	add("pg_stat_archiver_archived_count", `node="pg-node1"`, func(_, m float64) float64 { return m + 10000 })
+	add("pgforge_archive_missing_segments", `node="repo",repo="1"`, flat(0))
+	add("pgforge_archive_newest_timestamp_seconds", `node="repo",repo="1"`, ago(60))
 	add("pgforge_repo_fs_avail_bytes", `node="repo",repo="1"`, flat(500*gb))
 	add("pgforge_repo_fs_size_bytes", `node="repo",repo="1"`, flat(1000*gb))
 	add("pgforge_logical_backup_last_run_ok", `node="repo",schedule="nightly"`, flat(1))
@@ -301,7 +304,8 @@ func TestRulesIT(t *testing.T) {
 		"PgSlotRetainedBytes":             set(flat(60*gb), n("pgforge_pg_replication_slot_retained_bytes", "pg-node1", `slot="dr_site"`)),
 		"ReplicaWalLow":                   set(flat(15*gb), n("pgforge_replica_wal_left_bytes", "pg-node1", `slot="pg-node2"`)),
 		"ReplicaWalLowCritical":           set(flat(1200), n("pgforge_replica_wal_left_seconds", "pg-node1", `slot="pg-node2"`)),
-		"WalArchiveGap":                   set(flat(3), n("pgforge_archive_missing_segments", "repo", "")),
+		"WalArchiveGap":                   set(flat(3), n("pgforge_archive_missing_segments", "repo", `repo="1"`)),
+		"WalArchiveStalled":               set(ago(2*3600), n("pgforge_archive_newest_timestamp_seconds", "repo", `repo="1"`)),
 		"LogicalBackupFailed":             set(flat(0), n("pgforge_logical_backup_last_run_ok", "repo", `schedule="nightly"`)),
 		"ReplicaWalMissing":               set(flat(0), n("pgforge_replica_streamable", "pg-node1", `slot="pg-node2"`)),
 		"PgConnectionsUsage":              set(flat(170), n("pg_stat_activity_count", "pg-node1", `state="active"`)),

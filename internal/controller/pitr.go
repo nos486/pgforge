@@ -560,7 +560,7 @@ func (s *Server) inPlaceJob(pc *pitrCtx, req *PITRRequest) jobFunc {
 
 		// 7. full backup on the new timeline
 		if repoNode, ok := pc.conn.Nodes[pc.repo.Name]; ok {
-			if err := runBackupAndWait(ctx, repoNode, pc.repo.Name, agent.KindFull, 0, poll, emit); err != nil {
+			if err := runBackupAndWait(ctx, repoNode, pc.repo.Name, agent.BackupRequest{Kind: agent.KindFull}, poll, emit); err != nil {
 				return fail("backup", pc.repo.Name, err, req.Node+" runs as the primary; the other nodes are stopped until a full backup exists")
 			}
 		}
@@ -632,9 +632,10 @@ func waitState(ctx context.Context, ex *pgconfig.Executor, poll, limit time.Dura
 
 // runBackupAndWait starts a backup on the repository host and follows it.
 // repo is 0 for every configured repository, or 1 or 2.
-func runBackupAndWait(ctx context.Context, node orchestrator.Node, host, kind string, repo int, poll time.Duration, emit func(orchestrator.Event)) error {
+func runBackupAndWait(ctx context.Context, node orchestrator.Node, host string, req agent.BackupRequest, poll time.Duration, emit func(orchestrator.Event)) error {
+	kind, repo := req.Kind, req.Repo
 	emit(orchestrator.Event{Stage: "backup", Node: host, Status: orchestrator.Started, Detail: kind + repoLabel(repo)})
-	run, err := node.BackupRun(ctx, agent.BackupRequest{Kind: kind, Repo: repo})
+	run, err := node.BackupRun(ctx, req)
 	if err != nil {
 		emit(orchestrator.Event{Stage: "backup", Node: host, Status: orchestrator.Failed, Detail: err.Error()})
 		return err
@@ -649,7 +650,7 @@ func runBackupAndWait(ctx context.Context, node orchestrator.Node, host, kind st
 		if err != nil {
 			continue // the repository host may be busy; keep waiting
 		}
-		if st.Running == kind {
+		if st.Running == kind || kind == agent.KindRestoreTest && st.Testing {
 			continue
 		}
 		// The runs of this request: repo1's (or the only one) and repo2's.
