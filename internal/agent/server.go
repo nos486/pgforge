@@ -44,7 +44,8 @@ type Server struct {
 	Guard   *DiskGuard
 	PITR    *PITR
 	// Vault keeps controller backups and desired states (nil: DefaultVaultDir).
-	Vault *ControllerVault
+	Vault   *ControllerVault
+	Upgrade *Upgrade
 	// Metrics queries the local VictoriaMetrics (controller host only).
 	Metrics *correlate.Client
 	Log     *slog.Logger
@@ -251,7 +252,9 @@ func (s *Server) Handler() http.Handler {
 	s.activityRoutes(mux)
 	s.pitrRoutes(mux)
 	s.vaultRoutes(mux)
+	s.upgradeRoutes(mux)
 	s.metricsRoutes(mux)
+	s.queryRoutes(mux)
 	return requireController(mux)
 }
 

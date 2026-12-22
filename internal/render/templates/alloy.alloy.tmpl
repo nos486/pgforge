@@ -1,0 +1,81 @@
+// Rendered by PGForge (plan §11.10): ships the logs of {{ .S.Name }} to Loki
+// on the controller. Labels: cluster, host, component (the /app directory or
+// "docker"), filename, and level for PostgreSQL.
+logging {
+  level = "warn"
+}
+
+local.file_match "app" {
+  path_targets = [
+{{- range .LogDirs }}{{ if ne . "/app/docker/data/containers" }}
+    {__path__ = "{{ . }}/**/*.log"},
+{{- end }}{{ end }}
+  ]
+}
+
+loki.source.file "app" {
+  targets       = local.file_match.app.targets
+  forward_to    = [loki.process.app.receiver]
+  tail_from_end = true
+}
+
+loki.process "app" {
+  stage.regex {
+    expression = "^/app/(?P<component>[^/]+)/"
+    source     = "filename"
+  }
+  stage.labels {
+    values = { component = "" }
+  }
+  stage.match {
+    selector = "{component=\"postgres\"}"
+    stage.regex {
+      expression = "\\b(?P<level>DEBUG[1-5]?|LOG|INFO|NOTICE|WARNING|ERROR|FATAL|PANIC):  "
+    }
+    stage.labels {
+      values = { level = "" }
+    }
+  }
+  forward_to = [loki.write.controller.receiver]
+}
+
+// Containers that log to stdout (etcd, HAProxy, the exporters, ...): the
+// json-file logs of the Docker data root. The container id is the label.
+local.file_match "docker" {
+  path_targets = [
+    {__path__ = "/app/docker/data/containers/*/*-json.log", component = "docker"},
+  ]
+}
+
+loki.source.file "docker" {
+  targets       = local.file_match.docker.targets
+  forward_to    = [loki.process.docker.receiver]
+  tail_from_end = true
+}
+
+loki.process "docker" {
+  stage.docker {}
+  stage.regex {
+    expression = "/containers/(?P<container_id>[0-9a-f]{12})"
+    source     = "filename"
+  }
+  stage.labels {
+    values = { container_id = "" }
+  }
+  stage.label_drop {
+    values = ["filename"]
+  }
+  forward_to = [loki.write.controller.receiver]
+}
+
+loki.write "controller" {
+  endpoint {
+    url = "https://{{ .Ctrl.IP }}:{{ .LokiPort }}/loki/api/v1/push"
+    tls_config {
+      ca_file   = "/etc/alloy/certs/ca.crt"
+      cert_file = "/etc/alloy/certs/client.crt"
+      key_file  = "/etc/alloy/certs/client.key"
+    }
+  }
+  external_labels = { cluster = "{{ .C.Name }}", host = "{{ .S.Name }}" }
+}

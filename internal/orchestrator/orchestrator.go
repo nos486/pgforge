@@ -271,18 +271,7 @@ func (r *Rollout) writeFiles(ctx context.Context, files map[string][]render.File
 	changed := map[string]map[string]bool{}
 	var mu sync.Mutex
 	err := r.forEach(ctx, "files", r.Cluster.Servers, func(ctx context.Context, s spec.Server) (string, error) {
-		req := agent.ApplyRequest{Secrets: map[string]string{}}
-		for _, f := range files[s.Name] {
-			req.Files = append(req.Files, agent.FileSpec{Path: f.Path, Mode: f.Mode, UID: f.UID, GID: f.GID, Content: f.Content})
-			for _, n := range render.SecretNames(f.Content) {
-				v, ok := r.Secrets[n]
-				if !ok {
-					return "", fmt.Errorf("secret %q is not set", n)
-				}
-				req.Secrets[n] = v
-			}
-		}
-		res, err := r.Nodes[s.Name].Apply(ctx, req)
+		res, err := applyFiles(ctx, r.Nodes[s.Name], files[s.Name], r.Secrets)
 		if err != nil {
 			return "", err
 		}
@@ -297,6 +286,43 @@ func (r *Rollout) writeFiles(ctx context.Context, files map[string][]render.File
 		mu.Unlock()
 		return fmt.Sprintf("%d files, %d changed", len(res), len(set)), nil
 	})
+	return changed, err
+}
+
+// applyFiles writes rendered files to a node with the secrets they name.
+func applyFiles(ctx context.Context, n Node, files []render.File, secrets map[string]string) ([]agent.FileResult, error) {
+	req := agent.ApplyRequest{Secrets: map[string]string{}}
+	for _, f := range files {
+		req.Files = append(req.Files, agent.FileSpec{Path: f.Path, Mode: f.Mode, UID: f.UID, GID: f.GID, Content: f.Content})
+		for _, name := range render.SecretNames(f.Content) {
+			v, ok := secrets[name]
+			if !ok {
+				return nil, fmt.Errorf("secret %q is not set", name)
+			}
+			req.Secrets[name] = v
+		}
+	}
+	return n.Apply(ctx, req)
+}
+
+// WriteServerFiles renders the cluster and writes the files of one server
+// (used by operations that move nodes one at a time, like a major upgrade).
+func WriteServerFiles(ctx context.Context, c *spec.Cluster, n Node, server string, secrets map[string]string) (int, error) {
+	files, err := render.Cluster(c)
+	if err != nil {
+		return 0, err
+	}
+	fs, ok := files[server]
+	if !ok {
+		return 0, fmt.Errorf("no files rendered for %s", server)
+	}
+	res, err := applyFiles(ctx, n, fs, secrets)
+	changed := 0
+	for _, fr := range res {
+		if fr.Changed {
+			changed++
+		}
+	}
 	return changed, err
 }
 
@@ -335,6 +361,12 @@ func Images(c *spec.Cluster, s spec.Server) []string {
 	}
 	if s.Has(spec.RoleRepo) {
 		add(c.Images.Postgres)
+	}
+	if c.Monitoring.Loki.Enabled {
+		add(c.Images.Alloy)
+		if s.Has(spec.RoleController) {
+			add(c.Images.Loki)
+		}
 	}
 	out := make([]string, 0, len(set))
 	for k := range set {
@@ -538,8 +570,28 @@ func (r *Rollout) monitoring(ctx context.Context) error {
 	if len(ctrl) == 0 {
 		return nil
 	}
+	if err := r.logs(ctx, ctrl[0]); err != nil {
+		return err
+	}
 	return r.forEach(ctx, "monitoring", ctrl[:1], func(ctx context.Context, s spec.Server) (string, error) {
 		return "scrape jobs and alert rules reloaded", r.Nodes[s.Name].ReloadMonitoring(ctx)
+	})
+}
+
+// logs starts the optional Loki on the controller, then the Alloy shipper
+// on every server (monitoring.loki). Turning it off later leaves the
+// containers running until they are removed by hand.
+func (r *Rollout) logs(ctx context.Context, ctrl spec.Server) error {
+	if !r.Cluster.Monitoring.Loki.Enabled {
+		return nil
+	}
+	if err := r.forEach(ctx, "loki", []spec.Server{ctrl}, func(ctx context.Context, s spec.Server) (string, error) {
+		return "", r.Nodes[s.Name].ComposeUp(ctx, "loki", false)
+	}); err != nil {
+		return err
+	}
+	return r.forEach(ctx, "log-shipper", r.Cluster.Servers, func(ctx context.Context, s spec.Server) (string, error) {
+		return "", r.Nodes[s.Name].ComposeUp(ctx, "alloy", false)
 	})
 }
 

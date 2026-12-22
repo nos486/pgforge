@@ -95,3 +95,49 @@ func TestRepoAndControllerPlacement(t *testing.T) {
 		t.Fatalf("expected placement blockers: %v", fs)
 	}
 }
+
+func TestLokiSettings(t *testing.T) {
+	c, err := Load("../../examples/standard.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Monitoring.Loki.Enabled || c.Images.Loki != "" || c.Images.Alloy != "" {
+		t.Fatalf("Loki must be off by default: %+v %+v", c.Monitoring.Loki, c.Images)
+	}
+	c.Monitoring.Loki.Enabled = true
+	c.ApplyDefaults()
+	if c.Monitoring.Loki.RetentionDays != 14 || c.Monitoring.Loki.IngestionRateMB != 4 || c.Images.Loki == "" || c.Images.Alloy == "" {
+		t.Fatalf("defaults %+v %+v", c.Monitoring.Loki, c.Images)
+	}
+	for _, f := range c.Validate() {
+		if f.Rule == "monitoring.loki" {
+			t.Fatalf("unexpected %s", f)
+		}
+	}
+	c.Monitoring.Loki.RetentionDays = 0
+	c.Monitoring.Loki.IngestionRateMB = 5000
+	var n int
+	for _, f := range c.Validate() {
+		if f.Rule == "monitoring.loki" && f.Severity == Blocker {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Fatalf("want 2 blockers, got %d", n)
+	}
+	var servers []Server
+	for _, s := range c.Servers {
+		if !s.Has(RoleController) {
+			servers = append(servers, s)
+		}
+	}
+	c.Servers = servers
+	c.Monitoring.Loki = LokiSettings{Enabled: true, RetentionDays: 7, IngestionRateMB: 4}
+	found := false
+	for _, f := range c.Validate() {
+		found = found || (f.Rule == "monitoring.loki" && strings.Contains(f.Message, "controller"))
+	}
+	if !found {
+		t.Fatal("Loki without a controller accepted")
+	}
+}

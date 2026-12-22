@@ -7,8 +7,11 @@ PG_IMAGE ?= pgforge/postgres:$(PG_MAJOR)
 NODE_EXPORTER ?= v1.13.1
 PG_EXPORTER   ?= v0.21.1
 PGB_EXPORTER  ?= v0.12.1
+# Optional central logs (monitoring.loki).
+LOKI          ?= 3.7.0
+ALLOY         ?= v1.22.0
 
-.PHONY: all build test lint render-example check check-rendered smoke images image-postgres catalog bundle clean
+.PHONY: all build test lint render-example check check-rendered smoke images image-postgres image-postgres-bridge catalog bundle clean
 
 all: lint test build
 
@@ -40,6 +43,11 @@ smoke: image-postgres
 image-postgres:
 	docker build -t $(PG_IMAGE) --build-arg PG_MAJOR=$(PG_MAJOR) images/postgres
 
+# Major-upgrade bridge image: PG_OLD_MAJOR and PG_MAJOR side by side.
+image-postgres-bridge:
+	test -n "$(PG_OLD_MAJOR)" || { echo "set PG_OLD_MAJOR"; exit 1; }
+	docker build -t pgforge/postgres:$(PG_OLD_MAJOR)-to-$(PG_MAJOR) --build-arg PG_MAJOR=$(PG_MAJOR) --build-arg PG_OLD_MAJOR=$(PG_OLD_MAJOR) images/postgres
+
 images: image-postgres
 	docker build -t pgforge/etcd:3.6 images/etcd
 	docker build -t pgforge/haproxy:3.2 images/haproxy
@@ -48,7 +56,9 @@ images: image-postgres
 	# Exporters are mirrored from upstream under the pgforge/ names the spec defaults to.
 	for p in "quay.io/prometheus/node-exporter:$(NODE_EXPORTER) pgforge/node-exporter:$(NODE_EXPORTER)" \
 	         "quay.io/prometheuscommunity/postgres-exporter:$(PG_EXPORTER) pgforge/postgres-exporter:$(PG_EXPORTER)" \
-	         "quay.io/prometheuscommunity/pgbouncer-exporter:$(PGB_EXPORTER) pgforge/pgbouncer-exporter:$(PGB_EXPORTER)"; do \
+	         "quay.io/prometheuscommunity/pgbouncer-exporter:$(PGB_EXPORTER) pgforge/pgbouncer-exporter:$(PGB_EXPORTER)" \
+	         "docker.io/grafana/loki:$(LOKI) pgforge/loki:$(LOKI)" \
+	         "docker.io/grafana/alloy:$(ALLOY) pgforge/alloy:$(ALLOY)"; do \
 	  set -- $$p; docker pull -q $$1 && docker tag $$1 $$2; done
 	docker build --target controller -t pgforge/pgforge:$(VERSION) --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) .
 	docker build --target agent -t pgforge/pgforge-agent:$(VERSION) --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) .
@@ -60,7 +70,7 @@ catalog: build
 bundle: build
 	bin/pgforge bundle build -key pgforge-signing.key -pg $(PG_MAJOR) \
 	  -bin bin/pgforge,bin/pgforge-agent -include deploy,docs,examples \
-	  -images $(PG_IMAGE),pgforge/etcd:3.6,pgforge/haproxy:3.2,pgforge/keepalived:2.3,pgforge/pgbouncer:1.26,pgforge/node-exporter:$(NODE_EXPORTER),pgforge/postgres-exporter:$(PG_EXPORTER),pgforge/pgbouncer-exporter:$(PGB_EXPORTER),pgforge/pgforge:$(VERSION),pgforge/pgforge-agent:$(VERSION)
+	  -images $(PG_IMAGE),pgforge/etcd:3.6,pgforge/haproxy:3.2,pgforge/keepalived:2.3,pgforge/pgbouncer:1.26,pgforge/node-exporter:$(NODE_EXPORTER),pgforge/postgres-exporter:$(PG_EXPORTER),pgforge/pgbouncer-exporter:$(PGB_EXPORTER),pgforge/loki:$(LOKI),pgforge/alloy:$(ALLOY),pgforge/pgforge:$(VERSION),pgforge/pgforge-agent:$(VERSION)
 
 clean:
 	rm -rf bin rendered

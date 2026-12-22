@@ -209,6 +209,36 @@
       <table id="corrApplies"><thead><tr><th>Version</th><th>Kind</th><th>Finished</th><th>By</th><th>Reason</th><th>Effect</th><th></th></tr></thead><tbody></tbody></table>
     </section>
 
+    <section id="queries">
+      <div class="row">
+        <h2>Query insights</h2>
+        <label>Node <select id="qiNode"></select></label>
+        <label>Database <select id="qiDb"></select></label>
+        <label>Role <select id="qiRole"></select></label>
+        <label>Rank by <select id="qiOrder">
+          <option value="total">total time</option>
+          <option value="mean">mean time</option>
+          <option value="calls">calls</option>
+          <option value="io">IO (blocks read and written)</option>
+          <option value="temp">temp files</option>
+          <option value="rows">rows</option>
+        </select></label>
+        <label>Top <select id="qiLimit"><option>20</option><option selected>50</option><option>100</option><option>500</option></select></label>
+        <span class="spacer"></span>
+        <button id="qiRefresh">Refresh</button>
+      </div>
+      <p id="qiSummary" class="muted"></p>
+      <p id="qiMsg" class="muted"></p>
+      <table id="qiTable"><thead><tr><th>Total</th><th>% of time</th><th>Calls</th><th>Mean</th><th>Max</th><th>Rows</th><th>Cache hit</th><th>Read / IO time</th><th>Temp written</th><th id="qiWaitHead" hidden>Wait samples</th><th>Role@DB</th><th>Query</th><th></th></tr></thead><tbody></tbody></table>
+      <h3>Wait profile (pg_wait_sampling)</h3>
+      <div id="qiWait"></div>
+      <div class="row">
+        <button id="qiReset">Reset statistics</button>
+        <label><input id="qiResetWaits" type="checkbox"> also the wait profile</label>
+        <span class="muted">Resets the shown database and role (or everything) on this node only; needs a reason and is audited.</span>
+      </div>
+    </section>
+
     <section>
       <div class="row">
         <h2>Templates and export</h2>
@@ -277,7 +307,8 @@
           <label>type the cluster name <input id="pitrConfirm" size="12" autocomplete="off"></label>
         </div>
         <div class="row">
-          <label>Your name (four eyes) <input id="pitrActor" size="14" autocomplete="off"></label>
+          <label id="pitrActorBox" hidden title="Only with the bootstrap token: signed-in users act as themselves">Your name (four eyes) <input id="pitrActor" size="14" autocomplete="off"></label>
+          <span id="pitrWho" class="muted"></span>
           <span class="spacer"></span>
           <button id="pitrRun">Start</button>
         </div>
@@ -412,6 +443,30 @@
       <pre id="tuneOut"></pre>
     </section>
 
+    <section id="upgradeBox">
+      <details>
+        <summary><h2 class="inline">Major upgrade</h2> <span id="upgState" class="muted"></span></summary>
+        <p class="muted">pg_upgrade with a bridge image that holds both majors and the same TimescaleDB version. The rehearsal restores the newest backup on the repository host and upgrades that copy; it is required within 14 days before the upgrade. One replica stays stopped on the old major until Finalize, so Rollback can return to it (writes since the upgrade are lost).</p>
+        <div class="row">
+          <label for="upgTo">Target major</label><input id="upgTo" type="number" min="14" max="99" size="4">
+          <label for="upgBridge">Bridge image</label><input id="upgBridge" size="30" placeholder="pgforge/postgres:18-to-19">
+          <label for="upgImage">New image</label><input id="upgImage" size="24" placeholder="pgforge/postgres:19">
+          <label for="upgKeep">Kept replica</label><input id="upgKeep" size="12" placeholder="automatic">
+          <button id="upgPlan">Plan</button>
+        </div>
+        <ul id="upgFindings"></ul>
+        <table id="upgParams" hidden><thead><tr><th>Where</th><th>Parameter</th><th>Value</th><th>Becomes</th><th>Why</th></tr></thead><tbody></tbody></table>
+        <div class="row">
+          <button id="upgRehearse">Rehearse on a backup copy</button>
+          <button id="upgRun">Upgrade</button>
+          <span class="spacer"></span>
+          <button id="upgFinalize">Finalize</button>
+          <button id="upgRollback">Roll back to the kept replica</button>
+        </div>
+        <p id="upgMsg" class="muted"></p>
+      </details>
+    </section>
+
     <section id="approvalsBox">
       <div class="row">
         <h2>Approvals</h2>
@@ -498,6 +553,7 @@
 </main>
 <script src="app.js"></script>
 <script src="auth.js"></script>
+<script src="upgrade.js"></script>
 <script src="components.js"></script>
 <script src="templates.js"></script>
 <script src="objects.js"></script>
@@ -509,5 +565,6 @@
 <script src="nodes.js"></script>
 <script src="correlate.js"></script>
 <script src="audit.js"></script>
+<script src="queries.js"></script>
 </body>
 </html>

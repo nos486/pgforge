@@ -275,6 +275,11 @@ func Server(c *spec.Cluster, s spec.Server) ([]File, error) {
 			return nil, err
 		}
 	}
+	lf, err := lokiFiles(d)
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, lf...)
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	return files, nil
 }
