@@ -4,7 +4,7 @@ The Migration page (or `pgforge migration ...`) moves one database at a time fro
 
 ## Steps
 
-1. **Add a source.** A user that can read everything is enough: `CREATE ROLE pgforge_migration LOGIN PASSWORD '...'; GRANT pg_read_all_data TO pgforge_migration;` (PostgreSQL 14 or newer). Every database node must reach the server itself, not a PgBouncer.
+1. **Add a source.** A user that can read everything is enough: `CREATE ROLE pgforge_migration LOGIN PASSWORD '...'; GRANT pg_read_all_data TO pgforge_migration;` (PostgreSQL 14 or newer). Every database node must reach the server itself, not a PgBouncer. If the source is a cluster, list its servers as the host, with commas; the copy uses the primary among them.
 2. **Check**, and solve the blockers. **Run trial** measures the speed.
 3. **Create the roles** that own or use the source's objects in the cluster, under Databases and roles. The copy names the ones that are missing.
 4. **Start full copy.** It creates a new database with the source's schema and copies the rows in parallel. It can be stopped and continued, and goes on by itself after a restart of the agent or a failover.

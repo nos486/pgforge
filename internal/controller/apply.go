@@ -204,17 +204,27 @@ func (s *Server) launchJob(ctx context.Context, who, kind, name string, version 
 // launchJobIn is launchJob with its own slot: jobs in different slots run side
 // by side. Work on one table takes hours and must not block a switchover.
 func (s *Server) launchJobIn(ctx context.Context, slot, who, kind, name string, version int, reason string, run jobFunc) (string, error) {
+	return s.launchJobOn(ctx, []string{slot}, who, kind, name, version, reason, run)
+}
+
+// launchJobOn takes several slots: a job that works on more than one cluster
+// keeps every other operation of all of them waiting.
+func (s *Server) launchJobOn(ctx context.Context, slots []string, who, kind, name string, version int, reason string, run jobFunc) (string, error) {
 	s.jobs.mu.Lock()
 	if s.jobs.byID == nil {
 		s.jobs.byID, s.jobs.active = map[string]*Job{}, map[string]string{}
 	}
-	if id, busy := s.jobs.active[slot]; busy {
-		s.jobs.mu.Unlock()
-		return "", errBusy{id}
+	for _, slot := range slots {
+		if id, busy := s.jobs.active[slot]; busy {
+			s.jobs.mu.Unlock()
+			return "", errBusy{id}
+		}
 	}
 	job := &Job{ID: newID(), Kind: kind, Cluster: name, Version: version, Actor: who, Reason: reason, Started: time.Now().UTC(), Running: true, Events: []orchestrator.Event{}}
 	s.jobs.byID[job.ID] = job
-	s.jobs.active[slot] = job.ID
+	for _, slot := range slots {
+		s.jobs.active[slot] = job.ID
+	}
 	s.jobs.mu.Unlock()
 
 	_ = s.Store.Audit(ctx, job.Actor, kind+".start", name, fmt.Sprintf("version %d, job %s: %s", version, job.ID, reason))
@@ -251,7 +261,9 @@ func (s *Server) launchJobIn(ctx context.Context, slot, who, kind, name string, 
 		if err != nil {
 			job.Error = err.Error()
 		}
-		delete(s.jobs.active, slot)
+		for _, slot := range slots {
+			delete(s.jobs.active, slot)
+		}
 		s.jobs.mu.Unlock()
 		if s.Log != nil {
 			s.Log.Info("job finished", "kind", kind, "cluster", name, "job", job.ID, "result", result)

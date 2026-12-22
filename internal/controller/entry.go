@@ -250,6 +250,13 @@ func (s *Server) putEntry(w http.ResponseWriter, r *http.Request) {
 		targets[name] = &target{c: tc, version: row.Version}
 		return targets[name], nil
 	}
+	if m, err := s.activeMove(ctx, c.Name); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	} else if m != nil {
+		writeErr(w, http.StatusConflict, fmt.Errorf("database %s is moving; finish or cancel the move first", m.Database))
+		return
+	}
 	old := c.EntryTargets()
 	e := spec.Entry{}
 	if b.Enabled {
@@ -342,6 +349,24 @@ func (s *Server) putEntry(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"version": v, "apply": append(append(before, c.Name), after...)})
 }
 
+// setEntryRole creates the role of the shared address on t, or closes it when
+// there is no password.
+func (s *Server) setEntryRole(ctx context.Context, t *spec.Cluster, password string) error {
+	op := agent.ObjectOp{Op: "entry_role", Name: spec.EntryRole(t.Name)}
+	if password != "" {
+		v, err := scram.Verifier(password)
+		if err != nil {
+			return err
+		}
+		op.Password = v
+	}
+	_, n, _, err := s.primaryObjects(ctx, t)
+	if err != nil {
+		return err
+	}
+	return n.ApplyObjects(ctx, []agent.ObjectOp{op})
+}
+
 // syncEntry creates the shared address' role on every cluster it leads to and
 // closes it on those it left. The stored passwords tell where it was.
 func (s *Server) syncEntry(ctx context.Context, c *spec.Cluster, emit func(orchestrator.Event)) error {
@@ -355,21 +380,7 @@ func (s *Server) syncEntry(ctx context.Context, c *spec.Cluster, emit func(orche
 	event := func(st orchestrator.Status, format string, a ...any) {
 		emit(orchestrator.Event{Stage: "shared-address", Status: st, Detail: fmt.Sprintf(format, a...)})
 	}
-	set := func(t *spec.Cluster, password string) error {
-		op := agent.ObjectOp{Op: "entry_role", Name: spec.EntryRole(t.Name)}
-		if password != "" {
-			v, err := scram.Verifier(password)
-			if err != nil {
-				return err
-			}
-			op.Password = v
-		}
-		_, n, _, err := s.primaryObjects(ctx, t)
-		if err != nil {
-			return err
-		}
-		return n.ApplyObjects(ctx, []agent.ObjectOp{op})
-	}
+	set := func(t *spec.Cluster, password string) error { return s.setEntryRole(ctx, t, password) }
 	var errs []error
 	want := map[string]bool{}
 	if c.Entry.Enabled {
@@ -393,6 +404,16 @@ func (s *Server) syncEntry(ctx context.Context, c *spec.Cluster, emit func(orche
 			continue
 		}
 		event(orchestrator.OK, "cluster %s answers the shared address", r.Cluster)
+	}
+	// A database on its way to a cluster needs the role there already.
+	moves, err := s.moves(ctx, c.Name)
+	if err != nil {
+		return err
+	}
+	for _, m := range moves {
+		if m.active() {
+			want[m.To] = true
+		}
 	}
 	rows, err := s.Store.ListClusters(ctx)
 	if err != nil {
