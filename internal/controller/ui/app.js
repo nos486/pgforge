@@ -97,6 +97,7 @@ async function selectCluster(name) {
   if (typeof loadRotation === "function") loadRotation();
   if (typeof loadQueries === "function") loadQueries();
   if (typeof loadUpdates === "function") loadUpdates();
+  if (typeof loadReplicaWAL === "function") loadReplicaWAL();
   if (typeof loadDrills === "function") loadDrills();
   if (typeof loadClusterAccess === "function") loadClusterAccess();
   if (typeof loadReadiness === "function") loadReadiness();

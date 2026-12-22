@@ -191,7 +191,7 @@ func Recommend(c *spec.Cluster, hw map[string]tune.Hardware) (Changes, []string)
 		}
 		t := &target{server: s, hw: h, params: tune.ForServer(h)}
 		ts = append(ts, t)
-		if promotable(s) && (base == nil || h.RAMMB < base.hw.RAMMB) {
+		if s.Promotable() && (base == nil || h.RAMMB < base.hw.RAMMB) {
 			base = t
 		}
 	}
@@ -376,7 +376,7 @@ func priorities(out *Changes, ts []*target) {
 	sizes := map[int]bool{}
 	lo, hi := 0, 0
 	for _, t := range ts {
-		if !promotable(t.server) {
+		if !t.server.Promotable() {
 			continue
 		}
 		n := tune.Nominal(t.hw.RAMMB)
@@ -390,7 +390,7 @@ func priorities(out *Changes, ts []*target) {
 		return
 	}
 	for _, t := range ts {
-		if !promotable(t.server) {
+		if !t.server.Promotable() {
 			continue
 		}
 		rank := 1

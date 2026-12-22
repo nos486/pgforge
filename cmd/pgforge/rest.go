@@ -56,6 +56,8 @@ var restCmds = []restCmd{
 	{Use: "drift resolve", Route: "POST /api/v1/clusters/{name}/drift/resolve"},
 	{Use: "config effective", Route: "GET /api/v1/clusters/{name}/effective"},
 	{Use: "config tuning", Route: "GET /api/v1/clusters/{name}/tuning"},
+	{Use: "replication show", Route: "GET /api/v1/clusters/{name}/replication"},
+	{Use: "replication set", Route: "PUT /api/v1/clusters/{name}/replication"},
 	{Use: "config suggestions", Route: "GET /api/v1/clusters/{name}/suggestions"},
 	{Use: "activity list", Route: "GET /api/v1/clusters/{name}/activity"},
 	{Use: "activity cancel", Route: "POST /api/v1/clusters/{name}/activity/{pid}/{action}", Fixed: map[string]string{"action": "cancel"}},

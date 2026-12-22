@@ -347,6 +347,9 @@ func (s *Server) activityRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("GET /v1/pg/wal", func(w http.ResponseWriter, r *http.Request) {
 		out, err := s.Ops.WAL(r.Context(), s.root(), StatFS)
+		if err == nil {
+			out.AddReplicas(s.Slots.Report())
+		}
 		s.reply(w, r, "", out, err)
 	})
 	mux.HandleFunc("GET /v1/diskguard", func(w http.ResponseWriter, r *http.Request) {
