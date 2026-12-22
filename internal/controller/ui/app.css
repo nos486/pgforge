@@ -146,7 +146,7 @@ main.setup .grid textarea { min-height: 0; }
 main.setup .steps li { cursor: default; }
 
 /* Shared monitoring parts (kit.js). */
-.pf-status { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; }
+.pf-status { white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; }
 .pf-status::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--unk); }
 .pf-status.up { color: var(--ok); } .pf-status.up::before { background: var(--ok); }
 .pf-status.degraded { color: var(--warn); } .pf-status.degraded::before { background: #d99a1c; border-radius: 2px; }
@@ -160,6 +160,11 @@ main.setup .steps li { cursor: default; }
 .pf-chart .legend { margin-left: auto; font-weight: 400; display: flex; gap: .7rem; flex-wrap: wrap; }
 .pf-chart .legend i { display: inline-block; width: 10px; height: 3px; margin-right: 4px; vertical-align: middle; }
 .pf-chart svg { display: block; width: 100%; height: auto; }
+
+.mon-tiles { display: flex; flex-wrap: wrap; gap: 12px; margin: .8rem 0; }
+.mon-tile { border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; min-width: 170px; }
+.mon-tile strong { font-size: 22px; }
+.mon-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 14px; margin: .8rem 0; }
 
 /* Module details. */
 .results { list-style: none; padding: 0; margin: .3rem 0; max-height: 14rem; overflow: auto; }
@@ -228,8 +233,26 @@ td .dbrole input:not([type]) { margin-left: .3rem; width: 7.5rem; display: inlin
 #ovSummary .badge { margin-right: .2rem; }
 #ovSync table { width: auto; min-width: 60%; }
 #overview .badge, #overview .small { white-space: nowrap; word-break: normal; }
+#ovClusters td:nth-child(2) .small { white-space: normal; overflow-wrap: anywhere; display: block; max-width: 340px; }
 #overview td.note div { white-space: normal; word-break: normal; }
+.rd-item { display: flex; gap: 14px; align-items: flex-start; padding: 12px 0; border-top: 1px solid var(--line-soft); }
+.rd-side { flex: 0 0 84px; }
+.rd-body { flex: 1 1 auto; max-width: 80ch; }
+.rd-body p { margin: .35rem 0 0; }
+.rd-summary { font-weight: 600; font-size: 15px; }
+.rd-item button { flex: 0 0 auto; }
+#rdPassed { margin-top: 1rem; }
+#rdCardItems li { margin: .3rem 0; }
+@media (max-width: 760px) { .rd-item { flex-wrap: wrap; } .rd-side { flex-basis: 100%; } }
 
+/* Storage page (storage.js). */
+.st-head { font-size: 18px; font-weight: 600; margin: .3rem 0 .8rem; }
+.st-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; margin-top: 12px; }
+.lt-box { border: 1px solid var(--line); border-radius: 8px; padding: 4px 16px 14px; margin: 14px 0; }
+.lt-del { border-left: 4px solid var(--crit); background: var(--crit-bg); padding: 10px 14px; margin: 10px 0; }
+.lt-zip { border-left: 4px solid var(--ok); background: var(--ok-bg); padding: 10px 14px; margin: 10px 0; }
+.lt-del p, .lt-zip p { margin: .2rem 0; }
+.lt-chunks { max-height: 260px; overflow: auto; background: var(--surface); }
 /* Server settings (tuning.js). */
 .tun-servers { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 12px; margin: .6rem 0; }
 .tun-card { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
@@ -244,3 +267,4 @@ td .dbrole input:not([type]) { margin-left: .3rem; width: 7.5rem; display: inlin
 #tunTable td small { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; }
 #tunTable td:first-child { max-width: 20rem; }
 #tunTable .tun-hint { background: none; border: 0; padding: 0; height: auto; margin: 3px 0 0; color: var(--accent); font-size: 12px; font-weight: 400; }
+.mon-name { white-space: nowrap; }

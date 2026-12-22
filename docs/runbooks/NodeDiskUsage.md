@@ -51,7 +51,8 @@ For PGDATA: largest tables and indexes, temporary files, TimescaleDB chunks past
 - Extend the logical volume online when the volume group has free space
   (`lvextend` + `xfs_growfs`); it is the fastest and safest fix.
 - Free space that is not WAL: old logs, old container images (`docker image prune`), temporary files.
-- PGDATA: apply TimescaleDB retention (`drop_chunks`) and compression; drop unused indexes.
+- PGDATA: panel **Storage and data lifetime** shows which table frees the most and sets compression
+  and deletion of old data with a preview; drop unused indexes.
   `VACUUM FULL` and `pg_repack` need free space themselves.
 
 **Never delete files from `pg_wal` or the backup repository by hand.**

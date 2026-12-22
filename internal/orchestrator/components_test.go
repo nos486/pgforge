@@ -203,6 +203,27 @@ func TestHAProxyRevertsWithoutRWServer(t *testing.T) {
 	}
 }
 
+// A DR standby site has no primary, so pg_rw is empty there by design.
+func TestHAProxyReloadOnStandbySite(t *testing.T) {
+	w := newWorld(t)
+	if rep := componentRollout(t, w, nil).Run(context.Background()); rep.Error != "" {
+		t.Fatal(rep.Error)
+	}
+	prev := clone(t, w.c)
+	w.c.HAProxy.TimeoutServer = "2h"
+	w.rwDown = true
+	r := componentRollout(t, w, prev)
+	r.Options.defaults()
+	s := w.c.With(spec.RoleLB)[0]
+	if r.pgRWUp(context.Background(), s) {
+		t.Fatal("pg_rw up on a primary site without a primary")
+	}
+	w.c.DR.StandbyOf = &spec.StandbyOf{}
+	if !r.pgRWUp(context.Background(), s) {
+		t.Fatal("a standby site is held to a primary's check")
+	}
+}
+
 func TestDCSRevertsRejectedHBA(t *testing.T) {
 	w := newWorld(t)
 	if rep := componentRollout(t, w, nil).Run(context.Background()); rep.Error != "" {

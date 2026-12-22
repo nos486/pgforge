@@ -90,6 +90,8 @@ type Server struct {
 	drills   drillRuns
 	gitops   gitopsState
 
+	readiness readinessCache
+
 	api      *http.ServeMux // the API routes, for replaying approved requests
 	authMu   sync.Mutex
 	totpUsed map[string]uint64 // last TOTP step used per user (no replays)
@@ -165,6 +167,10 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/clusters/{name}/timescale", s.getTimescale)
 	api.HandleFunc("POST /api/v1/clusters/{name}/timescale/jobs/{id}", s.timescaleJob)
 	api.HandleFunc("POST /api/v1/clusters/{name}/timescale/ops", s.timescaleOp)
+	api.HandleFunc("GET /api/v1/clusters/{name}/storage", s.getStorage)
+	api.HandleFunc("POST /api/v1/clusters/{name}/timescale/lifetime/preview", s.lifetimePreview)
+	api.HandleFunc("POST /api/v1/clusters/{name}/timescale/lifetime", s.setLifetime)
+	api.HandleFunc("GET /api/v1/clusters/{name}/readiness", s.getReadiness)
 	api.HandleFunc("GET /api/v1/clusters/{name}/migration", s.getMigration)
 	api.HandleFunc("PUT /api/v1/clusters/{name}/migration/{source}", s.putMigrationSource)
 	api.HandleFunc("DELETE /api/v1/clusters/{name}/migration/{source}", s.deleteMigrationSource)

@@ -88,6 +88,9 @@ var restCmds = []restCmd{
 	{Use: "timescale show", Route: "GET /api/v1/clusters/{name}/timescale"},
 	{Use: "timescale job", Route: "POST /api/v1/clusters/{name}/timescale/jobs/{id}"},
 	{Use: "timescale op", Route: "POST /api/v1/clusters/{name}/timescale/ops"},
+	{Use: "timescale lifetime-preview", Route: "POST /api/v1/clusters/{name}/timescale/lifetime/preview"},
+	{Use: "timescale lifetime", Route: "POST /api/v1/clusters/{name}/timescale/lifetime"},
+	{Use: "storage", Route: "GET /api/v1/clusters/{name}/storage"},
 	{Use: "migration list", Route: "GET /api/v1/clusters/{name}/migration"},
 	{Use: "migration set", Route: "PUT /api/v1/clusters/{name}/migration/{source}"},
 	{Use: "migration delete", Route: "DELETE /api/v1/clusters/{name}/migration/{source}"},
@@ -124,6 +127,7 @@ var restCmds = []restCmd{
 	{Use: "gitops poll", Route: "POST /api/v1/gitops/poll"},
 	// Phase 3-4 features.
 	{Use: "overview", Route: "GET /api/v1/overview"},
+	{Use: "readiness", Route: "GET /api/v1/clusters/{name}/readiness"},
 	{Use: "template sync", Route: "GET /api/v1/templates/{tname}/sync"},
 	{Use: "template share", Route: "PUT /api/v1/templates/{tname}/shared"},
 	{Use: "template plan", Route: "POST /api/v1/templates/{tname}/plan"},

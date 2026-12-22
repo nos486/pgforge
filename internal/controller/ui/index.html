@@ -65,10 +65,12 @@
       <a data-nav="c:config">Configuration</a>
       <a data-nav="c:tuning">Server settings</a>
       <a data-nav="c:databases">Databases and users</a>
+      <a data-nav="c:storage">Storage and data lifetime</a>
       <a data-nav="c:nodes" data-detail>Nodes and components</a>
       <a data-nav="c:security" data-detail>Credentials and certificates</a>
       <a data-nav="c:migration">Migration</a>
       <div class="cap">Protect</div>
+      <a data-nav="c:readiness">Production readiness</a>
       <a data-nav="c:backups">Backups and restore</a>
       <a data-nav="c:hadr" data-detail>Failover and DR</a>
       <a data-nav="c:updates">Updates and upgrades</a>
@@ -114,7 +116,7 @@
       </div>
       <div id="ovAttention" hidden></div>
       <table id="ovClusters">
-        <thead><tr><th>Cluster</th><th>Health</th><th>PostgreSQL</th><th>Version</th><th>Drift</th><th>Alerts</th><th>Jobs</th><th>Shared templates</th></tr></thead>
+        <thead><tr><th>Cluster</th><th>Health</th><th>Readiness</th><th>PostgreSQL</th><th>Version</th><th>Drift</th><th>Alerts</th><th>Connections</th><th>Jobs</th><th>Shared templates</th></tr></thead>
         <tbody></tbody>
       </table>
       <div id="ovShared" hidden>
@@ -126,7 +128,11 @@
       <p id="ovMsg" class="muted"></p>
     </section>
 
-    <section data-page="f:alerts" id="alertsSlot" hidden></section>
+    <section data-page="f:alerts" id="alertsSlot">
+      <div class="row"><h2>Alerts now</h2><span class="spacer"></span><span id="alertsMsg" class="muted"></span></div>
+      <p class="help">Everything that is wrong at this moment, in every cluster and on the controller, worst first. Click an alert for its runbook: what it means and how to fix it. The same alerts go to the webhook and e-mail receivers of the cluster.</p>
+      <div id="alertsNow"></div>
+    </section>
 
     <section data-page="f:alerts">
       <div class="row">
@@ -291,6 +297,33 @@
         <p id="acctMsg" class="muted"></p>
     </section>
 
+    <section data-page="c:overview" id="readinessCard">
+      <div class="row">
+        <h2>Production readiness</h2>
+        <span class="spacer"></span>
+        <a id="rdCardLink"></a>
+      </div>
+      <p class="help">Whether this cluster can carry real work, and what stands in the way.</p>
+      <div id="rdCardVerdict" class="row"></div>
+      <ul id="rdCardItems" class="results"></ul>
+    </section>
+
+    <section data-page="c:readiness" id="readinessBox">
+      <div class="row">
+        <h2>Production readiness</h2>
+        <span class="spacer"></span>
+        <button id="rdRefresh" title="Read the servers again and repeat every check">Check again</button>
+      </div>
+      <p class="help">Everything a cluster needs before real users depend on it, checked for you. Work through the list from the top: each item says what happens without it and opens the page that fixes it. The check changes nothing. The score is 100 when every check passed; critical items weigh most.</p>
+      <div id="rdVerdict" class="row"></div>
+      <p id="rdMsg" class="muted"></p>
+      <div id="rdOpenItems"></div>
+      <details id="rdPassed" hidden>
+        <summary id="rdPassedCount"></summary>
+        <table><thead><tr><th>Result</th><th>Area</th><th>Check</th><th>What was found</th></tr></thead><tbody id="rdPassedRows"></tbody></table>
+      </details>
+    </section>
+
     <section data-page="c:overview">
       <div class="row">
         <h2>Members</h2>
@@ -311,12 +344,25 @@
       </table>
     </section>
 
-    <section data-page="c:monitoring" id="monitoringSlot">
-      <div class="row"><h2>Service health</h2></div>
-      <p class="muted">Service status, charts and logs for this cluster appear here.</p>
+    <section data-page="c:monitoring" data-tab="Services" id="monitoringSlot">
+      <div class="row"><h2>Service health</h2><span class="spacer"></span><span id="monMsg" class="err"></span></div>
+      <p class="help">Shows whether applications can use the cluster and whether every service runs on every server. Start here when something seems wrong: the alerts name the cause. It refreshes every 15 seconds.</p>
+      <div id="monServices"></div>
     </section>
 
-    <section data-detail data-page="c:monitoring" id="correlation">
+    <section data-page="c:monitoring" data-tab="Connections">
+      <div class="row"><h2>Live connections</h2><span class="spacer"></span><span id="monRange-connections"></span></div>
+      <p class="help">Who is connected to which database, how many connections each user has and how long they last. Applications connect to PgBouncer, which shares a smaller number of PostgreSQL sessions among them. The buttons change the time span of the charts.</p>
+      <div id="monConnections"></div>
+    </section>
+
+    <section data-page="c:monitoring" data-tab="Servers">
+      <div class="row"><h2>Server load</h2><span class="spacer"></span><span id="monRange-servers"></span></div>
+      <p class="help">CPU, memory, disk and replication of every server over time. Use it to find a server that is overloaded or runs full. The Detailed view adds disk speed, network, WAL and memory per service.</p>
+      <div id="monServers"></div>
+    </section>
+
+    <section data-detail data-page="c:monitoring" data-tab="Changes" id="correlation">
       <div class="row">
         <h2>Changes and metrics</h2>
         <label>Range <select id="corrRange"><option value="1">1 hour</option><option value="6" selected>6 hours</option><option value="24">24 hours</option><option value="168">7 days</option></select></label>
@@ -538,11 +584,7 @@
           <select id="twStep">
             <option value="create_hypertable">Turn a table into a hypertable</option>
             <option value="enable_compression">Enable compression (columnstore)</option>
-            <option value="add_compression_policy">Add a compression policy</option>
-            <option value="add_retention_policy">Add a retention policy</option>
             <option value="add_refresh_policy">Add a continuous aggregate refresh policy</option>
-            <option value="remove_compression_policy">Remove the compression policy</option>
-            <option value="remove_retention_policy">Remove the retention policy</option>
             <option value="remove_refresh_policy">Remove the refresh policy</option>
           </select>
           <label for="twTarget">Table</label><select id="twTarget"></select>
@@ -550,13 +592,59 @@
           <label for="twChunk" data-for="create_hypertable">Chunk interval</label><input id="twChunk" data-for="create_hypertable" placeholder="1 day (empty = 7 days)">
           <label for="twSeg" data-for="enable_compression">Segment by</label><input id="twSeg" data-for="enable_compression" placeholder="device_id, region (columns queried with =)">
           <label for="twOrder" data-for="enable_compression">Order by</label><input id="twOrder" data-for="enable_compression" placeholder="ts DESC">
-          <label for="twAfter" data-for="add_compression_policy add_retention_policy">Older than</label><input id="twAfter" data-for="add_compression_policy add_retention_policy" placeholder="7 days">
           <label for="twStart" data-for="add_refresh_policy">Start offset</label><input id="twStart" data-for="add_refresh_policy" placeholder="3 days">
           <label for="twEnd" data-for="add_refresh_policy">End offset</label><input id="twEnd" data-for="add_refresh_policy" placeholder="1 hour">
           <label for="twEvery" data-for="add_refresh_policy">Run every</label><input id="twEvery" data-for="add_refresh_policy" placeholder="1 hour">
         </div>
         <p id="twHint" class="muted"></p>
+        <p class="muted">When old data is compressed or deleted is set under <a id="twLifetime" href="#/clusters">Storage and data lifetime</a>, which shows the effect first.</p>
         <button id="twRun">Run on the primary</button>
+      </details>
+    </section>
+
+    <section data-page="c:storage" id="storageBox">
+      <div class="row">
+        <h2>Disk forecast</h2>
+        <span class="spacer"></span>
+        <button id="stRefresh">Refresh</button>
+      </div>
+      <p class="help">When the data disk of each server fills up if it keeps growing as it did. A full disk stops the database, so add space or shorten the data lifetime before that.</p>
+      <p id="stMsg" class="muted"></p>
+      <div id="stHead"></div>
+      <div id="stDisks"></div>
+      <div id="stCharts" class="st-charts" data-detail></div>
+    </section>
+
+    <section data-page="c:storage">
+      <h2>Data lifetime</h2>
+      <p class="help">Old data of a time series table can be compressed after some time and deleted after a longer time. Compressing keeps every row in much less space. Deleting is final. Both are off until you set them, and you see the exact effect first.</p>
+      <div id="stTables"></div>
+      <div id="ltBox" class="lt-box" hidden>
+        <h3 id="ltTitle"></h3>
+        <p id="ltNote" class="warn" hidden></p>
+        <div class="grid">
+          <label for="ltCompress">Compress data older than</label>
+          <span><input id="ltCompress" type="number" min="1" max="99999" placeholder="never"> <select id="ltCompressUnit" aria-label="Unit"></select></span>
+          <label for="ltDrop">Delete data older than</label>
+          <span><input id="ltDrop" type="number" min="1" max="99999" placeholder="never"> <select id="ltDropUnit" aria-label="Unit"></select></span>
+          <label for="ltSeg" class="ltNew">Segment by</label><input id="ltSeg" class="ltNew" placeholder="device_id (columns your queries filter on with =)">
+          <label for="ltOrder" class="ltNew" data-detail>Order by</label><input id="ltOrder" class="ltNew" data-detail placeholder="empty = time, newest first">
+          <label for="ltPace" data-detail>Chunks compressed per hour</label><input id="ltPace" data-detail type="number" min="1" max="10000" placeholder="chosen from the free WAL space">
+        </div>
+        <p class="muted">Leave a field empty for never.</p>
+        <button id="ltPreview">Show the effect</button>
+        <button id="ltClose">Close</button>
+        <p id="ltMsg" class="muted"></p>
+        <div id="ltOut" hidden></div>
+        <div id="ltApplyRow" class="row" data-need="config.apply" hidden>
+          <label id="ltConfirmRow">Type <strong id="ltConfirmName"></strong> to delete the data above <input id="ltConfirm" autocomplete="off"></label>
+          <button id="ltApply" class="primary">Set this lifetime</button>
+        </div>
+      </div>
+      <details data-detail>
+        <summary>Largest other tables</summary>
+        <p class="muted">These are not hypertables, so they have no data lifetime. One with a time column can be turned into a hypertable under Databases and users.</p>
+        <div id="stPlain"></div>
       </details>
     </section>
 
@@ -747,6 +835,36 @@
       <p id="pitrMsg" class="muted"></p>
       <table id="pitrRequests" hidden><thead><tr><th>In-place request</th><th>Target</th><th>Node</th><th>Requested by</th><th>Reason</th><th>Expires</th><th></th></tr></thead><tbody></tbody></table>
       <div id="pitrSide"></div>
+    </section>
+
+    <section data-page="c:hadr" data-tab="Replication" id="replBox">
+      <div class="row">
+        <h2>Replication and failover</h2>
+        <span class="spacer"></span>
+        <button id="replSave" class="primary" data-need="config.edit" title="Store the choices as a new version; Apply version rolls it out">Save as new version</button>
+      </div>
+      <p class="help">How safely changes are copied to the other database servers, and what protects the cluster when the leading server hangs. Choose, save as a new version, then press Apply version on the Overview page. Nothing changes on the servers before Apply.</p>
+      <div class="grid2">
+        <label for="replMode">Confirmed changes</label>
+        <select id="replMode">
+          <option value="off">Do not wait for another server (fastest, a crash can lose the last changes)</option>
+          <option value="quorum">Wait for one other server, whichever answers first (recommended)</option>
+          <option value="on">Wait for named standby servers in order</option>
+        </select>
+        <span></span><span id="replModeHelp" class="muted"></span>
+        <label for="replCount" data-detail>Servers to wait for</label>
+        <input id="replCount" data-detail type="number" min="1" max="8">
+        <label for="replStrict" data-detail>Strict</label>
+        <label data-detail><input id="replStrict" type="checkbox"> Stop accepting writes when no other server can confirm, instead of continuing alone</label>
+        <label for="replWatchdog">Watchdog</label>
+        <select id="replWatchdog">
+          <option value="off">Off</option>
+          <option value="automatic">Automatic: use it on servers that have one</option>
+          <option value="required">Required: a server without one cannot lead</option>
+        </select>
+        <span></span><span id="replWdHelp" class="muted"></span>
+      </div>
+      <ul id="replFindings" class="findings"></ul>
     </section>
 
     <section data-page="c:hadr" data-tab="Failover drill" id="drills">
@@ -946,9 +1064,14 @@
 <script src="update.js"></script>
 <script src="registry.js"></script>
 <script src="overview.js"></script>
+<script src="readiness.js"></script>
 <script src="ctlstandby.js"></script>
 <script src="drills.js"></script>
+<script src="replication.js"></script>
 <script src="kit.js"></script>
+<script src="storage.js"></script>
 <script src="shell.js"></script>
+<script src="monitoring.js"></script>
+<script src="alerts.js"></script>
 </body>
 </html>
