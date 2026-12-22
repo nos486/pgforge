@@ -26,6 +26,7 @@ type moveFake struct {
 	dbs       []string
 	status    *pgmigrate.Status
 	routeFail bool
+	restart   *int // agent failures before it answers again, for the work after the switch
 }
 
 func (moveFake) Facts(context.Context) (agent.Facts, error) {
@@ -51,8 +52,18 @@ func (f moveFake) EntryPause(_ context.Context, r agent.EntryPauseRequest) error
 func (f moveFake) MigrationTargetFacts(context.Context) (*agent.MigrationTarget, error) {
 	return &agent.MigrationTarget{Version: "18.1", VersionNum: 180001, Databases: f.dbs}, nil
 }
-func (f moveFake) MigrationCopyStart(context.Context, agent.MigrationCopyRequest) error { return nil }
+func (f moveFake) MigrationCopyStart(context.Context, agent.MigrationCopyRequest) error {
+	if f.restart != nil {
+		*f.log = append(*f.log, "copy-start")
+		f.status.Settled = true
+	}
+	return nil
+}
 func (f moveFake) MigrationCopyStatus(context.Context, string) (*pgmigrate.Status, error) {
+	if f.restart != nil && *f.restart > 0 {
+		*f.restart--
+		return nil, errors.New("connection refused")
+	}
 	return f.status, nil
 }
 func (f moveFake) MigrationCopyAction(_ context.Context, a agent.MigrationAction) error {
@@ -144,9 +155,9 @@ func TestMoveSettles(t *testing.T) {
 	}{
 		"not copied":              {moveSwitch, false, &pgmigrate.Status{Phase: pgmigrate.PhaseFollowing, Running: true}, false, "unlock", moveCopy},
 		"no answer":               {moveSwitch, false, nil, false, "unlock", moveCopy},
-		"copied":                  {moveSwitch, false, &pgmigrate.Status{Phase: pgmigrate.PhaseSwitched}, false, "seal copy-forget close", moveDone},
+		"copied":                  {moveSwitch, false, &pgmigrate.Status{Phase: pgmigrate.PhaseSwitched, Settled: true}, false, "seal copy-forget close", moveDone},
 		"copied, but taken back":  {moveSwitch, true, &pgmigrate.Status{Phase: pgmigrate.PhaseSwitched}, false, "unlock", moveCopy},
-		"route changed":           {moveRoute, false, &pgmigrate.Status{Phase: pgmigrate.PhaseSwitched}, false, "seal copy-forget close", moveDone},
+		"route changed":           {moveRoute, false, &pgmigrate.Status{Phase: pgmigrate.PhaseSwitched, Settled: true}, false, "seal copy-forget close", moveDone},
 		"a pooler does not reply": {moveRoute, false, &pgmigrate.Status{Phase: pgmigrate.PhaseSwitched}, true, "", moveRoute},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -175,6 +186,28 @@ func TestMoveSettles(t *testing.T) {
 				t.Errorf("routes: %+v", h.Entry.Routes)
 			}
 		})
+	}
+}
+
+// An agent that restarts after the switch goes on with the foreign keys and
+// the materialized views before its records are removed.
+func TestMoveSettlesCopy(t *testing.T) {
+	for want, st := range map[string]pgmigrate.Status{
+		"copy-start copy-forget": {Phase: pgmigrate.PhaseSwitched, Problems: []string{"a"}},
+		"copy-forget":            {Phase: pgmigrate.PhaseSwitched, Problems: []string{"a"}, Error: "disk full"},
+	} {
+		s, _, f := moveWorld(t)
+		down := 3
+		f.status, f.restart = &st, &down
+		to, _ := s.loadSpec(context.Background(), "second")
+		m := &dbMove{Database: "app", From: "main", To: "second", Phase: moveFinish}
+		err := (&moveRun{s: s, home: "main", m: m}).settleCopy(context.Background(), to)
+		if got := strings.Join(*f.log, " "); err != nil || got != want {
+			t.Errorf("%q, want %q: %v", got, want, err)
+		}
+		if failed := strings.Contains(strings.Join(m.Notes, " "), "disk full"); failed != (st.Error != "") || m.Notes[0] != "a" {
+			t.Errorf("notes: %q", m.Notes)
+		}
 	}
 }
 
