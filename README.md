@@ -74,19 +74,21 @@ Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer 
 ### Panel access (plan §14)
 
 - **Roles**: `viewer` reads; `auditor` also reads the audit log; `operator` runs operations (restarts, switchover, backups, job control); `dba` also stores and applies configuration and approves four-eyes requests; `admin` also manages users and settings. Editing (`config.edit`) and applying (`config.apply`) are separate permissions. Every route is classified in `internal/controller/auth.go`; an unlisted write route needs `admin`.
+- **Access per cluster**: a user's `role` holds on every cluster, also on later ones; `none` gives nothing by itself. `clusters` (`{"shop": "dba", "pay": "viewer"}`) adds roles on single clusters, so someone can be admin or viewer of one cluster, of several, or of all. An admin of one cluster runs it and gives existing users access to it (`/clusters/{name}/access`, the Access page), but creates no clusters. Users, settings, the registry, template changes, bundle uploads and the controller are shared by all clusters and need a role on all of them. A cluster the caller may not read answers `404` and is left out of lists, the overview, alerts, jobs, the audit log, approvals, GitOps plans and template sync. API tokens and the CLI act with their user's access at that moment. DR operations need the permission on both sites, and a user of single clusters cannot add a server or VIP address that belongs to a cluster they may not change. Every route has a scope in `internal/controller/access.go`; an unlisted one needs its permission on every cluster, and a test fails until it is listed. Two limits: `GET /metrics` needs no sign-in (it is scraped) and names every cluster, so keep it inside the management network; and clusters that share a host (for example the controller server) share what is installed there.
 - **Sessions** end after 30 minutes without use or 12 hours at most; API tokens last up to 365 days. Only hashes of both are stored. Five failed logins lock an account for 5 minutes.
 - **TOTP** (RFC 6238, works offline): each user turns it on under My account; once on, every login needs a code, and a code is accepted once. An admin can reset it.
-- **LDAP / Active Directory**: service bind, user search, bind as the user over LDAPS or StartTLS; the role comes from group membership (`role_groups`, highest role wins) at every login. Local accounts are never taken over by the directory.
-- **Four-eyes**: removing or replacing a node, changing etcd members, reinitializing a member, dropping a database or using CASCADE, and configuration changes with `danger: four-eyes` parameters answer `202 {"approval_required": true}` and wait (24 hours at most) for a second user with the approve permission; on approval the stored request runs in the requester's name. Four-eyes is active once two enabled users can approve. `?dry_run=1` requests are never held. PITR in-place restore keeps its own approval flow.
-- **Locked out**: on the controller host, `pgforge admin user -data DIR -name N -role admin` (password from stdin) creates or repairs a user, `-reset-totp` turns off its TOTP, and `pgforge admin bootstrap-token -data DIR on` turns the bootstrap token back on.
+- **LDAP / Active Directory**: service bind, user search, bind as the user over LDAPS or StartTLS; the role comes from group membership (`role_groups`, and `cluster_groups` with `{group, cluster, role}` for single clusters; the highest role wins) at every login. Cluster roles given in the panel stay next to those of the directory. Local accounts are never taken over by the directory.
+- **Four-eyes**: removing or replacing a node, changing etcd members, reinitializing a member, dropping a database or using CASCADE, and configuration changes with `danger: four-eyes` parameters answer `202 {"approval_required": true}` and wait (24 hours at most) for a second user with the approve permission; on approval the stored request runs in the requester's name. Four-eyes is active once two enabled users can approve on the clusters the request acts on; an approver needs the permission there. `?dry_run=1` requests are never held. PITR in-place restore keeps its own approval flow.
+- **Locked out**: on the controller host, `pgforge admin user -data DIR -name N -role admin` (password from stdin) creates or repairs a user, `-clusters shop=dba,pay=viewer` sets its roles on single clusters, `-reset-totp` turns off its TOTP, and `pgforge admin bootstrap-token -data DIR on` turns the bootstrap token back on.
 
 | Route | Purpose |
 | --- | --- |
 | `POST /api/v1/login` | `{user, password, code?}` → session token; `401 {"totp_required": true}` when a code is needed |
-| `GET /api/v1/me`, `POST /api/v1/logout` | The caller (user, role, permissions, four-eyes state); end the session |
+| `GET /api/v1/me`, `POST /api/v1/logout` | The caller (user, role and permissions on all clusters, `clusters` with the role and permissions on single ones, four-eyes state); end the session |
 | `POST /api/v1/me/password`, `POST /api/v1/me/totp`, `POST /api/v1/me/totp/confirm` | Change the own password; start TOTP enrollment (secret and otpauth URI shown once); turn it on with a code |
 | `GET /api/v1/me/sessions`, `POST /api/v1/me/tokens`, `DELETE /api/v1/me/sessions/{id}` | Own sessions and API tokens; create a token (`{name, days}`, shown once); revoke |
-| `GET /api/v1/users`, `PUT /api/v1/users/{user}`, `DELETE /api/v1/users/{user}`, `POST /api/v1/users/{user}/reset-totp` | User administration (`{role, password?, disabled?}`; disabling ends the user's sessions) |
+| `GET /api/v1/users`, `PUT /api/v1/users/{user}`, `DELETE /api/v1/users/{user}`, `POST /api/v1/users/{user}/reset-totp` | User administration (`{role, password?, disabled?, clusters?}`; `clusters` replaces the roles on single clusters when given; disabling ends the user's sessions) |
+| `GET /api/v1/clusters/{name}/access`, `PUT\|DELETE .../access/{user}` | Who can reach a cluster; give an existing user a role on it (`{role}`) or take it away. For admins of that cluster |
 | `GET /api/v1/sessions`, `DELETE /api/v1/sessions/{id}` | Every session and token |
 | `GET/PUT /api/v1/settings/ldap`, `POST /api/v1/settings/ldap/test` | LDAP configuration (the bind password is write-only and stored encrypted); test the connection or a user's role without saving |
 | `GET/PUT /api/v1/settings/bootstrap_token_disabled` | `{"value": "true"}` turns the bootstrap token off (needs an enabled local admin user) |
@@ -97,7 +99,7 @@ Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer 
 | --- | --- |
 | `POST /api/v1/validate` | Check a spec (YAML/JSON): topology rules, parameters, memory bar |
 | `POST /api/v1/preview` | Wizard review: validation, spec with defaults, YAML, rendered files per node, DCS patch and ports, without storing anything |
-| `PUT /api/v1/clusters/{name}` | Store a new desired-state version; `If-Match: <base version>` and `X-PGForge-Reason` are required |
+| `PUT /api/v1/clusters/{name}` | Store a new desired-state version; `If-Match: <base version>` and `X-PGForge-Reason` are required. Clusters may share only their controller server, and only one of them may have more roles there (such as `repo`): any other shared server, or a VIP in use by another cluster, is a blocker |
 | `GET /api/v1/clusters/{name}/plan` | Plan: rendered files per node (hash, owner, mode, required secrets) and the `PATCH /config` body |
 | `GET /api/v1/clusters/{name}/history` | Version history |
 | `GET /api/v1/clusters/{name}/diff` | Rendered-file diff between two versions (`?from=&to=`, default the current one and the one before) with the rollout action of each file, plus the Patroni DCS patch |
@@ -148,6 +150,7 @@ Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer 
 | `GET /api/v1/clusters/{name}/activity` | `pg_stat_activity` of one DB node (`?node=`, default the primary), the lock tree from `pg_blocking_pids` and the node's PgBouncer pools (`SHOW POOLS`) |
 | `POST /api/v1/clusters/{name}/activity/{pid}/{cancel\|terminate}?node=` | Cancel the query of, or terminate, one client session (reason required, audited with user, database and query; other backend types are refused) |
 | `GET /api/v1/clusters/{name}/wal` | Why `pg_wal` is big on one DB node: size, archive backlog and last archived WAL, archive failures, WAL kept by each replication slot, old prepared transactions, WAL disk usage, with findings and fixes |
+| `GET\|PUT /api/v1/clusters/{name}/replication` | WAL limit and replicas on weak networks: how far each replica is behind, how long the limit lasts at the current write rate, whether it fits every disk. `PUT` takes `{wal_limit?, slot_ttl?, ro_max_lag?, archive_queue?, weak?: {server: bool}}` (`?dry_run=1` only checks; see [docs/weak-network.md](docs/weak-network.md)) |
 | `GET /api/v1/clusters/{name}/diskguard` | Disk guard state of every agent: guarded paths, engaged or not, paused jobs, problems |
 | `GET /api/v1/clusters/{name}/queries` | Query insights on one DB node (`?node=`, default the primary): top `pg_stat_statements` entries filtered by `database` and `role`, ranked by `order=total\|mean\|calls\|io\|temp\|rows`, `limit` (default 50, at most 500); with totals, evictions, `stats_reset` and the `pg_wait_sampling` profile (wait events and samples per statement) when the extension is created |
 | `POST /api/v1/clusters/{name}/queries/reset?node=` | `{database?, role?, queryid?, wait_sampling?}`: reset the statistics of everything, a database, a role or one statement (a `queryid` needs its database and role) on that node, optionally with the wait profile; unknown names are refused, never widened to a full reset (reason required, audited) |
@@ -260,6 +263,20 @@ In Grafana add a Prometheus data source with the URL `https://<controller>/api/v
 ### Alert receivers
 
 `monitoring.webhook_url` and `monitoring.email_to` (with `smtp_smarthost` and `smtp_from`) are set per cluster. Clusters that share a controller share its Alertmanager: the file is rendered from all of them, and each cluster's alerts go only to its own receivers.
+
+In the panel this is Monitoring, Alert settings: webhook, e-mail and a Telegram-compatible bot (`monitoring.telegram` with `chat_id`, and `api_url` for a messenger with the same bot API). Saving loads only the alert files on the controller; the databases are not touched. The mail password and the bot token are stored encrypted, never in the cluster file, and "Send a test alert" checks the whole way. E-mail with a login needs `smtp_tls: verify` or `skip-verify`.
+
+`monitoring.alerts` changes single rules of a cluster:
+
+```yaml
+monitoring:
+  alerts:
+    NodeCpuHigh: { threshold: 0.95, for: 30m }
+    PgTempFilesHigh: { disabled: true }
+    BackupAnyTooOld: { severity: critical }
+```
+
+An alert can be silenced for up to 30 days from Monitoring, Services; it still shows in the panel. While a PGForge job runs on a cluster its warnings are silenced, critical alerts are not. The history of alerts comes from VictoriaMetrics and goes back as far as its retention.
 
 ### Central logs with Loki (optional)
 

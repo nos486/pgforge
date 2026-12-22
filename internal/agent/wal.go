@@ -81,6 +81,8 @@ type WALReport struct {
 	Disk          *FSUsage     `json:"disk,omitempty"`
 	Ballast       bool         `json:"ballast"`
 	Findings      []WALFinding `json:"findings"`
+	// Replicas is the slot watch's last check (the primary only).
+	Replicas *ReplicaWALReport `json:"replicas,omitempty"`
 }
 
 const walSQL = `SELECT json_build_object(
@@ -139,6 +141,44 @@ func (o *Ops) WAL(ctx context.Context, root string, statfs func(string) (FSUsage
 	return &r, nil
 }
 
+// AddReplicas adds the slot watch's report and what it means.
+func (r *WALReport) AddReplicas(w *ReplicaWALReport) {
+	if w == nil || !w.Primary || r.InRecovery {
+		return
+	}
+	r.Replicas = w
+	for _, x := range w.Replicas {
+		switch {
+		case !x.Streamable:
+			r.Findings = append(r.Findings, WALFinding{"critical", "replica needs WAL that is gone",
+				fmt.Sprintf("%s is %s behind; the primary has removed WAL it needs (max_slot_wal_keep_size %s)", x.Slot, gib(x.BehindBytes), gib(w.Limit)),
+				"With a WAL archive it catches up from there on its own. Without one, rebuild it: Reinit on the Overview page."})
+		case x.BytesLeft != nil && !x.Streaming && float64(*x.BytesLeft) < 0.4*float64(w.Limit):
+			level, eta := "warning", ""
+			if float64(*x.BytesLeft) < 0.15*float64(w.Limit) {
+				level = "critical"
+			}
+			if x.SecondsLeft != nil {
+				eta = fmt.Sprintf(", about %s at the current write rate", (time.Duration(*x.SecondsLeft) * time.Second).Round(time.Minute))
+			}
+			r.Findings = append(r.Findings, WALFinding{level, "replica close to the WAL limit",
+				fmt.Sprintf("%s is disconnected and %s behind; %s left before its WAL is removed%s", x.Slot, gib(x.BehindBytes), gib(*x.BytesLeft), eta),
+				"Restore its network, or raise the WAL limit under Server settings if the disk has room."})
+		}
+	}
+}
+
+// Headroom is the free space left once pg_wal has grown to its bound (the
+// replica limit or wal_keep_size, plus max_wal_size). ok is false when the
+// disk is unknown or WAL has no bound.
+func (r *WALReport) Headroom() (free int64, ok bool) {
+	s := r.Settings
+	if r.Disk == nil || s.MaxSlotWALKeepSize < 0 {
+		return 0, false
+	}
+	return int64(r.Disk.AvailBytes) + r.WALBytes - max(s.MaxSlotWALKeepSize, s.WALKeepSize) - s.MaxWALSize, true
+}
+
 func gib(b int64) string {
 	switch {
 	case b >= 1<<30:
@@ -190,6 +230,16 @@ func DiagnoseWAL(r *WALReport) []WALFinding {
 				fmt.Sprintf("slot %s holds %s of WAL", s.Name, gib(*s.RetainedBytes)),
 				"Check the consumer's lag and network; set max_slot_wal_keep_size to cap retention."})
 		}
+	}
+	if r.Settings.MaxSlotWALKeepSize < 0 && len(r.Slots) > 0 {
+		f = append(f, WALFinding{"warning", "WAL kept for replicas has no limit",
+			"max_slot_wal_keep_size is -1: a replica that stays away fills the disk",
+			"Set the WAL limit under Server settings."})
+	}
+	if free, ok := r.Headroom(); ok && free < 0 && len(r.Slots) > 0 {
+		f = append(f, WALFinding{"warning", "the WAL limit does not fit on the disk",
+			fmt.Sprintf("with a replica away, pg_wal can grow until the disk is full: %s is missing", gib(-free)),
+			"Lower the WAL limit under Server settings, or free disk space."})
 	}
 	if r.PreparedXacts > 0 && r.OldestPrep != nil && r.Now.Sub(*r.OldestPrep) > time.Hour {
 		f = append(f, WALFinding{"warning", "old prepared transaction",

@@ -458,6 +458,9 @@ func (s *Server) getDR(w http.ResponseWriter, r *http.Request) {
 	if c.DR.SiteSlot {
 		st.Role, st.Slot = "primary-site", c.DR.SlotName
 		for _, d := range s.drSitesOf(ctx, c.Name) {
+			if !sees(r, d.Name) {
+				continue
+			}
 			st.DRSites = append(st.DRSites, d.Name)
 		}
 		if sc, err := s.siteContext(ctx, c.Name, nil); err == nil {
@@ -467,7 +470,9 @@ func (s *Server) getDR(w http.ResponseWriter, r *http.Request) {
 	if so := c.DR.StandbyOf; so != nil {
 		st.Role, st.StandbyOf, st.Primary, st.Checklist = "dr-site", so, so.Cluster, promoteChecklist
 		primary, _, perr := s.loadDRSpec(ctx, so.Cluster)
-		if perr == nil {
+		if perr == nil && !sees(r, primary.Name) {
+			// Its name is in this cluster's own spec; its settings are not.
+		} else if perr == nil {
 			st.Params = paramDiffs(c, primary)
 			st.SecretsDiffer = s.drSecretsDiffer(ctx, c, primary.Name)
 			st.Findings = drFindings(c, primary)
@@ -592,7 +597,7 @@ func (s *Server) drSync(w http.ResponseWriter, r *http.Request) {
 	if len(changed) > 0 {
 		sort.Strings(changed)
 		resolveStandbyOf(c, primary)
-		if rep := s.report(c); rep.Blocked {
+		if rep := s.report(r.Context(), c); rep.Blocked {
 			writeJSON(w, http.StatusUnprocessableEntity, rep)
 			return
 		}

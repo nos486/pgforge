@@ -656,6 +656,10 @@ func (s *Server) warnDR(ctx context.Context, p *ExtensionPlan) {
 		if im, err := s.Bundles.Registry.Open(ctx, c.Images.Postgres); err == nil && slices.ContainsFunc(im.Packages, func(x extpkg.Package) bool { return x.Name == p.target }) {
 			continue
 		}
+		if !namesCluster(ctx, c.Name) {
+			p.check("warning", "a DR site of this cluster does not have %s in its image; whoever runs that site has to add it there too, or the extension's functions fail after a promotion", p.Name)
+			continue
+		}
 		p.check("warning", "the DR site %s does not have %s in its image; add it there too, or the extension's functions fail after a promotion (pgforge extension add -cluster %s %s)", c.Name, p.Name, c.Name, p.Name)
 	}
 }
@@ -769,7 +773,7 @@ func (x *extRun) event(st orchestrator.Status, stage, node, f string, a ...any) 
 }
 
 func (x *extRun) store(ctx context.Context, next *spec.Cluster, why string) error {
-	if rep := x.s.report(next); rep.Blocked {
+	if rep := x.s.report(ctx, next); rep.Blocked {
 		return errors.New("the new version does not validate: " + firstBlocker(rep))
 	}
 	text, err := yaml.Marshal(next)

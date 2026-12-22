@@ -138,14 +138,15 @@ async function loadPITRState() {
       for (const v of [r.id, describe(r.target) + " (backup " + r.set + ")", r.node, r.actor, r.reason, new Date(r.expires).toLocaleTimeString()]) tr.appendChild(el("td", v));
       const td = el("td");
       const self = whoAmI() === r.actor;
-      if (can("approve") && !self) td.appendChild(actionButton("Approve", () => approve(r)));
+      if (can("approve", cluster.name) && !self) td.appendChild(actionButton("Approve", () => approve(r)));
       else td.appendChild(el("span", self ? "needs another approver" : "needs the approve permission", "muted"));
-      td.appendChild(actionButton("Cancel", async () => {
+      const cancel = td.appendChild(actionButton("Cancel", async () => {
         try {
           await api("DELETE", base("/pitr/in-place/" + encodeURIComponent(r.id)), undefined, pitrHeaders());
           loadPITRState();
         } catch (e) { pitrMsg(e.message, "err"); }
       }));
+      cancel.dataset.need = "config.apply";
       tr.appendChild(td);
       return tr;
     }));
@@ -160,7 +161,7 @@ async function loadPITRState() {
       if (s.log) p.title = s.log;
       side.appendChild(p);
       if (s.status !== "running") {
-        side.appendChild(actionButton("Drop side instance", async () => {
+        const drop = side.appendChild(actionButton("Drop side instance", async () => {
           try {
             const h = pitrHeaders();
             if (!window.confirm("Stop the side instance and delete its data?")) return;
@@ -168,6 +169,7 @@ async function loadPITRState() {
             loadPITRState();
           } catch (e) { pitrMsg(e.message, "err"); }
         }));
+        drop.dataset.need = "ops";
       }
     } else if (st.side_error) {
       side.appendChild(el("p", "Side instance state unavailable: " + st.side_error, "warn"));

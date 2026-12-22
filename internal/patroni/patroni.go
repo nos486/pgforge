@@ -34,6 +34,10 @@ func (m Member) IsLeader() bool { return m.Role == "leader" || m.Role == "standb
 // Healthy reports whether PostgreSQL is up on the member.
 func (m Member) Healthy() bool { return m.State == "running" || m.State == "streaming" }
 
+// Up also accepts a replica that replays WAL from the archive: it runs and
+// catches up, but does not stream from the primary yet.
+func (m Member) Up() bool { return m.Healthy() || m.State == "in archive recovery" }
+
 // LagBytes returns the replication lag in bytes, or -1 when unknown.
 func (m Member) LagBytes() int64 {
 	var n int64

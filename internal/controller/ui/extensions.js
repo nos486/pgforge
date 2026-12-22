@@ -316,6 +316,7 @@ async function extSaveProfile() {
 // ---- sources ---------------------------------------------------------------------
 
 async function loadExtSources() {
+  if (!can("admin")) return; // the settings are shared by all clusters
   const box = $("extSources");
   try {
     const s = await api("GET", "/api/v1/extensions/sources");

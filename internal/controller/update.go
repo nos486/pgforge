@@ -245,7 +245,7 @@ func (s *Server) planUpdate(ctx context.Context, name string, req UpdateRequest)
 			p.check("ok", "same base image (%s): glibc and ICU do not change", newBase)
 		}
 	}
-	if rep := s.report(p.after); rep.Blocked {
+	if rep := s.report(ctx, p.after); rep.Blocked {
 		p.check("blocker", "the new version does not validate: %s", firstBlocker(rep))
 	}
 	s.liveUpdateChecks(ctx, p)

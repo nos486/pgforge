@@ -29,6 +29,26 @@ func restoreCommand(c *spec.Cluster) string {
 	return fmt.Sprintf(`pgbackrest --stanza=%s archive-get %%f "%%p"`, c.Backup.Stanza)
 }
 
+// recoveryConf points replicas at the WAL archive. Without one there is no
+// restore_command: it would only fail on every segment.
+func recoveryConf(c *spec.Cluster) omap {
+	if !c.HasArchive() && !c.DRArchiveEnabled() {
+		return nil
+	}
+	return omap{{"recovery_conf", omap{{"restore_command", restoreCommand(c)}}}}
+}
+
+// archiveCommand ships WAL to the repository. Without a repository it
+// succeeds at once: a failing command would keep every segment in pg_wal
+// until the disk is full. archive_mode stays on, so adding a repository
+// later needs no restart.
+func archiveCommand(c *spec.Cluster) string {
+	if !c.HasArchive() {
+		return "/bin/true"
+	}
+	return fmt.Sprintf("pgbackrest --stanza=%s archive-push %%p", c.Backup.Stanza)
+}
+
 func drArchiveGet(c *spec.Cluster) string {
 	return fmt.Sprintf(`pgbackrest --config=%s --stanza=%s archive-get %%f "%%p"`, drSourceInContainer, c.DR.StandbyOf.Archive.Stanza)
 }
@@ -40,7 +60,7 @@ func replicaMethods(c *spec.Cluster) []string {
 	switch {
 	case c.DRArchiveEnabled():
 		return []string{DRReplicaMethod, "basebackup"}
-	case c.IsStandbyCluster():
+	case c.IsStandbyCluster(), !c.HasArchive():
 		return []string{"basebackup"}
 	}
 	return []string{"pgbackrest", "basebackup"}

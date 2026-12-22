@@ -27,14 +27,21 @@ func (c *Cluster) validateComponents(add func(Severity, string, string, ...any))
 	if !p.Failsafe() {
 		add(Warning, "patroni", "failsafe_mode off: losing etcd demotes the primary even when every member can still see it")
 	}
-	promotable := 0
+	promotable, weak := 0, 0
 	for _, s := range c.With(RoleDB) {
-		if !s.NoFailover && s.FailoverPriority >= 0 {
+		if s.Promotable() {
 			promotable++
+		} else if s.WeakNetwork && !s.NoFailover {
+			weak++
 		}
 	}
 	if promotable < 2 && c.Profile != ProfileLab && len(c.With(RoleDB)) > 1 {
-		add(Blocker, "patroni", "at least two database servers must be able to become primary (nofailover is set on the others)")
+		if promotable == 1 && weak > 0 {
+			// The operator chose the marks; losing the primary then needs a manual decision.
+			add(Warning, "patroni", "only one database server may become primary (the others are marked weak_network): there is no automatic failover")
+		} else {
+			add(Blocker, "patroni", "at least two database servers must be able to become primary (nofailover or weak_network is set on the others)")
+		}
 	}
 
 	b := c.PgBouncer

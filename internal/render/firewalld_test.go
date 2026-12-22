@@ -140,6 +140,9 @@ func TestFirewalldMatchesNftables(t *testing.T) {
 	other := *c
 	other.Servers = []spec.Server{{Name: "x1", IP: "10.60.0.11", Roles: []spec.Role{spec.RoleDB}}}
 	other.Network.AdminNets = []string{"10.60.9.0/24"}
+	ctl := c.With(spec.RoleController)[0]
+	ctl.Roles = []spec.Role{spec.RoleController, spec.RoleRepo, spec.RoleEtcd, spec.RoleLB}
+	other.Servers = append(other.Servers, ctl)
 	SameController = func(*spec.Cluster) []*spec.Cluster { return []*spec.Cluster{&other} }
 	defer func() { SameController = nil }()
 	for _, s := range c.Servers {

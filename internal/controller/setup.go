@@ -269,6 +269,9 @@ type SetupRequest struct {
 	VIP string `json:"vip,omitempty"`
 	// ClientNets are the networks of the applications; default: the servers' network.
 	ClientNets []string `json:"client_nets,omitempty"`
+	// ControllerUsedBy is another cluster that already runs more than the
+	// controller on this server; this one then gets nothing else there.
+	ControllerUsedBy string `json:"-"`
 }
 
 // Proposal is a full cluster description and why it looks that way.
@@ -309,6 +312,25 @@ func Propose(in SetupRequest) (*Proposal, error) {
 
 	c := &spec.Cluster{Name: in.Name}
 	n := len(rest)
+	// helper holds the backups and the third vote where no server is left for them.
+	helper := *ctl
+	if by := in.ControllerUsedBy; by != "" {
+		switch {
+		case n < 2:
+			return nil, fmt.Errorf("the controller server already works for cluster %q, for example as its backup server, so it cannot hold the backups of this cluster too; add at least two servers: one for the database and one for its backups", by)
+		case n == 5: // enough for load balancers of their own; the smallest also holds the backups
+			helper = rest[n-1]
+		case n < 4:
+			helper = rest[n-1]
+			rest = rest[:n-1]
+			n--
+		}
+		note("The controller server already works for cluster %q, so this cluster runs nothing else on it.", by)
+	}
+	holder := "the controller server"
+	if helper.IP != ctl.IP {
+		holder = helper.label()
+	}
 	var db []SetupServer
 	switch {
 	case n == 0:
@@ -320,16 +342,16 @@ func Propose(in SetupRequest) (*Proposal, error) {
 		c.Profile = spec.ProfileLab
 		db = rest[:1]
 		give(rest[0], spec.RoleDB, spec.RoleEtcd)
-		give(*ctl, spec.RoleRepo)
-		note("One database server: a lab layout with no failover. Backups go to the controller server.")
+		give(helper, spec.RoleRepo)
+		note("One database server: a lab layout with no failover. Backups go to %s.", holder)
 	case n == 2:
 		c.Profile = spec.ProfileMinimalWitness
 		db = rest[:2]
 		for _, sv := range db {
 			give(sv, spec.RoleDB, spec.RoleEtcd, spec.RoleLB)
 		}
-		give(*ctl, spec.RoleEtcd, spec.RoleRepo)
-		note("Two database servers: one leads, the other follows and takes over on failure. The controller server is the third voter that decides who leads, and holds the backups.")
+		give(helper, spec.RoleEtcd, spec.RoleRepo)
+		note("Two database servers: one leads, the other follows and takes over on failure. A third voter helps decide who leads and holds the backups: %s.", holder)
 		note("The load balancers run on the two database servers.")
 	case n <= 4:
 		c.Profile = spec.ProfileMinimalHA
@@ -346,8 +368,8 @@ func Propose(in SetupRequest) (*Proposal, error) {
 			give(rest[3], spec.RoleRepo)
 			note("%s is the smallest server and holds the backups.", rest[3].label())
 		} else {
-			give(*ctl, spec.RoleRepo)
-			note("Backups go to the controller server.")
+			give(helper, spec.RoleRepo)
+			note("Backups go to %s.", holder)
 		}
 	default:
 		c.Profile = spec.ProfileStandard
@@ -364,8 +386,8 @@ func Propose(in SetupRequest) (*Proposal, error) {
 			give(repo, spec.RoleRepo)
 			note("%s holds the backups.", repo.label())
 		} else {
-			give(*ctl, spec.RoleRepo)
-			note("Backups go to the controller server.")
+			give(helper, spec.RoleRepo)
+			note("Backups go to %s.", holder)
 		}
 		db = others
 		for i, sv := range db {
@@ -421,6 +443,9 @@ func Propose(in SetupRequest) (*Proposal, error) {
 			fallback = "repo"
 		}
 		add(sv, fallback)
+	}
+	if roles[helper.IP][0] != spec.RoleLB && helper.IP != ctl.IP {
+		add(helper, "repo")
 	}
 	add(*ctl, "controller")
 
@@ -494,15 +519,54 @@ func (s SetupServer) label() string {
 	return s.IP
 }
 
+// controllerUsedBy names another cluster with more roles than controller on
+// the controller server of in.
+func (s *Server) controllerUsedBy(ctx context.Context, in SetupRequest) (string, error) {
+	for _, sv := range in.Servers {
+		if !sv.Controller {
+			continue
+		}
+		rows, err := s.Store.ListClusters(ctx)
+		if err != nil {
+			return "", err
+		}
+		for _, row := range rows {
+			if row.Name == in.Name {
+				continue
+			}
+			full, err := s.Store.GetCluster(ctx, row.Name)
+			if err != nil {
+				return "", err
+			}
+			o, _, err := parseSpec(strings.NewReader(full.Spec))
+			if err != nil {
+				return "", fmt.Errorf("cluster %s: %w", row.Name, err)
+			}
+			for _, t := range o.Servers {
+				if addr(t.IP) == addr(sv.IP) && !onlyController(t) {
+					return o.Name, nil
+				}
+			}
+		}
+		break
+	}
+	return "", nil
+}
+
 func (s *Server) setupPropose(w http.ResponseWriter, r *http.Request) {
 	var in SetupRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
+	var err error
+	if err = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
 	if len(in.Servers) > maxSetupServers {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("at most %d servers in one setup", maxSetupServers))
+		return
+	}
+	if in.ControllerUsedBy, err = s.controllerUsedBy(r.Context(), in); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
 	p, err := Propose(in)
@@ -515,7 +579,7 @@ func (s *Server) setupPropose(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	out := map[string]any{"spec": p.Spec, "yaml": string(text), "notes": p.Notes, "needs": p.Needs, "report": s.report(p.Spec)}
+	out := map[string]any{"spec": p.Spec, "yaml": string(text), "notes": p.Notes, "needs": p.Needs, "report": s.report(r.Context(), p.Spec)}
 	if _, err := s.Store.GetCluster(r.Context(), in.Name); err == nil {
 		out["exists"] = true
 	}
@@ -555,7 +619,7 @@ func (s *Server) setupInstall(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	if rep := s.report(c); rep.Blocked {
+	if rep := s.report(r.Context(), c); rep.Blocked {
 		writeJSON(w, http.StatusUnprocessableEntity, rep)
 		return
 	}
