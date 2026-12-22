@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/nos486/pgforge/internal/agent"
 	"github.com/nos486/pgforge/internal/render"
@@ -78,7 +79,8 @@ func OnlyImagesDiffer(before, after *spec.Cluster) error {
 }
 
 // DiffImages lists, per server, the compose projects whose image changes.
-// The agent's own image is not part of it (the agent updates itself).
+// The agent's own image is not part of it: agents are updated first, each by
+// a helper container (agentupdate.go).
 func DiffImages(before, after *spec.Cluster) ([]ImageChange, error) {
 	if err := OnlyImagesDiffer(before, after); err != nil {
 		return nil, err
@@ -180,6 +182,8 @@ type UpdateOptions struct {
 	MaxLagBytes int64
 	// Arch, when set, must match the architecture of every node (the bundle's).
 	Arch string
+	// AgentTimeout is how long an updated agent may take to answer (default 90 s).
+	AgentTimeout time.Duration
 }
 
 // MinorUpdate moves a running cluster from Previous to Cluster, two
@@ -216,7 +220,7 @@ func (u *MinorUpdate) run(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if len(changes) == 0 {
+	if len(changes) == 0 && !AgentChanges(u.Previous, u.Cluster) {
 		return "", errors.New("no image changes on any server")
 	}
 	for _, s := range u.Cluster.Servers {
@@ -236,6 +240,12 @@ func (u *MinorUpdate) run(ctx context.Context) (string, error) {
 
 	if err := u.preflight(ctx, changes); err != nil {
 		return "", err
+	}
+	if err := u.agents(ctx); err != nil {
+		return "", err
+	}
+	if len(changes) == 0 {
+		return u.currentPrimary(ctx), nil
 	}
 	if err := u.prepull(ctx); err != nil {
 		return "", err
@@ -259,27 +269,11 @@ func (u *MinorUpdate) run(ctx context.Context) (string, error) {
 	if err := u.m.write(ctx, "files", u.Cluster, u.Cluster.Servers); err != nil {
 		return primary, err
 	}
-	for _, s := range u.Cluster.Servers {
-		old, _ := render.Server(u.Previous, s)
-		cur, _ := render.Server(u.Cluster, s)
-		if agentImage(old) != agentImage(cur) {
-			u.emit("agent", s.Name, Skipped, "the agent image changes with the agent self-update, not with this rollout")
-		}
-	}
 	if p := u.currentPrimary(ctx); p != "" {
 		primary = p
 	}
 	u.emit("done", "", OK, "every changed service runs its new image; primary is "+primary)
 	return primary, nil
-}
-
-func agentImage(fs []render.File) string {
-	for _, f := range fs {
-		if f.Path == composePath("pgforge-agent") {
-			return strings.Join(composeImages(f.Content), ",")
-		}
-	}
-	return ""
 }
 
 func (u *MinorUpdate) preflight(ctx context.Context, changes []ImageChange) error {

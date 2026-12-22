@@ -232,3 +232,27 @@ func TestSlope(t *testing.T) {
 		t.Errorf("slope %g", s)
 	}
 }
+
+func TestWaitReplicasWeakNetwork(t *testing.T) {
+	c, err := spec.Load("../../examples/standard.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{BackupPoll: time.Millisecond}
+	for _, weak := range []bool{false, true} {
+		for i := range c.Servers {
+			c.Servers[i].WeakNetwork = weak && c.Servers[i].Name == "pg-node2"
+		}
+		waited := false
+		n := ltNode{st: &ltState{lag: 2 << 30}} // pg-node2 is behind at the first look
+		if err := s.waitReplicas(context.Background(), c, n, func(string, orchestrator.Status, string, ...any) { waited = true }); err != nil {
+			t.Fatal(err)
+		}
+		if waited == weak {
+			t.Errorf("weak %v: waited %v", weak, waited)
+		}
+		if f := weakConvertFinding(c); (f != nil) != weak || weak && !strings.Contains(f.Message, "pg-node2") {
+			t.Errorf("weak %v: finding %v", weak, f)
+		}
+	}
+}

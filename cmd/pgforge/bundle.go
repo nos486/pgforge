@@ -2,22 +2,29 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/klauspost/compress/zstd"
 
 	"github.com/nos486/pgforge/internal/bundle"
 	"github.com/nos486/pgforge/internal/catalog"
 	"github.com/nos486/pgforge/internal/compat"
+	"github.com/nos486/pgforge/internal/controller"
+	"github.com/nos486/pgforge/internal/registry"
 	"github.com/nos486/pgforge/internal/version"
 )
 
@@ -76,7 +83,7 @@ func cmdCatalog(args []string) error {
 
 func cmdBundle(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: pgforge bundle keygen|build|verify|upload|list ...")
+		return errors.New("usage: pgforge bundle keygen|build|verify|upload|list|install-images ...")
 	}
 	switch args[0] {
 	case "keygen":
@@ -89,6 +96,8 @@ func cmdBundle(args []string) error {
 		return bundleUpload(args[1:])
 	case "list":
 		return bundleList(args[1:])
+	case "install-images":
+		return bundleInstallImages(args[1:])
 	}
 	return fmt.Errorf("unknown bundle command %q", args[0])
 }
@@ -185,7 +194,7 @@ func bundleBuild(args []string) error {
 	}
 	var imgs []bundle.Image
 	for _, ref := range split(*images) {
-		img, err := saveImage(ref, dir)
+		img, err := saveImage(ref, dir, *arch)
 		if err != nil {
 			return err
 		}
@@ -213,10 +222,32 @@ func bundleBuild(args []string) error {
 	return nil
 }
 
-func saveImage(ref, dir string) (bundle.Image, error) {
-	id, err := exec.Command("docker", "image", "inspect", "--format", "{{.Id}}", ref).Output()
+// saveArgs is the docker save command. With the containerd image store (the
+// default of Docker Desktop) an image pulled for another platform than the
+// build machine's is only saved in full when the platform is named; engines
+// before API 1.48 do not know the flag and do not need it.
+func saveArgs(ref, arch, api string) []string {
+	major, minor, _ := strings.Cut(strings.TrimSpace(api), ".")
+	maj, _ := strconv.Atoi(major)
+	mnr, _ := strconv.Atoi(minor)
+	if maj > 1 || maj == 1 && mnr >= 48 {
+		return []string{"save", "--platform", "linux/" + arch, ref}
+	}
+	return []string{"save", ref}
+}
+
+func saveImage(ref, dir, arch string) (bundle.Image, error) {
+	out, err := exec.Command("docker", "image", "inspect", "--format", "{{.Id}} {{.Architecture}}", ref).Output()
 	if err != nil {
 		return bundle.Image{}, fmt.Errorf("image %s not found locally (build or pull it first): %w", ref, err)
+	}
+	id, got, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+	if got != "" && got != arch {
+		return bundle.Image{}, fmt.Errorf("image %s is built for %s, the bundle is for %s (build with DOCKER_DEFAULT_PLATFORM=linux/%s)", ref, got, arch, arch)
+	}
+	api, err := exec.Command("docker", "version", "--format", "{{.Server.APIVersion}}").Output()
+	if err != nil {
+		return bundle.Image{}, fmt.Errorf("docker version: %w", err)
 	}
 	name := strings.NewReplacer("/", "_", ":", "_", "@", "_").Replace(ref) + ".tar.zst"
 	rel := "images/" + name
@@ -233,7 +264,7 @@ func saveImage(ref, dir string) (bundle.Image, error) {
 	if err != nil {
 		return bundle.Image{}, err
 	}
-	cmd := exec.Command("docker", "save", ref)
+	cmd := exec.Command("docker", saveArgs(ref, arch, string(api))...)
 	cmd.Stdout = zw
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
@@ -242,7 +273,7 @@ func saveImage(ref, dir string) (bundle.Image, error) {
 	if err := zw.Close(); err != nil {
 		return bundle.Image{}, err
 	}
-	return bundle.Image{Ref: ref, Digest: strings.TrimSpace(string(id)), File: rel}, f.Close()
+	return bundle.Image{Ref: ref, Digest: id, File: rel}, f.Close()
 }
 
 func bundleVerify(args []string) error {
@@ -250,8 +281,8 @@ func bundleVerify(args []string) error {
 	pubs := fs.String("pub", "", "comma-separated trusted public keys")
 	extract := fs.String("extract", "", "extract verified files into this directory")
 	fs.Parse(args)
-	if fs.NArg() != 1 || *pubs == "" {
-		return errors.New("usage: pgforge bundle verify -pub KEY[,KEY] [-extract DIR] BUNDLE")
+	if fs.NArg() < 1 || *pubs == "" {
+		return errors.New("usage: pgforge bundle verify -pub KEY[,KEY] [-extract DIR] BUNDLE  (or every part of a split bundle, in order)")
 	}
 	var keys []ed25519.PublicKey
 	for _, p := range split(*pubs) {
@@ -265,11 +296,78 @@ func bundleVerify(args []string) error {
 		}
 		keys = append(keys, k)
 	}
-	m, err := bundle.Verify(fs.Arg(0), keys, *extract)
+	var parts []io.Reader
+	for _, p := range fs.Args() {
+		f, err := os.Open(p)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		parts = append(parts, f)
+	}
+	m, err := bundle.VerifyReader(io.MultiReader(parts...), keys, *extract)
 	if err != nil {
 		return err
 	}
 	fmt.Printf("OK: %s %s (%s), %d files, %d images, key %s, created %s\n", m.Name, m.Version, m.Arch, len(m.Files), len(m.Images), m.KeyID, m.Created.Format("2006-01-02 15:04 MST"))
+	return nil
+}
+
+// bundleInstallImages fills the internal registry from an unpacked bundle and
+// records it as pushed. The installer runs it as root on the controller's
+// host, after `bundle verify -extract` checked the files.
+func bundleInstallImages(args []string) error {
+	fs := flag.NewFlagSet("bundle install-images", flag.ExitOnError)
+	data := fs.String("data", "/app/pgforge/data", "state directory of the controller")
+	reg := fs.String("registry", "http://127.0.0.1:5001", "internal registry")
+	fs.Parse(args)
+	if fs.NArg() != 1 {
+		return errors.New("usage: pgforge bundle install-images [-data DIR] [-registry URL] BUNDLE_DIR")
+	}
+	client := &registry.Client{Base: *reg, HTTP: &http.Client{Transport: &http.Transport{ResponseHeaderTimeout: 5 * time.Minute}}}
+	var err error
+	for i := 0; i < 15; i++ { // the registry has just been started
+		if _, err = client.Repositories(context.Background()); err == nil {
+			break
+		}
+		time.Sleep(2 * time.Second)
+	}
+	if err != nil {
+		return fmt.Errorf("the internal registry does not answer (docker logs registry): %w", err)
+	}
+	b := &controller.Bundles{Dir: filepath.Join(*data, "bundles"), Registry: client}
+	st, err := b.PushInstalled(context.Background(), fs.Arg(0), func(im controller.BundleImage) {
+		fmt.Printf("  %s:%s\n", im.Pushed.Repo, im.Pushed.Tag)
+	})
+	if err != nil {
+		return err
+	}
+	// The controller runs as another user, which owns its state directory.
+	if err := ownLike(*data, b.Dir, filepath.Join(b.Dir, st.ID)); err != nil {
+		return err
+	}
+	fmt.Printf("bundle %s (%s): %d images in the registry\n", st.Manifest.Version, st.ID, len(st.Images))
+	return nil
+}
+
+// ownLike gives dir's owner the paths and the files directly in them.
+func ownLike(dir string, paths ...string) error {
+	st, err := os.Stat(dir)
+	if err != nil {
+		return err
+	}
+	sys, ok := st.Sys().(*syscall.Stat_t)
+	if !ok || os.Geteuid() != 0 {
+		return nil
+	}
+	for _, p := range paths {
+		l, _ := filepath.Glob(filepath.Join(p, "*"))
+		for _, f := range append(l, p) {
+			if err := os.Lchown(f, int(sys.Uid), int(sys.Gid)); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 

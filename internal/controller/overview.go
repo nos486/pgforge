@@ -104,7 +104,10 @@ type ClusterOverview struct {
 	Sessions       *ClusterSessions `json:"sessions,omitempty"`
 	Jobs           ClusterJobs      `json:"jobs"`
 	Templates      []TemplateState  `json:"templates"`
-	Error          string           `json:"error,omitempty"`
+	// Conversions counts the tables whose conversion to or from a
+	// hypertable is not finished.
+	Conversions int    `json:"conversions,omitempty"`
+	Error       string `json:"error,omitempty"`
 
 	// Readiness is the last production readiness result, if there is one.
 	Readiness *readiness.Brief `json:"readiness,omitempty"`
@@ -257,10 +260,11 @@ func (s *Server) clusterOverview(ctx context.Context, row store.ClusterRow, appl
 	ctx, cancel := context.WithTimeout(ctx, overviewTimeout)
 	defer cancel()
 	var wg sync.WaitGroup
-	wg.Add(3)
+	wg.Add(4)
 	go func() { defer wg.Done(); o.Health = s.liveHealth(ctx, c) }()
 	go func() { defer wg.Done(); o.Alerts = s.liveAlerts(ctx, c) }()
 	go func() { defer wg.Done(); o.Sessions = s.clusterSessions(ctx, c.Name) }()
+	go func() { defer wg.Done(); o.Conversions = s.openConversions(ctx, c.Name) }()
 	wg.Wait()
 	return o
 }

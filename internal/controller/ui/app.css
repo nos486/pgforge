@@ -353,3 +353,7 @@ input.short { width: 7rem; }
 .mv-steps li.now::before { content: "\25CF\00a0"; }
 #mvBox { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 6px; }
 #mvBox input[type=number] { width: 6em; }
+
+/* How to connect: one line of text to copy per purpose. */
+#connTable code { font-family: var(--mono); font-size: .85rem; overflow-wrap: anywhere; user-select: all; }
+#connTable td:first-child { white-space: nowrap; }

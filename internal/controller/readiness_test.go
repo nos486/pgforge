@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nos486/pgforge/internal/agent"
 	"github.com/nos486/pgforge/internal/compat"
 	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/patroni"
@@ -201,5 +202,38 @@ func TestReadinessAlerts(t *testing.T) {
 		if got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+type convertingNode struct{ okNode }
+
+func (convertingNode) OpenConversions(context.Context) ([]agent.OpenConversion, error) {
+	return []agent.OpenConversion{{Database: "app", Schema: "public", Table: "left"}, {Database: "app", Schema: "public", Table: "busy"}}, nil
+}
+
+// A conversion that a job works on is not "left unfinished".
+func TestReadinessConversions(t *testing.T) {
+	s := &Server{}
+	s.jobs.active = map[string]string{s.tableSlot("main", "app", "public", "busy"): "job1"}
+	r := &readinessRun{s: s, c: &spec.Cluster{Name: "main"}, conn: &orchestrator.Conn{Nodes: map[string]orchestrator.Node{"a": convertingNode{}, "old": okNode{}}}}
+	if l, err := r.conversions(t.Context(), "a"); err != nil || len(l) != 1 || l[0] != "public.left in app" {
+		t.Errorf("%v %v", l, err)
+	}
+	if _, err := r.conversions(t.Context(), "old"); err == nil {
+		t.Error("an agent that cannot answer must not look like no conversion")
+	}
+}
+
+func TestOverviewConversions(t *testing.T) {
+	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("extra_label") != "cluster=main" || !strings.Contains(r.URL.Query().Get("query"), "pgforge_convert_running") {
+			t.Errorf("query: %s", r.URL)
+		}
+		_, _ = io.WriteString(w, `{"status":"success","data":{"result":[{"metric":{},"value":[1,"2"]}]}}`)
+	}))
+	defer vm.Close()
+	s := &Server{MonitoringURLs: MonitoringURLs{Metrics: vm.URL}}
+	if n := s.openConversions(t.Context(), "main"); n != 2 {
+		t.Errorf("%d conversions", n)
 	}
 }

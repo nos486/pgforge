@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -364,7 +363,7 @@ func allocate(path string, size int64) error {
 		return err
 	}
 	defer f.Close()
-	if err := syscall.Fallocate(int(f.Fd()), 0, 0, size); err == nil {
+	if err := fallocate(f, size); err == nil {
 		return nil
 	}
 	buf := make([]byte, 4<<20)

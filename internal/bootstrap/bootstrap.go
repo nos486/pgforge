@@ -177,6 +177,9 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 		res.Steps = append(res.Steps, Step{Name: "standards", Status: Skipped})
 	} else if err := step("standards", func() (string, error) {
 		h := standards.Host{Server: s, RHEL: rhel, SELinux: selinux, CAPEM: o.CA.PEM}
+		if out, err := r.Run(ctx, standards.DockerProbe, nil); err == nil {
+			h.Docker = standards.ParseDockerStorage(out)
+		}
 		files, k, err := standards.Files(c, h)
 		if err != nil {
 			return "", err

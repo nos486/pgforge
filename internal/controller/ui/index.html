@@ -116,10 +116,30 @@
         <button id="ovRefresh" title="Read health and alerts from every cluster again">Refresh</button>
       </div>
       <p class="help">Every cluster this controller manages. The list on top shows what needs a person, worst first. Open a cluster to work on it.</p>
+      <div id="recBox" class="notice" hidden>
+        <div class="row"><b id="recTitle"></b><span class="spacer"></span><button id="recCreate" class="primary">Create the recovery key</button></div>
+        <p id="recText"></p>
+        <div id="recKey" hidden>
+          <p>The key is the file <code id="recFile"></code>. Keep two copies of it away from this server, for example in a password manager and on a USB drive. PGForge does not keep it and cannot show it again; without it no backup can be opened.</p>
+          <div class="row"><button id="recAgain">Download again</button><button id="recConfirm" class="primary">I have stored the key</button></div>
+        </div>
+        <p id="recMsg" class="muted"></p>
+      </div>
       <div id="ovEmpty" class="empty" hidden>
         <h3>No cluster yet</h3>
         <p data-need-all="admin">Name a few servers and PGForge checks them, proposes what runs where and installs everything after one review.</p>
         <a href="setup.html" class="filebtn primary" data-need-all="admin">Set up the first cluster</a>
+        <details id="resBox" data-need-all="admin">
+          <summary>Or bring back a controller that was lost</summary>
+          <p>The clusters keep running without their controller. With its last backup and the recovery key, this server takes its place, with every cluster, user and setting. Give this server the address of the old one.</p>
+          <div class="grid2">
+            <label for="resFile">Backup file (.pgfbak)</label><input id="resFile" type="file" accept=".pgfbak">
+            <label for="resKeyFile">Recovery key (.key)</label><input id="resKeyFile" type="file" accept=".key">
+            <label for="resKey">or its text, or a passphrase</label><input id="resKey" type="password" autocomplete="off">
+          </div>
+          <div class="row"><button id="resBtn">Restore and restart</button></div>
+          <p id="resMsg" class="muted"></p>
+        </details>
       </div>
       <div id="ovAttention" hidden></div>
       <table id="ovClusters">
@@ -308,6 +328,11 @@
         <h3>Bootstrap token</h3>
         <p class="muted">The token from the controller's start-up is a break-glass admin. Once named admin users exist, turn it off; the controller host can turn it back on.</p>
         <label><input id="bootstrapOff" type="checkbox"> Bootstrap token disabled</label>
+        <h3>Controller backup</h3>
+        <p class="muted">A copy of everything this controller knows: clusters, settings, users, passwords and its certificate authority. It is written every night and copied to two servers of every cluster. A new controller starts from it (<a href="https://github.com/nos486/pgforge/blob/main/docs/controller-recovery.md" target="_blank" rel="noopener">how</a>). Only the recovery key opens it.</p>
+        <p id="cbState"></p>
+        <table id="cbFiles"><thead><tr><th>Backup</th><th>Written</th><th>Size</th><th></th></tr></thead><tbody></tbody></table>
+        <div class="row"><button id="cbNow">Back up now</button><span id="cbMsg" class="muted"></span></div>
         <h3>Controller standby</h3>
         <p class="muted">A warm standby controller pulls an encrypted archive of this controller's state every 5 minutes and mirrors the registry. Promotion runs on the standby host (<code>pgforge controller promote</code>) with a checklist; it demotes this controller first when it can reach it, so nothing is lost.</p>
         <p id="haRole"></p>
@@ -399,6 +424,18 @@
         <thead><tr><th>Member</th><th>Role</th><th>State</th><th>Timeline</th><th>Lag</th><th>Pending restart</th><th></th></tr></thead>
         <tbody></tbody>
       </table>
+    </section>
+
+    <section data-page="c:overview" id="connectBox">
+      <div class="row"><h2>How to connect</h2></div>
+      <p class="help">The addresses an application or a tool such as psql uses. Writing goes to the leading server; reading is spread over the replicas and may be slightly behind. Both follow a failover by themselves, so an application never needs the address of a single server. The password is not shown here: the application supplies it.</p>
+      <div class="row">
+        <label for="connDB">Database</label><input id="connDB" list="connDBs" size="18"><datalist id="connDBs"></datalist>
+        <label for="connUser">User</label><input id="connUser" list="connUsers" size="18"><datalist id="connUsers"></datalist>
+        <select id="connForm" aria-label="Format"><option value="uri">Connection string</option><option value="psql">psql command</option><option value="kv">Keywords</option></select>
+      </div>
+      <p id="connNote" class="muted"></p>
+      <table id="connTable"><thead><tr><th>For</th><th>Connect with</th><th></th></tr></thead><tbody></tbody></table>
     </section>
 
     <section data-page="c:logs" id="logsBox">
@@ -1291,7 +1328,7 @@
         <button id="updRefresh">Refresh</button>
       </div>
       <p class="help">Move the cluster to newer images (PostgreSQL minor versions, Patroni, PgBouncer and so on) from a signed bundle, one server at a time, with a rollback path.</p>
-      <p class="muted">Upload a signed bundle; the controller checks its signature and every checksum, then pushes its images to the internal registry. A rolling update pre-pulls them on every node, then updates etcd, the replicas one at a time, switches over and updates the old primary, then the load balancers. The previous images stay on the nodes for a rollback.</p>
+      <p class="muted">The bundle this controller was installed or updated from is already listed. For another one, upload a signed bundle; the controller checks its signature and every checksum, then pushes its images to the internal registry. A rolling update pre-pulls them on every node, then updates the PGForge agents, etcd, the replicas one at a time, switches over and updates the old primary, then the load balancers. The previous images stay on the nodes for a rollback.</p>
       <div class="row">
         <input id="updFile" type="file" accept=".zst,.tar,.gz">
         <select id="updKind" title="A plain docker save archive is not signed; its images land under unverified/ until an admin trusts them">
@@ -1420,10 +1457,12 @@
 <script src="registry.js"></script>
 <script src="overview.js"></script>
 <script src="readiness.js"></script>
+<script src="ctlbackup.js"></script>
 <script src="ctlstandby.js"></script>
 <script src="drills.js"></script>
 <script src="replicawal.js"></script>
 <script src="replication.js"></script>
+<script src="connect.js"></script>
 <script src="kit.js"></script>
 <script src="storage.js"></script>
 <script src="shell.js"></script>
