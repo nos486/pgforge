@@ -335,3 +335,6 @@ body[data-lacks-all~="data.write"] [data-need-all="data.write"] { display: none 
 .lb-run { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: .8rem; }
 .lb-run progress { display: block; width: 100%; margin-top: .5rem; }
 #lbRestore:not(:empty) { border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-bottom: .8rem; }
+
+/* Short number fields inside a sentence. Sizes live here: the panel's CSP blocks style attributes. */
+input.short { width: 7rem; }
