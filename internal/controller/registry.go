@@ -88,6 +88,9 @@ func (s *Server) nodeOf(ctx context.Context, ip string) (string, bool) {
 			for _, sv := range c.Servers {
 				rs.nodes[sv.IP] = c.Name + "/" + sv.Name
 			}
+			for _, ip := range c.Network.StandbyControllers {
+				rs.nodes[ip] = "standby-controller/" + ip // mirrors the registry
+			}
 		}
 		rs.nodesAt = time.Now()
 	}

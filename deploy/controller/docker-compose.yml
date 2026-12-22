@@ -8,6 +8,7 @@ services:
     container_name: pgforge
     restart: unless-stopped
     user: "1010:1010"
+    group_add: ["1003"] # reads the registry's tags for the controller backup
     command: ["serve", "-listen", "${PANEL_BIND:-0.0.0.0}:443", "-data", "/app/pgforge/data",
               "-compat", "/app/pgforge/config/compat.yaml", "-catalog", "/app/pgforge/config/catalog",
               # The registry gateway (plan §13b.1): TLS, identities, audit. Nodes are
@@ -26,10 +27,14 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     read_only: true
+    # Controller backups are put together here (they hold the master key
+    # until they are sealed, so in memory and not on disk).
+    tmpfs: ["/tmp:uid=1010,gid=1010,mode=0700,size=1g"]
     # No docker.sock here: self-update runs in the separate pgforge-updater (plan §1b.3).
     volumes:
       - /app/pgforge/data:/app/pgforge/data
       - /app/pgforge/logs:/app/pgforge/logs
+      - /app/pgforge/backups:/app/pgforge/backups
       - /app/registry/data:/app/registry/data:ro
     logging:
       driver: json-file

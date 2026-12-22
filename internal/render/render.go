@@ -103,6 +103,15 @@ type data struct {
 	Priority int
 }
 
+// Controllers are the addresses of the controller and of its standbys.
+func (d data) Controllers() []string {
+	var out []string
+	if d.Ctrl.IP != "" {
+		out = append(out, d.Ctrl.IP)
+	}
+	return append(out, d.C.Network.StandbyControllers...)
+}
+
 // NodeSets lists the nftables sets that contain managed nodes.
 func (d data) NodeSets() []string {
 	out := []string{"cluster_nodes", "etcd_nodes"}

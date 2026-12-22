@@ -119,6 +119,7 @@ var (
 func TestFirewalldMatchesNftables(t *testing.T) {
 	c := example(t)
 	c.Network.EnableRWDirect = true
+	c.Network.StandbyControllers = []string{"10.50.0.8"}
 	for _, s := range c.Servers {
 		files, err := Server(c, s)
 		if err != nil {

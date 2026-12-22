@@ -101,6 +101,7 @@ func cmdBackupController(args []string) error {
 		passFile := fs.String("passphrase-file", "", "encrypt with a passphrase from this file instead of the recovery key")
 		out := fs.String("o", "", "output file (default: pgforge-controller-<time>.pgfbak)")
 		fs.Parse(args)
+		defer keepOwner(*data)()
 		if _, err := os.Stat(filepath.Join(*data, "pgforge.db")); err != nil {
 			return fmt.Errorf("%s has no controller state (pgforge.db)", *data)
 		}
@@ -198,6 +199,7 @@ func cmdRestore(args []string) error {
 	passFile := fs.String("passphrase-file", "", "passphrase file (for passphrase archives)")
 	force := fs.Bool("force", false, "move an existing state directory aside (DATA.pre-restore-<time>)")
 	fs.Parse(args)
+	defer keepOwner(*data)()
 	if fs.NArg() != 1 {
 		return errors.New("usage: pgforge restore [-data DIR] -key FILE|-passphrase-file FILE [-force] ARCHIVE (stop the controller first)")
 	}

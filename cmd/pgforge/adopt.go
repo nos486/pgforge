@@ -37,6 +37,7 @@ func cmdAdopt(args []string) error {
 	asJSON := fs.Bool("json", false, "print the report as JSON")
 	allowMissing := fs.Bool("allow-missing", false, "store the cluster even when some secrets were not recovered")
 	fs.Parse(args)
+	defer keepOwner(*data)()
 
 	if *hosts == "" || *key == "" {
 		return errors.New("usage: pgforge adopt -hosts IP[,IP...] -ssh-key KEY [-ssh-user U] [-data DIR] -reason TEXT [-dry-run]")

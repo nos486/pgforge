@@ -2,10 +2,12 @@ package ctlha
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -205,7 +207,8 @@ func (s *Standby) Promote(ctx context.Context, o PromoteOptions) (*PromoteResult
 	}
 	detail := fmt.Sprintf("epoch %d, standby %s, archive created %s, old controller %s demoted=%t final_archive=%t: %s",
 		res.Epoch, s.Role.Name, c.Manifest.CreatedAt, s.Role.Primary, res.Demoted, res.FinalSync, o.Reason)
-	err = stx.Audit(ctx, o.Actor, "controller.promote", s.Role.Name, detail)
+	err = errors.Join(stx.Audit(ctx, o.Actor, "controller.promote", s.Role.Name, detail),
+		unregister(ctx, stx, s.Role.Name, o.Actor))
 	stx.Close()
 	if err != nil {
 		return nil, err
@@ -224,4 +227,26 @@ func (s *Standby) Promote(ctx context.Context, o PromoteOptions) (*PromoteResult
 	_ = os.Remove(filepath.Join(s.DataDir, TokenFile))
 	s.Role = r
 	return res, nil
+}
+
+// StandbysSetting is the store setting that lists the registered standbys.
+const StandbysSetting = "controller_standbys"
+
+// unregister takes the promoted controller off the restored list of
+// standbys: it would be reported as a standby that no longer pulls.
+func unregister(ctx context.Context, st *store.Store, name, actor string) error {
+	v, err := st.Setting(ctx, StandbysSetting)
+	if err != nil || v == "" {
+		return err
+	}
+	var l []map[string]any
+	if err := json.Unmarshal([]byte(v), &l); err != nil {
+		return err
+	}
+	l = slices.DeleteFunc(l, func(e map[string]any) bool { return e["name"] == name })
+	b, err := json.Marshal(l)
+	if err != nil {
+		return err
+	}
+	return st.PutSetting(ctx, StandbysSetting, string(b), actor)
 }

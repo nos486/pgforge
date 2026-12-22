@@ -23,22 +23,31 @@ standby host only pulls and mirrors.
 
 ## Set up
 
-On the standby host, install the controller from the same bundle (same
-PGForge version) but do not start it yet.
+1. Name the standby's address in every cluster file and apply it. This opens
+   the firewall of every server to the standby, so it can pull and mirror now
+   and reach the agents after a promotion:
 
-1. Issue the standby's registry certificate on the active controller
-   (`pgforge ca issue`, for the name nodes use, `registry.pgforge.local`, and
-   the standby's IP) and put it in `/app/registry/config/certs/` on the
-   standby. Start the standby's registry.
-2. On the standby host:
+   ```yaml
+   network:
+     standby_controllers: [10.50.0.8]
+   ```
+
+   New servers also get the standby as a second address of
+   `registry.pgforge.local`; on servers that run already, add it to
+   `/etc/hosts` or run `pgforge bootstrap` for them again.
+2. On the standby host, install from the same bundle (same PGForge version)
+   with `STANDBY=1 sh deploy/install.sh`: it starts only the local registry.
+   Point `registry.pgforge.local` at the active controller in `/etc/hosts`
+   there, copy the active controller's `/app/pgforge/data/ca/ca.crt`, then:
 
    ```sh
    pgforge controller standby init -data /app/pgforge/data -name ctl2 \
      -primary https://ctl1.example:443 -cacert ca.crt \
-     -registry-source https://registry.pgforge.local:5000 -registry-target https://127.0.0.1:5000
+     -registry-source https://registry.pgforge.local:5000
    ```
 
-   `ca.crt` is `/app/pgforge/data/ca/ca.crt` of the active controller.
+   (`-registry-target` defaults to the host's own registry,
+   `http://127.0.0.1:5001`.)
 3. Register it on the active controller (a second person approves when
    four-eyes is on), from the panel (paste the file) or:
 
@@ -46,7 +55,8 @@ PGForge version) but do not start it yet.
    pgforge controller standby add -f standby-registration.json -reason "DR controller in site B"
    ```
 
-4. Start the controller on the standby host. Check after 5 minutes:
+4. Start the controller on the standby host (`docker compose up -d` in
+   `/app/pgforge`). Check after 5 minutes:
    `pgforge controller status -data /app/pgforge/data` on the standby, and
    `pgforge controller standby list` (or the panel) on the active.
 
@@ -79,12 +89,14 @@ which then follows the new epoch; the panel lists any agent that does not.
 
 ## Failback
 
-The old controller comes back fenced (read-only). Make it the standby of the
-new one, which moves its old state into `data/pre-standby-<time>/`:
+The old controller comes back fenced (read-only). Stop it (`docker compose
+stop pgforge`), then make it the standby of the new one, which moves its old
+state into `data/pre-standby-<time>/`:
 
 ```sh
 pgforge controller standby init -force -data /app/pgforge/data -name ctl1 \
-  -primary https://ctl2.example:443 -cacert ca.crt
+  -primary https://ctl2.example:443 -cacert ca.crt \
+  -registry-source https://registry.pgforge.local:5000
 ```
 
 Register it on the new controller, start it, wait for a verified pull, then
@@ -95,6 +107,10 @@ the other host a standby again.
 A controller that was stopped when the standby was promoted can be fenced
 before it is started, so it never acts: `pgforge controller demote -data
 /app/pgforge/data -reason "site A back after DR"`.
+
+If the old controller is gone for good, put the new address in the `controller`
+server entry of every cluster file, take it out of `standby_controllers`,
+bootstrap that server (its agent, certificates and monitoring) and apply.
 
 ## Limits
 

@@ -52,9 +52,10 @@ func cmdControllerStandby(args []string) error {
 		primary := fs.String("primary", "", "URL of the active controller (https://ctl1.example:443)")
 		caFile := fs.String("cacert", "", "the PGForge internal CA certificate (ca.crt of the active controller)")
 		regSrc := fs.String("registry-source", "", "registry of the active controller to mirror (https://registry.pgforge.local:5000); empty: no mirror")
-		regDst := fs.String("registry-target", "https://127.0.0.1:5000", "this host's registry")
+		regDst := fs.String("registry-target", "http://127.0.0.1:5001", "this host's registry")
 		force := fs.Bool("force", false, "move an existing (fenced) controller state aside, for failback")
 		fs.Parse(args)
+		defer keepOwner(*data)()
 		pem, err := os.ReadFile(*caFile)
 		if err != nil {
 			return fmt.Errorf("-cacert: %w", err)
@@ -119,6 +120,7 @@ func cmdControllerStandby(args []string) error {
 		data := fs.String("data", "/app/pgforge/data", "state directory of this standby")
 		mirror := fs.Bool("registry", false, "also mirror the registry now")
 		fs.Parse(args)
+		defer keepOwner(*data)()
 		sb, err := ctlha.Open(*data, version.Version, nil)
 		if err != nil {
 			return err
@@ -154,6 +156,7 @@ func cmdControllerPromote(args []string) error {
 	skipDemote := fs.Bool("skip-demote", false, "do not try to demote the old controller (it is gone)")
 	dry := fs.Bool("dry-run", false, "check and show what would happen")
 	fs.Parse(args)
+	defer keepOwner(*data)()
 	sb, err := ctlha.Open(*data, version.Version, nil)
 	if err != nil {
 		return err
@@ -218,6 +221,7 @@ func cmdControllerDemote(args []string) error {
 	reason := fs.String("reason", "", "why (recorded in the role file)")
 	epoch := fs.Int64("epoch", 0, "epoch of the controller that supersedes this one (default: this epoch + 1)")
 	fs.Parse(args)
+	defer keepOwner(*data)()
 	if strings.TrimSpace(*reason) == "" {
 		return errors.New("-reason is required")
 	}

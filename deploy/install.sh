@@ -3,6 +3,8 @@
 #   OS check -> Docker from the bundle's offline RPM/DEB -> docker load ->
 #   /app/pgforge -> docker compose up -d -> panel URL and one-time admin token.
 # Run from the extracted bundle directory as root:  sh deploy/install.sh
+# STANDBY=1 prepares a warm standby controller: only the local registry starts
+# (docs/controller-standby.md).
 set -eu
 
 BUNDLE_DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -82,7 +84,7 @@ done
 # ---- 4. /app layout (plan §4.2) ----
 say "creating $APP layout"
 install -d -m 0755 "$APP"
-install -d -o 1010 -g 1010 -m 0750 "$APP/pgforge" "$APP/pgforge/data" "$APP/pgforge/logs"
+install -d -o 1010 -g 1010 -m 0750 "$APP/pgforge" "$APP/pgforge/data" "$APP/pgforge/logs" "$APP/pgforge/backups"
 install -d -m 0755 "$APP/pgforge/config" "$APP/pgforge/config/catalog"
 install -d -o 1003 -g 1003 -m 0750 "$APP/registry/data" "$APP/registry/config/certs"
 install -d -o 1004 -g 1004 -m 0750 "$APP/victoriametrics/data" "$APP/vmalert/config/rules"
@@ -90,6 +92,8 @@ install -d -o 1005 -g 1005 -m 0750 "$APP/alertmanager/data" "$APP/alertmanager/c
 install -d -o 1004 -g 1004 -m 0750 "$APP/victoriametrics/config"
 # VictoriaMetrics does not start without a scrape file; the first Apply replaces it.
 [ -f "$APP/victoriametrics/config/scrape.yml" ] || printf 'scrape_configs: []\n' > "$APP/victoriametrics/config/scrape.yml"
+# The CLI (bootstrap, apply, admin, controller, restore) and the doctor.
+install -m 0755 "$BUNDLE_DIR/bin/pgforge" "$BUNDLE_DIR/bin/pgforge-check" /usr/bin/ # sudo on RHEL does not look in /usr/local/bin
 install -m 0644 "$BUNDLE_DIR/compat.yaml" "$APP/pgforge/config/compat.yaml"
 cp "$BUNDLE_DIR"/catalog/*.json "$APP/pgforge/config/catalog/" 2>/dev/null || true
 install -m 0640 "$BUNDLE_DIR/deploy/controller/docker-compose.yml" "$APP/pgforge/docker-compose.yml"
@@ -112,6 +116,11 @@ fi
 # The controller runs as uid 1010 on the host network and serves the panel on 443.
 echo 'net.ipv4.ip_unprivileged_port_start = 443' > /etc/sysctl.d/91-pgforge-controller.conf
 sysctl -q -p /etc/sysctl.d/91-pgforge-controller.conf
+if [ -n "${STANDBY:-}" ]; then
+  (cd "$APP/pgforge" && docker compose up -d registry)
+  say "standby host is ready; next: pgforge controller standby init (docs/controller-standby.md)"
+  exit 0
+fi
 say "starting the controller"
 (cd "$APP/pgforge" && docker compose up -d)
 

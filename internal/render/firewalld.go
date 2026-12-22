@@ -112,7 +112,7 @@ func firewallServices(d data) []fwService {
 		}
 		return []spec.Server{s}
 	}
-	ctrl, repo := ips(one(d.Ctrl)), ips(one(d.Repo))
+	ctrl, repo := d.Controllers(), ips(one(d.Repo))
 	net := d.C.Network
 	var out []fwService
 	add := func(proto string, port int, dest string, from ...[]string) {
@@ -160,6 +160,10 @@ func firewallServices(d data) []fwService {
 	}
 	if d.S.Has(spec.RoleController) {
 		add("tcp", 443, "", net.AdminNets)
+		if len(net.StandbyControllers) > 0 {
+			add("tcp", 443, "", ctrl)
+			add("tcp", p.Registry, "", ctrl)
+		}
 		minio := one(d.MinIO)
 		if d.MinIO.IP == d.Repo.IP {
 			minio = nil // already in the list as the repository host

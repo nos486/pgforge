@@ -40,6 +40,7 @@ func cmdBootstrap(args []string) error {
 	skipStd := fs.Bool("skip-standards", false, "do not touch host settings")
 	asJSON := fs.Bool("json", false, "print results as JSON")
 	fs.Parse(args)
+	defer keepOwner(*caDir)()
 
 	c, err := loadSpec(*f)
 	if err != nil {

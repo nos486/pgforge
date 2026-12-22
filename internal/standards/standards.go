@@ -229,6 +229,11 @@ func HostsBlock(c *spec.Cluster) string {
 	for _, x := range c.With(spec.RoleController) {
 		fmt.Fprintf(&b, "%-15s %s\n", x.IP, reg)
 	}
+	// Docker tries the addresses in this order: a promoted standby serves the
+	// images when the first controller is gone.
+	for _, ip := range c.Network.StandbyControllers {
+		fmt.Fprintf(&b, "%-15s %s\n", ip, reg)
+	}
 	b.WriteString("# END PGFORGE\n")
 	return b.String()
 }

@@ -66,6 +66,7 @@ func cmdKeys(args []string) error {
 	passFile := fs.String("passphrase-file", "", "file with the passphrase (default: one line on stdin)")
 	oldFile := fs.String("old-passphrase-file", "", "change-passphrase: file with the current passphrase")
 	fs.Parse(args[1:])
+	defer keepOwner(*dir)()
 	switch args[0] {
 	case "status":
 		if store.Sealed(*dir) {

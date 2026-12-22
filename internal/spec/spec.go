@@ -149,6 +149,10 @@ type Network struct {
 	// the internal registry with a consumer token (plan §13b.1); the
 	// controller's firewall opens the registry port to them.
 	RegistryConsumerNets []string `yaml:"registry_consumer_nets,omitempty" json:"registry_consumer_nets,omitempty"`
+	// StandbyControllers are the addresses of warm standby controllers
+	// (plan §11.15). Every server's firewall lets them in like the
+	// controller, so a promoted one reaches the agents at once.
+	StandbyControllers []string `yaml:"standby_controllers,omitempty" json:"standby_controllers,omitempty"`
 	EnableRWDirect       bool     `yaml:"enable_rw_direct" json:"enable_rw_direct"`
 	Ports                Ports    `yaml:"ports" json:"ports"`
 	// Firewall is the host firewall backend: "nftables" (default, the inet
@@ -725,6 +729,15 @@ func (c *Cluster) Validate() []Finding {
 			} else if p.Bits() == 0 {
 				add(Blocker, "network.cidr", "%s opens the service to everyone; 0.0.0.0/0 is not allowed", n)
 			}
+		}
+	}
+	for _, ip := range c.Network.StandbyControllers {
+		a, err := netip.ParseAddr(ip)
+		switch {
+		case err != nil || !a.Is4():
+			add(Blocker, "network.standby_controllers", "invalid IPv4 address %q", ip)
+		case ips[a.String()]:
+			add(Blocker, "network.standby_controllers", "%s is a server of this cluster; a standby controller is a separate host", ip)
 		}
 	}
 	if len(c.Network.ClientNets) == 0 && !lab {

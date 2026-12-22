@@ -28,7 +28,7 @@ import (
 // PermReplicate is held only by standby replication tokens; no user role has it.
 const PermReplicate = "controller.replicate"
 
-const standbysSetting = "controller_standbys"
+const standbysSetting = ctlha.StandbysSetting
 
 // StandbyReg is a registered standby controller.
 type StandbyReg struct {

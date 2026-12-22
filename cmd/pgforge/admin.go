@@ -26,6 +26,7 @@ func cmdAdmin(args []string) error {
 	disable := fs.Bool("disable", false, "disable the user")
 	resetTOTP := fs.Bool("reset-totp", false, "turn off the user's two-factor sign-in")
 	fs.Parse(args[1:])
+	defer keepOwner(*dataDir)()
 	st, err := store.Open(*dataDir)
 	if err != nil {
 		return err
