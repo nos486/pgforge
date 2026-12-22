@@ -1,6 +1,10 @@
 package agent
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/nos486/pgforge/internal/spec"
+)
 
 // Catalog queries of the database browser. They run as BrowseReadRole with
 // search_path = pg_catalog. {ts} is the quoted schema of the timescaledb
@@ -87,7 +91,7 @@ func browseTableSQL(ts string) string {
     SELECT CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee)::text END AS role, json_agg(x.privilege_type ORDER BY x.privilege_type) AS privileges
     FROM aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) x GROUP BY x.grantee) g),
  'roles', (SELECT coalesce(json_agg(r.rolname ORDER BY r.rolname), '[]') FROM pg_roles r
-    WHERE NOT r.rolsuper AND r.rolname !~ '^(pg_|pgforge_entry_)' AND r.rolname NOT IN ('replicator', 'rewind_user', 'pgbouncer_auth', 'pgforge_monitor', '`+BrowseReadRole+`', '`+BrowseWriteRole+`')),
+    WHERE NOT r.rolsuper AND r.rolname !~ '^(pg_|pgforge_entry_)' AND r.rolname NOT IN ('replicator', 'rewind_user', 'pgbouncer_auth', 'pgforge_monitor', '`+spec.MoveRole+`', '`+BrowseReadRole+`', '`+BrowseWriteRole+`')),
  'hypertable', `+hyper+`)
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = to_regclass($1::text) AND c.relkind IN ('r', 'p', 'v', 'm', 'f')`, "{ts}", ts)
 }

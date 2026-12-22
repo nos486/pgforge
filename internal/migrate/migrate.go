@@ -75,6 +75,9 @@ func Check(src *agent.MigrationFacts, dst *agent.MigrationTarget, database strin
 	} else if src.HypertablesErr != "" {
 		add(Blocker, "timescaledb.read", "", "the hypertables could not be read: %s", src.HypertablesErr)
 	}
+	if src.Timescale != "" && dst.Preload != "" && !strings.Contains(dst.Preload, "timescaledb") {
+		add(Blocker, "timescaledb.preload", "add timescaledb to shared_preload_libraries of this cluster; that takes a restart", "this cluster does not load TimescaleDB")
+	}
 	if ts := avail["timescaledb"]; src.Timescale != "" && ts != "" && srcMajor == dstMajor && ts == src.Timescale {
 		add(Info, "physical.possible", "", "PostgreSQL %d and TimescaleDB %s match on both sides, so a physical standby is also possible", srcMajor, ts)
 	}

@@ -185,6 +185,18 @@
           </div>
         </div>
         <div id="saApply"></div>
+        <div id="mvBox" hidden>
+          <h3>Move a database</h3>
+          <p class="help">Moves a database of the shared address to another cluster. The application keeps working while the database is copied. For the switch its queries wait, usually for some seconds, and go on at the new cluster. If anything goes wrong before that, the application stays where it is.</p>
+          <div id="mvList"></div>
+          <div id="mvNew" class="row">
+            <label for="mvDB">Database</label> <input id="mvDB" list="mvDbs" autocomplete="off"><datalist id="mvDbs"></datalist>
+            <label for="mvTo">to cluster</label> <select id="mvTo"></select>
+            <button id="mvCheck" type="button" data-need="config.apply">Check</button>
+          </div>
+          <p id="mvMsg" class="muted" aria-live="polite"></p>
+          <div id="mvResult"></div>
+        </div>
       </details>
     </section>
 
@@ -387,6 +399,18 @@
         <thead><tr><th>Member</th><th>Role</th><th>State</th><th>Timeline</th><th>Lag</th><th>Pending restart</th><th></th></tr></thead>
         <tbody></tbody>
       </table>
+    </section>
+
+    <section data-page="c:overview" id="connectBox">
+      <div class="row"><h2>How to connect</h2></div>
+      <p class="help">The addresses an application or a tool such as psql uses. Writing goes to the leading server; reading is spread over the replicas and may be slightly behind. Both follow a failover by themselves, so an application never needs the address of a single server. The password is not shown here: the application supplies it.</p>
+      <div class="row">
+        <label for="connDB">Database</label><input id="connDB" list="connDBs" size="18"><datalist id="connDBs"></datalist>
+        <label for="connUser">User</label><input id="connUser" list="connUsers" size="18"><datalist id="connUsers"></datalist>
+        <select id="connForm" aria-label="Format"><option value="uri">Connection string</option><option value="psql">psql command</option><option value="kv">Keywords</option></select>
+      </div>
+      <p id="connNote" class="muted"></p>
+      <table id="connTable"><thead><tr><th>For</th><th>Connect with</th><th></th></tr></thead><tbody></tbody></table>
     </section>
 
     <section data-page="c:logs" id="logsBox">
@@ -1412,6 +1436,7 @@
 <script src="drills.js"></script>
 <script src="replicawal.js"></script>
 <script src="replication.js"></script>
+<script src="connect.js"></script>
 <script src="kit.js"></script>
 <script src="storage.js"></script>
 <script src="shell.js"></script>
@@ -1422,5 +1447,6 @@
 <script src="alerts.js"></script>
 <script src="writes.js"></script>
 <script src="sharedaddress.js"></script>
+<script src="move.js"></script>
 </body>
 </html>

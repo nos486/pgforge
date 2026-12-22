@@ -162,7 +162,8 @@ func StopSQL(database, timescale string) string {
 
 // ResumeSQL gives the source back to its application.
 func ResumeSQL(database, timescale string) string {
-	q := "ALTER DATABASE " + pgcopy.Ident(database) + " RESET default_transaction_read_only;"
+	// A session of the closed database is read-only itself.
+	q := "SET default_transaction_read_only = off;\nALTER DATABASE " + pgcopy.Ident(database) + " RESET default_transaction_read_only;"
 	if timescale != "" {
 		q += "\nSELECT " + functions(timescale) + ".start_background_workers();"
 	}

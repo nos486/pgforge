@@ -145,7 +145,7 @@ type ClusterSessions struct {
 }
 
 // ownRoles are PGForge's roles, as a regular expression for queries.
-const ownRoles = "postgres|replicator|rewind_user|pgbouncer_auth|pgforge_monitor|pgforge_entry_.*"
+const ownRoles = "postgres|replicator|rewind_user|pgbouncer_auth|pgforge_monitor|pgforge_move|pgforge_entry_.*"
 
 func (s *Server) clusterSessions(ctx context.Context, cluster string) *ClusterSessions {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)

@@ -90,8 +90,8 @@ var (
 
 var errMigrationRunning = errors.New("a migration into this database is already running")
 
-// migrationID names a source without its credentials.
-func (m MigrationSource) migrationID() string {
+// ID names a source without its credentials.
+func (m MigrationSource) ID() string {
 	return m.Host + ":" + strconv.Itoa(m.Port) + "/" + m.Database
 }
 
@@ -157,7 +157,7 @@ func (o *Ops) MigrationCopyStart(r MigrationCopyRequest) error {
 		Src:      pgcopy.DB{Tool: sourceTool(r.Source), Name: r.Source.Database},
 		Dst:      pgcopy.DB{Tool: targetTool, Name: r.Database},
 		Admin:    pgcopy.DB{Tool: targetTool, Name: "postgres"},
-		SourceID: r.Source.migrationID(), SubConn: r.Source.conninfo() + " password=" + conninfoValue(r.Source.Password) + " keepalives_idle=30 keepalives_interval=10 keepalives_count=3", Opt: r.Options, Pause: o.migrationPause,
+		SourceID: r.Source.ID(), SubConn: r.Source.conninfo() + " password=" + conninfoValue(r.Source.Password) + " keepalives_idle=30 keepalives_interval=10 keepalives_count=3", Opt: r.Options, Pause: o.migrationPause,
 	}
 	e.Init()
 	ctx, cancel := context.WithCancel(context.Background())

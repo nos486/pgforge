@@ -162,6 +162,9 @@ func (e *Executor) LiveDBRole(ctx context.Context) (map[string]string, error) {
 	}
 	out := map[string]string{}
 	for _, r := range rows {
+		if r.Role == agent.BrowseReadRole || r.Role == agent.BrowseWriteRole {
+			continue // the agent sets these with the roles of the database browser
+		}
 		for _, kv := range r.Settings {
 			k, v, _ := strings.Cut(kv, "=")
 			out[dbRoleKey(r.Database, r.Role, k)] = v
