@@ -141,6 +141,27 @@ func TestMonitorIT(t *testing.T) {
 			t.Errorf("missing %s in\n%s", want, out)
 		}
 	}
+	// Two sessions of one user, one of them in an open transaction.
+	for _, q := range []string{"SELECT pg_sleep(20)", "BEGIN; SELECT 1; \\! sleep 20"} {
+		c := exec.Command("docker", "exec", "-i", itContainer, "psql", "-U", "postgres", "-X")
+		c.Stdin = strings.NewReader(q + ";\n")
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(2 * time.Second)
+	sess := monitorText(m, m.sessions)
+	for _, want := range []string{
+		`pgforge_pg_sessions{datname="postgres",usename="postgres",state="active"} 1`,
+		`pgforge_pg_sessions{datname="postgres",usename="postgres",state="idle in transaction"} 1`,
+		`pgforge_pg_session_age_max_seconds{datname="postgres",usename="postgres"} `,
+		`pgforge_pg_connected_users{datname="postgres"} 1`, `pgforge_pg_database_sessions_total{datname="postgres"} `,
+		`pgforge_pg_database_sessions_lost_total{datname="postgres",reason="killed"} 0`,
+	} {
+		if !strings.Contains(sess, want) {
+			t.Errorf("missing %s in\n%s", want, sess)
+		}
+	}
 	if strings.Contains(out, "archive_ready_files 0") {
 		t.Error("no WAL file waits for the failing archive command")
 	}
