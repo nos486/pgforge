@@ -42,7 +42,24 @@ type logicalState struct {
 	ready           map[string]bool
 	behind          int64
 	lost            bool // the source dropped WAL the slot needs
+	progress        syncProgress
+	stuck           string // why it does not get on, "" while it does
 }
+
+// syncProgress tells whether replication gets on between two passes.
+type syncProgress struct {
+	Errors int64
+	LSN    string
+	Ready  int
+}
+
+// subscriptionOptions let a subscription try again by itself. A cut link is
+// an error of the apply worker too, so disable_on_error would end it there.
+const subscriptionOptions = "disable_on_error = false"
+
+// stuckAfter is how many passes in a row with new errors and no progress
+// are reported.
+const stuckAfter = 3
 
 func (e *Engine) timeline(ctx context.Context) (string, error) {
 	out, err := e.Dst.Query(ctx, `SELECT pg_catalog.left(pg_catalog.pg_walfile_name(pg_catalog.pg_current_wal_lsn()), 8);`)
@@ -106,9 +123,9 @@ func (e *Engine) startLogical(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if st.exists && st.enabled && !st.lost && e.run.Timeline == tl && slices.Equal(want, e.run.Logical) {
+	if st.exists && !st.lost && e.run.Timeline == tl && slices.Equal(want, e.run.Logical) {
 		// The password may be a new one.
-		_, err := e.Dst.Query(ctx, quietSession+"ALTER SUBSCRIPTION "+Publication+" CONNECTION "+pgcopy.Literal(e.SubConn)+";")
+		_, err := e.Dst.Query(ctx, quietSession+"ALTER SUBSCRIPTION "+Publication+" CONNECTION "+pgcopy.Literal(e.SubConn)+";\nALTER SUBSCRIPTION "+Publication+" SET ("+subscriptionOptions+");\nALTER SUBSCRIPTION "+Publication+" ENABLE;")
 		return secret(err, e.SubConn)
 	}
 	return e.syncLogical(ctx, want, tl)
@@ -129,7 +146,7 @@ func (e *Engine) syncLogical(ctx context.Context, want []string, tl string) erro
 	}
 	q := "BEGIN;\n"
 	for _, t := range append(slices.Clone(old), want...) {
-		q += pieceKey{t, "", ""}.deleteSQL() + ";\nTRUNCATE " + t + ";\n"
+		q += pieceKey{t, "", ""}.deleteSQL() + ";\n" + deleteParts(t) + ";\nTRUNCATE " + t + ";\n"
 	}
 	if _, err := e.Dst.Query(ctx, q+"COMMIT;"); err != nil {
 		return err
@@ -148,7 +165,7 @@ func (e *Engine) syncLogical(ctx context.Context, want []string, tl string) erro
 		return errors.New(m)
 	}
 	_, err = e.Dst.Query(ctx, quietSession+"CREATE SUBSCRIPTION "+Publication+" CONNECTION "+pgcopy.Literal(e.SubConn)+" PUBLICATION "+Publication+
-		" WITH (slot_name = "+pgcopy.Literal(e.run.Slot)+", disable_on_error = true);")
+		" WITH (slot_name = "+pgcopy.Literal(e.run.Slot)+", "+subscriptionOptions+");")
 	if err != nil {
 		return fmt.Errorf("start logical replication (the source's user needs the REPLICATION attribute): %w", secret(err, e.SubConn))
 	}
@@ -223,8 +240,10 @@ func (e *Engine) logicalState(ctx context.Context) (*logicalState, error) {
 		Exists  bool         `json:"exists"`
 		Enabled bool         `json:"enabled"`
 		Ready   []pgcopy.Rel `json:"ready"`
+		Errors  int64        `json:"errors"`
 	}
 	if err := e.Dst.QueryJSON(ctx, `SELECT pg_catalog.jsonb_build_object('exists', pg_catalog.count(s.oid) > 0, 'enabled', coalesce(pg_catalog.bool_and(s.subenabled), false),
+ 'errors', coalesce((SELECT pg_catalog.sum(x.apply_error_count + x.sync_error_count) FROM pg_catalog.pg_stat_subscription_stats x WHERE x.subid = pg_catalog.min(s.oid)), 0),
  'ready', (SELECT coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('schema', n.nspname, 'name', c.relname)), '[]') FROM pg_catalog.pg_subscription_rel r JOIN pg_catalog.pg_class c ON c.oid = r.srrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE r.srsubstate = 'r'))
 FROM pg_catalog.pg_subscription s JOIN pg_catalog.pg_database d ON d.oid = s.subdbid WHERE d.datname = pg_catalog.current_database() AND s.subname = '`+Publication+`';`, &sub); err != nil {
 		return nil, err
@@ -236,13 +255,16 @@ FROM pg_catalog.pg_subscription s JOIN pg_catalog.pg_database d ON d.oid = s.sub
 	if !st.exists || e.run.Slot == "" {
 		return st, nil
 	}
-	out, err := e.Src.Query(ctx, `SELECT coalesce(wal_status, '') || ' ' || coalesce(pg_catalog.pg_wal_lsn_diff(pg_catalog.pg_current_wal_lsn(), confirmed_flush_lsn), 0)::pg_catalog.int8 FROM pg_catalog.pg_replication_slots WHERE slot_name = `+pgcopy.Literal(e.run.Slot)+`;`)
+	out, err := e.Src.Query(ctx, `SELECT coalesce(wal_status, '') || ' ' || coalesce(pg_catalog.pg_wal_lsn_diff(pg_catalog.pg_current_wal_lsn(), confirmed_flush_lsn), 0)::pg_catalog.int8 || ' ' || coalesce(confirmed_flush_lsn::text, '-') FROM pg_catalog.pg_replication_slots WHERE slot_name = `+pgcopy.Literal(e.run.Slot)+`;`)
 	if err != nil {
 		return nil, err
 	}
-	status, n, ok := strings.Cut(out, " ")
-	st.lost = !ok || status == "lost"
-	st.behind, _ = strconv.ParseInt(n, 10, 64)
+	f := strings.Split(out, " ")
+	st.lost = len(f) != 3 || f[0] == "lost"
+	if len(f) == 3 {
+		st.behind, _ = strconv.ParseInt(f[1], 10, 64)
+		st.progress = syncProgress{sub.Errors, f[2], len(sub.Ready)}
+	}
 	return st, nil
 }
 
@@ -263,12 +285,34 @@ func (e *Engine) checkLogical(ctx context.Context) (*logicalState, error) {
 	switch {
 	case err != nil:
 		return nil, err
-	case !st.exists || !st.enabled:
-		return nil, fatal{errors.New("logical replication stopped with an error, which is in the PostgreSQL log of the primary. Continue to sync its tables from the start, or continue without logical replication")}
+	case !st.exists:
+		return nil, fatal{errors.New("the subscription " + Publication + " is gone. Continue to sync its tables from the start, or continue without logical replication")}
 	case st.lost:
 		return nil, fatal{errors.New("the source no longer has the WAL that logical replication needs. Continue to sync its tables from the start, or continue without logical replication")}
 	}
+	if !st.enabled {
+		// The slot kept everything since, so nothing is lost.
+		if _, err := e.Dst.Query(ctx, "ALTER SUBSCRIPTION "+Publication+" SET ("+subscriptionOptions+");\nALTER SUBSCRIPTION "+Publication+" ENABLE;"); err != nil {
+			return nil, err
+		}
+	}
+	e.stuck = stillStuck(e.stuck, e.lastSync, st.progress)
+	e.lastSync = st.progress
+	if e.stuck >= stuckAfter {
+		st.stuck = "logical replication keeps failing and the source keeps WAL for it; the error is in the PostgreSQL log of the primary. It goes on by itself when the cause is gone"
+	}
 	return st, nil
+}
+
+// stillStuck counts the looks in a row that saw new errors and no progress.
+func stillStuck(n int, last, now syncProgress) int {
+	switch {
+	case last.LSN == "" || now.LSN != last.LSN || now.Ready != last.Ready:
+		return 0
+	case now.Errors > last.Errors:
+		return n + 1
+	}
+	return n
 }
 
 // catchUp waits until every change of the source is applied here, and

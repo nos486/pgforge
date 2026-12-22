@@ -19,6 +19,8 @@ type runState struct {
 	Started  time.Time `json:"started"`
 	// Shapes is the source schema the copy was made with, a hash per table.
 	Shapes map[string]string `json:"shapes"`
+	// Missing are the values of columns that were added before the copy.
+	Missing map[string]string `json:"missing"`
 	// Archive is the pg_dump archive of the source's schema.
 	Archive []byte `json:"archive"`
 	// Failed are archive entries that could not be created yet.
@@ -32,13 +34,25 @@ type runState struct {
 	Foreign []foreignKey        `json:"foreign"`
 	Caggs   []cagg              `json:"caggs"`
 	Indexed map[string]bool     `json:"indexed"`
+	// Policies, those of the hypertables, and Jobs are read before the switch
+	// completes, so that its last part does not need the source.
+	Policies []tablePolicies `json:"policies,omitempty"`
+	Jobs     []string        `json:"jobs,omitempty"`
+	// Refresh is how many seconds each materialized view took to fill, Later
+	// those that are refreshed after the switch.
+	Refresh map[string]float64 `json:"refresh,omitempty"`
+	Later   []string           `json:"later,omitempty"`
+	// Settled is set when also the work after the switch is done.
+	Settled bool `json:"settled,omitempty"`
 	// Logical are the tables in the subscription, Slot its slot on the source
 	// and Timeline the target's timeline when they were synced.
 	Logical  []string `json:"logical,omitempty"`
 	Slot     string   `json:"slot,omitempty"`
 	Timeline string   `json:"timeline,omitempty"`
 	// Notes are things the user must do by hand.
-	Notes      []string   `json:"notes,omitempty"`
+	Notes []string `json:"notes,omitempty"`
+	// Access are the logins, memberships and grants the target lacks.
+	Access     []string   `json:"access,omitempty"`
 	SwitchedAt *time.Time `json:"switched_at,omitempty"`
 }
 
@@ -63,6 +77,7 @@ const stateDDL = `CREATE SCHEMA IF NOT EXISTS ` + StateSchema + `;
 REVOKE ALL ON SCHEMA ` + StateSchema + ` FROM PUBLIC;
 CREATE TABLE IF NOT EXISTS ` + StateSchema + `.run (id int PRIMARY KEY DEFAULT 1 CHECK (id = 1), data jsonb NOT NULL);
 CREATE TABLE IF NOT EXISTS ` + StateSchema + `.piece (rel text, lo text, hi text, data jsonb NOT NULL, PRIMARY KEY (rel, lo, hi));
+CREATE TABLE IF NOT EXISTS ` + StateSchema + `.part (rel text, name text, copy text NOT NULL, digest jsonb, PRIMARY KEY (rel, name));
 `
 
 func (e *Engine) saveRun(ctx context.Context) error {
@@ -125,7 +140,7 @@ func ReadState(ctx context.Context, dst pgcopy.DB) (*Status, error) {
 	if err != nil || out != "t" {
 		return nil, err
 	}
-	out, err = dst.Query(ctx, `SELECT pg_catalog.jsonb_build_object('source', data->'source', 'phase', data->'phase', 'started', data->'started', 'last_pass', data->'switched_at', 'problems', coalesce(data->'notes', '[]'),
+	out, err = dst.Query(ctx, `SELECT pg_catalog.jsonb_build_object('source', data->'source', 'phase', data->'phase', 'started', data->'started', 'last_pass', data->'switched_at', 'problems', coalesce(data->'notes', '[]') || coalesce(data->'access', '[]'), 'settled', coalesce((data->>'settled')::bool, false),
  'pieces_done', p.n, 'pieces', p.n, 'pieces_verified', p.v, 'bytes_done', p.b, 'bytes', p.b, 'rows', p.r) FROM `+StateSchema+`.run,
  (SELECT pg_catalog.count(*) AS n, pg_catalog.count(*) FILTER (WHERE (data->>'verified')::bool) AS v, coalesce(pg_catalog.sum((data->>'bytes')::int8), 0) AS b,
    coalesce(pg_catalog.sum((data->'digest'->>'rows')::int8), 0) AS r FROM `+StateSchema+`.piece) p;`)

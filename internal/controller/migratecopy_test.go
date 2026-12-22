@@ -152,4 +152,22 @@ func TestMigrationCopy(t *testing.T) {
 	}
 	call(202, "POST", "/migration/history/copy/action", `{"action":"forget"}`, why)
 	call(200, "DELETE", "/migration/history", "", why)
+	// After the switch the foreign keys are still checked. A restart of the
+	// agent must not leave that undone.
+	call(200, "PUT", "/migration/history", `{"host":"10.0.0.5","database":"h","user":"ro","password":"s3cret"}`, why)
+	run := &migrationRun{Database: "h", Workers: 6, Want: "run"}
+	if err := s.putMigrationRun(ctx, "main", "history", "t", run); err != nil {
+		t.Fatal(err)
+	}
+	n := len(cs.starts)
+	cs.status = &pgmigrate.Status{Phase: pgmigrate.PhaseSwitched}
+	s.resumeMigrations(ctx)
+	if len(cs.starts) != n+1 {
+		t.Fatal("the work after the switch is not continued")
+	}
+	cs.status = &pgmigrate.Status{Phase: pgmigrate.PhaseSwitched, Settled: true}
+	s.resumeMigrations(ctx)
+	if run, _ := s.migrationRunOf(ctx, "main", "history"); len(cs.starts) != n+1 || run.Want != "done" {
+		t.Fatalf("%+v", run)
+	}
 }
