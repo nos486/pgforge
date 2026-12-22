@@ -17,6 +17,20 @@ ANALYZE and VACUUM. `pgforge browser ...` does the same from the command line.
 
 Every query, edit and table action is in the audit log with its author.
 
+## Permissions of database users
+
+**Who may do what** shows, for every user and group, what it may do in each
+schema, groups included. **Set permissions** gives a user no access, read, or
+read and write to all tables of a schema, those created later included. For a
+single table use its **Permissions** tab. Users and their passwords are made on
+the page Databases and users; what is granted here is not changed by Sync.
+
+## Report
+
+**Report** reads every database of the cluster: sizes, largest tables, broken,
+duplicate and unused indexes, dead rows, sequences that run out, hypertables
+without compression and tables without a primary key.
+
 ## How SQL runs
 
 Statements typed in the page never run as a superuser. The agent signs in to
