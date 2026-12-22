@@ -467,6 +467,12 @@ func (s *Store) Secrets(ctx context.Context, cluster string) (map[string]string,
 	return out, rows.Err()
 }
 
+// DeleteSecret removes one secret.
+func (s *Store) DeleteSecret(ctx context.Context, cluster, name string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM secrets WHERE cluster=? AND name=?`, cluster, name)
+	return err
+}
+
 // EnsureSecrets generates random values for the named secrets that do not exist yet.
 func (s *Store) EnsureSecrets(ctx context.Context, cluster string, names []string) error {
 	have, err := s.Secrets(ctx, cluster)

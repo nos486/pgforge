@@ -244,7 +244,14 @@ func (r *Rollout) run(ctx context.Context) (string, error) {
 	if err := r.pgbouncer(ctx, changed, existed, primary); err != nil {
 		return primary, err
 	}
+	// Before HAProxy, which then finds the pooler of the shared address up.
+	if err := r.entry(ctx, changed); err != nil {
+		return primary, err
+	}
 	if err := r.loadBalancers(ctx, changed, existed); err != nil {
+		return primary, err
+	}
+	if err := r.entryOff(ctx); err != nil {
 		return primary, err
 	}
 	if err := r.monitoring(ctx); err != nil {
@@ -376,6 +383,9 @@ func Images(c *spec.Cluster, s spec.Server) []string {
 	if s.Has(spec.RoleLB) {
 		add(c.Images.HAProxy)
 		add(c.Images.Keepalived)
+		if c.Entry.Enabled {
+			add(c.Images.PgBouncer)
+		}
 	}
 	if s.Has(spec.RoleRepo) {
 		add(c.Images.Postgres)

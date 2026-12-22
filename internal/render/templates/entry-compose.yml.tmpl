@@ -1,0 +1,19 @@
+# Rendered by PGForge: the PgBouncer of the shared address (entry.enabled).
+name: pgbouncer-entry
+services:
+  pgbouncer-entry:
+    image: {{ .Image .C.Images.PgBouncer }}
+    container_name: pgbouncer-entry
+    network_mode: host
+    user: "1002:1002"
+    command: ["pgbouncer", "/etc/pgbouncer/pgbouncer.ini"]
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ulimits:
+      nofile: { soft: 200000, hard: 200000 }
+    volumes:
+      - ./config:/etc/pgbouncer:ro
+    logging:
+      driver: json-file
+      options: { max-size: "50m", max-file: "5", compress: "true" }

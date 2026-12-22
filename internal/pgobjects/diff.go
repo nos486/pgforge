@@ -119,7 +119,7 @@ func Diff(c *spec.Cluster, live *agent.PGObjects, verifier func(user string) (st
 	p.Ops = append(p.Ops, grants...)
 
 	for _, r := range live.Roles {
-		if !declaredUsers[r.Name] && !spec.ReservedRoles[r.Name] {
+		if !declaredUsers[r.Name] && !spec.ReservedRoles[r.Name] && !strings.HasPrefix(r.Name, spec.EntryRolePrefix) {
 			p.Items = append(p.Items, Item{Kind: "user", Name: r.Name, Status: "unmanaged", Detail: roleSummary(r)})
 		}
 	}

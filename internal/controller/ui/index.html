@@ -155,10 +155,37 @@
 
     <section data-page="f:writes" id="writesBox">
       <div class="row"><h2>Who writes where</h2><span class="spacer"></span><span id="wrRange"></span></div>
-      <p class="help">PostgreSQL has one write server per cluster, the primary. This page shows how much each database writes and whether each primary keeps up. One write server is enough for most systems; a very busy database can get its own by living in another cluster. The page only measures, it changes nothing.</p>
+      <p class="help">PostgreSQL has one write server per cluster, the primary. This page shows how much each database writes and whether each primary keeps up. One write server is enough for most systems; a very busy database can get its own by living in another cluster. The measurements change nothing.</p>
       <p id="wrMsg" class="muted"></p>
       <ul id="wrAdvice" class="wr-advice"></ul>
       <div id="wrClusters"></div>
+      <details id="saBox">
+        <summary>Shared address (optional)</summary>
+        <p class="help">Applications can use one address for the databases of several clusters. A pooler behind it reads the database name and connects to the right cluster, so the address stays the same when a database lives elsewhere. Each query passes two more hops, and reads from replicas keep using the address of their cluster. The direct address of every cluster keeps working. If each database can have its own address in your applications, you do not need this.</p>
+        <div class="row">
+          <label for="saHome">On the load balancers of</label> <select id="saHome"></select>
+          <b id="saState"></b>
+        </div>
+        <p id="saMsg" class="muted"></p>
+        <p id="saBlocked"></p>
+        <ul id="saWarn" class="wr-advice"></ul>
+        <div id="saForm" hidden>
+          <div class="row">
+            <label for="saPort">Port</label> <input id="saPort" type="number" min="1" max="65535">
+            <label for="saWait" title="How long a query may wait for its cluster, for example during a failover">Longest wait, seconds</label> <input id="saWait" type="number" min="10" max="3600">
+          </div>
+          <table id="saRoutes"><thead><tr><th>Database</th><th>Goes to cluster</th><th></th></tr></thead><tbody></tbody></table>
+          <datalist id="saDbs"></datalist>
+          <p class="help">Databases that are not listed go to the cluster that has the shared address. The network rules of that cluster apply to all of them.</p>
+          <div class="row">
+            <button id="saAdd" type="button">Add a database</button>
+            <span class="spacer"></span>
+            <button id="saOff" type="button" title="Applications that use the shared address must connect to the clusters directly first">Turn off</button>
+            <button id="saSave" type="button" class="primary">Turn on</button>
+          </div>
+        </div>
+        <div id="saApply"></div>
+      </details>
     </section>
 
     <section data-page="f:approvals" id="approvalsBox">
@@ -1394,5 +1421,6 @@
 <script src="logs.js"></script>
 <script src="alerts.js"></script>
 <script src="writes.js"></script>
+<script src="sharedaddress.js"></script>
 </body>
 </html>

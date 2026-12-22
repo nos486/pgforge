@@ -74,6 +74,7 @@ var routePerms = map[string]string{
 	"PUT /api/v1/clusters/{name}/logs/settings": PermConfigEdit,
 
 	"PUT /api/v1/clusters/{name}/alerts/settings":  PermConfigApply,
+	"PUT /api/v1/clusters/{name}/entry":            PermConfigApply,
 	"POST /api/v1/clusters/{name}/alerts/test":     PermOps,
 	"POST /api/v1/clusters/{name}/silences":        PermOps,
 	"DELETE /api/v1/clusters/{name}/silences/{id}": PermOps,
