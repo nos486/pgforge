@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"time"
@@ -103,6 +104,9 @@ func cmdBootstrap(args []string) error {
 		res, err := bootstrap.Run(ctx, bootstrap.Options{
 			Cluster: c, Server: s, CA: root, Compat: cf, Remote: cl,
 			Force: *force, PullImage: *pull, SkipStandards: *skipStd,
+			SaveImage: func(ctx context.Context, ref string) ([]byte, error) {
+				return exec.CommandContext(ctx, "docker", "save", ref).Output()
+			},
 			Probe: func(ctx context.Context, s spec.Server) (string, error) {
 				ac := agent.NewClient(fmt.Sprintf("https://%s:%d", s.IP, c.Network.Ports.Agent), ctlCert, root.Pool())
 				fc, err := ac.Facts(ctx)

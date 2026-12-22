@@ -48,6 +48,8 @@ var Projects = map[string]bool{
 	"keepalived": true, "pgbackrest": true, "exporters": true,
 	// Optional central logs (monitoring.loki).
 	"loki": true, "alloy": true,
+	// The second backup repository (backup.repo2).
+	"minio": true,
 }
 
 var imageRefRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._/-]*(:[0-9]+)?(/[a-z0-9._-]+)*(:[A-Za-z0-9._-]+)?(@sha256:[a-f0-9]{64})?$`)

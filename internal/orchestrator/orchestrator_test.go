@@ -380,3 +380,24 @@ func (n fakeNode) ReloadPgBouncer(context.Context) error {
 	n.w.record("pgb-reload " + n.name)
 	return nil
 }
+
+// Every compose project PGForge renders must be on the agent's allow-list.
+func TestAgentManagesEveryProject(t *testing.T) {
+	c := newWorld(t).c
+	c.Servers = append(c.Servers, spec.Server{Name: "minio", IP: "10.10.0.7", Roles: []spec.Role{spec.RoleMinIO}})
+	c.Backup.Repo2 = spec.Repo2{Type: "minio"}
+	c.Monitoring.Loki.Enabled = true
+	c.ApplyDefaults()
+	files, err := render.Cluster(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fs := range files {
+		for _, f := range fs {
+			p := strings.TrimSuffix(strings.TrimPrefix(f.Path, "/app/"), "/docker-compose.yml")
+			if p != f.Path && strings.HasSuffix(f.Path, "/docker-compose.yml") && p != "pgforge-agent" && !agent.Projects[p] {
+				t.Errorf("project %s is rendered but the agent refuses it", p)
+			}
+		}
+	}
+}

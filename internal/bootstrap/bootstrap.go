@@ -57,6 +57,11 @@ type Options struct {
 	// PullImage pulls the agent image from the registry; when false the image
 	// must already be loaded (docker load from the bundle).
 	PullImage bool
+	// SaveImage exports the agent image from this machine ("docker save");
+	// nil or an error falls back to pulling. A server that is new to a
+	// running cluster cannot pull yet: the controller's firewall and registry
+	// only know it after the change that adds it is applied.
+	SaveImage func(ctx context.Context, ref string) ([]byte, error)
 	Probe     AgentProbe
 	// Progress is called after each step.
 	Progress func(Step)
@@ -193,15 +198,17 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 				}
 			}
 		}
-		cmd := "cd /app/pgforge-agent && "
-		if o.PullImage {
+		cmd, from := "cd /app/pgforge-agent && ", ""
+		if o.PullImage && o.sendImage(ctx, r, c.Images.Registry+"/"+c.Images.Agent) {
+			from = " (image sent over SSH)"
+		} else if o.PullImage {
 			cmd += "docker compose pull --quiet && "
 		}
 		cmd += "docker compose up -d --remove-orphans"
 		if _, err := r.Run(ctx, cmd, nil); err != nil {
 			return "", err
 		}
-		return "pgforge-agent started", nil
+		return "pgforge-agent started" + from, nil
 	}); err != nil {
 		return res, err
 	}
@@ -248,4 +255,18 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 func (r *Result) MarshalReport() string {
 	b, _ := json.Marshal(r)
 	return string(b)
+}
+
+// sendImage makes sure the server has the image, copying it over SSH from
+// this machine. False means the server must pull it.
+func (o Options) sendImage(ctx context.Context, r sshx.Remote, ref string) bool {
+	if o.SaveImage == nil {
+		return false
+	}
+	b, err := o.SaveImage(ctx, ref)
+	if err != nil || len(b) == 0 {
+		return false
+	}
+	_, err = r.Run(ctx, "docker load --quiet", b)
+	return err == nil
 }
