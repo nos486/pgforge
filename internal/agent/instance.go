@@ -100,12 +100,14 @@ func (s *Server) BackupLoop(ctx context.Context) {
 
 func (s *Server) backupTick(t time.Time) {
 	s.Backup.Tick(t)
+	go s.Backup.TickArchive(t)
 	pre, suf, _ := strings.Cut(render.BackupJobFile("*"), "*")
 	files, _ := filepath.Glob(s.Backup.path(pre + "*" + suf))
 	for _, f := range files {
 		name := strings.TrimSuffix(strings.TrimPrefix(f, s.Backup.path(pre)), suf)
 		if a, err := s.instance(name); err == nil {
 			a.backup.Tick(t)
+			go a.backup.TickArchive(t)
 			a.logical.Tick(t)
 		}
 	}
