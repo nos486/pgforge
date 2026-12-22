@@ -66,6 +66,8 @@ type Server struct {
 	HA *ControllerHA
 	// ChaosEnv replaces the live failover drill environment in tests.
 	ChaosEnv func(c *spec.Cluster) (chaos.Env, error)
+	// GitOps turns on the poller of a local git repository; nil disables it.
+	GitOps *GitOpsConfig
 
 	// Bundles stores uploaded bundles and pushes their images; nil disables them.
 	Bundles *Bundles
@@ -78,6 +80,7 @@ type Server struct {
 	pitr     pitrRequests
 	vault    vaultState
 	drills   drillRuns
+	gitops   gitopsState
 
 	api      *http.ServeMux // the API routes, for replaying approved requests
 	authMu   sync.Mutex
@@ -212,6 +215,10 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("DELETE /api/v1/controller/standbys/{sname}", s.removeStandby)
 	api.HandleFunc("POST /api/v1/controller/replica", s.replica)
 	api.HandleFunc("POST /api/v1/controller/demote", s.demote)
+	api.HandleFunc("GET /api/v1/openapi.json", s.getOpenAPI)
+	api.HandleFunc("POST /api/v1/gitops/plan", s.gitopsPlan)
+	api.HandleFunc("GET /api/v1/gitops", s.getGitOps)
+	api.HandleFunc("POST /api/v1/gitops/poll", s.pollGitOps)
 
 	root := http.NewServeMux()
 	root.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -410,33 +417,7 @@ func (s *Server) putCluster(w http.ResponseWriter, r *http.Request) {
 		writeStoreErr(w, err)
 		return
 	}
-	if c.IsStandbyCluster() {
-		// Before EnsureSecrets: a DR site uses the primary site's passwords.
-		if _, err := s.copyDRSecrets(r.Context(), c, c.DR.StandbyOf.Cluster); err != nil {
-			writeErr(w, http.StatusInternalServerError, err)
-			return
-		}
-	}
-	var names []string
-	files, err := render.Cluster(c)
-	if err == nil {
-		seen := map[string]bool{}
-		for _, n := range c.OperatorSecrets() {
-			seen[n] = true // set by an operator, never generated
-		}
-		for _, fl := range files {
-			for _, f := range fl {
-				for _, n := range render.SecretNames(f.Content) {
-					if !seen[n] {
-						seen[n] = true
-						names = append(names, n)
-					}
-				}
-			}
-		}
-		err = s.Store.EnsureSecrets(r.Context(), name, names)
-	}
-	if err != nil {
+	if err := s.storeSecretsFor(r.Context(), name, c); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}

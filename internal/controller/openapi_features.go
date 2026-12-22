@@ -1,0 +1,118 @@
+package controller
+
+// Route documentation of the phase 3-4 features that were built next to
+// the public API document: controller backup, rotation, rolling updates
+// and bundles, the internal registry, the major upgrade, the overview and
+// shared templates, the controller standby, failover drills, the second
+// backup repository and the DR site. Merged into routeDocs at start-up.
+
+var featureDocs = map[string]routeDoc{
+	// Overview and shared templates.
+	"GET /api/v1/overview": {Tag: "clusters", Summary: "Every cluster on one page: health, leader, lag, backups, drift, alerts, versions",
+		Query: []string{"live: 0 skips the live Patroni and agent reads and answers from the stored state only"}},
+	"GET /api/v1/templates/{tname}/sync": {Tag: "templates", Summary: "Which clusters follow a shared template and how far each one differs from it"},
+	"PUT /api/v1/templates/{tname}/shared": {Tag: "templates", Summary: "Mark a template shared (clusters may follow it) or private",
+		Body: "`{shared: true|false}`", Reason: true},
+	"POST /api/v1/templates/{tname}/plan": {Tag: "templates", Summary: "Plan the template's parameters for several clusters (plans only; each cluster is applied on its own)",
+		Body: "`{clusters: [...]}`", IfMatch: true},
+
+	// Controller backup and standby.
+	"GET /api/v1/controller/backups":  {Tag: "controller", Summary: "Controller backups: schedule, last result, archives and their copies"},
+	"POST /api/v1/controller/backups": {Tag: "controller", Summary: "Write an encrypted controller backup now", Reason: true},
+	"GET /api/v1/controller/ha":       {Tag: "controller", Summary: "This controller's role and epoch, its registered standbys and their last pull"},
+	"POST /api/v1/controller/standbys": {Tag: "controller", Summary: "Register a standby controller (four-eyes; it receives every secret and the CA)",
+		Body: "the standby's `standby-registration.json`", Reason: true},
+	"DELETE /api/v1/controller/standbys/{sname}": {Tag: "controller", Summary: "Remove a standby controller and revoke its replication token", Reason: true},
+	"POST /api/v1/controller/replica": {Tag: "controller", Summary: "Standby only (replication token): pull an encrypted copy of the controller state",
+		Body: "`{standby, ...}`"},
+	"POST /api/v1/controller/demote": {Tag: "controller", Summary: "Standby only (replication token): fence this controller after a promotion",
+		Body: "`{epoch, standby, reason}`"},
+
+	// Credentials and certificates.
+	"GET /api/v1/clusters/{name}/secrets": {Tag: "security", Summary: "Managed secrets (never their values): purpose, last rotation, age, state"},
+	"POST /api/v1/clusters/{name}/secrets/{secret}/rotate": {Tag: "security", Summary: "Rotate one secret, or `all` in the safe order, with a check and rollback",
+		Reason: true, Job: true},
+	"GET /api/v1/clusters/{name}/certs": {Tag: "security", Summary: "Every certificate on every node and the internal CA, with days left"},
+	"POST /api/v1/clusters/{name}/certs/reissue": {Tag: "security", Summary: "Re-issue leaf certificates one server at a time with rolling reloads",
+		Body: "`{nodes?: [...], all?: true, within_days?: 60}`", Reason: true, Job: true},
+
+	// Backups.
+	"PUT /api/v1/clusters/{name}/backups/repo2/credentials": {Tag: "backups", Summary: "Set the S3 access key of the second backup repository (stored encrypted)",
+		Body: "`{key, secret}`", Reason: true},
+
+	// Bundles and rolling updates.
+	"GET /api/v1/bundles": {Tag: "updates", Summary: "Uploaded bundles and image archives with their status and images"},
+	"POST /api/v1/bundles": {Tag: "updates", Summary: "Start a resumable upload",
+		Body: "`{file_name, size, kind?}`; `kind: image` takes a plain `docker save` archive whose images are pushed under `unverified/`"},
+	"GET /api/v1/bundles/{id}": {Tag: "updates", Summary: "One upload: status, bytes received, manifest, images and digests"},
+	"PUT /api/v1/bundles/{id}/data": {Tag: "updates", Summary: "Append a chunk (application/octet-stream); a wrong offset answers 409 with `received`",
+		Query: []string{"offset!: the byte offset of this chunk"}, Body: "the raw bytes of the chunk"},
+	"POST /api/v1/bundles/{id}/verify": {Tag: "updates", Summary: "Check the signature and every checksum (or read an image archive)", Reason: true},
+	"POST /api/v1/bundles/{id}/push":   {Tag: "updates", Summary: "Push the images into the internal registry and record their digests", Reason: true},
+	"DELETE /api/v1/bundles/{id}":      {Tag: "updates", Summary: "Remove an upload's files; images in the registry stay", Reason: true},
+	"GET /api/v1/clusters/{name}/update": {Tag: "updates", Summary: "Plan a rolling image update: images that change, steps and checks",
+		Query: []string{"bundle: a pushed bundle", "to_version: roll back to this version's images", "resume: 1 finishes a stopped update", "ack_collation: 1 acknowledges a base image change"}},
+	"POST /api/v1/clusters/{name}/update": {Tag: "updates", Summary: "Store the version pinned to the new digests and roll it out (four-eyes)",
+		Body: "`{bundle | to_version | resume, ack_collation?, max_lag_bytes?}`", Reason: true, Job: true},
+	"GET /api/v1/clusters/{name}/update/status":     {Tag: "updates", Summary: "Wanted and running image per server and service"},
+	"GET /api/v1/clusters/{name}/update/extensions": {Tag: "updates", Summary: "Extensions with a newer default version"},
+	"POST /api/v1/clusters/{name}/update/extensions": {Tag: "updates", Summary: "Restore point, then ALTER EXTENSION ... UPDATE on the primary (four-eyes; no way back)",
+		Body: "`{restore_point?, only?}`", Reason: true, Job: true},
+
+	// Internal registry.
+	"GET /api/v1/registry/images": {Tag: "registry", Summary: "Every tag: digest, platform, size, trust and the clusters that use it; disk use"},
+	"POST /api/v1/registry/images/trust": {Tag: "registry", Summary: "Copy an unsigned upload out of `unverified/` with the same digest (four-eyes)",
+		Body: "`{repo, tag, to_tag?}`", Reason: true},
+	"DELETE /api/v1/registry/images": {Tag: "registry", Summary: "Delete a tag no cluster or recent version uses",
+		Query: []string{"repo!: repository", "tag!: tag"}, Reason: true},
+	"POST /api/v1/registry/retention": {Tag: "registry", Summary: "Keep the newest N tags per repository plus every used tag (four-eyes unless a dry run)",
+		Body: "`{keep, dry_run?}`", Reason: true},
+	"POST /api/v1/registry/gc":                     {Tag: "registry", Summary: "Garbage collection; pushes are refused while it runs", Reason: true},
+	"GET /api/v1/registry/consumers":               {Tag: "registry", Summary: "Servers outside the clusters that may pull"},
+	"PUT /api/v1/registry/consumers/{consumer}":    {Tag: "registry", Summary: "Create a consumer or renew its token (shown once)", Body: "`{cidrs: [...]}`"},
+	"DELETE /api/v1/registry/consumers/{consumer}": {Tag: "registry", Summary: "Revoke a consumer"},
+
+	// Major upgrade.
+	"GET /api/v1/clusters/{name}/upgrade": {Tag: "upgrade", Summary: "Plan a major upgrade (parameter migration, findings) or show the running one",
+		Query: []string{"to: target major", "image: target image", "bridge_image: image with both majors"}},
+	"POST /api/v1/clusters/{name}/upgrade/rehearse": {Tag: "upgrade", Summary: "Rehearse pg_upgrade on a restored backup on the repository host",
+		Body: "`{to, image, bridge_image}`", Reason: true, Job: true},
+	"POST /api/v1/clusters/{name}/upgrade": {Tag: "upgrade", Summary: "Cut over to the new major (four-eyes; needs a passed rehearsal)",
+		Body: "`{to, image, bridge_image}`", Reason: true, IfMatch: true, Job: true},
+	"POST /api/v1/clusters/{name}/upgrade/finalize": {Tag: "upgrade", Summary: "Drop the kept old-major replica and the old data", Reason: true, Job: true},
+	"POST /api/v1/clusters/{name}/upgrade/rollback": {Tag: "upgrade", Summary: "Go back to the old major (four-eyes; writes since the upgrade are lost)", Reason: true, Job: true},
+
+	// Failover drills.
+	"GET /api/v1/clusters/{name}/drills": {Tag: "drills", Summary: "Failover drill reports, newest first"},
+	"POST /api/v1/clusters/{name}/drills": {Tag: "drills", Summary: "Start a failover drill (four-eyes unless the cluster is marked non-production)",
+		Body: "`{scenario, node?, ...}`", Reason: true, DryRun: true},
+	"POST /api/v1/clusters/{name}/drills/stop": {Tag: "drills", Summary: "Stop the running drill and undo its fault"},
+	"GET /api/v1/clusters/{name}/drills/{id}":  {Tag: "drills", Summary: "One drill report: timeline, RTO, RPO, SLA result"},
+	"GET /api/v1/clusters/{name}/drills/{id}/export": {Tag: "drills", Summary: "A drill report as a document",
+		Query: []string{"format: markdown or json"}},
+
+	// DR site.
+	"GET /api/v1/clusters/{name}/dr":       {Tag: "dr", Summary: "DR state of a primary or standby cluster: role, lag, last sync and drills"},
+	"POST /api/v1/clusters/{name}/dr/sync": {Tag: "dr", Summary: "Copy the primary site's secrets and settings to the DR site now", Reason: true},
+	"POST /api/v1/clusters/{name}/dr/promote": {Tag: "dr", Summary: "Promote the DR site (four-eyes; unreceived writes are lost)",
+		Reason: true, Job: true, DryRun: true},
+	"POST /api/v1/clusters/{name}/dr/switchover": {Tag: "dr", Summary: "Planned switch of the primary to the DR site (four-eyes)",
+		Reason: true, Job: true, DryRun: true},
+	"POST /api/v1/clusters/{name}/dr/failback": {Tag: "dr", Summary: "Rebuild the old primary site as a standby of the new one (four-eyes)",
+		Reason: true, Job: true, DryRun: true},
+	"POST /api/v1/clusters/{name}/dr/rebuild": {Tag: "dr", Summary: "Rebuild the DR site from its primary site (four-eyes; local data is set aside)",
+		Reason: true, Job: true, DryRun: true},
+	"GET /api/v1/clusters/{name}/dr/drills": {Tag: "dr", Summary: "DR drill reports"},
+	"POST /api/v1/clusters/{name}/dr/drills": {Tag: "dr", Summary: "Run a DR drill (a switchover drill needs four-eyes)",
+		Body: "`{mode}`", Reason: true, Job: true, DryRun: true},
+	"GET /api/v1/clusters/{name}/dr/drills/{id}": {Tag: "dr", Summary: "One DR drill report",
+		Query: []string{"format: markdown or json"}},
+}
+
+func init() {
+	for k, v := range featureDocs {
+		if _, dup := routeDocs[k]; !dup {
+			routeDocs[k] = v
+		}
+	}
+}

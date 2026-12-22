@@ -182,6 +182,17 @@ Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer 
 | `POST /api/v1/controller/demote` | Standby replication token only: fence this controller in favour of a higher epoch (used by `pgforge controller promote`) |
 | `GET /api/v1/audit` | Audit log, newest first, filtered by `actor`, `action` (exact, or a prefix ending in `*`), `target`, `q` (detail substring), `since`/`until` (RFC 3339 or `YYYY-MM-DD`, UTC), paged with `before`/`limit` (`next_before` in the reply); with the whole hash chain verified (`verification`: ok, entries checked, newest hash, first broken entry), the actor and action lists and the SIEM export state. `&format=jsonl` downloads the matching entries |
 | `GET /api/v1/audit/export` | SIEM export per sink: last shipped entry, entries behind, last success, consecutive failures and last error, first entry shipped as `chain=broken` |
+| `GET /api/v1/openapi.json` | The OpenAPI 3.1 document of every route: parameters, bodies, the permission (`x-pgforge-permission`), four-eyes routes (`x-pgforge-four-eyes`, 202 answer), reason and If-Match headers. `pgforge openapi` prints the same document offline |
+| `POST /api/v1/gitops/plan` | `{files: [{path, content}], source?}`: plan cluster.yaml files against the stored desired state (new, changed, unchanged, blocked, invalid; spec diff, parameter plan with apply mode and restart, rendered-file changes, four-eyes on rollout, stored clusters without a file); `?format=markdown` for a merge request comment. Read only |
+| `GET /api/v1/gitops`, `POST /api/v1/gitops/poll` | The controller's git poller: repository, ref, mode, last commit, plan, what it stored and the last error; check now (`config.edit`) |
+
+### Public API and CLI
+
+The OpenAPI document is kept next to the routes (`internal/controller/openapi.go`): a test fails when a registered route is not documented, and another when a route has no CLI command. Every panel action has a command: `pgforge routes` lists each route with its permission and command (`-gaps` lists only missing ones), the generic commands (`pgforge cluster status -cluster main`, `pgforge backup run -cluster main -kind full -reason ...`, `pgforge approval approve -id ...`) take their flags, query parameters, body (`-d JSON|@FILE` or `key=value` / `key:=JSON`), reason and If-Match handling from the route's documentation, and `pgforge api METHOD PATH` sends anything else. `pgforge login -user U` prints a session value for `PGFORGE_TOKEN`; long-lived scripts use an API token (`pgforge me token name=ci days:=90`).
+
+### GitOps (optional)
+
+`cluster.yaml`, `cluster.yml` and `*.cluster.yaml` files in a git repository describe clusters; `pgforge gitops plan -dir . -format markdown` posts a plan suitable for a merge request comment and `pgforge gitops apply -dir . -reason "MR 12"` stores and rolls out what changed. The controller can also poll a repository on its own disk (`serve -gitops-repo DIR [-gitops-store]`), without any outbound connection. See [docs/gitops.md](docs/gitops.md).
 
 ### Audit export to a SIEM
 

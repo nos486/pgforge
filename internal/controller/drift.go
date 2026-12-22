@@ -259,6 +259,7 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	s.auditExportMetrics(w, r)
 	s.registryMetrics(w, r)
 	s.haMetrics(w)
+	s.gitopsMetrics(w)
 }
 
 func sortedKinds(m map[string]int) []string {

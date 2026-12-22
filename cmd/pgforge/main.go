@@ -14,6 +14,8 @@
 //	pgforge adopt            rebuild a cluster's desired state from its nodes
 //	pgforge update            rolling image update from a bundle (plan §11.22)
 //	pgforge controller standby|promote|demote|status  warm standby controller (plan §11.15)
+//	pgforge gitops plan|apply  cluster.yaml files from git (plan §17 item 7)
+//	pgforge routes|api|openapi  the public API; every route has a command
 package main
 
 import (
@@ -56,6 +58,13 @@ func main() {
 	}
 	var err error
 	args := os.Args[2:]
+	if rc, rest := findRest(os.Args[1:]); rc != nil {
+		if err := rc.run(rest); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	switch os.Args[1] {
 	case "serve":
 		err = cmdServe(args)
@@ -107,6 +116,16 @@ func main() {
 		err = cmdRestore(args)
 	case "adopt":
 		err = cmdAdopt(args)
+	case "gitops":
+		err = cmdGitOps(args)
+	case "api":
+		err = cmdAPI(args)
+	case "routes":
+		err = cmdRoutes(args)
+	case "login":
+		err = cmdLogin(args)
+	case "openapi":
+		err = cmdOpenAPI(args)
 	case "version", "--version", "-v":
 		fmt.Printf("pgforge %s (%s)\n", version.Version, version.Commit)
 	case "help", "-h", "--help":
@@ -206,6 +225,35 @@ Commands:
   controller promote -data DIR -reason TEXT -confirm-old-stopped -confirm-address-moved -confirm-loss
                      [-skip-demote] [-dry-run]    make this standby the active controller
   controller demote -data DIR -reason TEXT        fence a stopped controller (read-only)
+  gitops plan -dir DIR [-format text|markdown|json] [-o FILE] [-detailed-exitcode]
+  gitops apply -dir DIR -reason TEXT [-cluster a,b] [-store-only] [-no-follow]
+                            plan or store and roll out the cluster.yaml / *.cluster.yaml
+                            files of a git checkout; the plan suits a merge request comment
+  gitops status|poll        the controller's own poller of a local git repository
+  login -user U [-code N]   sign in; prints a session value for PGFORGE_TOKEN
+                            (password from stdin or PGFORGE_PASSWORD)
+  routes [-gaps]            every API route with its permission and CLI command
+  api METHOD PATH [key=value ...] [-d JSON|@FILE] [-reason R] [-if-match N]
+                            any API request
+  openapi [-remote] [-o FILE]  the OpenAPI 3.1 document of the API
+  <group> <action> -h       the API commands below take their flags from the route:
+    cluster list|get|put|history|plan|diff|validate|preview|status|switchover
+    member restart|reinit     job show       scheduled list|cancel   hba simulate
+    drift show|resolve        config effective|suggestions
+    activity list|cancel|terminate   wal   diskguard   metrics
+    queries list|reset        correlation list|show
+    backup list|run           pitr status|check|side|side-drop|in-place|approve|cancel
+    restore-point             objects list|sync|drop   extension deps|update
+    dbuser password           timescale show|job|op    template show
+    catalog show|check        audit list|export-status
+    approval list|show|approve|reject|cancel
+    me [password|totp|totp-confirm|sessions|token|revoke]   logout
+    user list|set|delete|reset-totp   session list|revoke   setting get|set|ldap-test
+    overview                  template sync|share|plan   controller backups|backup-now
+    secret list|rotate        cert list|reissue          backup repo2-credentials
+    bundle show|delete        registry images|trust|delete|retention|gc|consumers|consumer-set|consumer-delete
+    drill list|start|stop|show|export
+    dr status|sync|promote|switchover|failback|rebuild|drills|drill|drill-show
   version
 `)
 }
@@ -221,6 +269,10 @@ func cmdServe(args []string) error {
 	driftEvery := fs.Duration("drift-interval", 5*time.Minute, "how often every cluster is checked for configuration drift (0 disables)")
 	cbf := ctlBackupFlags(fs)
 	unsealFile := fs.String("unseal-passphrase-file", "", "passphrase of sealed keys (default $PGFORGE_UNSEAL_PASSPHRASE; without either, a sealed controller waits for an unseal in the panel)")
+	gitopsRepo := fs.String("gitops-repo", "", "poll the cluster.yaml files of this local git repository (bare or a checkout; never fetched from a remote)")
+	gitopsRef := fs.String("gitops-ref", "main", "branch, tag or commit the poller reads")
+	gitopsEvery := fs.Duration("gitops-interval", time.Minute, "how often the git repository is checked")
+	gitopsStore := fs.Bool("gitops-store", false, "store the new versions of a clean commit as user gitops (default: plan only); rollouts stay manual")
 	var ae auditExportFlags
 	ae.register(fs)
 	bundleKeys := fs.String("bundle-keys", "", "comma-separated trusted bundle signing keys (default DATA/bundle-keys/*.pub)")
@@ -278,6 +330,9 @@ func cmdServe(args []string) error {
 			Connect: func(c *spec.Cluster) (*orchestrator.Conn, error) {
 				return orchestrator.Connect(c, root)
 			}}
+		if *gitopsRepo != "" {
+			srv.GitOps = &controller.GitOpsConfig{Repo: *gitopsRepo, Ref: *gitopsRef, Interval: *gitopsEvery, Store: *gitopsStore}
+		}
 		var err error
 		if srv.CtlBackup, err = cbf.scheduler(st, *dataDir, filepath.Dir(*compatPath), srv, log); err != nil {
 			return nil, err
@@ -328,6 +383,7 @@ func cmdServe(args []string) error {
 		}
 		go srv.CorrelateLoop(wctx, time.Minute)
 		go srv.AnnounceLoop(wctx, 5*time.Minute)
+		go srv.GitOpsLoop(wctx)
 		go srv.AuditExport.Run(ctx)
 		return srv.Handler(), nil
 	}
