@@ -153,8 +153,8 @@ type Network struct {
 	// (plan §11.15). Every server's firewall lets them in like the
 	// controller, so a promoted one reaches the agents at once.
 	StandbyControllers []string `yaml:"standby_controllers,omitempty" json:"standby_controllers,omitempty"`
-	EnableRWDirect       bool     `yaml:"enable_rw_direct" json:"enable_rw_direct"`
-	Ports                Ports    `yaml:"ports" json:"ports"`
+	EnableRWDirect     bool     `yaml:"enable_rw_direct" json:"enable_rw_direct"`
+	Ports              Ports    `yaml:"ports" json:"ports"`
 	// Firewall is the host firewall backend: "nftables" (default, the inet
 	// pgforge table) or "firewalld" (a pgforge policy next to the
 	// organization's zones, plan §5b.4).
