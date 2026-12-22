@@ -184,8 +184,8 @@ function brActive() { return !$("app").hidden && me && route.scope === "c" && ro
 async function brShow() {
   clearTimeout(br.timer);
   if (!brActive()) return;
-  if (br.cluster !== cluster.name) {
-    Object.assign(br, { cluster: cluster.name, node: "", db: "", tree: null, table: null, view: "sql", rows: null, result: null, write: false, open: {} });
+  if (br.cluster !== cluster.name || br.wanted) {
+    Object.assign(br, { cluster: cluster.name, node: "", db: br.wanted ? br.wanted.db : "", tree: null, table: null, view: "sql", rows: null, result: null, write: false, open: {} });
     $("brTree").replaceChildren();
     await brDatabases();
   } else brDraw();
@@ -214,6 +214,18 @@ async function brTree() {
   brMsg(br.tree.relations.length + " tables and views. Row counts and sizes are estimates.");
   brDrawTree();
   brDraw();
+  const w = br.wanted;
+  br.wanted = null;
+  if (!w || w.cluster !== br.cluster || w.db !== br.db) return;
+  const t = br.tree.relations.find((x) => x.schema === w.schema && x.name === w.name);
+  if (!t) throw new Error("There is no table " + brName(w) + " in " + br.db + ".");
+  await brConvert(await brDetail(t));
+}
+
+// brConvertFrom opens the conversion of a table from another page.
+function brConvertFrom(db, schema, name) {
+  br.wanted = { cluster: cluster.name, db, schema, name };
+  go("c:browser");
 }
 
 const brKinds = { r: "", p: "partitioned", v: "view", m: "materialized view", f: "foreign" };
@@ -600,6 +612,11 @@ async function brConvert(t) {
     return;
   }
   const hyper = !!t.hypertable, first = await plan(hyper ? { to_plain: true } : {}), st = first.facts.state;
+  if (st && st.orphan) {
+    brForm({ title: "Copy of a dropped table", submit: "Delete the copy", warn: "The table was dropped while it was being converted. This deletes " + brName(t) + ", the copy of " + brNum(st.rows) + " of its rows.",
+      run: (v, h) => send({ action: "cancel" }, h) });
+    return;
+  }
   if (st) {
     brForm({ title: "Unfinished conversion of " + brName(t), submit: "Go",
       help: brNum(st.rows) + " rows are copied" + (st.copied_to ? ", up to " + st.copied_to : "") + ". The table works as before, but every change to it is also logged until the conversion ends.",
@@ -686,6 +703,7 @@ function brNewIndex(t) {
   brOp(t, "create_index", {
     title: "New index on " + brName(t),
     help: t.hypertable ? "Built chunk by chunk: writes to one chunk wait while its part is built. A unique index must contain " + t.hypertable.time_column + " and blocks writes to the whole table while it is built." :
+      t.kind === "p" ? "This table is partitioned: writes to it wait until the index is built on every partition. For a large table, create the index on each partition with CREATE INDEX CONCURRENTLY first." :
       "Built without blocking reads or writes. On a large table it takes long and needs free disk space.",
     fields: [{ key: "c1", label: "Column", type: "select", options: cols }, { key: "d1", label: "Newest or largest first", type: "check" }, { key: "c2", label: "Then", type: "select", options: none }, { key: "d2", label: "Newest or largest first", type: "check", show: (v) => v.c2 }, { key: "c3", label: "Then", type: "select", options: none, show: (v) => v.c2 },
       { key: "method", label: "Type", type: "select", options: [["btree", "btree (default)"], ["brin", "brin (very small, for time-ordered data)"], ["gin", "gin (json, arrays, text search)"], ["gist", "gist (ranges, geometry)"], ["hash", "hash (only =)"]] },

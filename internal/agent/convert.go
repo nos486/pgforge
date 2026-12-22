@@ -21,10 +21,15 @@ import (
 //	copy    copies one time range. In the same snapshot it forgets the logged
 //	        changes of that range which the copied rows already contain, so
 //	        copy and log together are exactly the table
-//	index   builds the indexes that are not needed for the copy
+//	index   builds the next index that is not needed for the copy
 //	apply   repeats logged changes on the new table
 //	swap    locks the table, applies the rest and exchanges the names
+//	validate checks the foreign keys of the finished table, without a lock
+//	        that stops anyone
 //	cancel  removes everything start made
+//
+// The new table gets its foreign keys only at the end. With them, deleting a
+// parent row would act on the copy too, before the log says so.
 //
 // The state is kept in the database (pgforge_convert.jobs), so a conversion
 // continues after a restart or a failover.
@@ -34,7 +39,7 @@ type ConvertRequest struct {
 	Database string `json:"database"`
 	Schema   string `json:"schema"`
 	Table    string `json:"table"`
-	// Step: start, copy, index, apply, swap or cancel.
+	// Step: start, copy, index, apply, swap, validate or cancel.
 	Step string `json:"step,omitempty"`
 	// ToPlain turns a hypertable into a plain table.
 	ToPlain    bool   `json:"to_plain,omitempty"`
@@ -69,6 +74,9 @@ type ConvertFacts struct {
 	Rules       int             `json:"rules"`
 	Policies    bool            `json:"policies"`
 	Published   []string        `json:"published"`
+	Subscribed  []string        `json:"subscribed"`
+	Migrating   bool            `json:"migrating"` // a migration writes to this database now
+	Tablespace  string          `json:"tablespace"`
 	Inherits    bool            `json:"inherits"`
 	Functions   []string        `json:"functions"`
 	Structure   string          `json:"structure"` // fingerprint of columns, keys, indexes
@@ -103,6 +111,8 @@ type ConvertDef struct {
 	Name    string `json:"name"`
 	Def     string `json:"def"`
 	Enabled string `json:"enabled,omitempty"`
+	Parent  string `json:"parent,omitempty"` // foreign key: the table it points to, quoted
+	Valid   bool   `json:"valid,omitempty"`  // foreign key: all rows were checked
 }
 
 // ConvertView is a relation that reads the table.
@@ -111,6 +121,7 @@ type ConvertView struct {
 	Kind    string `json:"kind"`
 	Def     string `json:"def"`
 	Options string `json:"options"`
+	Owner   string `json:"owner"`
 }
 
 // ConvertSeq is a sequence owned by a column.
@@ -144,6 +155,13 @@ type ConvertState struct {
 	Started    string `json:"started"`
 	Structure  string `json:"structure"`
 	Grants     string `json:"grants"`
+	Src        int64  `json:"src"`
+	// Copy is the new table as it is now, quoted. It is empty when someone
+	// dropped it.
+	Copy string `json:"copy"`
+	// Orphan: the table itself was dropped and only the copy is left.
+	Orphan bool     `json:"orphan"`
+	Built  []string `json:"built"` // indexes of the copy
 }
 
 // ConvertPlan is the preview of a conversion.
@@ -211,7 +229,10 @@ func convertFactsSQL(r ConvertRequest, ext string, jobs bool) string {
 	}
 	state := "NULL"
 	if jobs {
-		state = `(SELECT to_json(j) FROM pgforge_convert.jobs j WHERE j.src = c.oid)`
+		state = `(SELECT to_jsonb(j) || jsonb_build_object('src', j.src::bigint, 'orphan', j.src <> c.oid,
+    'copy', coalesce((SELECT '"' || replace(dn.nspname, '"', '""') || '"."' || replace(d.relname, '"', '""') || '"' FROM pg_class d JOIN pg_namespace dn ON dn.oid = d.relnamespace WHERE d.oid = j.dst), ''),
+    'built', (SELECT coalesce(json_agg(x.relname), '[]') FROM pg_index i JOIN pg_class x ON x.oid = i.indexrelid WHERE i.indrelid = j.dst))
+  FROM pgforge_convert.jobs j WHERE j.src = c.oid OR j.dst = c.oid AND NOT EXISTS (SELECT 1 FROM pg_class s WHERE s.oid = j.src))`
 	}
 	grant := func(col string) string { return fmt.Sprintf(convertGrantSQL, col) }
 	return `SET search_path = pg_catalog;
@@ -226,12 +247,13 @@ SELECT json_build_object('oid', c.oid::bigint, 'kind', c.relkind, 'persistence',
       'columns', (SELECT coalesce(json_agg(a.attname ORDER BY u.o), '[]') FROM unnest(i.indkey::int2[]) WITH ORDINALITY u(k, o) JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = u.k WHERE u.o <= i.indnkeyatts),
       'simple', i.indexprs IS NULL AND i.indpred IS NULL AND i.indnatts = i.indnkeyatts AND i.indimmediate AND NOT i.indnullsnotdistinct) ORDER BY i.indexrelid), '[]')
     FROM pg_index i JOIN pg_class x ON x.oid = i.indexrelid WHERE i.indrelid = c.oid),
- 'foreign_keys', (SELECT coalesce(json_agg(json_build_object('name', k.conname, 'def', pg_get_constraintdef(k.oid)) ORDER BY k.oid), '[]') FROM pg_constraint k WHERE k.conrelid = c.oid AND k.contype = 'f' AND k.conparentid = 0),
+ 'foreign_keys', (SELECT coalesce(json_agg(json_build_object('name', k.conname, 'def', pg_get_constraintdef(k.oid), 'valid', k.convalidated,
+      'parent', (SELECT quote_ident(pn.nspname) || '.' || quote_ident(pc.relname) FROM pg_class pc JOIN pg_namespace pn ON pn.oid = pc.relnamespace WHERE pc.oid = k.confrelid)) ORDER BY k.oid), '[]') FROM pg_constraint k WHERE k.conrelid = c.oid AND k.contype = 'f' AND k.conparentid = 0),
  'referenced_by', (SELECT coalesce(json_agg(DISTINCT k.conrelid::regclass::text), '[]') FROM pg_constraint k WHERE k.confrelid = c.oid AND k.contype = 'f' AND k.conrelid <> c.oid),
  'exclusions', (SELECT coalesce(json_agg(k.conname), '[]') FROM pg_constraint k WHERE k.conrelid = c.oid AND (k.contype IN ('x', 't') OR (k.contype = 'f' AND k.confrelid = c.oid))),
  'triggers', (SELECT coalesce(json_agg(json_build_object('name', t.tgname, 'def', pg_get_triggerdef(t.oid), 'enabled', t.tgenabled) ORDER BY t.oid), '[]') FROM pg_trigger t
     WHERE t.tgrelid = c.oid AND NOT t.tgisinternal AND t.tgname NOT IN ('` + convertCapture + `', '` + convertGuard + `', 'ts_insert_blocker', 'ts_cagg_invalidation_trigger')),
- 'views', (SELECT coalesce(json_agg(json_build_object('name', quote_ident(vn.nspname) || '.' || quote_ident(v.relname), 'kind', v.relkind, 'def', pg_get_viewdef(v.oid), 'options', coalesce(array_to_string(v.reloptions, ', '), '')) ORDER BY v.oid), '[]')
+ 'views', (SELECT coalesce(json_agg(json_build_object('name', quote_ident(vn.nspname) || '.' || quote_ident(v.relname), 'kind', v.relkind, 'def', pg_get_viewdef(v.oid), 'options', coalesce(array_to_string(v.reloptions, ', '), ''), 'owner', pg_get_userbyid(v.relowner)) ORDER BY v.oid), '[]')
     FROM pg_class v JOIN pg_namespace vn ON vn.oid = v.relnamespace WHERE v.relkind IN ('v', 'm') AND vn.nspname !~ '^_timescaledb_' AND v.oid IN (SELECT w.ev_class FROM pg_depend p JOIN pg_rewrite w ON w.oid = p.objid
       WHERE p.classid = 'pg_rewrite'::regclass AND w.ev_class <> c.oid AND ((p.refclassid = 'pg_class'::regclass AND p.refobjid = c.oid) OR (p.refclassid = 'pg_constraint'::regclass AND p.refobjid IN (SELECT k.oid FROM pg_constraint k WHERE k.conrelid = c.oid))))),
  'grants', (SELECT coalesce(json_agg(g ORDER BY g), '[]') FROM (
@@ -241,7 +263,11 @@ SELECT json_build_object('oid', c.oid::bigint, 'kind', c.relkind, 'persistence',
     FROM pg_depend p JOIN pg_class s ON s.oid = p.objid AND s.relkind = 'S' JOIN pg_namespace sn ON sn.oid = s.relnamespace JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = p.refobjsubid
     WHERE p.classid = 'pg_class'::regclass AND p.refclassid = 'pg_class'::regclass AND p.refobjid = c.oid AND p.deptype IN ('a', 'i')),
  'rules', (SELECT count(*) FROM pg_rewrite w WHERE w.ev_class = c.oid), 'policies', c.relrowsecurity OR c.relforcerowsecurity OR EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid),
- 'published', (SELECT coalesce(json_agg(p.pubname), '[]') FROM pg_publication_rel pr JOIN pg_publication p ON p.oid = pr.prpubid WHERE pr.prrelid = c.oid),
+ 'published', (SELECT coalesce(json_agg(p.pubname ORDER BY p.pubname), '[]') FROM pg_publication p WHERE p.puballtables
+      OR EXISTS (SELECT 1 FROM pg_publication_rel pr WHERE pr.prpubid = p.oid AND pr.prrelid = c.oid) OR EXISTS (SELECT 1 FROM pg_publication_namespace pn WHERE pn.pnpubid = p.oid AND pn.pnnspid = c.relnamespace)),
+ 'subscribed', (SELECT coalesce(json_agg(u.subname), '[]') FROM pg_subscription_rel sr JOIN pg_subscription u ON u.oid = sr.srsubid WHERE sr.srrelid = c.oid),
+ 'migrating', EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname = current_database() AND a.application_name = 'pgforge-migration'),
+ 'tablespace', coalesce((SELECT t.spcname FROM pg_tablespace t WHERE t.oid = c.reltablespace), ''),
  'inherits', EXISTS (SELECT 1 FROM pg_inherits h WHERE h.inhrelid = c.oid) OR (` + hyper + `) IS NULL AND EXISTS (SELECT 1 FROM pg_inherits h WHERE h.inhparent = c.oid),
  'functions', (SELECT coalesce(json_agg(DISTINCT p.objid::regprocedure::text), '[]') FROM pg_depend p WHERE p.classid = 'pg_proc'::regclass AND p.refclassid = 'pg_class'::regclass AND p.refobjid = c.oid),
  'structure', ` + convertStructure + `,
@@ -251,23 +277,65 @@ FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE c.oid = to_regclass(` + rel + `) AND n.nspname !~ '^(pg_|_timescaledb_|timescaledb_|information_schema$|pgforge)';`
 }
 
+// convertJobsExist tells whether the database has the list of conversions. The
+// owner of a database can make a schema of that name first, with a view whose
+// functions would then run as the superuser that reads it.
+func (o *Ops) convertJobsExist(ctx context.Context, db string) (bool, error) {
+	out, err := o.psqlInput(ctx, db, `SET search_path = pg_catalog;
+SELECT CASE WHEN n.oid IS NULL THEN 'none' WHEN NOT nr.rolsuper OR c.relkind <> 'r' OR NOT cr.rolsuper OR c.relrowsecurity THEN 'foreign' WHEN c.oid IS NULL THEN 'none' ELSE 'ok' END
+FROM (SELECT 1) one LEFT JOIN pg_namespace n ON n.nspname = 'pgforge_convert' LEFT JOIN pg_roles nr ON nr.oid = n.nspowner
+LEFT JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = 'jobs' LEFT JOIN pg_roles cr ON cr.oid = c.relowner;`)
+	if err != nil {
+		return false, errors.New(psqlErr(err))
+	}
+	if v := strings.TrimSpace(out); v == "foreign" {
+		return false, fmt.Errorf("the schema pgforge_convert in %s was not made by PGForge: rename or drop it", db)
+	} else {
+		return v == "ok", nil
+	}
+}
+
+// notConverting refuses work that would change a hypertable behind the back of
+// its conversion: compression and deletion of chunks fire no trigger.
+func (o *Ops) notConverting(ctx context.Context, db, where string) error {
+	if ok, err := o.convertJobsExist(ctx, db); !ok || err != nil {
+		return err
+	}
+	out, err := o.psqlInput(ctx, db, `SET search_path = pg_catalog;
+SELECT count(*) FROM pgforge_convert.jobs j WHERE `+where+`;`)
+	if err != nil {
+		return errors.New(psqlErr(err))
+	}
+	if strings.TrimSpace(out) != "0" {
+		return errors.New("a conversion of this table is not finished: finish or cancel it in the database browser first")
+	}
+	return nil
+}
+
+func convertingTable(schema, table string) string {
+	return "j.src = to_regclass(" + quoteLiteral(quoteIdent(schema)+"."+quoteIdent(table)) + ")"
+}
+
 func (o *Ops) convertFacts(ctx context.Context, r ConvertRequest) (*ConvertFacts, error) {
 	if err := r.check(); err != nil {
 		return nil, err
 	}
 	out, err := o.psqlInput(ctx, r.Database, `SET search_path = pg_catalog;
-SELECT json_build_object('ext', coalesce((SELECT quote_ident(n.nspname) FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'timescaledb'), ''), 'jobs', to_regclass('pgforge_convert.jobs') IS NOT NULL);`)
+SELECT json_build_object('ext', coalesce((SELECT quote_ident(n.nspname) FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'timescaledb'), ''));`)
 	if err != nil {
 		return nil, errors.New(psqlErr(err))
 	}
+	jobs, err := o.convertJobsExist(ctx, r.Database)
+	if err != nil {
+		return nil, err
+	}
 	var has struct {
-		Ext  string `json:"ext"`
-		Jobs bool   `json:"jobs"`
+		Ext string `json:"ext"`
 	}
 	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &has); err != nil {
 		return nil, err
 	}
-	if out, err = o.psqlInput(ctx, r.Database, convertFactsSQL(r, has.Ext, has.Jobs)); err != nil {
+	if out, err = o.psqlInput(ctx, r.Database, convertFactsSQL(r, has.Ext, jobs)); err != nil {
 		return nil, errors.New(psqlErr(err))
 	}
 	if strings.TrimSpace(out) == "" {
@@ -318,7 +386,9 @@ func EvaluateConvert(r ConvertRequest, f *ConvertFacts) ConvertPlan {
 		block("%s is already a hypertable.", r.Table)
 		return p
 	}
-	if f.State != nil {
+	if f.State != nil && f.State.Orphan {
+		block("This is the unfinished copy of a table that was dropped. Cancel the conversion to delete it, or rename it to keep the rows.")
+	} else if f.State != nil {
 		block("A conversion of this table was started and is not finished. Continue it or cancel it.")
 	}
 	if strings.HasPrefix(f.Comment, convertMark) {
@@ -338,6 +408,12 @@ func EvaluateConvert(r ConvertRequest, f *ConvertFacts) ConvertPlan {
 	}
 	if len(f.Published) > 0 {
 		block("The table is part of a logical replication publication (%s).", strings.Join(f.Published, ", "))
+	}
+	if len(f.Subscribed) > 0 {
+		block("The table receives its rows from the subscription %s, which would lose the table when it is exchanged. End the replication first.", strings.Join(f.Subscribed, ", "))
+	}
+	if f.Migrating {
+		block("A migration writes to this database now. Convert the table after it.")
 	}
 	if f.Inherits {
 		block("The table is part of an inheritance or partition tree.")
@@ -403,7 +479,7 @@ func EvaluateConvert(r ConvertRequest, f *ConvertFacts) ConvertPlan {
 		add("info", "The table has no unique key. Changed and deleted rows are found by comparing whole rows, which is slow if there are many of them.")
 	}
 	if len(f.ForeignKeys) > 0 {
-		add("info", "Every copied row is checked against its foreign keys, which makes the copy slower.")
+		add("info", "The foreign keys are added at the exchange and the rows are checked against them afterwards, while the table is in use. The old copy loses its foreign keys.")
 	}
 	if len(f.Views) > 0 {
 		add("info", "%d views that read the table are pointed at the new one.", len(f.Views))
@@ -480,7 +556,7 @@ type OpenConversion struct {
 const openConversionsSQL = `SET statement_timeout = '20s'; SELECT coalesce(json_agg(json_build_object('schema', n.nspname, 'table', c.relname, 'started', j.started,
  'log_bytes', coalesce(pg_total_relation_size(to_regclass('pgforge_convert.log_' || j.src)), 0),
  'running', EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname = current_database() AND a.application_name = '` + convertApp + `')) ORDER BY n.nspname, c.relname), '[]')
-FROM pgforge_convert.jobs j JOIN pg_class c ON c.oid = j.src JOIN pg_namespace n ON n.oid = c.relnamespace`
+FROM pgforge_convert.jobs j JOIN pg_class c ON c.oid = CASE WHEN EXISTS (SELECT 1 FROM pg_class s WHERE s.oid = j.src) THEN j.src ELSE j.dst END JOIN pg_namespace n ON n.oid = c.relnamespace`
 
 // openConversions reads one database that has pgforge_convert.jobs.
 func (o *Ops) openConversions(ctx context.Context, db string) ([]OpenConversion, error) {
@@ -510,8 +586,8 @@ func (o *Ops) OpenConversions(ctx context.Context) ([]OpenConversion, error) {
 	}
 	res := []OpenConversion{}
 	for _, db := range dbs {
-		has, err := o.psql(ctx, db, `SELECT to_regclass('pgforge_convert.jobs') IS NOT NULL`)
-		if err == nil && strings.TrimSpace(has) == "t" {
+		has, err := o.convertJobsExist(ctx, db)
+		if err == nil && has {
 			var l []OpenConversion
 			l, err = o.openConversions(ctx, db)
 			res = append(res, l...)
@@ -547,6 +623,9 @@ type convertNames struct {
 
 func newConvertNames(r ConvertRequest, f *ConvertFacts) convertNames {
 	id := strconv.FormatInt(f.OID, 10)
+	if f.State != nil && f.State.Src != 0 {
+		id = strconv.FormatInt(f.State.Src, 10) // f.OID is the copy when the table is gone
+	}
 	n := convertNames{id: id, dstShort: "pgforge_new_" + id, log: "pgforge_convert.log_" + id, capture: "pgforge_convert.capture_" + id, guard: "pgforge_convert.guard_" + id,
 		owner: quoteIdent(f.Owner), time: quoteIdent(r.TimeColumn), req: r, f: f}
 	n.src, _ = relName(r.Schema, r.Table)
@@ -584,33 +663,36 @@ func (n convertNames) asOwner(args, returns, declare, body, use string) string {
 
 // applyFunc applies up to max logged changes ("" for all) and returns how
 // many it applied. Changes of one row are logged in their order.
+//
+// A name in these functions that is also a column means the column, so their
+// variables have names no table uses.
 func (n convertNames) applyFunc(limit string) (args, returns, declare, body string) {
 	// The key finds the row; without one the whole row does.
-	match := "record_image_eq(ROW(" + n.list("d.") + "), ROW(" + n.list("r.") + "))"
+	match := "record_image_eq(ROW(" + n.list("d.") + "), ROW(" + n.list("pgforge_r.") + "))"
 	for _, i := range n.f.Indexes {
 		if i.Unique && i.Simple && !slices.ContainsFunc(i.Columns, func(c string) bool { k := n.f.column(c); return k == nil || !k.NotNull || k.Generated }) {
 			var eq []string
 			for _, c := range i.Columns {
-				eq = append(eq, "d."+quoteIdent(c)+" = r."+quoteIdent(c))
+				eq = append(eq, "d."+quoteIdent(c)+" = pgforge_r."+quoteIdent(c))
 			}
 			match = strings.Join(eq, " AND ")
 			break
 		}
 	}
-	return "", "bigint", "r record; done bigint := 0; ids bigint[] := '{}'; hit bigint;", `  FOR r IN SELECT * FROM ` + n.log + ` ORDER BY pgforge_id` + limit + ` LOOP
-    IF r.pgforge_op = 'D' THEN
-      DELETE FROM ` + n.dst + ` t USING (SELECT d.tableoid AS o, d.ctid AS c FROM ` + n.dst + ` d WHERE d.` + n.time + ` = r.` + n.time + ` AND ` + match + ` LIMIT 1) x
-        WHERE t.tableoid = x.o AND t.ctid = x.c AND t.` + n.time + ` = r.` + n.time + `;
-      GET DIAGNOSTICS hit = ROW_COUNT;
-      IF hit <> 1 THEN RAISE EXCEPTION 'the copy differs from the table: a changed row at % is missing', r.` + n.time + `; END IF;
+	return "", "bigint", "pgforge_r record; pgforge_done bigint := 0; pgforge_ids bigint[] := '{}'; pgforge_hit bigint;", `  FOR pgforge_r IN SELECT * FROM ` + n.log + ` ORDER BY pgforge_id` + limit + ` LOOP
+    IF pgforge_r.pgforge_op = 'D' THEN
+      DELETE FROM ` + n.dst + ` t USING (SELECT d.tableoid AS o, d.ctid AS c FROM ` + n.dst + ` d WHERE d.` + n.time + ` = pgforge_r.` + n.time + ` AND ` + match + ` LIMIT 1) x
+        WHERE t.tableoid = x.o AND t.ctid = x.c AND t.` + n.time + ` = pgforge_r.` + n.time + `;
+      GET DIAGNOSTICS pgforge_hit = ROW_COUNT;
+      IF pgforge_hit <> 1 THEN RAISE EXCEPTION 'the copy differs from the table: a changed row at % is missing', pgforge_r.` + n.time + `; END IF;
     ELSE
-      INSERT INTO ` + n.dst + ` (` + n.list("") + `) OVERRIDING SYSTEM VALUE VALUES (` + n.list("r.") + `);
+      INSERT INTO ` + n.dst + ` (` + n.list("") + `) OVERRIDING SYSTEM VALUE VALUES (` + n.list("pgforge_r.") + `);
     END IF;
-    ids := ids || r.pgforge_id; done := done + 1;
-    IF cardinality(ids) >= 1000 THEN DELETE FROM ` + n.log + ` WHERE pgforge_id = ANY (ids); ids := '{}'; END IF;
+    pgforge_ids := pgforge_ids || pgforge_r.pgforge_id; pgforge_done := pgforge_done + 1;
+    IF cardinality(pgforge_ids) >= 1000 THEN DELETE FROM ` + n.log + ` WHERE pgforge_id = ANY (pgforge_ids); pgforge_ids := '{}'; END IF;
   END LOOP;
-  DELETE FROM ` + n.log + ` WHERE pgforge_id = ANY (ids);
-  RETURN done;`
+  DELETE FROM ` + n.log + ` WHERE pgforge_id = ANY (pgforge_ids);
+  RETURN pgforge_done;`
 }
 
 func doBlock(body string) string { return "DO " + quoteLiteral(body) + ";\n" }
@@ -622,8 +704,11 @@ CREATE TABLE IF NOT EXISTS pgforge_convert.jobs (src oid PRIMARY KEY, dst oid NO
 
 // ConvertSQL builds the script of a step.
 func ConvertSQL(r ConvertRequest, f *ConvertFacts) (string, error) {
-	if r.Step == "start" {
+	switch r.Step {
+	case "start":
 		return convertStart(r, f)
+	case "validate":
+		return convertValidate(r, f), nil
 	}
 	if f.State == nil {
 		return "", errors.New("no conversion of this table is under way")
@@ -632,6 +717,12 @@ func ConvertSQL(r ConvertRequest, f *ConvertFacts) (string, error) {
 	n := newConvertNames(r, f)
 	if r.Step == "cancel" {
 		return convertCancel(n), nil
+	}
+	if f.State.Orphan {
+		return "", errors.New("the table was dropped during its conversion: cancel the conversion to delete the copy")
+	}
+	if f.State.Copy != n.dst {
+		return "", errors.New("the table or its copy was moved or dropped since the conversion started: cancel it and start again")
 	}
 	if f.State.Structure != f.Structure {
 		return "", errors.New("the columns, keys or indexes of the table changed since the conversion started: cancel it and start again")
@@ -645,19 +736,32 @@ func ConvertSQL(r ConvertRequest, f *ConvertFacts) (string, error) {
 	case "copy":
 		return convertCopy(n), nil
 	case "index":
-		q := "BEGIN;\n"
+		var todo []string
+		add := func(name, sql string) {
+			if !slices.Contains(f.State.Built, name) {
+				todo = append(todo, sql)
+			}
+		}
 		for _, i := range f.Indexes {
 			if !i.Unique {
-				q += n.index(i)
+				add("pgforge_new_"+strconv.FormatInt(i.OID, 10), n.index(i))
 			}
 		}
 		if n.ownIndex() {
-			q += "CREATE INDEX pgforge_new_" + n.id + "_time ON " + n.dst + " (" + n.time + " DESC);\n"
+			add("pgforge_new_"+n.id+"_time", "CREATE INDEX pgforge_new_"+n.id+"_time ON "+n.dst+" ("+n.time+" DESC);\n")
 		}
-		return q + "UPDATE pgforge_convert.jobs SET phase = 'apply'" + where + ";\nCOMMIT;\nANALYZE " + n.dst + ";\n", nil
+		// One index a step: the job looks at the WAL queue between them.
+		q, left := "", 0
+		if len(todo) > 0 {
+			q, left = todo[0], len(todo)-1
+		}
+		if left == 0 {
+			q = "BEGIN;\n" + q + "UPDATE pgforge_convert.jobs SET phase = 'apply'" + where + ";\nCOMMIT;\nANALYZE " + n.dst + ";\n"
+		}
+		return q + "SELECT " + strconv.Itoa(left) + ";\n", nil
 	case "apply":
 		a, ret, d, b := n.applyFunc(" LIMIT 20000")
-		return "BEGIN;\n" + n.asOwner(a, ret, d, b, "SELECT STEP();") + "COMMIT;\n", nil
+		return "BEGIN;\n" + n.asOwner(a, ret, d, b, "SELECT STEP();") + "COMMIT;\nSELECT coalesce(max(pgforge_id) - min(pgforge_id) + 1, 0) FROM " + n.log + ";\n", nil
 	}
 	return n.swap(true), nil
 }
@@ -730,6 +834,9 @@ func convertStart(r ConvertRequest, f *ConvertFacts) (string, error) {
 	if len(f.Options) > 0 {
 		with = " WITH (" + strings.Join(f.Options, ", ") + ")"
 	}
+	if f.Tablespace != "" {
+		with += " TABLESPACE " + quoteIdent(f.Tablespace)
+	}
 	q += "CREATE TABLE " + n.dst + " (LIKE " + n.src + " INCLUDING ALL EXCLUDING INDEXES)" + with + ";\nALTER TABLE " + n.dst + " OWNER TO " + n.owner + ";\n" +
 		"ALTER TABLE " + n.dst + " ALTER COLUMN " + n.time + " SET NOT NULL;\n"
 	if f.Comment != "" {
@@ -742,9 +849,6 @@ func convertStart(r ConvertRequest, f *ConvertFacts) (string, error) {
 		if i.Unique {
 			q += n.index(i)
 		}
-	}
-	for _, k := range f.ForeignKeys {
-		q += "ALTER TABLE " + n.dst + " ADD CONSTRAINT " + quoteIdent(k.Name) + " " + k.Def + ";\n"
 	}
 	q += n.grants()
 	paused := "'{}'::int[]"
@@ -769,7 +873,9 @@ func convertStart(r ConvertRequest, f *ConvertFacts) (string, error) {
 		"CREATE FUNCTION " + n.guard + "() RETURNS trigger LANGUAGE plpgsql AS " + quoteLiteral("BEGIN RAISE EXCEPTION 'this table is being converted by PGForge and cannot be truncated until that is done'; END") + ";\n" +
 		"ALTER FUNCTION " + n.capture + "() OWNER TO " + n.owner + ";\nALTER FUNCTION " + n.guard + "() OWNER TO " + n.owner + ";\n" +
 		"CREATE TRIGGER " + convertCapture + " AFTER INSERT OR UPDATE OR DELETE ON " + n.src + " FOR EACH ROW EXECUTE FUNCTION " + n.capture + "();\n" +
-		"CREATE TRIGGER " + convertGuard + " BEFORE TRUNCATE ON " + n.src + " FOR EACH STATEMENT EXECUTE FUNCTION " + n.guard + "();\n"
+		"CREATE TRIGGER " + convertGuard + " BEFORE TRUNCATE ON " + n.src + " FOR EACH STATEMENT EXECUTE FUNCTION " + n.guard + "();\n" +
+		// Also for sessions in replica mode: table restores and replication.
+		"ALTER TABLE " + n.src + " ENABLE ALWAYS TRIGGER " + convertCapture + ";\nALTER TABLE " + n.src + " ENABLE ALWAYS TRIGGER " + convertGuard + ";\n"
 	// Rehearse the exchange now: whatever cannot be carried over fails here,
 	// not after hours of copying.
 	q += "SAVEPOINT rehearsal;\n" + n.swap(false) + "ROLLBACK TO rehearsal;\nCOMMIT;\n"
@@ -778,32 +884,32 @@ func convertStart(r ConvertRequest, f *ConvertFacts) (string, error) {
 
 func convertCopy(n convertNames) string {
 	t, typ := n.time, n.timeType
-	// lo and hi are NULL at the open ends.
-	body := `  IF step <> '' THEN
-    SELECT min(` + t + `) INTO first FROM ` + n.src + ` WHERE lo IS NULL OR ` + t + ` >= lo::` + typ + `;
-    hi := (first + step::interval)::` + typ + `;
+	// pgforge_lo and pgforge_hi are NULL at the open ends.
+	body := `  IF pgforge_step <> '' THEN
+    SELECT min(` + t + `) INTO pgforge_first FROM ` + n.src + ` WHERE pgforge_lo IS NULL OR ` + t + ` >= pgforge_lo::` + typ + `;
+    pgforge_hi := (pgforge_first + pgforge_step::interval)::` + typ + `;
   ELSIF EXISTS (SELECT 1 FROM ` + n.src + ` WHERE ` + t + ` IS NULL) THEN
     RAISE EXCEPTION 'some rows have no time in ` + strings.ReplaceAll(strings.ReplaceAll(n.req.TimeColumn, "'", "''"), "%", "%%") + `';
   END IF;
-  DELETE FROM ` + n.log + ` WHERE (lo IS NULL OR ` + t + ` >= lo::` + typ + `) AND (hi IS NULL OR ` + t + ` < hi);
+  DELETE FROM ` + n.log + ` WHERE (pgforge_lo IS NULL OR ` + t + ` >= pgforge_lo::` + typ + `) AND (pgforge_hi IS NULL OR ` + t + ` < pgforge_hi);
 `
 	ins := func(cond string) string {
 		return "INSERT INTO " + n.dst + " (" + n.list("") + ") OVERRIDING SYSTEM VALUE SELECT " + n.list("s.") + " FROM " + n.src + " s" + cond + ";"
 	}
 	// Separate statements, so each range is found through the index.
-	body += `  IF lo IS NULL AND hi IS NULL THEN ` + ins("") + `
-  ELSIF lo IS NULL THEN ` + ins(" WHERE s."+t+" < hi") + `
-  ELSIF hi IS NULL THEN ` + ins(" WHERE s."+t+" >= lo::"+typ) + `
-  ELSE ` + ins(" WHERE s."+t+" >= lo::"+typ+" AND s."+t+" < hi") + ` END IF;
-  GET DIAGNOSTICS n = ROW_COUNT;
-  upto := hi::text;`
+	body += `  IF pgforge_lo IS NULL AND pgforge_hi IS NULL THEN ` + ins("") + `
+  ELSIF pgforge_lo IS NULL THEN ` + ins(" WHERE s."+t+" < pgforge_hi") + `
+  ELSIF pgforge_hi IS NULL THEN ` + ins(" WHERE s."+t+" >= pgforge_lo::"+typ) + `
+  ELSE ` + ins(" WHERE s."+t+" >= pgforge_lo::"+typ+" AND s."+t+" < pgforge_hi") + ` END IF;
+  GET DIAGNOSTICS pgforge_n = ROW_COUNT;
+  pgforge_upto := pgforge_hi::text;`
 	null := ""
 	if c := n.f.column(n.req.TimeColumn); c != nil && !c.NotNull && n.f.State.CopiedTo == "" {
 		null = doBlock("BEGIN IF EXISTS (SELECT 1 FROM " + n.src + " WHERE " + t + " IS NULL) THEN RAISE EXCEPTION 'some rows have no time in the time column'; END IF; END")
 	}
-	return null + "BEGIN ISOLATION LEVEL REPEATABLE READ;\n" + n.asOwner("lo text, step text, OUT upto text, OUT n bigint", "record", "first "+typ+"; hi "+typ+";", body,
+	return null + "BEGIN ISOLATION LEVEL REPEATABLE READ;\n" + n.asOwner("pgforge_lo text, pgforge_step text, OUT pgforge_upto text, OUT pgforge_n bigint", "record", "pgforge_first "+typ+"; pgforge_hi "+typ+";", body,
 		`WITH s AS MATERIALIZED (SELECT x.* FROM pgforge_convert.jobs j, LATERAL STEP(j.copied_to, j."interval") x WHERE j.src = `+n.id+`)
-UPDATE pgforge_convert.jobs j SET copied_to = s.upto, rows = j.rows + s.n, phase = CASE WHEN s.upto IS NULL THEN 'index' ELSE 'copy' END FROM s WHERE j.src = `+n.id+`
+UPDATE pgforge_convert.jobs j SET copied_to = s.pgforge_upto, rows = j.rows + s.pgforge_n, phase = CASE WHEN s.pgforge_upto IS NULL THEN 'index' ELSE 'copy' END FROM s WHERE j.src = `+n.id+`
 RETURNING json_build_object('copied_to', coalesce(j.copied_to, ''), 'rows', j.rows, 'phase', j.phase);`) + "COMMIT;\n"
 }
 
@@ -812,15 +918,63 @@ func (n convertNames) dropCapture() string {
 		"DROP FUNCTION IF EXISTS " + n.capture + "();\nDROP FUNCTION IF EXISTS " + n.guard + "();\nDROP TABLE IF EXISTS " + n.log + ";\n"
 }
 
+// swapLocks takes every lock of the exchange at once, before the last changes
+// are applied. Queries lock a view before its tables, so the views come first.
+// Whoever holds one of the others and wants the table makes a deadlock; the
+// short deadlock_timeout makes this side notice it first and try again later.
+func (n convertNames) swapLocks() string {
+	q := "SET LOCAL lock_timeout = '5s';\nSET LOCAL deadlock_timeout = '100ms';\n"
+	for _, v := range n.f.Views {
+		// LOCK TABLE would lock all other tables of the view too.
+		q += "ALTER VIEW " + v.Name + " OWNER TO " + quoteIdent(v.Owner) + ";\nSET LOCAL lock_timeout = '2s';\n"
+	}
+	q += "LOCK TABLE " + n.src + " IN ACCESS EXCLUSIVE MODE;\nSET LOCAL lock_timeout = '2s';\n"
+	var parents []string
+	for _, k := range n.f.ForeignKeys {
+		if !slices.Contains(parents, k.Parent) {
+			parents = append(parents, k.Parent)
+			q += "LOCK TABLE " + k.Parent + " IN ACCESS EXCLUSIVE MODE;\n"
+		}
+	}
+	for k, s := range n.f.Sequences {
+		if !s.Identity {
+			q += "ALTER SEQUENCE " + s.Name + " OWNED BY " + n.dst + "." + quoteIdent(s.Column) + ";\n"
+			continue
+		}
+		// An identity column has its own sequence in each table.
+		q += "SELECT setval(pg_get_serial_sequence(" + quoteLiteral(n.dst) + ", " + quoteLiteral(s.Column) + "), last_value, is_called) FROM " + s.Name + " \\g /dev/null\n" +
+			"ALTER SEQUENCE " + s.Name + " RENAME TO pgforge_old_" + n.id + "_" + strconv.Itoa(k) + ";\n" +
+			doBlock("BEGIN EXECUTE format('ALTER SEQUENCE %s RENAME TO %I', pg_get_serial_sequence("+quoteLiteral(n.dst)+", "+quoteLiteral(s.Column)+"), "+quoteLiteral(s.Short)+"); END")
+	}
+	return q
+}
+
+// convertValidate checks the rows of a converted table against the foreign
+// keys the exchange added. It blocks no reads or writes.
+func convertValidate(r ConvertRequest, f *ConvertFacts) string {
+	rel, _ := relName(r.Schema, r.Table)
+	q := "SET ROLE " + quoteIdent(f.Owner) + ";\n"
+	for _, k := range f.ForeignKeys {
+		if !k.Valid {
+			q += "ALTER TABLE " + rel + " VALIDATE CONSTRAINT " + quoteIdent(k.Name) + ";\n"
+		}
+	}
+	return q
+}
+
 // swap exchanges the tables. The rehearsal runs the same without the rows.
 func (n convertNames) swap(real bool) string {
 	f, q := n.f, ""
 	old := quoteIdent(f.OldName)
 	oldRel := quoteIdent(n.req.Schema) + "." + old
 	if real {
-		q += "BEGIN;\nLOCK TABLE " + n.src + " IN ACCESS EXCLUSIVE MODE;\n"
+		q += "BEGIN;\n"
+	}
+	q += n.swapLocks()
+	if real {
+		q += doBlock("BEGIN IF (SELECT count(*) FROM (SELECT 1 FROM " + n.log + " LIMIT 20001) x) > 20000 THEN RAISE EXCEPTION 'too many changes a moment ago, try again'; END IF; END")
 		a, ret, d, b := n.applyFunc("")
-		q += "SET LOCAL lock_timeout = 0;\n" + n.asOwner(a, ret, d, b, "SELECT STEP();")
+		q += "SET LOCAL statement_timeout = '60s';\n" + n.asOwner(a, ret, d, b, "SELECT STEP();")
 		q += doBlock("BEGIN IF (SELECT " + convertStructure + " FROM pg_class c WHERE c.oid = " + n.id + ") <> " + quoteLiteral(f.Structure) + " THEN RAISE EXCEPTION 'the table changed a moment ago, try again'; END IF; END")
 		if strings.Join(f.Grants, "\n") != f.State.Grants {
 			q += doBlock("DECLARE r record; BEGIN FOR r IN SELECT DISTINCT a.grantee FROM pg_class c, aclexplode(c.relacl) a WHERE c.oid = "+quoteLiteral(n.dst)+"::regclass AND a.grantee <> c.relowner LOOP\n"+
@@ -848,20 +1002,20 @@ func (n convertNames) swap(real bool) string {
 		schema, name := quoteLiteral(n.req.Schema), quoteLiteral(n.req.Table+"_"+n.req.TimeColumn+"_idx")
 		q += doBlock("BEGIN IF to_regclass(format('%I.%I', " + schema + ", left(" + name + ", 63))) IS NULL THEN EXECUTE format('ALTER INDEX %I.pgforge_new_" + n.id + "_time RENAME TO %I', " + schema + ", left(" + name + ", 63)); END IF; END")
 	}
-	for k, s := range f.Sequences {
-		if !s.Identity {
-			q += "ALTER SEQUENCE " + s.Name + " OWNED BY " + n.dst + "." + quoteIdent(s.Column) + ";\n"
-			continue
-		}
-		// An identity column has its own sequence in each table.
-		q += "SELECT setval(pg_get_serial_sequence(" + quoteLiteral(n.dst) + ", " + quoteLiteral(s.Column) + "), last_value, is_called) FROM " + s.Name + " \\g /dev/null\n" +
-			"ALTER SEQUENCE " + s.Name + " RENAME TO pgforge_old_" + n.id + "_" + strconv.Itoa(k) + ";\n" +
-			doBlock("BEGIN EXECUTE format('ALTER SEQUENCE %s RENAME TO %I', pg_get_serial_sequence("+quoteLiteral(n.dst)+", "+quoteLiteral(s.Column)+"), "+quoteLiteral(s.Short)+"); END")
-	}
 	q += "ALTER TABLE " + n.src + " RENAME TO " + old + ";\nALTER TABLE " + n.dst + " RENAME TO " + quoteIdent(n.req.Table) + ";\n" +
 		"COMMENT ON TABLE " + oldRel + " IS " + quoteLiteral(convertMark+". Nothing uses this copy.") + ";\n"
+	// Nothing may act on the old copy: a deleted parent row would fail there or
+	// delete rows of it.
+	for _, k := range f.ForeignKeys {
+		q += "ALTER TABLE " + oldRel + " DROP CONSTRAINT " + quoteIdent(k.Name) + ";\n"
+		def := k.Def
+		if !strings.HasSuffix(def, " NOT VALID") {
+			def += " NOT VALID" // checking the rows now would keep the lock; see validate
+		}
+		q += "ALTER TABLE " + n.src + " DROP CONSTRAINT IF EXISTS " + quoteIdent(k.Name) + ";\nALTER TABLE " + n.src + " ADD CONSTRAINT " + quoteIdent(k.Name) + " " + def + ";\n"
+	}
 	for _, t := range f.Triggers {
-		q += t.Def + ";\n"
+		q += "DROP TRIGGER " + quoteIdent(t.Name) + " ON " + oldRel + ";\n" + t.Def + ";\n"
 		if how := map[string]string{"D": "DISABLE", "R": "ENABLE REPLICA", "A": "ENABLE ALWAYS"}[t.Enabled]; how != "" {
 			q += "ALTER TABLE " + n.src + " " + how + " TRIGGER " + quoteIdent(t.Name) + ";\n"
 		}
@@ -880,9 +1034,12 @@ func (n convertNames) swap(real bool) string {
 }
 
 func convertCancel(n convertNames) string {
-	q := "BEGIN;\n" + n.dropCapture() + "DROP TABLE IF EXISTS " + n.dst + ";\n"
+	q := "BEGIN;\n" + n.dropCapture()
+	if n.f.State.Copy != "" {
+		q += "DROP TABLE " + n.f.State.Copy + ";\n"
+	}
 	if n.req.ToPlain && n.f.Extension != "" {
-		q += "SELECT " + n.f.Extension + ".alter_job(x, scheduled => true) FROM pgforge_convert.jobs, unnest(paused) x WHERE src = " + n.id + " \\g /dev/null\n"
+		q += "SELECT " + n.f.Extension + ".alter_job(x, scheduled => true) FROM pgforge_convert.jobs, unnest(paused) x WHERE src = " + n.id + " AND x IN (SELECT job_id FROM timescaledb_information.jobs) \\g /dev/null\n"
 	}
 	return q + "DELETE FROM pgforge_convert.jobs WHERE src = " + n.id + ";\nCOMMIT;\n"
 }

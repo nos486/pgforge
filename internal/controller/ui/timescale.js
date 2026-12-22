@@ -37,7 +37,7 @@ async function tsJob(db, job, action) {
 let tsData = [];
 
 const twHints = {
-  create_hypertable: "Existing rows are moved into chunks (migrate_data), which locks the table while it runs: do it in a quiet hour.",
+  create_hypertable: "Opens the conversion in the database browser. It shows its effect first and copies the rows while the table stays in use.",
   enable_compression: "Segment by the columns your queries filter on with =; order by the time column, newest first.",
   add_refresh_policy: "The window between start offset and end offset is refreshed on every run.",
 };
@@ -52,18 +52,17 @@ function fillWizard() {
   const keep = $("twTarget").value;
   $("twTarget").replaceChildren(...targets.map(([sc, n]) => { const o = el("option", sc + "." + n); o.value = JSON.stringify([sc, n]); return o; }));
   if ([...$("twTarget").options].some((o) => o.value === keep)) $("twTarget").value = keep;
-  const cand = (db.candidates || []).find((c) => JSON.stringify([c.schema, c.name]) === $("twTarget").value);
-  $("twTime").replaceChildren(...((cand && cand.time_columns) || []).map((c) => { const o = el("option", c); o.value = c; return o; }));
   for (const e of $("tsWizard").querySelectorAll("[data-for]")) e.hidden = !e.dataset.for.split(" ").includes(step);
   $("twHint").textContent = targets.length ? (twHints[step] || "") : "Nothing to choose for this step in " + db.database + ".";
   $("twRun").disabled = targets.length === 0;
+  $("twRun").textContent = step === "create_hypertable" ? "Continue" : "Run on the primary";
 }
 
 function runWizard() {
   const [schema, table] = JSON.parse($("twTarget").value);
+  if ($("twStep").value === "create_hypertable") { brConvertFrom($("twDB").value, schema, table); return; }
   const op = { database: $("twDB").value, op: $("twStep").value, schema, table };
   const v = (id) => $(id).value.trim();
-  if (op.op === "create_hypertable") { op.time_column = $("twTime").value; if (v("twChunk")) op.chunk_interval = v("twChunk"); }
   if (op.op === "enable_compression") { op.segment_by = v("twSeg").split(",").map((x) => x.trim()).filter(Boolean); if (v("twOrder")) op.order_by = v("twOrder"); }
   if (op.op === "add_refresh_policy") { op.start_offset = v("twStart"); op.end_offset = v("twEnd"); op.schedule = v("twEvery"); }
   const label = $("twStep").selectedOptions[0].textContent;
@@ -98,7 +97,7 @@ async function loadTimescale() {
           if (isLate) late++;
           const st = el("span", (j.last_run_status || "not run") + (j.scheduled ? "" : ", paused"), "badge " + (j.last_run_status === "Failed" ? "missing" : j.scheduled ? "ok" : "unmanaged"));
           const acts = el("span");
-          acts.appendChild(actionButton("Run now", () => tsJob(d.database, j, "run")));
+          if (j.scheduled) acts.appendChild(actionButton("Run now", () => tsJob(d.database, j, "run")));
           acts.appendChild(actionButton(j.scheduled ? "Pause" : "Resume", () => tsJob(d.database, j, j.scheduled ? "pause" : "resume")));
           const last = el("span"); last.append(st, " " + when(j.last_run_started_at));
           const next = el("span", when(j.next_start) + (isLate ? " (late)" : ""), isLate ? "warn" : "");

@@ -224,6 +224,9 @@ func TableOpSQL(op TableOp, t tableInfo) (sql string, asOwner bool, err error) {
 		if strings.ContainsRune(op.Comment, 0) || len(op.Comment) > 10000 {
 			return fail("invalid comment")
 		}
+		if strings.HasPrefix(op.Comment, convertMark) || strings.HasPrefix(t.Comment, convertMark) {
+			return fail("this comment marks the old copy of a converted table, which may be deleted; it is not set or changed here")
+		}
 		v := "NULL"
 		if op.Comment != "" {
 			v = quoteLiteral(op.Comment)
@@ -420,7 +423,13 @@ func (o *Ops) StartTableOp(ctx context.Context, op TableOp) (*TableOpRun, error)
 	if err != nil {
 		return nil, err
 	}
-	script := "SET lock_timeout = '5s';\nSET search_path = pg_catalog;\nSET application_name = 'pgforge-browser';\n"
+	// CONCURRENTLY waits for old transactions with a lock that stops nobody.
+	// Giving up there would throw away hours of work.
+	wait := "5s"
+	if strings.Contains(stmt, " CONCURRENTLY ") {
+		wait = "0"
+	}
+	script := "SET lock_timeout = '" + wait + "';\nSET search_path = pg_catalog;\nSET application_name = 'pgforge-browser';\n"
 	if asOwner {
 		script += "SET ROLE " + quoteIdent(t.Owner) + ";\n"
 	}
@@ -428,7 +437,10 @@ func (o *Ops) StartTableOp(ctx context.Context, op TableOp) (*TableOpRun, error)
 
 	return o.startRun(op.Database, script, func(err error) error {
 		if err != nil && op.Op == "create_index" {
-			return errors.Join(err, o.dropInvalidIndex(op))
+			return errors.Join(err, o.dropInvalidIndex(op.Database, op.Schema, indexName(op)))
+		}
+		if err != nil && op.Op == "reindex" {
+			return errors.Join(err, o.dropRebuiltIndex(op))
 		}
 		return err
 	})
@@ -485,21 +497,46 @@ func psqlErr(err error) string {
 
 // dropInvalidIndex removes what a failed CREATE INDEX CONCURRENTLY leaves
 // behind: an index that slows writes down and serves no query.
-func (o *Ops) dropInvalidIndex(op TableOp) error {
-	idx := quoteIdent(op.Schema) + "." + quoteIdent(indexName(op))
+func (o *Ops) dropInvalidIndex(db, schema, name string) error {
+	idx := quoteIdent(schema) + "." + quoteIdent(name)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	out, err := o.psql(ctx, op.Database, `SELECT count(*) FROM pg_catalog.pg_index WHERE indexrelid = pg_catalog.to_regclass(`+quoteLiteral(idx)+`) AND NOT indisvalid`)
+	out, err := o.psql(ctx, db, `SELECT count(*) FROM pg_catalog.pg_index WHERE indexrelid = pg_catalog.to_regclass(`+quoteLiteral(idx)+`) AND NOT indisvalid`)
 	if err != nil {
 		return err
 	}
 	if n, _ := strconv.Atoi(strings.TrimSpace(out)); n == 0 {
 		return nil
 	}
-	if _, err := o.psqlInput(ctx, op.Database, "SET lock_timeout = '30s';\nDROP INDEX CONCURRENTLY "+idx+";\n"); err != nil {
-		return fmt.Errorf("the unfinished index %s is still there, drop it: %w", indexName(op), err)
+	if _, err := o.psqlInput(ctx, db, "SET lock_timeout = '30s';\nDROP INDEX CONCURRENTLY "+idx+";\n"); err != nil {
+		return fmt.Errorf("the unfinished index %s is still there, drop it: %w", name, err)
 	}
 	return nil
+}
+
+// dropRebuiltIndex removes the half-built copy (_ccnew), or the replaced
+// original (_ccold), that a failed REINDEX CONCURRENTLY leaves behind.
+func (o *Ops) dropRebuiltIndex(op TableOp) error {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	rel, err := relName(op.Schema, op.Table)
+	if err != nil {
+		return err
+	}
+	out, err := o.psqlInput(ctx, op.Database, `SET search_path = pg_catalog;
+SELECT coalesce(json_agg(x.relname), '[]') FROM pg_index i JOIN pg_class x ON x.oid = i.indexrelid WHERE i.indrelid = to_regclass(`+quoteLiteral(rel)+`) AND NOT i.indisvalid
+  AND x.relname ~ '_cc(new|old)[0-9]*$' AND (regexp_replace(x.relname, '_cc(new|old)[0-9]*$', '') = `+quoteLiteral(op.Index)+` OR length(x.relname) > 60 AND starts_with(`+quoteLiteral(op.Index)+`, regexp_replace(x.relname, '_cc(new|old)[0-9]*$', '')));`)
+	if err != nil {
+		return err
+	}
+	var left []string
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &left); err != nil {
+		return err
+	}
+	for _, name := range left {
+		err = errors.Join(err, o.dropInvalidIndex(op.Database, op.Schema, name))
+	}
+	return err
 }
 
 // TableOpRun returns the state of an operation.

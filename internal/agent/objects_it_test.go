@@ -129,6 +129,15 @@ func TestTimescaleLive(t *testing.T) {
 			t.Fatal(a, err)
 		}
 	}
+	if err := o.TimescaleJob(ctx, TSJobRequest{Database: "ts", JobID: job, Action: "pause"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.TimescaleJob(ctx, TSJobRequest{Database: "ts", JobID: job, Action: "run"}); err == nil || !strings.Contains(err.Error(), "resume it first") {
+		t.Fatalf("a paused job was run: %v", err)
+	}
+	if err := o.TimescaleJob(ctx, TSJobRequest{Database: "ts", JobID: job, Action: "resume"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := o.TimescaleJob(ctx, TSJobRequest{Database: "ts", JobID: job, Action: "drop"}); err == nil {
 		t.Fatal("unknown action accepted")
 	}
@@ -157,6 +166,13 @@ func TestTimescaleWizardLive(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("wiz not offered as a candidate: %+v", dbs)
+	}
+	hyper := TSOp{Database: "ts", Schema: "public", Table: "wiz", Op: "create_hypertable", TimeColumn: "ts", ChunkInterval: "1 day"}
+	if err := o.TimescaleOp(ctx, hyper); err == nil || !strings.Contains(err.Error(), "has rows") {
+		t.Fatalf("a table with rows was converted under a lock: %v", err)
+	}
+	if _, err := o.psql(ctx, "ts", "TRUNCATE wiz"); err != nil {
+		t.Fatal(err)
 	}
 	for _, op := range []TSOp{
 		{Op: "create_hypertable", TimeColumn: "ts", ChunkInterval: "1 day"},
