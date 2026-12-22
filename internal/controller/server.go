@@ -6,6 +6,7 @@ package controller
 
 import (
 	"context"
+	"crypto/x509"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -60,6 +61,9 @@ type Server struct {
 	CA *ca.CA
 	// ConnectRescue reaches agents whose certificates expired (certs/rescue).
 	ConnectRescue Connector
+	// ServedCert reads the certificate a TLS service presents, also an expired
+	// one; nil skips the check of running services.
+	ServedCert func(ctx context.Context, addr string) (*x509.Certificate, error)
 	// AuditExport ships the audit log to syslog/SIEM; nil disables it.
 	AuditExport *siem.Shipper
 	// Clock replaces time.Now in tests of maintenance windows.

@@ -2,8 +2,11 @@ package controller
 
 import (
 	"context"
+	"crypto/x509"
 	"io"
 	"log/slog"
+	"math/big"
+	"net"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -134,6 +137,37 @@ func TestAutomaticRenewalAndRescue(t *testing.T) {
 	if resp.StatusCode != 409 {
 		t.Fatalf("rescue without expired certificates: %d", resp.StatusCode)
 	}
+	// New files placed over SSH, but Patroni still runs with the old one: the
+	// rescue takes that server and leaves the others alone.
+	stale, _ := c.Server("pg-node3")
+	s.ServedCert = func(_ context.Context, addr string) (*x509.Certificate, error) {
+		end := now.Add(700 * day)
+		if addr == net.JoinHostPort(stale.IP, "8008") {
+			end = time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+		}
+		return &x509.Certificate{NotAfter: end, SerialNumber: big.NewInt(7)}, nil
+	}
+	_, out = req(t, "GET", ts.URL+"/api/v1/clusters/main/certs", nil, nil)
+	if out["auto_renew"].(map[string]any)["rescue_needed"] != true {
+		t.Fatalf("%v", out["auto_renew"])
+	}
+	mu.Lock()
+	log = nil
+	mu.Unlock()
+	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/certs/rescue", nil, map[string]string{"X-PGForge-Reason": "x"})
+	if resp.StatusCode != 202 {
+		t.Fatalf("%d %v", resp.StatusCode, out)
+	}
+	if j := waitJob(t, ts.URL, out["job"].(string)); j["error"] != nil {
+		t.Fatalf("rescue job: %v", j)
+	}
+	mu.Lock()
+	joined = strings.Join(log, "\n")
+	mu.Unlock()
+	if !strings.Contains(joined, "file pg-node3 ") || strings.Contains(joined, "file pg-node1 ") {
+		t.Fatalf("only pg-node3 is stale:\n%s", joined)
+	}
+	s.ServedCert = nil
 	reset("pg-node1", now.Add(-800*day), now.Add(-2*day))
 	if r := s.RenewCerts(ctx, "main"); r.State != "expired" {
 		t.Fatalf("%+v", r)

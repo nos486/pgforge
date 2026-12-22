@@ -86,7 +86,7 @@ func (e *Executor) state(ctx context.Context) (*patroni.Cluster, error) {
 		}
 		last = err
 	}
-	return nil, fmt.Errorf("no Patroni member answers: %w", last)
+	return nil, noMember(last)
 }
 
 func (e *Executor) server(name string) (spec.Server, bool) {
@@ -379,3 +379,12 @@ func (e *Executor) revert(ctx context.Context, why string) error {
 
 // Revert undoes the change (used when the canary restart fails).
 func (e *Executor) Revert(ctx context.Context, why string) error { return e.revert(ctx, why) }
+
+// noMember says that no member answered, and what to do when the reason is
+// one that a person has to solve in the panel.
+func noMember(last error) error {
+	if last != nil && strings.Contains(last.Error(), "certificate has expired") {
+		return fmt.Errorf("the certificates of the cluster have expired: open Access and press Rescue expired certificates (no Patroni member answers: %w)", last)
+	}
+	return fmt.Errorf("no Patroni member answers: %w", last)
+}

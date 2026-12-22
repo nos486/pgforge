@@ -81,8 +81,9 @@ for f in /app/*/config/certs/*.crt; do echo "$f $(openssl x509 -noout -enddate -
    through the entry address, two-year `enddate` everywhere, and `certs.rescue` in the audit log.
    Rescue now answers 409 ("nothing has expired").
 6. Agent that does not answer: repeat steps 1 and 2, then also run `docker stop pgforge-agent` on
-   one node. The rescue reports that node. From the controller host, place its certificates over
-   SSH and run the rescue again:
+   one node. The rescue reports that node; while it holds the shared address, clients stay
+   disconnected. From the controller host, place its certificates over SSH and run the rescue again,
+   which then reloads the services of that node only:
    ```sh
    pgforge bootstrap -f cluster.yaml -server <node> -ca /app/pgforge/data/ca -skip-standards
    ```

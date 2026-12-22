@@ -21,6 +21,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
@@ -374,7 +375,8 @@ func cmdServe(args []string) error {
 			},
 			ConnectRescue: func(c *spec.Cluster) (*orchestrator.Conn, error) {
 				return orchestrator.ConnectRescue(c, root)
-			}}
+			},
+			ServedCert: servedCert}
 		srv.Restart = stop // docker starts it again
 		render.SameController = srv.SameController
 		if *gitopsRepo != "" {
@@ -812,4 +814,25 @@ func split(s string) []string {
 		}
 	}
 	return out
+}
+
+// servedCert reads the certificate that a TLS service presents. Nothing is
+// sent over the connection, so an expired or foreign one is not refused.
+func servedCert(ctx context.Context, addr string) (*x509.Certificate, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	var leaf *x509.Certificate
+	d := tls.Dialer{Config: &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true, // #nosec G402 -- only its dates are read
+		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) (err error) {
+			leaf, err = x509.ParseCertificate(raw[0])
+			return err
+		}}}
+	conn, err := d.DialContext(ctx, "tcp", addr)
+	if err == nil {
+		_ = conn.Close()
+	}
+	if leaf != nil { // a service that asks for a client certificate ends the handshake later
+		return leaf, nil
+	}
+	return nil, err
 }

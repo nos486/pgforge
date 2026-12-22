@@ -266,7 +266,7 @@ func (e *Executor) dcsParameters(ctx context.Context) (map[string]string, map[st
 		}
 		return out, cfg, nil
 	}
-	return nil, nil, fmt.Errorf("no Patroni member answers: %w", last)
+	return nil, nil, noMember(last)
 }
 
 // RevertDrift puts the selected items back to the desired state: the DCS is

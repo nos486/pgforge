@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"slices"
 	"sort"
@@ -262,10 +263,42 @@ func (s *Server) collectCerts(ctx context.Context, c *spec.Cluster, conn *orches
 				d, st := certStatus(ci.NotAfter, ci.IsCA, now)
 				nc.Certs = append(nc.Certs, CertStatus{Node: srv.Name, CertInfo: ci, DaysLeft: d, Status: st})
 			}
+			nc.Certs = append(nc.Certs, s.staleServices(cctx, c, srv, now)...)
 			out[i] = nc
 		}()
 	}
 	wg.Wait()
+	return out
+}
+
+// servedPath marks an expired certificate that a service still presents.
+const servedPath = "running service on port "
+
+// staleServices returns the expired certificates that the Patroni API and
+// HAProxy of a server still present. The files can already be new, as after
+// pgforge bootstrap -skip-standards, which reloads no service.
+func (s *Server) staleServices(ctx context.Context, c *spec.Cluster, srv spec.Server, now time.Time) []CertStatus {
+	if s.ServedCert == nil {
+		return nil
+	}
+	var ports []int
+	if srv.Has(spec.RoleDB) {
+		ports = append(ports, c.Network.Ports.PatroniAPI)
+	}
+	if srv.Has(spec.RoleLB) {
+		ports = append(ports, c.Network.Ports.HAStats)
+	}
+	var out []CertStatus
+	for _, p := range ports {
+		crt, err := s.ServedCert(ctx, net.JoinHostPort(srv.IP, strconv.Itoa(p)))
+		if err != nil || crt.NotAfter.After(now) {
+			continue // a service that is down is not this page's business
+		}
+		d, st := certStatus(crt.NotAfter, false, now)
+		out = append(out, CertStatus{Node: srv.Name, DaysLeft: d, Status: st, CertInfo: agent.CertInfo{
+			Path: servedPath + strconv.Itoa(p), Subject: crt.Subject.CommonName, Issuer: crt.Issuer.CommonName,
+			Serial: crt.SerialNumber.Text(16), NotBefore: crt.NotBefore.UTC(), NotAfter: crt.NotAfter.UTC()}})
+	}
 	return out
 }
 

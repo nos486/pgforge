@@ -294,7 +294,9 @@ func (s *Server) rescueCerts(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
-	_, _, expired, unreachable := renewPlan(s.collectCerts(r.Context(), c, conn), s.now())
+	nodes := s.collectCerts(r.Context(), c, conn)
+	_, _, expired, unreachable := renewPlan(nodes, s.now())
+	targets := staleOnly(nodes, s.now())
 	if len(expired) == 0 {
 		msg := "no certificate has expired: renew with POST .../certs/reissue, which keeps the cluster up"
 		if len(unreachable) > 0 {
@@ -310,11 +312,34 @@ func (s *Server) rescueCerts(w http.ResponseWriter, r *http.Request) {
 		if len(unreachable) > 0 {
 			emit(orchestrator.Event{Stage: "rescue", Status: orchestrator.Skipped, Detail: "unreachable, use pgforge bootstrap -skip-standards over SSH, then rescue again: " + strings.Join(unreachable, "; ")})
 		}
-		x := &orchestrator.CertReissue{Cluster: c, Nodes: conn.Nodes, Probe: conn.Probe, CA: s.CA, Patroni: api, Options: s.ApplyOptions, OnEvent: emit}
+		x := &orchestrator.CertReissue{Cluster: c, Nodes: conn.Nodes, Probe: conn.Probe, CA: s.CA, Patroni: api, Targets: targets, Options: s.ApplyOptions, OnEvent: emit}
 		err := x.Rescue(ctx)
 		_ = s.Store.Audit(ctx, who, "certs.rescue", c.Name, fmt.Sprintf("%s (result: %v)", reason, errOrOK(err)))
 		return "", err
 	})
+}
+
+// staleOnly returns the servers to rescue when every certificate file is valid
+// and only running services still use an old one: the servers that were given
+// new files over SSH. It returns nil, which means every server, otherwise.
+func staleOnly(nodes []NodeCerts, now time.Time) []string {
+	var out []string
+	for _, nc := range nodes {
+		stale := false
+		for _, c := range nc.Certs {
+			if c.IsCA || c.NotAfter.After(now) {
+				continue
+			}
+			if !strings.HasPrefix(c.Path, servedPath) {
+				return nil
+			}
+			stale = true
+		}
+		if stale {
+			out = append(out, nc.Node)
+		}
+	}
+	return out
 }
 
 func errOrOK(err error) string {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -155,6 +156,9 @@ func (x *CertReissue) Rescue(ctx context.Context) error {
 	}
 	var written []done
 	for _, s := range x.Cluster.Servers {
+		if len(x.Targets) > 0 && !slices.Contains(x.Targets, s.Name) {
+			continue
+		}
 		files, issued, err := x.write(ctx, r, s)
 		if err != nil {
 			errs = append(errs, err)
