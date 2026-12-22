@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -193,4 +194,28 @@ func toStrings(v any) []string {
 		}
 	}
 	return out
+}
+
+// The first setup rolls a version out like an Apply does: the overview must
+// not call the new cluster "not applied", also after a later job stored the
+// next version. There is nothing before it to compare with.
+func TestSetupCountsAsApplied(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	s := &Server{Store: st}
+	ctx := context.Background()
+	now := time.Now().UTC()
+	s.recordApply(Job{ID: "j1", Kind: "setup", Cluster: "main", Version: 1, Started: now}, now, nil)
+	a, err := st.GetApply(ctx, "main", "j1")
+	if err != nil || a.Status != store.ReportSkipped {
+		t.Fatalf("status %q, err %v", a.Status, err)
+	}
+	s.linkApplied(storedVersions{{"main", 1, 2}})
+	applied, _, err := st.LatestApplies(ctx)
+	if err != nil || applied["main"].Version != 2 {
+		t.Fatalf("applied %+v, err %v", applied, err)
+	}
 }

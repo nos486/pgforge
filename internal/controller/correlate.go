@@ -41,13 +41,16 @@ type seriesNode interface {
 // recordApply stores a finished job as an annotation (and a pending report
 // when it succeeded).
 func (s *Server) recordApply(j Job, finished time.Time, err error) {
-	if !correlatedKinds[j.Kind] {
+	if !correlatedKinds[j.Kind] && j.Kind != "setup" {
 		return
 	}
 	a := store.Apply{Job: j.ID, Cluster: j.Cluster, Version: j.Version, Kind: j.Kind, Actor: j.Actor, Reason: j.Reason,
 		Started: j.Started, Finished: finished, OK: err == nil}
 	if err != nil {
 		a.Error = err.Error()
+	}
+	if j.Kind == "setup" { // the version is applied, but there is no "before" to compare
+		a.Status = store.ReportSkipped
 	}
 	if e := s.Store.AddApply(context.Background(), a); e != nil && s.Log != nil {
 		s.Log.Warn("could not record the apply for metric correlation", "cluster", j.Cluster, "job", j.ID, "err", e)

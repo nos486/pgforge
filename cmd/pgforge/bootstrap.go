@@ -24,6 +24,16 @@ import (
 	"github.com/nos486/pgforge/internal/sshx"
 )
 
+// hostPackages is where the offline installation keeps the packages; empty
+// on other machines.
+func hostPackages() string {
+	dir := filepath.Join(filepath.Dir(controllerData), "packages")
+	if _, err := os.Stat(dir); err != nil {
+		return ""
+	}
+	return dir
+}
+
 // cmdBootstrap prepares servers over SSH: doctor, Standards step, certificates,
 // agent (plan §5, §5c, §1b.3). Host key fingerprints are pinned by
 // address in <ca-dir>/hostkeys.json on first contact.
@@ -39,6 +49,7 @@ func cmdBootstrap(args []string) error {
 	pull := fs.Bool("pull", true, "pull the agent image from the registry")
 	skipStd := fs.Bool("skip-standards", false, "do not touch host settings")
 	newHost := fs.Bool("new-host-key", false, "the server is a new or reinstalled machine: record its SSH host key again")
+	packages := fs.String("packages", hostPackages(), "directory with the bundle's packages for Docker and the base tools; missing ones are installed from it")
 	asJSON := fs.Bool("json", false, "print results as JSON")
 	fs.Parse(args)
 	defer keepOwner(*caDir)()
@@ -108,7 +119,7 @@ func cmdBootstrap(args []string) error {
 		}
 		res, err := bootstrap.Run(ctx, bootstrap.Options{
 			Cluster: c, Server: s, CA: root, Compat: cf, Remote: cl,
-			Force: *force, PullImage: *pull, SkipStandards: *skipStd,
+			Force: *force, PullImage: *pull, SkipStandards: *skipStd, Packages: *packages,
 			SaveImage: func(ctx context.Context, ref string) ([]byte, error) {
 				return exec.CommandContext(ctx, "docker", "save", ref).Output()
 			},

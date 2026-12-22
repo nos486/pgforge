@@ -115,12 +115,12 @@ panel shows that server as not answering. Prepare it once for every cluster, on
 the controller server as root:
 
 ```sh
-export PGFORGE_TOKEN=$(cat /app/pgforge/data/admin.token)
-pgforge export -server https://127.0.0.1 -cacert /app/pgforge/data/ca/ca.crt -cluster main -o main.yaml
-pgforge bootstrap -f main.yaml -ca /app/pgforge/data/ca -server CONTROLLER_NAME -ssh-key KEY -new-host-key
+pgforge export -cluster main -o main.yaml
+pgforge bootstrap -f main.yaml -ca /app/pgforge/data/ca -server CONTROLLER_NAME -ssh-user USER -ssh-key KEY -new-host-key
 ```
 
-Then apply the cluster in the panel.
+`USER` logs in to the controller server itself with `KEY` and needs passwordless sudo unless it is
+root. Missing base tools are installed from the packages that came with PGForge. Then apply the cluster in the panel.
 
 ### Another address
 
