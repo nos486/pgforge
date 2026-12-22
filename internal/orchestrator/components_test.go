@@ -262,3 +262,23 @@ func TestDCSPatchAndRWParse(t *testing.T) {
 		t.Fatalf("%v", keys)
 	}
 }
+
+func TestApplyNamesParametersItDoesNotChange(t *testing.T) {
+	w := newWorld(t)
+	params, err := render.ClusterParameters(w.c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := map[string]any{}
+	for k, v := range params {
+		live[k] = v
+	}
+	cfg := map[string]any{"postgresql": map[string]any{"parameters": live}}
+	if got := pendingParameters(w.c, cfg); got != "" {
+		t.Fatalf("nothing differs, got %q", got)
+	}
+	live["max_slot_wal_keep_size"] = "1GB"
+	if got := pendingParameters(w.c, cfg); !strings.Contains(got, "max_slot_wal_keep_size is 1GB, the spec says "+params["max_slot_wal_keep_size"]) {
+		t.Fatalf("got %q", got)
+	}
+}
