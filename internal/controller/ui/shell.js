@@ -82,7 +82,6 @@ function showRoute() {
   $("pageTitle").textContent = route.scope === "c" ? route.cluster + " · " + PAGES[key] : PAGES[key];
   $("clusterVer").hidden = route.scope !== "c";
   document.title = $("pageTitle").textContent + " · PGForge";
-  applyAccess();
   window.scrollTo(0, 0);
 }
 
@@ -104,14 +103,15 @@ new MutationObserver(() => {
   if ($("planOut").children.length && $("planOut").offsetParent === null && cluster) go("c:config", "Parameters");
 }).observe($("planOut"), { childList: true });
 
-// ---- simple and detailed view, explanations, access --------------------------
+// ---- simple and detailed view, explanations --------------------------------
 // One pattern for every page:
 //   data-detail  on a section, a row, a tab or a menu entry: shown only in the
 //                detailed view. A page whose menu entry is detail still opens
 //                by link or from the palette.
 //   class="help" on a paragraph under a heading: the plain explanation of that
 //                section, shown while Explanations is on.
-//   data-can     on anything: shown only when can(permission, cluster) allows it.
+//   data-need    on anything: shown only to a session with that permission on
+//                the open cluster (access.js sets the body classes).
 
 function setView(v) {
   localStorage.setItem("pgforge.view", v);
@@ -132,15 +132,6 @@ function setHelp(on) {
 }
 $("helpBtn").addEventListener("click", () => setHelp(document.body.classList.contains("nohelp")));
 setHelp(localStorage.getItem("pgforge.help") !== "off");
-
-// applyAccess hides what the session may not use. can() of auth.js gets the
-// permission and the open cluster, so access can differ per cluster.
-function applyAccess() {
-  if (typeof can !== "function") return;
-  const name = route.scope === "c" ? route.cluster : "";
-  for (const n of document.querySelectorAll("[data-can]")) n.classList.toggle("denied", !can(n.dataset.can, name));
-}
-new MutationObserver(applyAccess).observe($("whoami"), { childList: true, characterData: true, subtree: true });
 
 // ---- toasts and the job pill -------------------------------------------------
 
