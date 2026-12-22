@@ -1086,19 +1086,19 @@ func (m *Membership) waitSync(ctx context.Context, old string) {
 	deadline := time.Now().Add(wait)
 	for time.Now().Before(deadline) {
 		if cl, _, err := m.patroniCluster(ctx, m.cur, ""); err == nil {
-			others, ready := 0, false
+			others, ready, back := 0, false, false
 			for _, mem := range cl.Members {
 				if s, ok := m.Cluster.Server(mem.Name); mem.IsLeader() || ok && s.WeakNetwork {
 					continue
 				}
 				if mem.Name == old {
-					ready = ready || others == 0 && mem.State == "streaming" && len(cl.Members) == 2
+					back = mem.State == "streaming"
 					continue
 				}
 				others++
 				ready = ready || mem.State == "streaming" && (mem.Role == "sync_standby" || mem.Role == "quorum_standby")
 			}
-			if ready {
+			if ready || others == 0 && back { // without another strong server, old itself is the only one
 				return
 			}
 		}
