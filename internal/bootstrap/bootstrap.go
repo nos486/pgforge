@@ -73,6 +73,11 @@ type Result struct {
 	OK     bool          `json:"ok"`
 }
 
+// fixedByStandards are the doctor checks the Standards step repairs by
+// itself: it points chrony at the controller, and loads the kernel modules
+// and the watchdog (it fails if they cannot be loaded).
+var fixedByStandards = map[string]bool{"time.skew": true, "kernel.modules": true, "kernel.watchdog": true}
+
 // ErrNotReady is returned when required prerequisites fail and Force is off.
 var ErrNotReady = errors.New("bootstrap: server is not ready; fix the failed prerequisites or rerun with force")
 
@@ -106,8 +111,8 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 		})
 		var failed []string
 		for _, ch := range res.Report.Checks {
-			if ch.ID == "time.skew" && !o.SkipStandards {
-				continue // the Standards step points chrony at the controller
+			if !o.SkipStandards && fixedByStandards[ch.ID] {
+				continue
 			}
 			if ch.Required && ch.Status == doctor.Fail {
 				failed = append(failed, ch.ID)

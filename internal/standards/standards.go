@@ -115,6 +115,24 @@ WantedBy=basic.target
 	mods := []string{"overlay", "br_netfilter"}
 	if s.Has(spec.RoleDB) && c.Replication.Watchdog != "off" {
 		mods = append(mods, "softdog")
+		// Ubuntu puts softdog on the blacklist, so modules-load.d skips it at
+		// boot; without /dev/watchdog Docker does not start postgres. An
+		// explicit modprobe is not subject to the blacklist.
+		add("/etc/systemd/system/pgforge-watchdog.service", 0o644, `# Rendered by PGForge (plan §5.2): the watchdog device before Docker starts postgres.
+[Unit]
+Description=PGForge: watchdog device for Patroni
+DefaultDependencies=no
+After=systemd-udevd.service systemd-modules-load.service
+Before=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c '[ -e /dev/watchdog ] || modprobe softdog; udevadm settle --timeout=10'
+RemainAfterExit=yes
+
+[Install]
+WantedBy=basic.target
+`)
 		add("/etc/udev/rules.d/90-pgforge-watchdog.rules", 0o644, "# Rendered by PGForge (plan §5.2): Patroni (uid 999) owns the watchdog.\nKERNEL==\"watchdog\", OWNER=\"999\", GROUP=\"999\", MODE=\"0660\"\n")
 	}
 	add("/etc/modules-load.d/pgforge.conf", 0o644, "# Rendered by PGForge (plan §5.2).\n"+strings.Join(mods, "\n")+"\n")
@@ -306,6 +324,7 @@ func ApplyScript(c *spec.Cluster, h Host) string {
 	b.WriteString("modprobe -a $(grep -v '^#' /etc/modules-load.d/pgforge.conf)\n")
 	b.WriteString("sysctl --system >/dev/null\n")
 	b.WriteString("systemctl daemon-reload\nsystemctl enable --now pgforge-thp.service\n")
+	b.WriteString("[ ! -f /etc/systemd/system/pgforge-watchdog.service ] || systemctl enable --now pgforge-watchdog.service\n")
 	b.WriteString("udevadm control --reload-rules && udevadm trigger --subsystem-match=misc || true\n")
 	b.WriteString("systemctl restart systemd-journald\n")
 
