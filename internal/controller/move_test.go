@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/nos486/pgforge/internal/agent"
 	"github.com/nos486/pgforge/internal/migrate"
 	"github.com/nos486/pgforge/internal/orchestrator"
@@ -208,6 +210,110 @@ func TestMoveSettlesCopy(t *testing.T) {
 		if failed := strings.Contains(strings.Join(m.Notes, " "), "disk full"); failed != (st.Error != "") || m.Notes[0] != "a" {
 			t.Errorf("notes: %q", m.Notes)
 		}
+	}
+}
+
+// The databases of a cluster that became a DR standby site are at its primary
+// site. A move ends there, and the shared address says what to do.
+func TestMoveAndEntryAfterDR(t *testing.T) {
+	s, url, f := moveWorld(t)
+	ctx := context.Background()
+	reason := map[string]string{"X-PGForge-Reason": "test"}
+	b, _ := os.ReadFile("../../examples/standard.yaml")
+	if resp, out := req(t, "PUT", url+"/api/v1/clusters/third", []byte(ownServers(string(b), "third", 2)), map[string]string{"X-PGForge-Reason": "test", "If-Match": "0"}); resp.StatusCode != 200 {
+		t.Fatal(out)
+	}
+	m := &dbMove{Database: "app", From: "main", To: "second", Phase: moveCopy, By: "t"}
+	if err := s.putMove(ctx, "main", "app", m); err != nil {
+		t.Fatal(err)
+	}
+	if x, err := s.moveOn(ctx, "second", "third"); err != nil || x == nil {
+		t.Errorf("the move is not seen: %v %v", x, err)
+	}
+	if x, _ := s.moveOn(ctx, "third"); x != nil {
+		t.Error("another cluster is held up by the move")
+	}
+	do := func(body string) (int, string) {
+		resp, out := req(t, "POST", url+"/api/v1/clusters/main/moves/app", []byte(body), reason)
+		if resp.StatusCode == 202 {
+			if j := waitJob(t, url, out["job"].(string)); j["error"] != nil {
+				t.Fatalf("job: %v", j)
+			}
+		}
+		return resp.StatusCode, stringify(out)
+	}
+	if code, out := do(`{"action":"abandon"}`); code != 409 {
+		t.Errorf("a move that works was abandoned: %d %s", code, out)
+	}
+
+	// A DR operation made "main", the home and the source, a standby.
+	standby := func(name, primary string) {
+		t.Helper()
+		row, _ := s.Store.GetCluster(ctx, name)
+		c, _ := s.loadSpec(ctx, name)
+		p, _ := s.loadSpec(ctx, primary)
+		c = asStandbySite(c, p)
+		c.Network.MoveReaders = []string{"10.9.9.9"}
+		text, _ := yaml.Marshal(c)
+		if _, err := s.Store.PutCluster(ctx, name, string(text), row.Version, "t", "t"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	standby("main", "third")
+	h, _ := s.loadSpec(ctx, "main")
+	for _, x := range h.Validate() {
+		if x.Rule == "entry" && x.Severity == spec.Blocker {
+			t.Errorf("the site cannot be applied any more: %s", x.Message)
+		}
+	}
+	if err := s.resumeMoveCopy(ctx, "main", m); err != nil || !m.Stopped || !strings.Contains(m.Error, "main is a DR standby site") {
+		t.Errorf("%+v %v", m, err)
+	}
+	if _, err := s.checkMove(ctx, "main", "other", "second"); err == nil || !strings.Contains(err.Error(), "read-only") {
+		t.Errorf("a move from a standby site: %v", err)
+	}
+
+	// It was in the middle of the switch: the lock went along to the new site.
+	m.Phase = moveSwitch
+	_ = s.putMove(ctx, "main", "app", m)
+	f.status = &pgmigrate.Status{Phase: pgmigrate.PhaseSwitched}
+	*f.log = nil
+	if code, out := do(`{"action":"abandon"}`); code != 202 {
+		t.Fatal(code, out)
+	}
+	if got := strings.Join(*f.log, " "); got != "copy-stop copy-forget unlock close" {
+		t.Errorf("undone: %s", got)
+	}
+	if all, _ := s.moves(ctx, "main"); len(all) != 0 {
+		t.Errorf("the move is still there: %v", all)
+	}
+	if h, _ = s.loadSpec(ctx, "main"); len(h.Network.MoveReaders) != 0 || len(h.Entry.Routes) != 0 {
+		t.Errorf("%+v %+v", h.Network.MoveReaders, h.Entry)
+	}
+
+	// The home keeps its address; its own databases can go to the new site.
+	body := `{"enabled":true,"routes":[{"database":"app","cluster":"third"}]}`
+	if resp, out := req(t, "PUT", url+"/api/v1/clusters/main/entry", []byte(body), reason); resp.StatusCode != 200 {
+		t.Errorf("%d %v", resp.StatusCode, out)
+	}
+	h, _ = s.loadSpec(ctx, "main")
+	if err := s.syncEntry(ctx, h, func(orchestrator.Event) {}); err != nil {
+		t.Errorf("a standby home: %v", err)
+	}
+	third, _ := s.loadSpec(ctx, "third")
+	if todo := s.afterRoleChange(ctx, third, "x"); len(todo) != 1 || strings.Contains(todo[0], "main") {
+		t.Errorf("%q", todo)
+	}
+	standby("third", "second")
+	if err := s.syncEntry(ctx, h, func(orchestrator.Event) {}); err != nil {
+		t.Errorf("a route to a standby site fails every apply: %v", err)
+	}
+	// Turned on anew it would have no writable database of its own.
+	if resp, _ := req(t, "PUT", url+"/api/v1/clusters/third/entry", []byte(`{"enabled":true,"routes":[]}`), reason); resp.StatusCode != 422 {
+		t.Errorf("on at a standby site: %d", resp.StatusCode)
+	}
+	if !servesOther(&spec.Cluster{Name: "x"}, third) || servesOther(h, third) || servesOther(h, h) {
+		t.Error("servesOther")
 	}
 }
 

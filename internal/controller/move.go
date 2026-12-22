@@ -168,6 +168,9 @@ func (s *Server) moveSpecs(ctx context.Context, home string, m *dbMove) (h, from
 }
 
 func (s *Server) moveAgent(ctx context.Context, c *spec.Cluster) (moveNode, error) {
+	if c.IsStandbyCluster() {
+		return nil, fmt.Errorf("cluster %s is a DR standby site now, so it cannot take part in a move", c.Name)
+	}
 	name, n, _, err := s.primaryNode(ctx, c)
 	if err != nil {
 		return nil, fmt.Errorf("cluster %s: %w", c.Name, err)
@@ -177,6 +180,16 @@ func (s *Server) moveAgent(ctx context.Context, c *spec.Cluster) (moveNode, erro
 		return nil, fmt.Errorf("the agent of %s cannot move a database; upgrade it", name)
 	}
 	return x, nil
+}
+
+// actingAgent is moveAgent for what must be undone where the databases of c
+// are now, also after a DR operation.
+func (s *Server) actingAgent(ctx context.Context, c *spec.Cluster) (moveNode, error) {
+	c, err := s.actingPrimary(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	return s.moveAgent(ctx, c)
 }
 
 // moveSourceConn is how the target reads the source: any database server of
@@ -265,6 +278,11 @@ func (s *Server) checkMove(ctx context.Context, home, database, to string) (*mov
 	dst, err := s.moveSide(ctx, to)
 	if err != nil {
 		return nil, err
+	}
+	for _, x := range []moveSide{from, dst} {
+		if x.c.IsStandbyCluster() {
+			return nil, fmt.Errorf("cluster %s is a DR standby site and read-only", x.c.Name)
+		}
 	}
 	if to != home {
 		if why := cannotServe(h.c, dst.c); why != "" {
@@ -800,7 +818,7 @@ func (r *moveRun) reopen(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	sn, err := r.s.moveAgent(ctx, from)
+	sn, err := r.s.actingAgent(ctx, from)
 	if err != nil {
 		return err
 	}
@@ -1113,10 +1131,103 @@ func (r *moveRun) cancel(ctx context.Context) error {
 	return s.putMove(ctx, r.home, m.Database, nil)
 }
 
+// lostCluster says why a move cannot go on nor be cancelled, or nothing.
+func (s *Server) lostCluster(ctx context.Context, m *dbMove) string {
+	for _, name := range []string{m.From, m.To} {
+		c, err := s.loadSpec(ctx, name)
+		if err == nil {
+			_, err = s.moveAgent(ctx, c)
+		}
+		if err != nil {
+			return err.Error()
+		}
+	}
+	return ""
+}
+
+// abandon ends a move that lost one of its clusters. It undoes what it can
+// reach and names the rest. The shared address stays as it is.
+func (r *moveRun) abandon(ctx context.Context) error {
+	s, m := r.s, r.m
+	h, from, to, err := s.moveSpecs(ctx, r.home, m)
+	if err != nil {
+		return err
+	}
+	// The route is stored before any load balancer gets it.
+	routed := m.Phase == moveFinish || m.Phase == moveRoute && entryRouteOf(h, m.Database).Cluster == m.To
+	locked := m.Phase == moveSwitch || m.Phase == moveRoute && !routed
+	try := func(stage string, err error) {
+		if err != nil {
+			r.event(orchestrator.Failed, stage, "left to do by hand: %v", err)
+		} else {
+			r.event(orchestrator.OK, stage, "")
+		}
+	}
+	// The copy first: it must not follow a database that is written again.
+	forget := func() error {
+		dn, err := s.actingAgent(ctx, to)
+		if err != nil {
+			return err
+		}
+		st, err := dn.MigrationCopyStatus(ctx, m.Database)
+		if err != nil || st == nil {
+			return err
+		}
+		for _, a := range []string{"stop", "forget"} {
+			if err := dn.MigrationCopyAction(ctx, agent.MigrationAction{Database: m.Database, Action: a}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	try("copy", forget())
+	sn, err := s.actingAgent(ctx, from)
+	if locked {
+		uerr := err
+		if uerr == nil {
+			uerr = sn.MoveSource(ctx, agent.MoveSourceRequest{Database: m.Database, Action: "unlock"})
+		}
+		try("unlock", uerr)
+	}
+	if err == nil {
+		err = sn.MoveSource(ctx, agent.MoveSourceRequest{Database: m.Database, Action: "close"})
+	}
+	if err == nil {
+		err = s.Store.DeleteSecret(ctx, m.From, moveSecret)
+	}
+	try("role", err)
+	if m.Phase == moveSwitch || m.Phase == moveRoute {
+		try("resume", r.resume(ctx, h))
+	}
+	// Stored only: the servers may be gone. The next Apply brings it there.
+	side, err := s.moveSide(ctx, m.From)
+	if err == nil && len(side.c.Network.MoveReaders) > 0 {
+		side.c.Network.MoveReaders = nil
+		var text []byte
+		if text, err = yaml.Marshal(side.c); err == nil {
+			_, err = s.Store.PutCluster(ctx, m.From, string(text), side.version, r.who, "the move of database "+m.Database+" was abandoned: "+r.reason)
+		}
+	}
+	try("access", err)
+	if err := s.putMove(ctx, r.home, m.Database, nil); err != nil {
+		return err
+	}
+	if routed {
+		r.event(orchestrator.OK, "next", "the application was on cluster %s already. The copy on %s has the rows from before the switch only and refuses connections; drop it when you do not need it", m.To, m.From)
+	} else {
+		r.event(orchestrator.OK, "next", "the application stays on cluster %s. Drop the unfinished copy of %s on cluster %s before you use that name there", m.From, m.Database, m.To)
+	}
+	r.event(orchestrator.OK, "next", "send databases of a DR standby site to its primary site and save the shared address, then apply the clusters")
+	return nil
+}
+
 // dropOld drops the locked copy on the old cluster.
 func (r *moveRun) dropOld(ctx context.Context) error {
 	from, err := r.s.loadSpec(ctx, r.m.From)
 	if err != nil {
+		return err
+	}
+	if from, err = r.s.actingPrimary(ctx, from); err != nil {
 		return err
 	}
 	_, n, _, err := r.s.primaryObjects(ctx, from)
@@ -1234,6 +1345,16 @@ func (s *Server) resumeMoveCopy(ctx context.Context, home string, m *dbMove) err
 	if err != nil {
 		return err
 	}
+	from, err := s.loadSpec(ctx, m.From)
+	if err != nil {
+		return err
+	}
+	for _, c := range []*spec.Cluster{from, to} {
+		if c.IsStandbyCluster() {
+			m.Stopped, m.Error = true, "cluster "+c.Name+" is a DR standby site now, so this move cannot go on. Abandon it"
+			return s.putMove(ctx, home, m.Database, m)
+		}
+	}
 	n, err := s.moveAgent(ctx, to)
 	if err != nil {
 		return err
@@ -1261,6 +1382,8 @@ type moveView struct {
 	*dbMove
 	Running bool              `json:"running"` // a job works on it
 	Copy    *pgmigrate.Status `json:"copy,omitempty"`
+	// Lost says which cluster of the move does not work.
+	Lost string `json:"lost,omitempty"`
 }
 
 func (s *Server) seesMove(r *http.Request, home string, m *dbMove) bool {
@@ -1295,6 +1418,11 @@ func (s *Server) getMoves(w http.ResponseWriter, r *http.Request) {
 					v.Copy, _ = n.MigrationCopyStatus(ctx, db)
 				}
 			}
+			cancel()
+		}
+		if m.active() && !v.Running {
+			ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+			v.Lost = s.lostCluster(ctx, m)
 			cancel()
 		}
 		out = append(out, v)
@@ -1393,7 +1521,7 @@ func (s *Server) postMove(w http.ResponseWriter, r *http.Request) {
 
 // moveAction is the body of POST .../moves/{database}.
 type moveAction struct {
-	Action string `json:"action"` // switch, stop, continue, cancel or drop_old
+	Action string `json:"action"` // switch, stop, continue, cancel, abandon or drop_old
 	// MaxPauseSeconds is how long the application may wait (default 60).
 	MaxPauseSeconds int `json:"max_pause_seconds"`
 	// WaitSeconds is how long open transactions may take (default 20).
@@ -1509,6 +1637,16 @@ func (s *Server) postMoveAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.moveJob(w, r, c.Name, m, "cancel", reason, func(ctx context.Context, run *moveRun) error { return run.cancel(ctx) }, nil)
+	case "abandon":
+		if m.Phase == moveDone {
+			wrong()
+			return
+		}
+		if s.lostCluster(r.Context(), m) == "" {
+			writeErr(w, http.StatusConflict, errors.New("both clusters of the move work: finish it, or cancel it before the switch"))
+			return
+		}
+		s.moveJob(w, r, c.Name, m, "abandon", reason, func(ctx context.Context, run *moveRun) error { return run.abandon(ctx) }, nil)
 	case "drop_old":
 		if m.Phase != moveDone {
 			wrong()
@@ -1520,6 +1658,6 @@ func (s *Server) postMoveAction(w http.ResponseWriter, r *http.Request) {
 		}
 		s.moveJob(w, r, c.Name, m, "drop-old", reason, func(ctx context.Context, run *moveRun) error { return run.dropOld(ctx) }, nil)
 	default:
-		writeErr(w, http.StatusBadRequest, errors.New("action must be switch, stop, continue, cancel or drop_old"))
+		writeErr(w, http.StatusBadRequest, errors.New("action must be switch, stop, continue, cancel, abandon or drop_old"))
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -258,6 +259,44 @@ func asStandbySite(old, primary *spec.Cluster) *spec.Cluster {
 	return &c
 }
 
+// moveOn is a move that needs one of the clusters, or nil.
+func (s *Server) moveOn(ctx context.Context, clusters ...string) (*dbMove, error) {
+	rows, err := s.Store.ListClusters(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		m, err := s.activeMove(ctx, row.Name)
+		if err != nil {
+			return nil, err
+		}
+		if m != nil && (slices.Contains(clusters, row.Name) || slices.Contains(clusters, m.From) || slices.Contains(clusters, m.To)) {
+			return m, nil
+		}
+	}
+	return nil, nil
+}
+
+func moveInTheWay(m *dbMove) string {
+	return "database " + m.Database + " is moving to another cluster (Write distribution): finish, cancel or abandon that move first"
+}
+
+// afterRoleChange is what the operator has to do when primary site next takes
+// over from old: the shared address and a move do not follow by themselves.
+func (s *Server) afterRoleChange(ctx context.Context, old *spec.Cluster, next string) []string {
+	var out []string
+	switch {
+	case old.Entry.Enabled:
+		out = append(out, "the shared address stays on "+old.Name+": while that site works, send its own databases to "+next+" (Write distribution, Shared address); if the site is lost, turn it off there and on at "+next)
+	case len(old.Network.EntrySources) > 0:
+		out = append(out, "a shared address leads to "+old.Name+", which cannot take writes then: send those databases to "+next+" (Write distribution, Shared address)")
+	}
+	if m, err := s.moveOn(ctx, old.Name); err == nil && m != nil {
+		out = append(out, "database "+m.Database+" was moving to another cluster: abandon that move (Write distribution)")
+	}
+	return out
+}
+
 // ---- promote -----------------------------------------------------------------
 
 type drPromoteBody struct {
@@ -348,13 +387,18 @@ func (s *Server) drPromote(w http.ResponseWriter, r *http.Request) {
 	steps = append(steps, "remove standby_cluster from "+name+"'s DCS: its standby_leader is promoted",
 		"store "+name+" as a primary site with the permanent slot for "+pname,
 		"write "+name+"'s files, create its stanza and start a full backup")
+	after := func() []string { return nil } // what is left to do with the shared address and a move
+	if perr == nil {
+		after = func() []string { return s.afterRoleChange(ctx, psc.c, name) }
+		steps = append(steps, after()...)
+	}
 	if r.URL.Query().Get("dry_run") == "1" {
 		writeJSON(w, http.StatusOK, map[string]any{"dry_run": true, "primary_reachable": alive, "primary_running": alivePrimary,
 			"lag": lag, "steps": steps, "checklist": promoteChecklist})
 		return
 	}
-	who := actor(r)
-	s.startJob(w, r, "dr-promote", name, dsc.version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+	who, todo := actor(r), after()
+	s.startJobOn(w, r, []string{name, pname}, "dr-promote", name, dsc.version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		ev := evFunc(emit)
 		withEmit(dsc, emit)
 		fail := func(stage string, err error) (string, error) {
@@ -426,6 +470,9 @@ func (s *Server) drPromote(w http.ResponseWriter, r *http.Request) {
 		e.At = time.Now().UTC().Format(time.RFC3339)
 		s.addDREvent(context.Background(), name, who, e)
 		s.addDREvent(context.Background(), pname, who, e)
+		for _, n := range todo {
+			ev("next", "", orchestrator.OK, "%s", n)
+		}
 		ev("next", "", orchestrator.OK, "redirect clients to %s; Apply %s (firewall and certificates for the old site); run Failback on %s before any of its servers starts", name, name, pname)
 		return m.Name, nil
 	})
@@ -692,6 +739,13 @@ func (s *Server) drFailback(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, fmt.Errorf("%s still runs a primary (%s); for two healthy sites use a planned switchover", osc.c.Name, m.Name))
 		return
 	}
+	if m, err := s.moveOn(ctx, osc.c.Name); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	} else if m != nil {
+		writeErr(w, http.StatusConflict, errors.New(moveInTheWay(m)))
+		return
+	}
 	next := asStandbySite(osc.c, np)
 	fs := drFindings(next, np)
 	for _, f := range append(s.report(r.Context(), next).Findings, fs...) {
@@ -759,6 +813,11 @@ type switchResult struct {
 // primary site p to its DR site d.
 func (s *Server) switchChecks(ctx context.Context, d, p *siteCtx, maxLag int64) (*DRLag, []string) {
 	var probs []string
+	if m, err := s.moveOn(ctx, d.c.Name, p.c.Name); err != nil {
+		probs = append(probs, "moves: "+err.Error())
+	} else if m != nil {
+		probs = append(probs, moveInTheWay(m))
+	}
 	if !d.c.IsStandbyCluster() || d.c.DR.StandbyOf.Cluster != p.c.Name {
 		return nil, []string{d.c.Name + " is not a DR site of " + p.c.Name}
 	}
@@ -974,22 +1033,26 @@ func (s *Server) drSwitchover(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "the planned switchover cannot start", "problems": probs, "lag": lag})
 		return
 	}
+	todo := s.afterRoleChange(ctx, p.c, name)
 	if r.URL.Query().Get("dry_run") == "1" {
-		writeJSON(w, http.StatusOK, map[string]any{"dry_run": true, "lag": lag, "steps": []string{
+		writeJSON(w, http.StatusOK, map[string]any{"dry_run": true, "lag": lag, "steps": append([]string{
 			"create the permanent slot on " + name,
 			"demote " + p.c.Name + " to a standby cluster of " + name + " (writes stop here)",
 			"wait until " + name + " has received " + p.c.Name + "'s last WAL (otherwise undo)",
 			"promote " + name + "; " + p.c.Name + " follows it",
-			"store both sites, write their files, create " + name + "'s stanza and start a full backup"}})
+			"store both sites, write their files, create " + name + "'s stanza and start a full backup"}, todo...)})
 		return
 	}
 	who := actor(r)
-	s.startJob(w, r, "dr-switchover", name, d.version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+	s.startJobOn(w, r, []string{name, p.c.Name}, "dr-switchover", name, d.version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		withEmit(d, emit)
 		withEmit(p, emit)
 		res, err := s.siteSwitch(ctx, d, p, who, reason, evFunc(emit))
 		if res == nil {
 			return "", err
+		}
+		for _, n := range todo {
+			evFunc(emit)("next", "", orchestrator.OK, "%s", n)
 		}
 		zero := res.RPOBytes
 		e := DREvent{Kind: "switchover", At: time.Now().UTC().Format(time.RFC3339), Actor: who, Reason: reason, From: res.From, To: res.To,

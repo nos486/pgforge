@@ -117,13 +117,14 @@ func (e *Executor) rollingRestart(ctx context.Context, r RestartRequest) error {
 			err = e.recreate(ctx, s)
 			delete(stale, m.Name)
 		} else {
-			err = e.Patroni.Restart(ctx, e.base(s), !r.All)
+			err = e.patroniRestart(ctx, s, !r.All)
 		}
-		if err != nil {
+		if err != nil && !recreate && !patroni.Unavailable(err) && !patroni.Unknown(err) {
+			// Patroni refused the request or was not reached: nothing restarted.
 			e.emit("restart", m.Name, orchestrator.Failed, err.Error())
 			return err
 		}
-		if err := e.waitMember(ctx, m.Name, wantLeader); err != nil {
+		if err := e.settled(ctx, m.Name, wantLeader, err); err != nil {
 			e.emit("restart", m.Name, orchestrator.Failed, err.Error())
 			// A server with values of its own is the first one to try them.
 			if (canary || slices.Contains(e.Plan.Nodes, m.Name)) && r.OnCanaryFail != nil {
@@ -131,6 +132,7 @@ func (e *Executor) rollingRestart(ctx context.Context, r RestartRequest) error {
 			}
 			return fmt.Errorf("stopped: %s did not come back (%w); the other members were not touched", m.Name, err)
 		}
+		e.recreated = ""
 		e.emit("restart", m.Name, orchestrator.OK, "back and healthy")
 		return nil
 	}
@@ -167,7 +169,7 @@ func (e *Executor) rollingRestart(ctx context.Context, r RestartRequest) error {
 	}
 	ls, _ := e.server(leader.Name)
 	e.emit("switchover", cand, orchestrator.Started, "from "+leader.Name)
-	if err := e.Patroni.Switchover(ctx, e.base(ls), leader.Name, cand); err != nil {
+	if err := e.switchover(ctx, ls, cand); err != nil {
 		e.emit("switchover", cand, orchestrator.Failed, err.Error())
 		return err
 	}
@@ -191,6 +193,49 @@ func (e *Executor) rollingRestart(ctx context.Context, r RestartRequest) error {
 	}
 	if n, ok := cl.Member(cand); ok && priority(leader) > priority(n) {
 		e.emit("switchover", leader.Name, orchestrator.Skipped, leader.Name+" has the higher failover priority and is a replica now; switch over to it when a short interruption is fine")
+	}
+	return nil
+}
+
+// patroniRestart restarts PostgreSQL through Patroni and waits for its answer.
+func (e *Executor) patroniRestart(ctx context.Context, s spec.Server, pendingOnly bool) error {
+	ctx, cancel := context.WithTimeout(ctx, e.Options.RestartTimeout)
+	defer cancel()
+	return e.Patroni.Restart(ctx, e.base(s), pendingOnly)
+}
+
+// switchover asks Patroni to move the primary role. An answer that leaves the
+// outcome open is no error: waitMember on the candidate decides.
+func (e *Executor) switchover(ctx context.Context, from spec.Server, candidate string) error {
+	ctx, cancel := context.WithTimeout(ctx, e.Options.RestartTimeout)
+	defer cancel()
+	if err := e.Patroni.Switchover(ctx, e.base(from), from.Name, candidate); err != nil && !patroni.Unknown(err) {
+		return err
+	}
+	return nil
+}
+
+// settled waits for a restarted member. When the restart itself reported a
+// failure the member gets one short chance (Patroni may have started it
+// again by itself), and the failure is the reason if it does not take it.
+func (e *Executor) settled(ctx context.Context, name string, leader bool, failed error) error {
+	if failed == nil || patroni.Unknown(failed) {
+		return e.waitMember(ctx, name, leader)
+	}
+	ctx, cancel := context.WithTimeout(ctx, e.Options.ConvergeTimeout)
+	defer cancel()
+	if err := e.waitMember(ctx, name, leader); err != nil {
+		return fmt.Errorf("%w; %v", failed, err)
+	}
+	// What the cluster knows of a member can be older than the failure: look
+	// again before believing that it is back.
+	select {
+	case <-ctx.Done():
+		return failed
+	case <-time.After(e.Options.ConvergeTimeout / 4):
+	}
+	if err := e.waitMember(ctx, name, leader); err != nil {
+		return fmt.Errorf("%w; %v", failed, err)
 	}
 	return nil
 }
@@ -261,7 +306,7 @@ func (e *Executor) candidate(ctx context.Context) (string, error) {
 func (e *Executor) waitMember(ctx context.Context, name string, leader bool) error {
 	ctx, cancel := context.WithTimeout(ctx, e.Options.RestartTimeout)
 	defer cancel()
-	last := "no answer"
+	last, began := "no answer", time.Now()
 	for {
 		if cl, err := e.state(ctx); err == nil {
 			if m, ok := cl.Member(name); ok {
@@ -285,7 +330,7 @@ func (e *Executor) waitMember(ctx context.Context, name string, leader bool) err
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("timed out after %s (%s)", e.Options.RestartTimeout, last)
+			return fmt.Errorf("timed out after %s (%s)", time.Since(began).Round(time.Second), last)
 		case <-time.After(e.Options.PollInterval):
 		}
 	}

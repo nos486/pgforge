@@ -140,7 +140,8 @@ func (c *Cluster) validateEntry() []Finding {
 		add("the shared address needs a load balancer and a VIP")
 	}
 	if c.IsStandbyCluster() {
-		add("a DR standby site cannot have the shared address: its databases are read-only")
+		// A DR operation made it one. The routes to other clusters still work.
+		fs = append(fs, Finding{Warning, "entry", "this is a DR standby site now, so its own databases are read-only behind the shared address: send them to the primary site"})
 	}
 	if len(c.Network.EntrySources) > 0 {
 		add("the shared address of another cluster already leads to this cluster; a cluster cannot have both")

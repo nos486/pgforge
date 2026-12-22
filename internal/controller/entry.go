@@ -90,7 +90,9 @@ func (s *Server) entryFindings(ctx context.Context, c *spec.Cluster) []spec.Find
 			add("the shared address leads to cluster %s, which cannot be read", first.Cluster)
 			continue
 		}
-		if why := cannotServe(c, t); why != "" {
+		if t.IsStandbyCluster() {
+			add("cluster %s is a DR standby site now, so its databases are read-only behind the shared address: send them to the primary site", t.Name)
+		} else if why := cannotServe(c, t); why != "" {
 			add("the shared address cannot lead to cluster %s: %s", t.Name, why)
 		} else if !agrees(c, t) {
 			add("cluster %s does not accept the shared address from every load balancer; save the shared address again", t.Name)
@@ -133,7 +135,7 @@ func (s *Server) getEntry(w http.ResponseWriter, r *http.Request) {
 	}
 	out := EntryView{Entry: c.Entry, Version: version, VIP: c.Network.VIP, Clusters: []EntryCandidate{}, Apply: []string{}, Warnings: []string{}}
 	switch {
-	case c.IsStandbyCluster():
+	case c.IsStandbyCluster() && !c.Entry.Enabled:
 		out.Blocked = "This is a DR standby site, which is read-only."
 	case c.Network.VIP == "" || len(c.With(spec.RoleLB)) == 0:
 		out.Blocked = "This cluster has no load balancer."
@@ -257,6 +259,10 @@ func (s *Server) putEntry(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, fmt.Errorf("database %s is moving; finish or cancel the move first", m.Database))
 		return
 	}
+	if b.Enabled && !c.Entry.Enabled && c.IsStandbyCluster() {
+		writeErr(w, http.StatusUnprocessableEntity, errors.New("this is a DR standby site: turn the shared address on at a cluster that is not one"))
+		return
+	}
 	old := c.EntryTargets()
 	e := spec.Entry{}
 	if b.Enabled {
@@ -350,7 +356,8 @@ func (s *Server) putEntry(w http.ResponseWriter, r *http.Request) {
 }
 
 // setEntryRole creates the role of the shared address on t, or closes it when
-// there is no password.
+// there is no password. The roles of a DR standby site are those of its
+// primary site, so that is where they are closed.
 func (s *Server) setEntryRole(ctx context.Context, t *spec.Cluster, password string) error {
 	op := agent.ObjectOp{Op: "entry_role", Name: spec.EntryRole(t.Name)}
 	if password != "" {
@@ -360,11 +367,42 @@ func (s *Server) setEntryRole(ctx context.Context, t *spec.Cluster, password str
 		}
 		op.Password = v
 	}
+	if password == "" {
+		var err error
+		if t, err = s.actingPrimary(ctx, t); err != nil {
+			return err
+		}
+	}
 	_, n, _, err := s.primaryObjects(ctx, t)
 	if err != nil {
 		return err
 	}
 	return n.ApplyObjects(ctx, []agent.ObjectOp{op})
+}
+
+// actingPrimary is the cluster that holds c's databases for writing: c
+// itself, or its primary site when a DR operation made c a standby.
+func (s *Server) actingPrimary(ctx context.Context, c *spec.Cluster) (*spec.Cluster, error) {
+	if !c.IsStandbyCluster() {
+		return c, nil
+	}
+	p, err := s.loadSpec(ctx, c.DR.StandbyOf.Cluster)
+	if err == nil && p.IsStandbyCluster() {
+		err = errors.New("it is a DR standby site too")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("primary site of cluster %s: %w", c.Name, err)
+	}
+	return p, nil
+}
+
+// servesOther tells whether the shared address of a cluster other than home
+// uses t. Its role on t has the same name.
+func servesOther(home, t *spec.Cluster) bool {
+	if t.Name == home.Name {
+		return false
+	}
+	return t.Entry.Enabled || len(t.Network.EntrySources) > 0 && !sharesAny(t.Network.EntrySources, home.EntryAddresses())
 }
 
 // syncEntry creates the shared address' role on every cluster it leads to and
@@ -385,7 +423,9 @@ func (s *Server) syncEntry(ctx context.Context, c *spec.Cluster, emit func(orche
 	want := map[string]bool{}
 	if c.Entry.Enabled {
 		want[c.Name] = true
-		if err := set(c, secrets[spec.EntrySecret(c.Name)]); err != nil {
+		if c.IsStandbyCluster() {
+			event(orchestrator.Skipped, "%s is a DR standby site; its own databases are read-only", c.Name)
+		} else if err := set(c, secrets[spec.EntrySecret(c.Name)]); err != nil {
 			errs = append(errs, fmt.Errorf("role on %s: %w", c.Name, err))
 		}
 	}
@@ -394,6 +434,9 @@ func (s *Server) syncEntry(ctx context.Context, c *spec.Cluster, emit func(orche
 		t, err := s.loadSpec(ctx, r.Cluster)
 		switch {
 		case err != nil:
+		case t.IsStandbyCluster():
+			event(orchestrator.Skipped, "cluster %s is a DR standby site; send its databases to the primary site", r.Cluster)
+			continue
 		case !agrees(c, t):
 			err = errors.New("it does not accept the shared address (network.entry_sources)")
 		default:
@@ -425,7 +468,7 @@ func (s *Server) syncEntry(ctx context.Context, c *spec.Cluster, emit func(orche
 			continue
 		}
 		t, err := s.loadSpec(ctx, row.Name)
-		if err == nil {
+		if err == nil && !servesOther(c, t) {
 			err = set(t, "")
 		}
 		if err == nil {

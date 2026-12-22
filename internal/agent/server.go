@@ -123,6 +123,10 @@ func (s *Server) handler() http.Handler {
 		out, err := s.Ops.ComposePS(r.Context(), r.URL.Query().Get("project"))
 		s.reply(w, r, "", map[string]string{"output": out}, err)
 	})
+	mux.HandleFunc("GET /v1/compose/recreates", func(w http.ResponseWriter, r *http.Request) {
+		out, err := s.Ops.ComposeRecreates(r.Context(), r.URL.Query().Get("project"))
+		s.reply(w, r, "", map[string][]string{"containers": out}, err)
+	})
 	mux.HandleFunc("GET /v1/images/running", s.runningImages)
 	mux.HandleFunc("POST /v1/images/pull", func(w http.ResponseWriter, r *http.Request) {
 		var req PullRequest
@@ -440,6 +444,13 @@ func (c *Client) Hashes(ctx context.Context, paths []string) (map[string]string,
 func (c *Client) ComposeUp(ctx context.Context, project string, pull bool) error {
 	var out map[string]string
 	return c.do(ctx, http.MethodPost, "/v1/compose/up", ComposeRequest{Project: project, Pull: pull}, &out)
+}
+
+// ComposeRecreates lists the containers a ComposeUp would replace.
+func (c *Client) ComposeRecreates(ctx context.Context, project string) ([]string, error) {
+	var out map[string][]string
+	err := c.do(ctx, http.MethodGet, "/v1/compose/recreates?project="+url.QueryEscape(project), nil, &out)
+	return out["containers"], err
 }
 
 // Pull pre-pulls images on the node.
