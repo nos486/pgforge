@@ -573,3 +573,24 @@ func TestPanelNeedsExist(t *testing.T) {
 		t.Errorf("only %d ids", n)
 	}
 }
+
+// The production readiness of a primary site is one report for everyone who
+// reads the cluster; it must not name the DR site of a DR pair.
+func TestReadinessHidesOtherSite(t *testing.T) {
+	w := newAccessWorld(t)
+	ctx := context.Background()
+	w.put(t, "t0ken", "main", string(drMainSpec(t)), 0, 200)
+	w.put(t, "t0ken", "faraway", strings.Replace(drSiteSpec, "name: dr\n", "name: faraway\n", 1), 0, 200)
+	if err := w.s.Store.SetClusterRole(ctx, "vera", "main", "viewer", "test"); err != nil {
+		t.Fatal(err)
+	}
+	vera := login(t, w.ts.URL, "vera", "")
+	code, body := w.raw(t, vera, "GET", "/api/v1/clusters/main/readiness?refresh=1", "")
+	if code != 200 || !strings.Contains(body, "as a second site: 1.") || strings.Contains(body, "faraway") {
+		t.Errorf("readiness: %d %s", code, body)
+	}
+	// The brief is part of each cluster's own row on the first page.
+	if code, body = w.raw(t, vera, "GET", "/api/v1/overview?live=0", ""); code != 200 || !strings.Contains(body, `"readiness"`) || strings.Contains(body, "faraway") || strings.Contains(body, "zebra") {
+		t.Errorf("overview: %d %s", code, body)
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"github.com/nos486/pgforge/internal/correlate"
 	"github.com/nos486/pgforge/internal/patroni"
 	"github.com/nos486/pgforge/internal/pgconfig"
+	"github.com/nos486/pgforge/internal/readiness"
 	"github.com/nos486/pgforge/internal/spec"
 	"github.com/nos486/pgforge/internal/store"
 )
@@ -104,6 +105,9 @@ type ClusterOverview struct {
 	Jobs           ClusterJobs      `json:"jobs"`
 	Templates      []TemplateState  `json:"templates"`
 	Error          string           `json:"error,omitempty"`
+
+	// Readiness is the last production readiness result, if there is one.
+	Readiness *readiness.Brief `json:"readiness,omitempty"`
 }
 
 // healthOf classifies a Patroni view.
@@ -218,6 +222,7 @@ func (s *Server) clusterOverview(ctx context.Context, row store.ClusterRow, appl
 	if l, err := s.Store.Scheduled(ctx, row.Name, true); err == nil {
 		o.Jobs.Scheduled = len(l)
 	}
+	o.Readiness = s.readinessBrief(row.Name, row.Version)
 	prefix := "/api/v1/clusters/" + row.Name + "/"
 	for _, a := range approvals {
 		if strings.HasPrefix(a.Path, prefix) || a.Path == strings.TrimSuffix(prefix, "/") {

@@ -132,6 +132,12 @@ CREATE TABLE IF NOT EXISTS scheduled_ops (
   detail     TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS applied_links (
+  cluster      TEXT NOT NULL,
+  from_version INTEGER NOT NULL,
+  to_version   INTEGER NOT NULL,
+  PRIMARY KEY (cluster, from_version)
+);
 CREATE TABLE IF NOT EXISTS applies (
   job         TEXT PRIMARY KEY,
   cluster     TEXT NOT NULL,

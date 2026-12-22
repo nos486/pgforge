@@ -74,7 +74,7 @@ async function loadClusters() {
 
 async function selectCluster(name) {
   cluster = await api("GET", "/api/v1/clusters/" + encodeURIComponent(name));
-  $("clusterVer").textContent = "version " + cluster.version + ", updated " + cluster.updated_at;
+  $("clusterVer").textContent = "version " + cluster.version + ", updated " + new Date(cluster.updated_at).toLocaleString();
   catalog = null;
   $("paramHint").textContent = "";
   if (cluster.pg_major) {
@@ -98,6 +98,7 @@ async function selectCluster(name) {
   if (typeof loadUpdates === "function") loadUpdates();
   if (typeof loadDrills === "function") loadDrills();
   if (typeof loadClusterAccess === "function") loadClusterAccess();
+  if (typeof loadReadiness === "function") loadReadiness();
   await Promise.all([loadStatus(), loadHistory(), loadBackups(), loadDrift(false), loadScheduled()]);
 }
 
@@ -382,7 +383,7 @@ async function loadHistory() {
   const h = await api("GET", base("/history"));
   $("history").querySelector("tbody").replaceChildren(...h.map((v) => {
     const tr = el("tr");
-    for (const x of [v.version, v.author, v.reason, v.created_at]) tr.appendChild(el("td", x));
+    for (const x of [v.version, v.author, v.reason, new Date(v.created_at).toLocaleString()]) tr.appendChild(el("td", x));
     const td = el("td");
     if (v.version !== cluster.version) {
       td.appendChild(actionButton("Plan rollback", () => {

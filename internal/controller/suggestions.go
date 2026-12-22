@@ -22,25 +22,18 @@ type suggestion struct {
 	Apply string `json:"apply,omitempty"` // reload | restart | new-session (from the catalog)
 }
 
-// getSuggestions runs the advisor (plan §8b.6 auto-tune) on the live RAM of
-// every DB server and the primary's counters. It changes nothing: the panel
-// copies chosen suggestions into a draft change set.
-func (s *Server) getSuggestions(w http.ResponseWriter, r *http.Request) {
-	c, version, err := s.currentSpec(r)
-	if err != nil {
-		writeStoreErr(w, err)
-		return
-	}
+// advisorInput reads what the advisor looks at: the live RAM of every DB
+// server and the primary's counters. errs names the parts it could not read.
+func (s *Server) advisorInput(ctx context.Context, c *spec.Cluster) (in advisor.Input, errs []string, err error) {
 	params, err := render.ClusterParameters(c)
 	if err != nil {
-		writeErr(w, http.StatusUnprocessableEntity, err)
-		return
+		return in, nil, err
 	}
-	in := advisor.Input{Cluster: c, Params: params, RAM: map[string]int{}}
-	errs := []string{}
+	in = advisor.Input{Cluster: c, Params: params, RAM: map[string]int{}}
+	errs = []string{}
 	if s.Connect == nil {
 		errs = append(errs, "agent connections are not configured")
-	} else if conn, _, err := s.connect(r.Context(), c); err != nil {
+	} else if conn, _, err := s.connect(ctx, c); err != nil {
 		errs = append(errs, err.Error())
 	} else {
 		var mu sync.Mutex
@@ -53,7 +46,7 @@ func (s *Server) getSuggestions(w http.ResponseWriter, r *http.Request) {
 			wg.Add(1)
 			go func(name string) {
 				defer wg.Done()
-				ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+				ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 				defer cancel()
 				f, err := n.Facts(ctx)
 				mu.Lock()
@@ -68,7 +61,7 @@ func (s *Server) getSuggestions(w http.ResponseWriter, r *http.Request) {
 			}(sv.Name)
 		}
 		wg.Wait()
-		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		if primary, node, _, err := s.primaryNode(ctx, c); err != nil {
 			errs = append(errs, err.Error())
@@ -91,6 +84,23 @@ func (s *Server) getSuggestions(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+	}
+	return in, errs, nil
+}
+
+// getSuggestions runs the advisor (plan §8b.6 auto-tune) on the live RAM of
+// every DB server and the primary's counters. It changes nothing: the panel
+// copies chosen suggestions into a draft change set.
+func (s *Server) getSuggestions(w http.ResponseWriter, r *http.Request) {
+	c, version, err := s.currentSpec(r)
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	in, errs, err := s.advisorInput(r.Context(), c)
+	if err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, err)
+		return
 	}
 	cat := s.Catalogs[c.PGMajor]
 	out := []suggestion{}
