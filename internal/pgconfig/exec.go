@@ -384,7 +384,7 @@ func (e *Executor) Revert(ctx context.Context, why string) error { return e.reve
 // one that a person has to solve in the panel.
 func noMember(last error) error {
 	if last != nil && strings.Contains(last.Error(), "certificate has expired") {
-		return fmt.Errorf("the certificates of the cluster have expired: open Access and press Rescue expired certificates (no Patroni member answers: %w)", last)
+		return fmt.Errorf("the certificates of the cluster have expired: switch the panel to Detailed, open Credentials and certificates and press Rescue expired certificates (no Patroni member answers: %w)", last)
 	}
 	return fmt.Errorf("no Patroni member answers: %w", last)
 }
