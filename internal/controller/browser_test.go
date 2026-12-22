@@ -30,6 +30,7 @@ type browseDB struct {
 	chunks []browserChunk
 	busy   int // chunk operations to fail with a lock timeout
 	conv   convertDB
+	queue  []int64 // WAL waiting for the archive at each look
 }
 
 func (d *browseDB) log(s string) {
@@ -142,6 +143,15 @@ func (n browseFake) Timescale(context.Context) ([]agent.TSDatabase, error)     {
 func (n browseFake) TimescaleJob(context.Context, agent.TSJobRequest) error    { return nil }
 func (n browseFake) DropChunks(context.Context, agent.DropChunksRequest) error { return nil }
 func (n browseFake) Replicas(context.Context) ([]agent.ReplicaState, error)    { return nil, nil }
+func (n browseFake) WALQueue(context.Context) (*agent.WALQueue, error) {
+	n.db.mu.Lock()
+	defer n.db.mu.Unlock()
+	q := &agent.WALQueue{ArchiveMax: 20 << 30, SlotLimit: 50 << 30}
+	if len(n.db.queue) > 0 {
+		q.Archive, n.db.queue = n.db.queue[0], n.db.queue[1:]
+	}
+	return q, nil
+}
 func (n browseFake) LifetimePreview(context.Context, agent.LifetimeRequest) (*agent.LifetimePreview, error) {
 	return &agent.LifetimePreview{LifetimeFacts: agent.LifetimeFacts{DropAfter: "1 year"}}, nil
 }

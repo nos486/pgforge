@@ -135,8 +135,9 @@ func (s *Server) browseConvert(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// convertRetry is the pause after a lock was not free.
-var convertRetry = 10 * time.Second
+// convertRounds is how many rounds of repeating changes may pass without the
+// log getting shorter.
+const convertRounds = 50
 
 // convertApplied is how few logged changes one round must find before the
 // tables are exchanged: the rest is applied under the lock.
@@ -144,21 +145,30 @@ const convertApplied = 2000
 
 func (s *Server) convert(ctx context.Context, t *browserTarget, n convertNode, b ConvertBody, stopped func() bool, ev func(orchestrator.Status, string, ...any)) error {
 	r := b.ConvertRequest
-	step := func(name string) (string, error) {
+	once := func(name string) (string, error) {
 		r.Step = name
+		return t.wait(ctx, n, func() (*agent.TableOpRun, error) { return n.StartConvertStep(ctx, r) })
+	}
+	pause := func(try int) error {
+		ev(orchestrator.Started, "the table is in use by a long transaction, trying again (%d of %d)", try+1, lockTries)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(lockRetry):
+		}
+		if stopped() {
+			return errors.New("stopped on request")
+		}
+		return nil
+	}
+	step := func(name string) (string, error) {
 		for try := 1; ; try++ {
-			out, err := t.wait(ctx, n, func() (*agent.TableOpRun, error) { return n.StartConvertStep(ctx, r) })
-			if err == nil || try == 12 || !(strings.Contains(err.Error(), "lock timeout") || strings.Contains(err.Error(), "changed a moment ago")) {
+			out, err := once(name)
+			if err == nil || try == lockTries || !inUse(err) {
 				return out, err
 			}
-			ev(orchestrator.Started, "the table is in use by a long transaction, trying again (%d of 12)", try+1)
-			select {
-			case <-ctx.Done():
-				return "", ctx.Err()
-			case <-time.After(convertRetry):
-			}
-			if stopped() {
-				return "", errors.New("stopped on request")
+			if err := pause(try); err != nil {
+				return "", err
 			}
 		}
 	}
@@ -201,7 +211,6 @@ func (s *Server) convert(ctx context.Context, t *browserTarget, n convertNode, b
 	if h := p.Facts.Hyper; h != nil {
 		ranges = int64(max(h.Chunks, 1))
 	}
-	lt, _ := t.conn.Nodes[t.primary].(lifetimeNode)
 	phase := st.Phase
 	said := time.Time{}
 	for phase == "copy" {
@@ -211,10 +220,8 @@ func (s *Server) convert(ctx context.Context, t *browserTarget, n convertNode, b
 		if err := t.checkSpace(ctx, uint64(2*p.NeedBytes/ranges)); err != nil {
 			return unfinished(err)
 		}
-		if lt != nil {
-			if err := s.waitReplicas(ctx, t.c, lt, func(_ string, st orchestrator.Status, f string, a ...any) { ev(st, f, a...) }); err != nil {
-				return unfinished(err)
-			}
+		if err := t.waitWAL(ctx, stopped, ev); err != nil {
+			return unfinished(err)
 		}
 		out, err := step("copy")
 		if err != nil {
@@ -236,41 +243,88 @@ func (s *Server) convert(ctx context.Context, t *browserTarget, n convertNode, b
 			ev(orchestrator.OK, "copied %d rows", at.Rows)
 		}
 	}
-	if phase == "index" {
+	for built := false; phase == "index"; {
 		if stopped() {
 			return unfinished(errors.New("stopped on request"))
 		}
-		ev(orchestrator.Started, "building the indexes")
-		if _, err := step("index"); err != nil {
+		if err := t.waitWAL(ctx, stopped, ev); err != nil {
 			return unfinished(err)
 		}
-		ev(orchestrator.OK, "indexes built")
-	}
-	for round := 1; ; round++ {
-		if stopped() {
-			return unfinished(errors.New("stopped on request"))
+		if !built {
+			ev(orchestrator.Started, "building the indexes")
+			built = true
 		}
-		out, err := step("apply")
+		out, err := step("index")
 		if err != nil {
 			return unfinished(err)
 		}
-		var done int64
-		if _, err := fmt.Sscan(out, &done); err != nil {
-			return unfinished(fmt.Errorf("unexpected answer %q", out))
+		left := 0
+		if _, err := fmt.Sscan(out, &left); err == nil && left > 0 {
+			ev(orchestrator.Started, "an index is built, %d to go", left)
+			continue
 		}
-		if done < convertApplied {
+		phase = "apply"
+		ev(orchestrator.OK, "indexes built")
+	}
+	// repeat applies the log until little is left of it.
+	repeat := func() error {
+		best, since := int64(-1), 0
+		for round := 1; ; round++ {
+			if stopped() {
+				return errors.New("stopped on request")
+			}
+			if err := t.waitWAL(ctx, stopped, ev); err != nil {
+				return err
+			}
+			out, err := step("apply")
+			if err != nil {
+				return err
+			}
+			var done, left int64
+			if _, err := fmt.Sscan(out, &done); err != nil {
+				return fmt.Errorf("unexpected answer %q", out)
+			}
+			_, _ = fmt.Sscan(out, &done, &left)
+			if done < convertApplied {
+				return nil
+			}
+			if best < 0 || left < best {
+				best, since = left, 0
+			} else if since++; since >= convertRounds {
+				return fmt.Errorf("the table changes faster than its changes can be repeated (about %d are waiting): continue at a quieter time", left)
+			}
+			if round%10 == 1 {
+				ev(orchestrator.Started, "repeating the changes made meanwhile, about %d to go", left)
+			}
+		}
+	}
+	var out string
+	for try := 1; ; try++ {
+		// Again before each try: the exchange applies the rest under its lock.
+		if err := repeat(); err != nil {
+			return unfinished(err)
+		}
+		if try == 1 {
+			ev(orchestrator.Started, "exchanging the tables; the table is locked for a moment")
+		}
+		if out, err = once("swap"); err == nil {
 			break
 		}
-		if round%10 == 1 {
-			ev(orchestrator.Started, "repeating the changes made meanwhile (round %d)", round)
+		if try == lockTries || !inUse(err) {
+			return unfinished(err)
+		}
+		if err := pause(try); err != nil {
+			return unfinished(err)
 		}
 	}
-	ev(orchestrator.Started, "exchanging the tables; the table is locked for a moment")
-	out, err := step("swap")
-	if err != nil {
-		return unfinished(err)
-	}
 	old := out[strings.LastIndex(out, "\n")+1:]
+	if len(p.Facts.ForeignKeys) > 0 {
+		ev(orchestrator.Started, "the new table is in use; checking its rows against the foreign keys")
+		if _, err := step("validate"); err != nil {
+			// New rows are checked in any case.
+			ev(orchestrator.Skipped, "the foreign keys are active, but the old rows were not checked: %s. Run ALTER TABLE ... VALIDATE CONSTRAINT later", err)
+		}
+	}
 	ev(orchestrator.OK, "done. The old copy is kept as %s; delete it when you have checked the new table", old)
 	return nil
 }

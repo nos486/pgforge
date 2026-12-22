@@ -449,6 +449,17 @@ func TestBrowserIT(t *testing.T) {
 			t.Fatalf("%+v", cu)
 		}
 		// Names repeat, so the unique index fails and must leave nothing behind.
+		// A build waits for an old transaction instead of giving up.
+		old := exec.Command("docker", "exec", browserIT, "psql", "-U", "postgres", "-p", strconv.Itoa(browserITPort), "-d", "shop", "-c", "BEGIN; SELECT count(*) FROM customers; SELECT pg_sleep(8); COMMIT;")
+		if err := old.Start(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Second)
+		must(TableOp{Table: "customers", Op: "reindex", Index: "customers_pkey"})
+		_ = old.Wait()
+		if err := run(TableOp{Table: "customers", Op: "comment", Comment: convertMark + " x"}); err == nil {
+			t.Error("a comment turned the table into an old copy")
+		}
 		if err := run(TableOp{Table: "customers", Op: "create_index", NewName: "uq", Unique: true, Columns: []IndexColumn{{"name", false}}}); err == nil || !strings.Contains(err.Error(), "duplicated") {
 			t.Fatalf("unique: %v", err)
 		}

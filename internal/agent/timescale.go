@@ -111,7 +111,7 @@ const tsQuery = `SELECT json_build_object(
     WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
       AND a.atttypid IN ('timestamptz'::regtype, 'timestamp'::regtype, 'date'::regtype)) tc
   WHERE c.relkind = 'r' AND tc.cols IS NOT NULL
-    AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE '\_timescaledb%' AND n.nspname NOT LIKE 'timescaledb\_%'
+    AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE '\_timescaledb%' AND n.nspname NOT LIKE 'timescaledb\_%' AND n.nspname <> 'pgforge_convert' AND c.relname !~ '^pgforge_new_[0-9]+$'
     AND NOT EXISTS (SELECT 1 FROM timescaledb_information.hypertables h WHERE h.hypertable_schema = n.nspname AND h.hypertable_name = c.relname)),
  'caggs', (SELECT coalesce(json_agg(json_build_object(
     'schema', c.view_schema, 'name', c.view_name, 'hypertable', c.hypertable_schema || '.' || c.hypertable_name,
@@ -157,7 +157,8 @@ func TimescaleJobSQL(req TSJobRequest) (string, error) {
 	id := strconv.Itoa(req.JobID)
 	switch req.Action {
 	case "run":
-		return "SELECT {ts}.alter_job(" + id + ", next_start => now(), scheduled => true)", nil
+		// A paused job stays paused: resuming it is a decision of its own.
+		return "SELECT {ts}.alter_job(" + id + ", next_start => now()) FROM timescaledb_information.jobs WHERE job_id = " + id + " AND scheduled", nil
 	case "pause":
 		return "SELECT {ts}.alter_job(" + id + ", scheduled => false)", nil
 	case "resume":
@@ -172,7 +173,15 @@ func (o *Ops) TimescaleJob(ctx context.Context, req TSJobRequest) error {
 	if err != nil {
 		return err
 	}
-	_, err = o.timescale(ctx, req.Database, q)
+	if req.Action != "pause" {
+		if err := o.notConverting(ctx, req.Database, `j.src IN (SELECT to_regclass(format('%I.%I', x.hypertable_schema, x.hypertable_name)) FROM timescaledb_information.jobs x WHERE x.job_id = `+strconv.Itoa(req.JobID)+`)`); err != nil {
+			return err
+		}
+	}
+	out, err := o.timescale(ctx, req.Database, q)
+	if err == nil && strings.TrimSpace(out) == "" {
+		return fmt.Errorf("job %d is paused or does not exist: resume it first", req.JobID)
+	}
 	return err
 }
 
@@ -213,6 +222,8 @@ func TimescaleOpSQL(op TSOp) (string, error) {
 	rel := quoteLiteral(quoteIdent(op.Schema)+"."+quoteIdent(op.Table)) + "::regclass"
 	switch op.Op {
 	case "create_hypertable":
+		// Only an empty table: moving rows here would lock it for the whole
+		// copy. A table with rows is converted while it is in use (convert.go).
 		if op.TimeColumn == "" || !validName(op.TimeColumn) {
 			return "", errors.New("a time column is required")
 		}
@@ -224,7 +235,7 @@ func TimescaleOpSQL(op TSOp) (string, error) {
 			}
 			q += ", " + iv
 		}
-		return q + "), migrate_data => true)", nil
+		return q + "))", nil
 	case "enable_compression":
 		opts := []string{"timescaledb.compress"}
 		var seg []string
@@ -283,6 +294,13 @@ func (o *Ops) TimescaleOp(ctx context.Context, op TSOp) error {
 	if err != nil {
 		return err
 	}
-	_, err = o.timescale(ctx, op.Database, q)
+	if err := o.notConverting(ctx, op.Database, convertingTable(op.Schema, op.Table)); err != nil {
+		return err
+	}
+	// Without a limit a wait behind one long query stops every insert.
+	_, err = o.timescale(ctx, op.Database, "SET lock_timeout = '5s';\n"+q+";\n")
+	if err != nil && op.Op == "create_hypertable" && strings.Contains(err.Error(), "is not empty") {
+		return fmt.Errorf("%s.%s has rows, and turning it into a hypertable here would lock it for the whole copy. Convert it in the database browser: the table stays in use", op.Schema, op.Table)
+	}
 	return err
 }

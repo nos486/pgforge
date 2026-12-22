@@ -70,6 +70,11 @@ var fourEyesRules = map[string]fourEyesRule{
 		_ = json.Unmarshal(body, &b)
 		return true, "trust the unsigned image " + b.Repo + ":" + b.Tag
 	},
+	"POST /api/v1/clusters/{name}/browser/table": func(_ *Server, r *http.Request, body []byte) (bool, string) {
+		var op agent.TableOp
+		_ = json.Unmarshal(body, &op)
+		return op.Op == "drop_old", fmt.Sprintf("delete the old copy %s.%s in %s of %s", op.Schema, op.Table, op.Database, r.PathValue("name"))
+	},
 	"POST /api/v1/registry/retention": func(s *Server, r *http.Request, body []byte) (bool, string) {
 		var b struct {
 			Keep   int  `json:"keep"`

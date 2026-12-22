@@ -264,6 +264,9 @@ func (o *Ops) LifetimePreview(ctx context.Context, root string, req LifetimeRequ
 		f.WALDisk = &u
 	}
 	p := EvaluateLifetime(req, f)
+	if err := o.notConverting(ctx, req.Database, convertingTable(req.Schema, req.Table)); err != nil {
+		p.Findings, p.Blocked = append(p.Findings, LifetimeFinding{"blocker", "Not now: " + err.Error() + "."}), true
+	}
 	return &p, nil
 }
 
@@ -448,6 +451,9 @@ END`
 func (o *Ops) DropChunks(ctx context.Context, r DropChunksRequest) error {
 	q, err := DropChunksSQL(r)
 	if err != nil {
+		return err
+	}
+	if err := o.notConverting(ctx, r.Database, convertingTable(r.Schema, r.Table)); err != nil {
 		return err
 	}
 	_, err = o.timescale(ctx, r.Database, q)
