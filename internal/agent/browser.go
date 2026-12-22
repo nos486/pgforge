@@ -528,6 +528,10 @@ func (o *Ops) Browse(ctx context.Context, q BrowseRead) (json.RawMessage, error)
 		pick = func(string) string { return browseDatabasesSQL }
 	case "tree":
 		pick = browseTreeSQL
+	case "access":
+		pick = browseAccessSQL
+	case "report":
+		pick = browseReportSQL
 	case "table", "chunks":
 		rel, err := relName(q.Schema, q.Table)
 		if err != nil {
@@ -595,6 +599,10 @@ func (s *Server) browserRoutes(mux *http.ServeMux) {
 	handle(mux, "POST /v1/browser/convert/step", s, func(ctx context.Context, q ConvertRequest) (any, error) {
 		s.Log.Info("table conversion", "step", q.Step, "db", q.Database, "table", q.Schema+"."+q.Table)
 		return s.Ops.StartConvertStep(ctx, q)
+	})
+	handle(mux, "POST /v1/browser/access", s, func(ctx context.Context, q SchemaAccess) (any, error) {
+		s.Log.Info("schema access", "db", q.Database, "schema", q.Schema, "role", q.Role, "level", q.Level)
+		return s.Ops.StartSchemaAccess(ctx, q)
 	})
 	mux.HandleFunc("GET /v1/browser/op/{id}", func(w http.ResponseWriter, r *http.Request) {
 		out, err := s.Ops.TableOpRun(r.PathValue("id"))
@@ -666,6 +674,12 @@ func (c *Client) ConvertPlan(ctx context.Context, r ConvertRequest) (*ConvertPla
 func (c *Client) StartConvertStep(ctx context.Context, r ConvertRequest) (*TableOpRun, error) {
 	var out TableOpRun
 	return &out, c.do(ctx, http.MethodPost, "/v1/browser/convert/step", r, &out)
+}
+
+// StartSchemaAccess sets a role's rights in a schema; TableOpRun follows it.
+func (c *Client) StartSchemaAccess(ctx context.Context, a SchemaAccess) (*TableOpRun, error) {
+	var out TableOpRun
+	return &out, c.do(ctx, http.MethodPost, "/v1/browser/access", a, &out)
 }
 
 // TableOpRun reads the state of a table operation.

@@ -291,7 +291,7 @@ async function brDraw() {
     tabs.push(["access", "Permissions"]);
     if (t.hypertable) tabs.push(["chunks", "Chunks"]);
   }
-  tabs.push(["sql", "Query"], ["live", "Connections"]);
+  tabs.push(["sql", "Query"], ["live", "Connections"], ["who", "Who may do what"], ["report", "Report"]);
   // A table that is still loading may have asked for a tab this one lacks.
   const view = tabs.some(([k]) => k === br.view) ? br.view : tabs[0][0];
   const bar = [];
@@ -309,7 +309,7 @@ async function brDraw() {
     bar.push(more);
   }
   $("brTabs").replaceChildren(...bar);
-  await ({ rows: brRowsPane, structure: brStructure, indexes: brIndexes, access: brAccess, chunks: brChunks, sql: brSQL, live: brLive }[view])();
+  await ({ rows: brRowsPane, structure: brStructure, indexes: brIndexes, access: brAccess, chunks: brChunks, sql: brSQL, live: brLive, who: brWho, report: brReport }[view])();
 }
 
 function brPane(...nodes) { $("brPane").replaceChildren(...nodes.filter(Boolean)); }
@@ -873,6 +873,87 @@ function brCSV(r) {
   URL.revokeObjectURL(a.href);
 }
 
+// ---- rights in the database ---------------------------------------------------
+
+const brLevels = { none: "No access", read: "Read", write: "Read and write" };
+
+// brLevel sums up the rights of a role in a schema.
+function brLevel(role, x, tables) {
+  if (role.superuser) return ["superuser", ""];
+  if (x.owns && x.owns === tables) return ["owner", ""];
+  if (!x.usage) return ["no access", ""];
+  if (!tables) return x.future ? ["read, once there are tables", ""] : ["no tables yet", ""];
+  const what = x.write === tables ? "read and write" : x.read === tables ? (x.some ? "read, and change some tables" : "read") : x.read || x.some ? "some tables" : "no access to its tables";
+  return [what, x.owns ? "owns " + x.owns + " of " + tables : x.read === tables && !x.future ? "tables made later are not included" : ""];
+}
+
+async function brWho() {
+  const db = br.db, r = (await api("GET", brURL("access", { db }))).access;
+  if (br.view !== "who" || br.db !== db || !brActive()) return;
+  const own = new Set(["postgres", "replicator", "rewind_user", "pgbouncer_auth", "pgforge_monitor", "pgforge_browse_read", "pgforge_browse_write"]);
+  const roles = r.roles.filter((x) => !own.has(x.name)), schemas = r.schemas;
+  const change = (role) => brForm({ title: "Permissions of " + (role ? role.name : "a user") + " in " + br.db,
+    help: "Applies to every table of the schema, and to tables that its present owners and the owner of the database create later.",
+    warn: "Permissions this user has on single tables of the schema are replaced. What it gets through a group it is a member of stays.",
+    fields: [...(role ? [] : [{ key: "role", label: "User or group", type: "select", options: roles.filter((x) => !x.superuser).map((x) => x.name) }]),
+      { key: "schema", label: "Schema", type: "select", options: schemas.map((x) => x.name), value: schemas.some((x) => x.name === "public") ? "public" : undefined },
+      { key: "level", label: "May", type: "select", options: Object.entries(brLevels), value: "read" }],
+    submit: "Save permissions",
+    run: async (v, h) => { await api("PUT", brURL("access"), { database: db, schema: v.schema, role: role ? role.name : v.role, level: v.level }, h); toast("Permissions saved.", "ok"); if (br.view === "who") brSafe(brWho)(); } });
+  const bar = el("div", null, "row"), link = el("a", "Create users and set passwords");
+  link.href = pageHref("c:databases");
+  if (brCan("config.apply")) bar.appendChild(brButton("Set permissions", () => change(null), "primary"));
+  bar.append(link);
+  brPane(bar, el("p", "What each user may do with the tables of " + db + ", groups included. For one table, open it and choose Permissions.", "muted"),
+    brTable(["User", ...schemas.map((x) => x.name + " (" + x.tables + ")"), ""], roles.map((x) => {
+      const name = el("span", x.name);
+      const more = [x.login ? "" : "group", x.member_of.length ? "member of " + x.member_of.join(", ") : "", x.connect ? "" : "cannot connect to " + db].filter(Boolean).join("; ");
+      if (more) name.appendChild(el("small", more, "br-sub muted"));
+      return [name, ...schemas.map((s) => {
+        const [what, note] = brLevel(x, x.schemas[s.name] || {}, s.tables), c = el("span", what);
+        if (note) c.appendChild(el("small", note, "br-sub muted"));
+        return c;
+      }), brCan("config.apply") && !x.superuser && !schemas.every((s) => (x.schemas[s.name] || {}).owns) ? brButton("Change", () => change(x)) : ""];
+    })));
+}
+
+// ---- report ------------------------------------------------------------------
+
+async function brReport() {
+  brPane(el("p", "Reading every database of the cluster...", "muted"));
+  const node = br.node, r = await api("GET", brURL("report"));
+  if (br.view !== "report" || br.node !== node || !brActive()) return;
+  const all = (key) => r.databases.flatMap((d) => ((d.report && d.report[key]) || []).map((x) => Object.assign({ db: d.name }, x)));
+  const sum = (l) => l.reduce((n, x) => n + (x.bytes || 0), 0);
+  const largest = r.databases.flatMap((d) => (d.largest || []).map((x) => Object.assign({ db: d.name }, x))).sort((a, b) => b.size_bytes - a.size_bytes).slice(0, 15);
+  const out = [], facts = [];
+  const part = (title, why, list, heads, row) => {
+    if (!list.length) return;
+    facts.push(title.toLowerCase() + ": " + list.length);
+    out.push(el("h3", title), el("p", why, "muted"), brTable(["Database", ...heads], list.map((x) => [x.db, ...row(x)])));
+  };
+  part("Broken indexes", "Left by a build that failed. They slow writes down and serve no query. Drop or rebuild them.", all("broken_indexes"), ["Table", "Index"], (x) => [x.table, x.name]);
+  part("Sequences that run out", "More than half of the numbers are used. Change the column to bigint in time.", all("sequences"), ["Sequence", "Used"], (x) => [x.name, x.used + "%"]);
+  part("Tables with many dead rows", "Cleanup does not keep up. Run Clean up (VACUUM) from the table menu, and lower its cleanup limit under Table settings.", all("dead_rows"), ["Table", "Dead rows", "Live rows", "Last cleanup"], (x) => [x.table, brNum(x.dead), brNum(x.live), x.last_vacuum ? ago(x.last_vacuum) + " ago" : "never"]);
+  const dup = all("duplicate_indexes"), unused = all("unused_indexes"), raw = all("not_compressed");
+  part("Duplicate indexes", "The same index exists twice. Dropping them frees " + bytes(sum(dup)) + ".", dup, ["Table", "Index", "Same as", "Size"], (x) => [x.table, x.name, x.same_as, bytes(x.bytes)]);
+  part("Unused indexes", "No query on " + r.node + " used them since its statistics were reset. Check the other servers under Server before you drop one: replicas count their own queries.", unused, ["Table", "Index", "Size"], (x) => [x.table, x.name, bytes(x.bytes)]);
+  part("Hypertables without compression", "Compressing old chunks usually saves most of the space.", raw, ["Table", "Size"], (x) => [x.table, bytes(x.bytes)]);
+  part("Tables without a primary key", "Single rows cannot be edited here, and logical replication cannot copy their changes.", all("no_key"), ["Table", "Rows, about"], (x) => [x.table, brNum(x.rows)]);
+  const bar = el("div", null, "row");
+  bar.append(el("strong", r.databases.length + " databases, " + bytes(r.databases.reduce((n, d) => n + d.size_bytes, 0))), el("span", "Read on " + r.node + ".", "muted"), brButton("Download", () => {
+    const a = el("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(r, null, 2)], { type: "application/json" }));
+    a.download = br.cluster + "-report.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }));
+  brPane(bar, el("p", facts.length ? "To look at: " + facts.join(", ") + "." : "Nothing needs attention.", facts.length ? "warn" : "ok"),
+    brTable(["Database", "Owner", "Size", "Tables", "Connections", "Read from memory", "Transaction age"], r.databases.map((d) => [d.name, d.owner, bytes(d.size_bytes), d.error ? el("span", d.error, "err") : d.name === "postgres" ? "" : d.tables, d.connections,
+      d.report && d.report.cache_hit !== null ? d.report.cache_hit + "%" : "", d.report ? brNum(d.report.xid_age) : ""])),
+    el("h3", "Largest tables"), brTable(["Database", "Table", "Size", "Rows, about"], largest.map((x) => [x.db, x.schema + "." + x.name + (x.hypertable ? " (hypertable)" : ""), bytes(x.size_bytes), x.rows === null ? "" : brNum(x.rows)])), ...out);
+}
+
 // ---- live connections --------------------------------------------------------
 
 async function brLive() {
@@ -918,5 +999,5 @@ window.addEventListener("hashchange", brSafe(brShow));
 for (const id of ["app", "whoami"]) new MutationObserver(brSafe(brShow)).observe($(id), { attributes: true, attributeFilter: ["hidden"] });
 $("brRefresh").addEventListener("click", brSafe(async () => { if (br.rows) br.rows.res = null; br.chunks = null; const t = br.table; await brDatabases(); if (t && br.table) await brOpen(t, br.view); }));
 $("brFind").addEventListener("input", brDrawTree);
-$("brDb").addEventListener("change", brSafe(() => { Object.assign(br, { db: $("brDb").value, table: null, rows: null, result: null, write: false, open: {} }); if (br.view !== "live") br.view = "sql"; return brTree(); }));
+$("brDb").addEventListener("change", brSafe(() => { Object.assign(br, { db: $("brDb").value, table: null, rows: null, result: null, write: false, open: {} }); if (!["live", "who", "report"].includes(br.view)) br.view = "sql"; return brTree(); }));
 $("brNode").addEventListener("change", brSafe(async () => { br.node = $("brNode").value; if (br.rows) br.rows.res = null; await brReload(); }));

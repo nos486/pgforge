@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"slices"
@@ -316,6 +317,95 @@ func TestBrowserIT(t *testing.T) {
 		read("table", "v", &v)
 		if v.Kind != "v" {
 			t.Errorf("%+v", v)
+		}
+	})
+
+	t.Run("access and report", func(t *testing.T) {
+		type rights struct {
+			Usage, Future           bool
+			Owns, Read, Write, Some int
+		}
+		look := func(role string) rights {
+			t.Helper()
+			var a struct {
+				Schemas []struct {
+					Name   string
+					Tables int
+				}
+				Roles []struct {
+					Name    string
+					Schemas map[string]rights
+				}
+			}
+			read("access", "", &a)
+			for _, r := range a.Roles {
+				if r.Name == role {
+					return r.Schemas["public"]
+				}
+			}
+			t.Fatalf("no role %s in %+v", role, a)
+			return rights{}
+		}
+		set := func(role, level string) error {
+			run, err := o.StartSchemaAccess(ctx, SchemaAccess{Database: "shop", Schema: "public", Role: role, Level: level})
+			if err == nil && run.Error != "" {
+				err = errors.New(run.Error)
+			}
+			return err
+		}
+		if _, err := o.psqlInput(ctx, "shop", "CREATE ROLE clerk LOGIN; CREATE ROLE boss SUPERUSER;"); err != nil {
+			t.Fatal(err)
+		}
+		all := look("app").Owns
+		if r := look("clerk"); all < 3 || r.Read != 0 || r.Some != 0 {
+			t.Fatalf("before: %d %+v", all, r)
+		}
+		for _, level := range []string{"write", "read"} {
+			if err := set("clerk", level); err != nil {
+				t.Fatal(err)
+			}
+			want := rights{Usage: true, Future: true, Read: all}
+			if level == "write" {
+				want.Write, want.Some = all, all
+			}
+			if r := look("clerk"); r != want {
+				t.Errorf("%s: %+v, want %+v", level, r, want)
+			}
+		}
+		// A table made later, by the owner, is included.
+		out, err := o.psqlInput(ctx, "shop", "SET ROLE app; CREATE TABLE later (a int); SELECT has_table_privilege('clerk', 'later', 'SELECT'), has_table_privilege('clerk', 'later', 'INSERT'); DROP TABLE later;")
+		if err != nil || strings.TrimSpace(out) != "t|f" {
+			t.Errorf("a later table: %q %v", out, err)
+		}
+		if err := set("clerk", "none"); err != nil {
+			t.Fatal(err)
+		}
+		if r := look("clerk"); r.Read != 0 || r.Some != 0 || r.Future {
+			t.Errorf("none: %+v", r)
+		}
+		if err := set("boss", "read"); err == nil {
+			t.Error("a superuser got grants")
+		}
+		if err := set("app", "none"); err == nil || !strings.Contains(err.Error(), "owns tables") {
+			t.Errorf("the owner lost its own rights: %v", err)
+		}
+		if err := set("pgforge_browse_read", "write"); err == nil {
+			t.Error("a role of PGForge was changed")
+		}
+		if _, err := o.psqlInput(ctx, "shop", "CREATE TABLE dup (a int PRIMARY KEY, b int); INSERT INTO dup SELECT i, i FROM generate_series(1, 100000) i; CREATE INDEX dup_b ON dup (b); CREATE INDEX dup_b2 ON dup (b); CREATE INDEX dup_bd ON dup (b DESC); CREATE TABLE nokey (a int);"); err != nil {
+			t.Fatal(err)
+		}
+		var rep struct {
+			Unused    []struct{ Name string }  `json:"unused_indexes"`
+			Duplicate []struct{ Name string }  `json:"duplicate_indexes"`
+			NoKey     []struct{ Table string } `json:"no_key"`
+		}
+		read("report", "", &rep)
+		if len(rep.Duplicate) != 1 || rep.Duplicate[0].Name != "dup_b2" || len(rep.Unused) != 3 || !slices.ContainsFunc(rep.NoKey, func(x struct{ Table string }) bool { return x.Table == "public.nokey" }) {
+			t.Errorf("%+v", rep)
+		}
+		if _, err := o.psqlInput(ctx, "shop", "DROP TABLE dup, nokey; DROP OWNED BY clerk; DROP ROLE clerk, boss;"); err != nil {
+			t.Fatal(err)
 		}
 	})
 
