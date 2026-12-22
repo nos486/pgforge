@@ -61,6 +61,8 @@ type Server struct {
 	Clock func() time.Time
 	// CtlBackup writes the controller's own nightly backup (nil: not configured).
 	CtlBackup *ctlbackup.Scheduler
+	// HA is the controller's role, its standbys and fencing (nil: always active).
+	HA *ControllerHA
 
 	// Bundles stores uploaded bundles and pushes their images; nil disables them.
 	Bundles *Bundles
@@ -186,6 +188,11 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/controller/backups", s.getControllerBackups)
 	api.HandleFunc("POST /api/v1/controller/backups", s.runControllerBackup)
 	api.HandleFunc("GET /api/v1/audit/export", s.getAuditExport)
+	api.HandleFunc("GET /api/v1/controller/ha", s.getControllerHA)
+	api.HandleFunc("POST /api/v1/controller/standbys", s.addStandby)
+	api.HandleFunc("DELETE /api/v1/controller/standbys/{sname}", s.removeStandby)
+	api.HandleFunc("POST /api/v1/controller/replica", s.replica)
+	api.HandleFunc("POST /api/v1/controller/demote", s.demote)
 
 	root := http.NewServeMux()
 	root.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {

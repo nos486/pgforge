@@ -57,6 +57,9 @@ pgforge backup-controller list -dir /app/pgforge/backups
 
 ## Restore
 
+With a warm standby controller the switch takes minutes instead: see
+[controller-standby.md](controller-standby.md).
+
 1. Install the controller on the new server (bundle, compose). Do not start it.
 2. Fetch the newest archive: the controller's backup directory if the disk
    survived, otherwise `/app/pgforge-agent/data/controller/backups/` on the

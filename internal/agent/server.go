@@ -46,6 +46,8 @@ type Server struct {
 	// Vault keeps controller backups and desired states (nil: DefaultVaultDir).
 	Vault   *ControllerVault
 	Upgrade *Upgrade
+	// Epoch fences older controllers (nil: no fencing).
+	Epoch *EpochGuard
 	// Metrics queries the local VictoriaMetrics (controller host only).
 	Metrics *correlate.Client
 	Log     *slog.Logger
@@ -261,6 +263,10 @@ func (s *Server) Handler() http.Handler {
 	s.metricsRoutes(mux)
 	s.rotateRoutes(mux)
 	s.queryRoutes(mux)
+	if s.Epoch != nil {
+		s.epochRoutes(mux)
+		return requireController(s.Epoch.wrap(mux, s.Log))
+	}
 	return requireController(mux)
 }
 
@@ -346,7 +352,7 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.HTTP.Do(req)
+	resp, err := c.send(req)
 	if err != nil {
 		return err
 	}

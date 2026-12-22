@@ -84,6 +84,7 @@ func run() error {
 		},
 	}
 	srv.Vault = &agent.ControllerVault{Dir: filepath.Join(*filesRoot, "app/pgforge-agent/data/controller")}
+	srv.Epoch = &agent.EpochGuard{Path: filepath.Join(*filesRoot, "app/pgforge-agent/data/controller/epoch")}
 	if *vmURL != "" {
 		srv.Metrics = &correlate.Client{URL: *vmURL}
 	}

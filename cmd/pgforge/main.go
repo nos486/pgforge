@@ -13,6 +13,7 @@
 //	pgforge backup-controller|restore   controller backup and restore (plan §11.15)
 //	pgforge adopt            rebuild a cluster's desired state from its nodes
 //	pgforge update            rolling image update from a bundle (plan §11.22)
+//	pgforge controller standby|promote|demote|status  warm standby controller (plan §11.15)
 package main
 
 import (
@@ -33,10 +34,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nos486/pgforge/internal/agent"
 	"github.com/nos486/pgforge/internal/ca"
 	"github.com/nos486/pgforge/internal/catalog"
 	"github.com/nos486/pgforge/internal/compat"
 	"github.com/nos486/pgforge/internal/controller"
+	"github.com/nos486/pgforge/internal/ctlha"
 	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/render"
 	"github.com/nos486/pgforge/internal/spec"
@@ -82,6 +85,8 @@ func main() {
 		err = cmdAdmin(args)
 	case "update":
 		err = cmdUpdate(args)
+	case "controller":
+		err = cmdController(args)
 	case "template":
 		err = cmdTemplate(args)
 	case "export":
@@ -192,6 +197,15 @@ Commands:
   update status -cluster NAME        which service on which node runs an older image
   update extensions -cluster NAME [-run -reason TEXT] [-restore-point NAME]
                             ALTER EXTENSION ... UPDATE after every node runs the new image
+  controller standby init -data DIR -name N -primary URL -cacert CA [-registry-source URL] [-force]
+                            on the standby host: key pair, replication token, registration file
+  controller standby add -f standby-registration.json -reason TEXT | remove -name N -reason TEXT | list
+                            on (or against) the active controller (four-eyes for add)
+  controller standby sync -data DIR [-registry]   pull (and mirror) once now
+  controller status [-data DIR]                   role, epoch, standbys or the last pull
+  controller promote -data DIR -reason TEXT -confirm-old-stopped -confirm-address-moved -confirm-loss
+                     [-skip-demote] [-dry-run]    make this standby the active controller
+  controller demote -data DIR -reason TEXT        fence a stopped controller (read-only)
   version
 `)
 }
@@ -215,9 +229,18 @@ func cmdServe(args []string) error {
 	registryPass := fs.String("registry-password-file", "", "file with the registry password")
 	var rg registryGatewayFlags
 	rg.register(fs)
+	standbyEvery := fs.Duration("standby-interval", 5*time.Minute, "on a standby controller: how often the active controller's state is pulled")
+	mirrorEvery := fs.Duration("registry-mirror-interval", time.Hour, "on a standby controller: how often the registry is mirrored (0 disables)")
 	fs.Parse(args)
 
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	role, err := ctlha.LoadRole(*dataDir)
+	if err != nil {
+		return err
+	}
+	if role.Role == ctlha.RoleStandby {
+		return runStandby(*dataDir, *standbyEvery, *mirrorEvery, log)
+	}
 	cf, err := compat.Load(*compatPath)
 	if err != nil {
 		return err
@@ -285,13 +308,26 @@ func cmdServe(args []string) error {
 				}
 			}()
 		}
-		go srv.DriftLoop(ctx, *driftEvery)
-		go srv.SchedulerLoop(ctx, 30*time.Second)
-		go srv.VaultSyncLoop(ctx, cbf.stateSync)
-		if srv.CtlBackup != nil && cbf.at != "off" {
-			go srv.CtlBackup.Loop(ctx)
+		if srv.HA, err = controller.NewControllerHA(*dataDir, filepath.Dir(*compatPath), cbf.registry); err != nil {
+			return nil, err
 		}
-		go srv.CorrelateLoop(ctx, time.Minute)
+		// Jobs that change anything stop when this controller is fenced (a
+		// standby was promoted); the API then refuses every change.
+		wctx, fence := context.WithCancel(ctx)
+		srv.HA.OnFence = fence
+		agent.SetControllerEpoch(role.Epoch, srv.AgentFenced)
+		if !srv.HA.Writable() {
+			fence()
+			log.Warn("this controller is fenced: read-only, no background jobs", "superseded_by_epoch", role.FencedBy, "since", role.FencedAt)
+		}
+		go srv.DriftLoop(wctx, *driftEvery)
+		go srv.SchedulerLoop(wctx, 30*time.Second)
+		go srv.VaultSyncLoop(wctx, cbf.stateSync)
+		if srv.CtlBackup != nil && cbf.at != "off" {
+			go srv.CtlBackup.Loop(wctx)
+		}
+		go srv.CorrelateLoop(wctx, time.Minute)
+		go srv.AnnounceLoop(wctx, 5*time.Minute)
 		go srv.AuditExport.Run(ctx)
 		return srv.Handler(), nil
 	}

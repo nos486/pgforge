@@ -210,7 +210,7 @@ func (c *Client) PutControllerBackup(ctx context.Context, name string, data []by
 		return err
 	}
 	req.Header.Set("Content-Type", "application/octet-stream")
-	resp, err := c.HTTP.Do(req)
+	resp, err := c.send(req)
 	if err != nil {
 		return err
 	}

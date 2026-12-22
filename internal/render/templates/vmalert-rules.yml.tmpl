@@ -228,3 +228,16 @@ groups:
         for: 15m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "The disk guard on {{ "{{ $labels.node }}" }} cannot check disks or resume the jobs it paused", runbook: "11.11", runbook_url: "{{ $rb }}/DiskGuardFailing" }
+
+  - name: {{ $c }}-controller
+    rules:
+      - alert: ControllerStandbyStale
+        expr: time() - max by (standby) (pgforge_controller_standby_last_sync_timestamp_seconds) > 1200 or max by (standby) (pgforge_controller_standby_registry_errors) > 0
+        for: 30m
+        labels: { severity: warning, cluster: "{{ $c }}" }
+        annotations: { summary: "Standby controller {{ "{{ $labels.standby }}" }} has not pulled the controller state for 20 minutes, or cannot mirror the registry", runbook: "11.15", runbook_url: "{{ $rb }}/ControllerStandbyStale" }
+      - alert: ControllerFenced
+        expr: max(pgforge_controller_role{role="fenced"}) == 1
+        for: 5m
+        labels: { severity: warning, cluster: "{{ $c }}" }
+        annotations: { summary: "This controller is fenced (a standby was promoted): it is read-only and runs no jobs", runbook: "11.15", runbook_url: "{{ $rb }}/ControllerFenced" }
