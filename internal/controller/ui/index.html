@@ -65,6 +65,7 @@
       <a data-nav="c:config">Configuration</a>
       <a data-nav="c:tuning">Server settings</a>
       <a data-nav="c:databases">Databases and users</a>
+      <a data-nav="c:storage">Storage and data lifetime</a>
       <a data-nav="c:nodes" data-detail>Nodes and components</a>
       <a data-nav="c:security" data-detail>Credentials and certificates</a>
       <a data-nav="c:migration">Migration</a>
@@ -583,11 +584,7 @@
           <select id="twStep">
             <option value="create_hypertable">Turn a table into a hypertable</option>
             <option value="enable_compression">Enable compression (columnstore)</option>
-            <option value="add_compression_policy">Add a compression policy</option>
-            <option value="add_retention_policy">Add a retention policy</option>
             <option value="add_refresh_policy">Add a continuous aggregate refresh policy</option>
-            <option value="remove_compression_policy">Remove the compression policy</option>
-            <option value="remove_retention_policy">Remove the retention policy</option>
             <option value="remove_refresh_policy">Remove the refresh policy</option>
           </select>
           <label for="twTarget">Table</label><select id="twTarget"></select>
@@ -595,13 +592,59 @@
           <label for="twChunk" data-for="create_hypertable">Chunk interval</label><input id="twChunk" data-for="create_hypertable" placeholder="1 day (empty = 7 days)">
           <label for="twSeg" data-for="enable_compression">Segment by</label><input id="twSeg" data-for="enable_compression" placeholder="device_id, region (columns queried with =)">
           <label for="twOrder" data-for="enable_compression">Order by</label><input id="twOrder" data-for="enable_compression" placeholder="ts DESC">
-          <label for="twAfter" data-for="add_compression_policy add_retention_policy">Older than</label><input id="twAfter" data-for="add_compression_policy add_retention_policy" placeholder="7 days">
           <label for="twStart" data-for="add_refresh_policy">Start offset</label><input id="twStart" data-for="add_refresh_policy" placeholder="3 days">
           <label for="twEnd" data-for="add_refresh_policy">End offset</label><input id="twEnd" data-for="add_refresh_policy" placeholder="1 hour">
           <label for="twEvery" data-for="add_refresh_policy">Run every</label><input id="twEvery" data-for="add_refresh_policy" placeholder="1 hour">
         </div>
         <p id="twHint" class="muted"></p>
+        <p class="muted">When old data is compressed or deleted is set under <a id="twLifetime" href="#/clusters">Storage and data lifetime</a>, which shows the effect first.</p>
         <button id="twRun">Run on the primary</button>
+      </details>
+    </section>
+
+    <section data-page="c:storage" id="storageBox">
+      <div class="row">
+        <h2>Disk forecast</h2>
+        <span class="spacer"></span>
+        <button id="stRefresh">Refresh</button>
+      </div>
+      <p class="help">When the data disk of each server fills up if it keeps growing as it did. A full disk stops the database, so add space or shorten the data lifetime before that.</p>
+      <p id="stMsg" class="muted"></p>
+      <div id="stHead"></div>
+      <div id="stDisks"></div>
+      <div id="stCharts" class="st-charts" data-detail></div>
+    </section>
+
+    <section data-page="c:storage">
+      <h2>Data lifetime</h2>
+      <p class="help">Old data of a time series table can be compressed after some time and deleted after a longer time. Compressing keeps every row in much less space. Deleting is final. Both are off until you set them, and you see the exact effect first.</p>
+      <div id="stTables"></div>
+      <div id="ltBox" class="lt-box" hidden>
+        <h3 id="ltTitle"></h3>
+        <p id="ltNote" class="warn" hidden></p>
+        <div class="grid">
+          <label for="ltCompress">Compress data older than</label>
+          <span><input id="ltCompress" type="number" min="1" max="99999" placeholder="never"> <select id="ltCompressUnit" aria-label="Unit"></select></span>
+          <label for="ltDrop">Delete data older than</label>
+          <span><input id="ltDrop" type="number" min="1" max="99999" placeholder="never"> <select id="ltDropUnit" aria-label="Unit"></select></span>
+          <label for="ltSeg" class="ltNew">Segment by</label><input id="ltSeg" class="ltNew" placeholder="device_id (columns your queries filter on with =)">
+          <label for="ltOrder" class="ltNew" data-detail>Order by</label><input id="ltOrder" class="ltNew" data-detail placeholder="empty = time, newest first">
+          <label for="ltPace" data-detail>Chunks compressed per hour</label><input id="ltPace" data-detail type="number" min="1" max="10000" placeholder="chosen from the free WAL space">
+        </div>
+        <p class="muted">Leave a field empty for never.</p>
+        <button id="ltPreview">Show the effect</button>
+        <button id="ltClose">Close</button>
+        <p id="ltMsg" class="muted"></p>
+        <div id="ltOut" hidden></div>
+        <div id="ltApplyRow" class="row" data-need="config.apply" hidden>
+          <label id="ltConfirmRow">Type <strong id="ltConfirmName"></strong> to delete the data above <input id="ltConfirm" autocomplete="off"></label>
+          <button id="ltApply" class="primary">Set this lifetime</button>
+        </div>
+      </div>
+      <details data-detail>
+        <summary>Largest other tables</summary>
+        <p class="muted">These are not hypertables, so they have no data lifetime. One with a time column can be turned into a hypertable under Databases and users.</p>
+        <div id="stPlain"></div>
       </details>
     </section>
 
@@ -1026,6 +1069,7 @@
 <script src="drills.js"></script>
 <script src="replication.js"></script>
 <script src="kit.js"></script>
+<script src="storage.js"></script>
 <script src="shell.js"></script>
 <script src="monitoring.js"></script>
 <script src="alerts.js"></script>

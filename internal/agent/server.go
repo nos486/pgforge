@@ -269,6 +269,7 @@ func (s *Server) Handler() http.Handler {
 	s.vaultRoutes(mux)
 	s.upgradeRoutes(mux)
 	s.metricsRoutes(mux)
+	s.storageRoutes(mux)
 	s.rotateRoutes(mux)
 	s.queryRoutes(mux)
 	s.drRoutes(mux)
