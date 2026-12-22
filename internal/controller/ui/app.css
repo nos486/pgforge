@@ -213,3 +213,12 @@ td .dbrole input:not([type]) { margin-left: .3rem; width: 7.5rem; display: inlin
 #ovSync table { width: auto; min-width: 60%; }
 #overview .badge, #overview .small { white-space: nowrap; word-break: normal; }
 #overview td.note div { white-space: normal; word-break: normal; }
+
+/* Storage page (storage.js). */
+.st-head { font-size: 18px; font-weight: 600; margin: .3rem 0 .8rem; }
+.st-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; margin-top: 12px; }
+.lt-box { border: 1px solid var(--line); border-radius: 8px; padding: 4px 16px 14px; margin: 14px 0; }
+.lt-del { border-left: 4px solid var(--crit); background: var(--crit-bg); padding: 10px 14px; margin: 10px 0; }
+.lt-zip { border-left: 4px solid var(--ok); background: var(--ok-bg); padding: 10px 14px; margin: 10px 0; }
+.lt-del p, .lt-zip p { margin: .2rem 0; }
+.lt-chunks { max-height: 260px; overflow: auto; background: var(--surface); }
