@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -88,7 +89,7 @@ func (o *op) backupTables(ctx context.Context, src pgcopy.DB, r LogicalBackupReq
 	type job struct{ t, p int }
 	var jobs []job
 	for i, t := range tables {
-		m.Tables = append(m.Tables, &TableBackup{Table: t, Stored: make([]StoredPiece, len(t.Pieces))})
+		m.Tables = append(m.Tables, &TableBackup{Table: t, Stored: make([]StoredPiece, len(t.Pieces)), Slices: o.chunkSlices(ctx, src, t)})
 		for p := range t.Pieces {
 			jobs = append(jobs, job{i, p})
 		}
@@ -261,6 +262,55 @@ END $pgf$;`, quoteLiteral(t.SQL()), quoteLiteral(schema))
 	return out, nil
 }
 
+// timescaleFunc finds the schema of one of TimescaleDB's internal functions,
+// which moved between versions; "" when there is none.
+func timescaleFunc(ctx context.Context, d pgcopy.DB, name string) string {
+	s, err := d.Query(ctx, `SELECT pg_catalog.quote_ident(n.nspname) FROM pg_catalog.pg_proc f JOIN pg_catalog.pg_namespace n ON n.oid = f.pronamespace WHERE f.proname = `+quoteLiteral(name)+` AND n.nspname ~ '^_timescaledb_' ORDER BY n.nspname = '_timescaledb_functions' DESC LIMIT 1;`)
+	if err != nil {
+		return ""
+	}
+	return s
+}
+
+// chunkSlices returns the bounds of t's chunks. They only make a restore
+// faster, so an error does not matter.
+func (o *op) chunkSlices(ctx context.Context, d pgcopy.DB, t *pgcopy.Table) []json.RawMessage {
+	if t.Hyper == nil {
+		return nil
+	}
+	fn := timescaleFunc(ctx, d, "show_chunk")
+	if fn == "" {
+		return nil
+	}
+	var out []json.RawMessage
+	if err := d.QueryJSON(ctx, `SELECT coalesce(pg_catalog.jsonb_agg(s.slices), '[]') FROM timescaledb_information.chunks k, `+fn+`.show_chunk(pg_catalog.format('%I.%I', k.chunk_schema, k.chunk_name)::pg_catalog.regclass) s
+WHERE k.hypertable_schema = `+quoteLiteral(t.Schema)+` AND k.hypertable_name = `+quoteLiteral(t.Name)+`;`, &out); err != nil {
+		return nil
+	}
+	return out
+}
+
+// makeChunks creates the chunks before the data comes: a transaction that
+// creates a chunk blocks every other one that needs a new chunk of the table
+// until it ends, so parallel loads would run one after the other. What is not
+// created here, the load creates.
+func (o *op) makeChunks(ctx context.Context, d pgcopy.DB, into pgcopy.Rel, bounds []json.RawMessage) {
+	if len(bounds) == 0 {
+		return
+	}
+	fn := timescaleFunc(ctx, d, "create_chunk")
+	if fn == "" {
+		return
+	}
+	var sql strings.Builder
+	for _, b := range bounds {
+		fmt.Fprintf(&sql, "SELECT 1 FROM %s.create_chunk(%s, %s);\n", fn, quoteLiteral(into.SQL()), quoteLiteral(string(b)))
+	}
+	if _, err := d.Query(ctx, sql.String()); err != nil && o.l.B.Log != nil {
+		o.l.B.Log.Info("chunks not created before the load", "table", into.String(), "err", err)
+	}
+}
+
 // ---- load --------------------------------------------------------------------
 
 type loadJob struct{ table, piece int }
@@ -299,6 +349,13 @@ func (o *op) loadTables(ctx context.Context, m *LogicalManifest, dst pgcopy.DB, 
 			if _, err := dst.Query(ctx, sql+";"); err != nil {
 				return 0, fmt.Errorf("compression settings of %s: %w", t.Rel, err)
 			}
+		}
+	}
+
+	if only == nil {
+		o.step("create chunks", 0)
+		for i, t := range tables {
+			o.makeChunks(ctx, dst, ddl[i].into, t.Slices)
 		}
 	}
 
