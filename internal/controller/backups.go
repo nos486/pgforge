@@ -115,7 +115,20 @@ func (s *Server) backupRun(w http.ResponseWriter, r *http.Request) {
 	if repo != 0 {
 		reason += repoLabel(repo)
 	}
-	s.startJob(w, r, "backup", c.Name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+	// Backups and restore tests of several TB run for hours: they do not keep
+	// a switchover or each other waiting. The agent runs one of each at a time.
+	slot := c.Name
+	switch kind {
+	case agent.KindFull, agent.KindDiff, agent.KindIncr:
+		if id, busy := s.jobIn(c.Name); busy { // for example an upgrade or an in-place restore
+			writeJSON(w, http.StatusConflict, map[string]string{"error": errBusy{id}.Error(), "job": id})
+			return
+		}
+		slot += "/backup"
+	case agent.KindRestoreTest:
+		slot += "/restore-test"
+	}
+	s.startJobIn(w, r, slot, "backup", c.Name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		return "", runBackupAndWait(ctx, node, host.Name, agent.BackupRequest{Kind: kind, Repo: repo, Mode: mode}, poll, emit)
 	})
 }

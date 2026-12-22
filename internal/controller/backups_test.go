@@ -77,6 +77,29 @@ func TestBackupJobs(t *testing.T) {
 	if j := waitJob(t, ts.URL, out["job"].(string)); j["error"] == nil {
 		t.Fatalf("failed incr reported ok: %v", j)
 	}
+	// A restore test of several TB takes hours: a backup and any other job
+	// start next to it, but no second one of its kind, and no backup during
+	// another operation.
+	_, test := req(t, "POST", ts.URL+"/api/v1/clusters/main/backups?kind=restore-test", nil, map[string]string{"X-PGForge-Reason": "x"})
+	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/backups?kind=restore-test", nil, map[string]string{"X-PGForge-Reason": "x"}); resp.StatusCode != 409 {
+		t.Fatalf("second restore test: %d", resp.StatusCode)
+	}
+	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/backups?kind=diff", nil, map[string]string{"X-PGForge-Reason": "x"})
+	if resp.StatusCode != 202 {
+		t.Fatalf("backup during a restore test: %d %v", resp.StatusCode, out)
+	}
+	hold := make(chan struct{})
+	id, err := s.launchJob(context.Background(), "ops", "apply", "main", 1, "x", func(context.Context, func(orchestrator.Event)) (string, error) { <-hold; return "", nil })
+	if err != nil {
+		t.Fatalf("apply during a backup: %v", err)
+	}
+	waitJob(t, ts.URL, out["job"].(string))
+	waitJob(t, ts.URL, test["job"].(string))
+	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/backups?kind=full", nil, map[string]string{"X-PGForge-Reason": "x"}); resp.StatusCode != 409 {
+		t.Fatalf("backup during an apply: %d", resp.StatusCode)
+	}
+	close(hold)
+	waitJob(t, ts.URL, id)
 	resp, out = req(t, "GET", ts.URL+"/api/v1/clusters/main/backups", nil, nil)
 	if resp.StatusCode != 200 || out["repository"] != "repo" || out["status"] == nil {
 		t.Fatalf("%d %v", resp.StatusCode, out)

@@ -196,6 +196,14 @@ func (s *Server) startJobIn(w http.ResponseWriter, r *http.Request, slot, kind, 
 	writeJSON(w, http.StatusAccepted, map[string]any{"job": id, "version": version})
 }
 
+// jobIn returns the job running in a slot.
+func (s *Server) jobIn(slot string) (id string, busy bool) {
+	s.jobs.mu.Lock()
+	defer s.jobs.mu.Unlock()
+	id, busy = s.jobs.active[slot]
+	return id, busy
+}
+
 // launchJob starts a job without an HTTP request (also used by the scheduler).
 func (s *Server) launchJob(ctx context.Context, who, kind, name string, version int, reason string, run jobFunc) (string, error) {
 	return s.launchJobIn(ctx, name, who, kind, name, version, reason, run)
