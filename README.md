@@ -69,7 +69,7 @@ Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer 
 ### Panel access (plan §14)
 
 - **Roles**: `viewer` reads; `auditor` also reads the audit log; `operator` runs operations (restarts, switchover, backups, job control); `dba` also stores and applies configuration and approves four-eyes requests; `admin` also manages users and settings. Editing (`config.edit`) and applying (`config.apply`) are separate permissions. Every route is classified in `internal/controller/auth.go`; an unlisted write route needs `admin`.
-- **Access per cluster**: a user's `role` holds on every cluster, also on later ones; `none` gives nothing by itself. `clusters` (`{"shop": "dba", "pay": "viewer"}`) adds roles on single clusters, so someone can be admin or viewer of one cluster, of several, or of all. An admin of one cluster runs it and gives existing users access to it (`/clusters/{name}/access`, the Access page), but creates no clusters. Users, settings, the registry, template changes, bundle uploads and the controller are shared by all clusters and need a role on all of them. A cluster the caller may not read answers `404` and is left out of lists, the overview, jobs, the audit log, approvals, GitOps plans and template sync. API tokens and the CLI act with their user's access at that moment. DR operations need the permission on both sites, and a user of single clusters cannot add a server or VIP address that belongs to a cluster they may not change. Every route has a scope in `internal/controller/access.go`; an unlisted one needs its permission on every cluster, and a test fails until it is listed. Two limits: `GET /metrics` needs no sign-in (it is scraped) and names every cluster, so keep it inside the management network; and clusters that share a host (for example the controller server) share what is installed there.
+- **Access per cluster**: a user's `role` holds on every cluster, also on later ones; `none` gives nothing by itself. `clusters` (`{"shop": "dba", "pay": "viewer"}`) adds roles on single clusters, so someone can be admin or viewer of one cluster, of several, or of all. An admin of one cluster runs it and gives existing users access to it (`/clusters/{name}/access`, the Access page), but creates no clusters. Users, settings, the registry, template changes, bundle uploads and the controller are shared by all clusters and need a role on all of them. A cluster the caller may not read answers `404` and is left out of lists, the overview, alerts, jobs, the audit log, approvals, GitOps plans and template sync. API tokens and the CLI act with their user's access at that moment. DR operations need the permission on both sites, and a user of single clusters cannot add a server or VIP address that belongs to a cluster they may not change. Every route has a scope in `internal/controller/access.go`; an unlisted one needs its permission on every cluster, and a test fails until it is listed. Two limits: `GET /metrics` needs no sign-in (it is scraped) and names every cluster, so keep it inside the management network; and clusters that share a host (for example the controller server) share what is installed there.
 - **Sessions** end after 30 minutes without use or 12 hours at most; API tokens last up to 365 days. Only hashes of both are stored. Five failed logins lock an account for 5 minutes.
 - **TOTP** (RFC 6238, works offline): each user turns it on under My account; once on, every login needs a code, and a code is accepted once. An admin can reset it.
 - **LDAP / Active Directory**: service bind, user search, bind as the user over LDAPS or StartTLS; the role comes from group membership (`role_groups`, and `cluster_groups` with `{group, cluster, role}` for single clusters; the highest role wins) at every login. Cluster roles given in the panel stay next to those of the directory. Local accounts are never taken over by the directory.
@@ -100,7 +100,8 @@ Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer 
 | `GET /api/v1/clusters/{name}/diff` | Rendered-file diff between two versions (`?from=&to=`, default the current one and the one before) with the rollout action of each file, plus the Patroni DCS patch |
 | `POST /api/v1/clusters/{name}/hba/simulate` | `{"connection": {database, user, address, ssl}, "extra_hba"?: [...]}`: which pg_hba line a connection hits, for the stored or a draft rule list |
 | `POST /api/v1/clusters/{name}/apply` | Roll a stored version out through the agents (`?version=N`, reason required); returns a job. Each component is rolled out safely: etcd one member at a time (leader last), Patroni DCS patched and checked (reverted if members or pg_hba break), PgBouncer reloaded or restarted replicas first, HAProxy checked and reloaded with the VIP holder last (the previous file returns if `pg_rw` has no server up) |
-| `POST /api/v1/clusters/{name}/config/plan` | (`?sandbox=1` adds the sandbox check) Change set (cluster `parameters`, per-node `overrides`, per-database/role `db_role`) → diff, apply mode (reload/restart/new-session), restart order, problems and warnings |
+| `GET /api/v1/clusters/{name}/tuning` | Memory, workers and connections of every database server: cluster value, own value and the one in force, worst-case memory, a recommendation (itself a change set) and what a failover changes; see [docs/server-settings.md](docs/server-settings.md) |
+| `POST /api/v1/clusters/{name}/config/plan` | (`?sandbox=1` adds the sandbox check) Change set (cluster `parameters`, per-node `overrides`, per-database/role `db_role`, PgBouncer limits `pgbouncer` and `server_pgbouncer`, `failover_priority`) → diff, apply mode (reload/restart/new-session), restart order, problems and warnings |
 | `POST /api/v1/clusters/{name}/config/apply` | Store and apply a change set: sandbox check by PostgreSQL first (`?sandbox=off` skips it), `PATCH /config`, per-node confirmation, automatic revert of rejected values; `?restart=now` adds the rolling restart, `?restart=window` schedules it in the next maintenance window |
 | `POST /api/v1/clusters/{name}/restart` | Rolling restart of members with a pending restart (`?all=1`, `?order=primary-first`, `?when=window` to schedule it) |
 | `GET /api/v1/clusters/{name}/scheduled`, `DELETE .../scheduled/{id}` | Maintenance windows, the next one, and operations waiting for them; cancel one (reason required) |
@@ -120,6 +121,8 @@ Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer 
 | `GET /api/v1/clusters/{name}/export` | The stored desired state as `cluster.yaml` (`?version=N`); secrets are not included. Import it with `PUT /api/v1/clusters/{name}` |
 | `GET /api/v1/templates`, `GET\|PUT\|DELETE /api/v1/templates/{t}` | Parameter templates: a named parameter set for one PostgreSQL major. `PUT` takes `{pg_major, description, parameters}` or `{from_cluster}` with `If-Match` (0 = new) and a reason; managed parameters are refused and values are checked against the catalog |
 | `GET /api/v1/templates/{t}/export`, `POST /api/v1/templates/import` | Export as YAML signed with the controller's Ed25519 key (`signing.key` in the data directory). Import refuses a changed file; an unsigned file or one signed by another controller needs `?allow_foreign=1`; `?name=` renames. A change set with `"template": "t"` plans the template onto a cluster (its own parameters win) |
+| `GET /api/v1/clusters/{name}/prometheus/...` | Read-only Prometheus API with the series of one cluster (query, query_range, series, labels, federate) |
+| `GET /api/v1/alerts`, `/api/v1/clusters/{name}/alerts` | Firing and pending alerts, worst first |
 | `GET /api/v1/overview` | All clusters on one page: Patroni health, desired and applied version, last drift check, firing alerts (from each cluster's VictoriaMetrics), running and last job, scheduled operations, pending approvals, and each cluster's status against the shared templates. `?live=0` skips the Patroni and alert reads |
 | `PUT /api/v1/templates/{t}/shared`, `GET /api/v1/templates/{t}/sync`, `POST /api/v1/templates/{t}/plan` | Template sync. `shared` takes `{"shared": bool}` and a reason. `sync` lists every cluster of the template's major as `in_sync`, `differs`, `blocked` or `error` with the diff and the change set to apply. `plan` takes `{"clusters": [...]}` (empty: all that differ) and returns a config plan per cluster; it never applies |
 | `GET /api/v1/clusters/{name}/objects` | Declared users, databases and extensions compared with the primary: missing, differs, unmanaged, update available, and the pending operations |
@@ -223,6 +226,26 @@ Each server's agent collects, every 15 seconds, what the exporters cannot see: c
 `monitoring.scrape_interval` (default `15s`) sets how often a cluster is read. `PGFORGE_IT_DOCKER=1 go test ./internal/render -run TestRulesIT` checks each rule on a real VictoriaMetrics.
 
 Alerts are sent from the controller, so its loss would be silent. Two servers of each cluster (load balancers and the repository host first) therefore check it every 30 seconds through the registry port, and after 5 minutes send `ControllerUnreachable` themselves, straight to the webhook and e-mail receivers of the cluster. They do the same when VictoriaMetrics, vmalert or Alertmanager is down. These two servers need network access to the receivers.
+
+Live connections are part of this: client connections to PgBouncer and sessions on PostgreSQL per database and user (`pgforge_client_sessions`, `pgforge_pg_sessions{state}`), their average and longest age, and the time sessions spend connected and active per database. At most 200 pairs of database and user are named per server; the rest is summed up. Single sessions are not metrics, the panel lists them live.
+
+### Your own Prometheus or Grafana
+
+VictoriaMetrics listens only on the controller itself. Each cluster offers its series through the panel's address, read-only, with an API token (My account, API tokens) of a user who may read the cluster:
+
+```yaml
+scrape_configs:
+  - job_name: pgforge-main
+    scheme: https
+    honor_labels: true
+    metrics_path: /api/v1/clusters/main/prometheus/federate
+    params: { "match[]": ['{__name__=~".+"}'] }
+    authorization: { credentials_file: /etc/prometheus/pgforge-token }
+    tls_config: { ca_file: /etc/prometheus/pgforge-ca.crt }
+    static_configs: [{ targets: ["<controller>"] }]
+```
+
+In Grafana add a Prometheus data source with the URL `https://<controller>/api/v1/clusters/main/prometheus`, HTTP method GET and the header `Authorization: Bearer <token>`.
 
 ### Alert receivers
 

@@ -72,8 +72,14 @@ func newAccessWorld(t *testing.T) *accessWorld {
 	}
 	reg := httptest.NewServer(registry.NewMemory())
 	t.Cleanup(reg.Close)
+	va := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"data":{"alerts":[{"name":"Down","state":"firing","labels":{"cluster":"alpha"}},{"name":"Down","state":"firing","labels":{"cluster":"zebra"}},
+			{"name":"CtlDisk","state":"firing","labels":{},"annotations":{"summary":"controller of 10.99.0.9"}}]}}`)
+	}))
+	t.Cleanup(va.Close)
 	s := &Server{Store: st, Compat: cf, Token: "t0ken", Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Bundles: &Bundles{Dir: t.TempDir(), Registry: &registry.Client{Base: reg.URL}}, GitOps: &GitOpsConfig{Repo: "/srv/git"}}
+		Bundles: &Bundles{Dir: t.TempDir(), Registry: &registry.Client{Base: reg.URL}}, GitOps: &GitOpsConfig{Repo: "/srv/git"},
+		MonitoringURLs: MonitoringURLs{Metrics: va.URL, Rules: va.URL}}
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	w := &accessWorld{s: s, ts: ts, secret: []string{"zebra", "10.99.0."}}
@@ -207,9 +213,15 @@ func TestClusterAdminSweep(t *testing.T) {
 	if row, err := w.s.Store.GetCluster(context.Background(), "zebra"); err != nil || row.Version != 1 {
 		t.Errorf("zebra changed: %v %v", row, err)
 	}
+	if code, body := w.raw(t, ada, "GET", "/api/v1/alerts", ""); code != 200 || !strings.Contains(body, "alpha") || strings.Contains(body, "CtlDisk") {
+		t.Errorf("alerts of ada: %d %s", code, body)
+	}
+	if code, body := w.raw(t, "t0ken", "GET", "/api/v1/alerts", ""); code != 200 || !strings.Contains(body, "zebra") || !strings.Contains(body, "CtlDisk") {
+		t.Errorf("alerts of everything: %d %s", code, body)
+	}
 	// The same routes do show zebra to its own admin, so the sweep sees what it looks for.
 	zoe := login(t, w.ts.URL, "zoe", "")
-	for _, p := range []string{"/clusters", "/overview?live=0", "/jobs/" + w.zJob, "/approvals", "/approvals/" + w.zebra, "/audit", "/gitops", "/templates/oltp/sync"} {
+	for _, p := range []string{"/clusters", "/overview?live=0", "/alerts", "/jobs/" + w.zJob, "/approvals", "/approvals/" + w.zebra, "/audit", "/gitops", "/templates/oltp/sync"} {
 		if code, body := w.raw(t, zoe, "GET", "/api/v1"+p, ""); code != 200 || !strings.Contains(body, "zebra") {
 			t.Errorf("zoe GET %s: %d %.200s", p, code, body)
 		} else if strings.Contains(body, "alpha") {

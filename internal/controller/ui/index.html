@@ -62,6 +62,7 @@
       <a data-nav="c:queries">Query insights</a>
       <div class="cap">Change</div>
       <a data-nav="c:config">Configuration</a>
+      <a data-nav="c:tuning">Server settings</a>
       <a data-nav="c:databases">Databases and users</a>
       <a data-nav="c:nodes">Nodes and components</a>
       <a data-nav="c:security">Credentials and certificates</a>
@@ -441,6 +442,33 @@
       <input id="ram" type="number" value="65536" min="1024" step="1024"> MB
       <button id="tune">Calculate</button>
       <pre id="tuneOut"></pre>
+    </section>
+
+    <section data-page="c:tuning" data-tab="Memory and connections" id="tuningBox">
+      <div class="row">
+        <h2>Memory, workers and connections</h2>
+        <span class="spacer"></span>
+        <button id="tunRefresh">Refresh</button>
+        <button id="tunRecommend" data-need="config.edit" title="Fill in the values that fit each server's memory and CPUs">Use recommended values</button>
+      </div>
+      <p class="help">A value under Cluster applies to every server. A value under a server applies to that server only and wins over the cluster value, also while it is the primary. Leave a field empty to inherit. Use recommended values fills the table for the real memory and CPUs of each server; nothing changes before you press Plan and then Apply.</p>
+      <p id="tunMsg" class="muted"></p>
+      <div id="tunServers" class="tun-servers"></div>
+      <div id="tunNotes"></div>
+      <table id="tunTable"><thead></thead><tbody></tbody></table>
+      <div class="row">
+        <button id="tunReset" disabled>Discard edits</button>
+        <span class="spacer"></span>
+        <label>If a restart is needed
+          <select id="tunRestart">
+            <option value="now">rolling restart now</option>
+            <option value="window">in the maintenance window</option>
+            <option value="">leave it pending</option>
+          </select></label>
+        <button id="tunPlan" disabled>Plan</button>
+        <button id="tunApply" class="primary" data-need="config.apply" disabled>Apply</button>
+      </div>
+      <div id="tunPlanOut"></div>
     </section>
 
     <section data-page="c:databases">
@@ -892,6 +920,7 @@
 <script src="timescale.js"></script>
 <script src="migrate.js"></script>
 <script src="advisor.js"></script>
+<script src="tuning.js"></script>
 <script src="runbooks.js"></script>
 <script src="activity.js"></script>
 <script src="pitr.js"></script>

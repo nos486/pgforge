@@ -116,6 +116,8 @@ var routeDocs = map[string]routeDoc{
 		Body: "`{action: revert | adopt, ids: [...]}`", Reason: true, Desc: "`adopt` needs `If-Match` with the base version."},
 	"GET /api/v1/clusters/{name}/effective": {Tag: "config", Summary: "The value a session gets on each DB server and the layer it comes from",
 		Query: []string{"name!: parameter", "database: database", "role: role"}},
+	"GET /api/v1/clusters/{name}/tuning": {Tag: "config", Summary: "Memory, workers and connections of every DB server: cluster value, own value, final value, a recommended change set, and what a failover changes",
+		Out: Tuning{}},
 	"GET /api/v1/clusters/{name}/suggestions": {Tag: "config", Summary: "Auto-tune suggestions from live RAM and the primary's counters"},
 
 	// Operations.
@@ -134,6 +136,9 @@ var routeDocs = map[string]routeDoc{
 		Query: []string{"node: DB server (default: the primary)", "database: filter", "role: filter", "order: total | mean | calls | io | temp | rows", "limit: default 50, at most 500"}},
 	"POST /api/v1/clusters/{name}/queries/reset": {Tag: "operations", Summary: "Reset statement statistics of everything, a database, a role or one statement",
 		Body: "`{database?, role?, queryid?, wait_sampling?}`", Reason: true, Query: []string{"node: DB server (default: the primary)"}},
+	"GET /api/v1/clusters/{name}/prometheus/{path...}": {Tag: "operations", Summary: "Read-only Prometheus API with this cluster's series only: query, query_range, series, labels, metadata and federate (Grafana data source, federation)"},
+	"GET /api/v1/clusters/{name}/alerts":               {Tag: "operations", Summary: "Firing and pending alerts of a cluster"},
+	"GET /api/v1/alerts":                               {Tag: "operations", Summary: "Firing and pending alerts of the clusters you can read; those of the controller need a role on all clusters"},
 	"GET /api/v1/clusters/{name}/metrics": {Tag: "operations", Summary: "Panel charts from VictoriaMetrics with rollouts as annotations",
 		Query: []string{"series: latency,tps,lag,temp_files,temp_bytes,checkpoints_req,checkpoints_timed", "from: unix seconds or RFC 3339", "to: unix seconds or RFC 3339", "step: resolution"}},
 	"GET /api/v1/clusters/{name}/correlation":       {Tag: "operations", Summary: "Configuration rollouts with their before/after reports", Query: []string{"limit: number of rollouts"}},
