@@ -223,6 +223,7 @@ func (s *Server) handler() http.Handler {
 		s.reply(w, r, "shared address reloaded", map[string]bool{"reloaded": true}, s.Ops.ReloadEntry(r.Context()))
 	})
 	mux.HandleFunc("POST /v1/host/memory", s.setHostMemory)
+	mux.HandleFunc("POST /v1/agent/update", s.updateAgent)
 	mux.HandleFunc("POST /v1/pg/sandbox", func(w http.ResponseWriter, r *http.Request) {
 		var req SandboxRequest
 		if err := decode(r, &req); err != nil {

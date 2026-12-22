@@ -1,0 +1,164 @@
+# The PGForge controller from one file, without internet (docs/offline.md):
+#
+#   docker load -i pgforge-VERSION.tar.gz
+#   docker compose up -d
+#
+# Settings, only when the defaults do not fit; they are remembered, so they
+# are needed once (or in a file named .env next to this one):
+#   MGMT_IP      this server's address in the cluster network (default: its first)
+#   PANEL_HOSTS  other names of the panel for its certificate, comma-separated
+#
+# The services after "images" are those of deploy/controller/docker-compose.yml
+# (TestDockerKitServices compares them).
+name: pgforge
+services:
+  # Prepares the server (setup.sh) and ends: folders under /app, port 443 for
+  # a program without root, the pgforge command, packages for blank servers.
+  setup:
+    image: pgforge/bundle:@VERSION@
+    pull_policy: never
+    container_name: pgforge-setup
+    restart: "no"
+    privileged: true
+    network_mode: host
+    pid: host
+    environment:
+      PGFORGE_VERSION: "@VERSION@"
+      MGMT_IP: ${MGMT_IP:-}
+      PANEL_HOSTS: ${PANEL_HOSTS:-}
+    volumes:
+      - /app:/app
+      - /etc/sysctl.d:/host/sysctl.d
+      - /usr/bin:/host/bin
+
+  # Fills the internal registry from the bundle and ends. Tags in use are
+  # never moved, so running clusters do not change.
+  images:
+    image: pgforge/bundle:@VERSION@
+    pull_policy: never
+    container_name: pgforge-images
+    restart: "no"
+    user: "1010:1010"
+    network_mode: host
+    command: ["pgforge", "bundle", "install-images", "-data", "/app/pgforge/data", "/bundle"]
+    depends_on:
+      setup: { condition: service_completed_successfully }
+      registry: { condition: service_started }
+    volumes:
+      - /app/pgforge/data:/app/pgforge/data
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  pgforge:
+    image: pgforge/pgforge:@VERSION@
+    pull_policy: never
+    container_name: pgforge
+    restart: unless-stopped
+    depends_on:
+      images: { condition: service_completed_successfully }
+    user: "1010:1010"
+    group_add: ["1003"] # reads the registry's tags for the controller backup
+    command: ["serve", "-listen", "0.0.0.0:443", "-data", "/app/pgforge/data",
+              "-compat", "/app/pgforge/config/compat.yaml", "-catalog", "/app/pgforge/config/catalog",
+              # The registry gateway (plan §13b.1): TLS, identities, audit. Nodes are
+              # recognised by source IP; the firewall opens it to the cluster
+              # servers and to registered consumers only.
+              "-registry-url", "http://127.0.0.1:5001", "-registry-listen", ":5000",
+              "-registry-data", "/app/registry/data",
+              # Written by setup: the registry gateway listens on this address.
+              "-address-file", "/app/pgforge/host/address",
+              # The bundle's host packages: the first setup installs them on new servers.
+              "-packages", "/app/pgforge/packages"]
+    # Host network: Docker sends the traffic of published ports past the host's
+    # input rules, so PGForge's firewall could not limit the panel and the
+    # registry to the networks of the cluster file. setup lets a non-root
+    # process listen on 443 (net.ipv4.ip_unprivileged_port_start).
+    network_mode: host
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    # Controller backups are put together here (they hold the master key
+    # until they are sealed, so in memory and not on disk).
+    tmpfs: ["/tmp:uid=1010,gid=1010,mode=0700,size=1g"]
+    # No docker.sock here: self-update runs in the separate pgforge-updater (plan §1b.3).
+    volumes:
+      - /app/pgforge/data:/app/pgforge/data
+      - /app/pgforge/logs:/app/pgforge/logs
+      - /app/pgforge/backups:/app/pgforge/backups
+      - /app/registry/data:/app/registry/data:ro
+      - /app/pgforge/packages:/app/pgforge/packages:ro
+      - /app/pgforge/host:/app/pgforge/host:ro
+    logging:
+      driver: json-file
+      options: { max-size: "50m", max-file: "5", compress: "true" }
+
+  registry:
+    image: pgforge/registry:@VERSION@
+    pull_policy: never
+    container_name: registry
+    restart: unless-stopped
+    depends_on:
+      setup: { condition: service_completed_successfully }
+    user: "1003:1003"
+    # Localhost only: clients go through the gateway in the pgforge container.
+    network_mode: host
+    environment:
+      REGISTRY_HTTP_ADDR: "127.0.0.1:5001"
+      REGISTRY_HTTP_RELATIVEURLS: "true"
+      REGISTRY_STORAGE_DELETE_ENABLED: "true"
+    volumes:
+      - /app/registry/data:/var/lib/registry
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  victoriametrics:
+    image: pgforge/victoria-metrics:@VERSION@
+    pull_policy: never
+    container_name: victoriametrics
+    restart: unless-stopped
+    depends_on:
+      setup: { condition: service_completed_successfully }
+    user: "1004:1004"
+    # Scrape jobs per cluster are rendered into /app/victoriametrics/config/scrape.d by Apply.
+    command: ["-storageDataPath=/storage", "-retentionPeriod=90d", "-httpListenAddr=127.0.0.1:8428",
+              "-promscrape.config=/config/scrape.yml", "-promscrape.configCheckInterval=30s"]
+    network_mode: host
+    volumes:
+      - /app/victoriametrics/data:/storage
+      - /app/victoriametrics/config:/config:ro
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  vmalert:
+    image: pgforge/vmalert:@VERSION@
+    pull_policy: never
+    container_name: vmalert
+    restart: unless-stopped
+    depends_on:
+      setup: { condition: service_completed_successfully }
+    user: "1004:1004"
+    network_mode: host
+    command: ["-rule=/rules/*.yml", "-datasource.url=http://127.0.0.1:8428",
+              "-remoteWrite.url=http://127.0.0.1:8428", "-notifier.url=http://127.0.0.1:9093",
+              "-httpListenAddr=127.0.0.1:8880", "-configCheckInterval=1m"]
+    volumes:
+      - /app/vmalert/config/rules:/rules:ro
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  alertmanager:
+    image: pgforge/alertmanager:@VERSION@
+    pull_policy: never
+    container_name: alertmanager
+    restart: unless-stopped
+    depends_on:
+      setup: { condition: service_completed_successfully }
+    user: "1005:1005"
+    network_mode: host
+    command: ["--config.file=/etc/alertmanager/alertmanager.yml", "--storage.path=/alertmanager",
+              "--web.listen-address=127.0.0.1:9093", "--cluster.listen-address="]
+    volumes:
+      - /app/alertmanager/config:/etc/alertmanager:ro
+      - /app/alertmanager/data:/alertmanager
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]

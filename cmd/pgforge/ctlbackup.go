@@ -36,7 +36,8 @@ func ctlBackupFlags(fs *flag.FlagSet) *ctlBackupConf {
 	return c
 }
 
-// scheduler builds the nightly backup; nil (with a warning) without a recovery key.
+// scheduler builds the nightly backup. Without a recovery key it waits for one
+// (the panel asks for it).
 func (c *ctlBackupConf) scheduler(st *store.Store, dataDir, configDir string, srv *controller.Server, log *slog.Logger) (*ctlbackup.Scheduler, error) {
 	if c.at != "off" {
 		if err := ctlbackup.ValidateAt(c.at); err != nil {
@@ -49,17 +50,17 @@ func (c *ctlBackupConf) scheduler(st *store.Store, dataDir, configDir string, sr
 	}
 	key, err := ctlbackup.LoadRecoveryKey(p)
 	if errors.Is(err, os.ErrNotExist) && c.recipient == "" {
-		log.Warn("controller backups are disabled: no recovery key; run pgforge backup-controller keygen and put the .pub file here", "file", p)
-		return nil, nil
+		log.Warn("controller backups are off: no recovery key; create it in the panel, or with pgforge backup-controller keygen and put the .pub file here", "file", p)
+		key, err = nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	if key.HasPrivate() {
+	if key != nil && key.HasPrivate() {
 		return nil, fmt.Errorf("%s holds a private recovery key; give the controller only the public key", p)
 	}
 	return &ctlbackup.Scheduler{Store: st, DataDir: dataDir, ConfigDir: configDir, RegistryDir: c.registry,
-		Dir: c.dir, Recipient: key, At: c.at, Keep: c.keep, Version: version.Version,
+		Dir: c.dir, Recipient: key, KeyFile: p, At: c.at, Keep: c.keep, Version: version.Version,
 		Ship: srv.ShipControllerBackup, Log: log}, nil
 }
 

@@ -234,7 +234,13 @@ func Verify(archive string, trusted []ed25519.PublicKey, dest string) (*Manifest
 		return nil, err
 	}
 	defer f.Close()
-	zr, err := zstd.NewReader(f)
+	return VerifyReader(f, trusted, dest)
+}
+
+// VerifyReader is Verify for an archive that is read as a stream, for
+// example one that was split into parts.
+func VerifyReader(r io.Reader, trusted []ed25519.PublicKey, dest string) (*Manifest, error) {
+	zr, err := zstd.NewReader(r)
 	if err != nil {
 		return nil, err
 	}

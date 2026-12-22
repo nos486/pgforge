@@ -1,0 +1,8 @@
+# Not needed by any image; the signing key must never reach a build context.
+.git
+/bin
+/rendered
+/offline
+/packages
+*.tar.zst
+pgforge-signing.*
