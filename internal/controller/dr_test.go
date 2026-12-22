@@ -353,6 +353,17 @@ func TestDRSite(t *testing.T) {
 	}
 	assertOrder(t, w.calls, []string{"stop pg-node1", "set-aside pg-node1", "dcs /pgforge/pgf-main/", "up pg-node1", "up pg-node2"})
 
+	// A move that needs one of the sites is finished first.
+	if err := s.putMove(ctx, "main", "app", &dbMove{Database: "app", From: "dr", To: "main", Phase: moveCopy}); err != nil {
+		t.Fatal(err)
+	}
+	if resp, out := req(t, "POST", api+"main/dr/switchover", []byte(`{"confirm":"main"}`), reason); resp.StatusCode != 409 || !strings.Contains(stringify(out), "database app is moving") {
+		t.Fatalf("switchover during a move: %d %v", resp.StatusCode, out)
+	}
+	if err := s.putMove(ctx, "main", "app", nil); err != nil {
+		t.Fatal(err)
+	}
+
 	// Planned switchover back to main: demote dr, then promote main.
 	w.calls = nil
 	w.sites["10.10."].lsn = 0x5000000

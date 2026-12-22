@@ -72,6 +72,21 @@ What to know:
 
 `GET` and `POST /api/v1/clusters/{name}/moves` do the same, and `pgforge move`.
 
+## With a DR site
+
+- A planned switchover, a failback and a switchover drill are refused while a database moves from or
+  to that cluster. Finish or cancel the move first.
+- After a DR operation the shared address does not follow by itself. If a route leads to the cluster
+  that is now the standby site, choose the new primary site for those databases, save, and apply the
+  clusters in the order the page shows. After a drill nothing needs a change.
+- If the home cluster becomes the standby site, its shared address stays on. Routes to other clusters
+  work as before; send its own databases to the new primary site. If the home site is lost, turn the
+  shared address off there (that only needs the controller), turn it on at the new primary site, and
+  point the applications at the new address.
+- A promotion is never refused because of a move. When a move lost one of its clusters, **Abandon the
+  move** undoes what PGForge can reach, opens the old database again if the switch had closed it, and
+  lists the rest in the job. No database is dropped.
+
 ## Limits
 
 - Writes and reads on the primary only. Reads from replicas use the read-only port of the cluster.
