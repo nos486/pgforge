@@ -1,0 +1,144 @@
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/nos486/pgforge/internal/agent"
+	"github.com/nos486/pgforge/internal/compat"
+	"github.com/nos486/pgforge/internal/orchestrator"
+	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgforge/internal/store"
+)
+
+func TestAlertSettings(t *testing.T) {
+	ts := monitoringServer(t, MonitoringURLs{})
+	u := ts.URL + "/api/v1/clusters/main/alerts/settings"
+	why := map[string]string{"X-PGForge-Reason": "receivers"}
+
+	if resp, _ := req(t, "PUT", u, []byte(`{}`), nil); resp.StatusCode != 400 {
+		t.Errorf("no reason: %d", resp.StatusCode)
+	}
+	if resp, _ := req(t, "PUT", u, []byte(`{"scrape_interval":"1h"}`), why); resp.StatusCode != 400 {
+		t.Errorf("unknown field: %d", resp.StatusCode)
+	}
+	if resp, m := req(t, "PUT", u, []byte(`{"alerts":{"Nope":{"disabled":true}}}`), why); resp.StatusCode != 422 {
+		t.Errorf("unknown alert: %d %v", resp.StatusCode, m)
+	}
+	resp, m := req(t, "PUT", u, []byte(`{"telegram":{"chat_id":-100}}`), why)
+	if resp.StatusCode != 400 || !strings.Contains(m["error"].(string), "token") {
+		t.Errorf("bot without a token: %d %v", resp.StatusCode, m)
+	}
+	_, m = req(t, "GET", ts.URL+"/api/v1/clusters/main", nil, nil)
+	if m["version"].(float64) != 1 {
+		t.Errorf("a refused change was stored: %v", m["version"])
+	}
+
+	_, m = req(t, "GET", ts.URL+"/api/v1/clusters/main/alerts/rules", nil, nil)
+	if n := len(m["rules"].([]any)); n < 80 {
+		t.Errorf("%d rules", n)
+	}
+	_, m = req(t, "GET", u, nil, nil)
+	if m["telegram_token_set"] != false || m["receiver"] != false {
+		t.Errorf("%v", m)
+	}
+	if b, _ := json.Marshal(m); strings.Contains(string(b), `_password":`) || strings.Contains(string(b), `_token":`) {
+		t.Errorf("the settings show a secret: %s", b)
+	}
+	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/alerts/test", nil, nil); resp.StatusCode != 409 {
+		t.Errorf("test alert without a receiver: %d", resp.StatusCode)
+	}
+}
+
+// recordNode keeps the apply requests it gets.
+type recordNode struct {
+	okNode
+	mu   *sync.Mutex
+	name string
+	got  *map[string]agent.ApplyRequest
+}
+
+func (n recordNode) Apply(_ context.Context, r agent.ApplyRequest) ([]agent.FileResult, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	(*n.got)[n.name] = r
+	return nil, nil
+}
+
+func TestAlertSettingsApply(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	cf, _ := compat.Load("../../compat.yaml")
+	var mu sync.Mutex
+	got := map[string]agent.ApplyRequest{}
+	s := &Server{Store: st, Compat: cf, Token: "t0ken", Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Connect: func(c *spec.Cluster) (*orchestrator.Conn, error) {
+			nodes := map[string]orchestrator.Node{}
+			for _, sv := range c.Servers {
+				nodes[sv.Name] = recordNode{mu: &mu, name: sv.Name, got: &got}
+			}
+			return &orchestrator.Conn{Nodes: nodes, Probe: okProbe{}}, nil
+		}}
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	body, _ := os.ReadFile("../../examples/standard.yaml")
+	if resp, _ := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"}); resp.StatusCode != 200 {
+		t.Fatal(resp.StatusCode)
+	}
+	if err := st.AddApply(t.Context(), store.Apply{Job: "j1", Cluster: "main", Version: 1, Kind: "apply", Started: time.Now(), Finished: time.Now(), OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	resp, m := req(t, "PUT", ts.URL+"/api/v1/clusters/main/alerts/settings",
+		[]byte(`{"telegram":{"chat_id":-100},"telegram_token":"12:abc","alerts":{"NodeCpuHigh":{"threshold":0.7}}}`), map[string]string{"X-PGForge-Reason": "bot"})
+	if resp.StatusCode != 202 {
+		t.Fatalf("%d %v", resp.StatusCode, m)
+	}
+	for i := 0; ; i++ {
+		_, j := req(t, "GET", ts.URL+"/api/v1/jobs/"+m["job"].(string), nil, nil)
+		if j["running"] == false {
+			if j["error"] != nil {
+				t.Fatal(j["error"])
+			}
+			break
+		}
+		if i > 500 {
+			t.Fatal("the job does not finish")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 1 {
+		t.Fatalf("%d servers were written, want only the controller", len(got))
+	}
+	for _, r := range got {
+		if r.Secrets[spec.SecretTelegramToken] != "12:abc" || len(r.Secrets) != 1 {
+			t.Errorf("wrong secrets sent: %d", len(r.Secrets))
+		}
+		rules := false
+		for _, f := range r.Files {
+			if !strings.HasPrefix(f.Path, "/app/vmalert/") && !strings.HasPrefix(f.Path, "/app/alertmanager/") {
+				t.Errorf("%s was written", f.Path)
+			}
+			rules = rules || strings.Contains(string(f.Content), "> 0.7")
+		}
+		if !rules {
+			t.Error("the new limit is not in the rules")
+		}
+	}
+	applied, _, err := st.LatestApplies(t.Context())
+	if err != nil || applied["main"].Version != 2 {
+		t.Errorf("version 2 is not marked as applied: %+v %v", applied["main"], err)
+	}
+}

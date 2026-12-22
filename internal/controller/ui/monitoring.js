@@ -50,7 +50,7 @@ async function monLines(q, label, secs, sum) {
 }
 
 function monTable(head, rows, empty) {
-  const t = el("table");
+  const t = el("table", null, "mon-table");
   const tr = el("tr");
   for (const h of head) tr.appendChild(el("th", h));
   const th = el("thead");
@@ -83,7 +83,7 @@ function monTable(head, rows, empty) {
 function monAlerts(list, withCluster, empty) {
   const simple = document.body.classList.contains("simple");
   const shown = simple ? list.filter((a) => a.state === "firing") : list;
-  const head = ["", "Alert", ...(withCluster ? ["Cluster"] : []), "Server", "What happens", "For"];
+  const head = ["", "Alert", ...(withCluster ? ["Cluster"] : []), "Server", "What happens", "For", ...(withCluster ? [] : [""])];
   return monTable(head, shown.map((a) => monAlertRow(a, withCluster)), empty);
 }
 
@@ -106,6 +106,7 @@ function monAlertRow(a, withCluster) {
   const since = el("span", monAge((Date.now() - new Date(a.since)) / 1000));
   since.title = new Date(a.since).toLocaleString();
   row.push(a.node || "-", a.summary, since);
+  if (!withCluster) row.push(a.silence ? silencedBadge(a.silence) : silenceButton(a));
   return row;
 }
 
@@ -115,8 +116,9 @@ function monAlertRow(a, withCluster) {
 const MON_ORDER = ["keepalived", "haproxy", "pgbouncer", "postgres", "etcd", "pgbackrest", "minio", "pgforge-agent"];
 
 async function monServices() {
-  const [alerts, up, run, healthy, oom, probe, took, role, seen] = await Promise.all([
+  const [alerts, silences, up, run, healthy, oom, probe, took, role, seen] = await Promise.all([
     api("GET", base("/alerts")).then((r) => r.alerts, (e) => e),
+    api("GET", base("/silences")).then((r) => r.silences, () => []),
     monQuery('up{job=~"node|agent"}'), monQuery("pgforge_container_running"), monQuery("pgforge_container_healthy"),
     monQuery("pgforge_container_oom_killed == 1"), monQuery("pgforge_probe_up"), monQuery("pgforge_probe_duration_seconds"),
     monQuery("pgforge_pg_in_recovery"), monQuery('time() - pgforge_monitor_collected_timestamp_seconds{part="fast"}'),
@@ -138,7 +140,10 @@ async function monServices() {
 
   out.push(el("h3", "Alerts"));
   if (alerts instanceof Error) out.push(el("p", "The alerts cannot be read: " + alerts.message, "err"));
-  else out.push(monAlerts(alerts, false, "No alert is firing."));
+  else {
+    for (const a of alerts) a.silence = silences.find((s) => s.alert === a.name && (!s.node || s.node === a.node));
+    out.push(monAlerts(alerts, false, "No alert is firing."));
+  }
 
   const names = [...new Set(run.map((x) => x.m.container))];
   const rank = (n) => (MON_ORDER.includes(n) ? MON_ORDER.indexOf(n) : MON_ORDER.length);
@@ -266,13 +271,23 @@ async function monServers() {
 
 // ---- refresh -----------------------------------------------------------------
 
-const MON_PARTS = { monServices, monConnections, monServers };
+// Element id -> what fills it; the last two are in alertsettings.js.
+const MON_PARTS = { monServices, monConnections, monServers, alHistory: () => drawHistory(), alSilences: () => drawSilences() };
+
+// monBusy: somebody is choosing something in this part or giving a reason.
+function monBusy(box) {
+  if (document.querySelector("dialog[open]")) return true;
+  const a = document.activeElement;
+  if (a && a.tagName === "SELECT" && box.contains(a)) return true;
+  return [...box.querySelectorAll("[data-hold]")].some((x) => Number(x.dataset.hold) > Date.now());
+}
 
 async function loadMonitoring() {
   if (!cluster || document.hidden) return;
   const seq = ++monSeq, name = cluster.name;
   for (const [id, load] of Object.entries(MON_PARTS)) {
     if ($(id).offsetParent === null) continue; // another page or tab
+    if (monBusy($(id))) continue;
     if ($(id).dataset.cluster !== name) $(id).replaceChildren(el("p", "Loading...", "muted"));
     try {
       await load();
@@ -280,7 +295,9 @@ async function loadMonitoring() {
       $("monMsg").textContent = "";
     } catch (e) {
       if (seq !== monSeq) return;
-      $("monMsg").textContent = "The metrics cannot be read: " + e.message;
+      // Where the user looks; the old figures stay if there are some.
+      if ($(id).dataset.cluster === name) $("monMsg").textContent = "The metrics cannot be read: " + e.message;
+      else $(id).replaceChildren(el("p", "This cannot be read: " + e.message, "err"));
     }
     // The cluster was changed while its numbers were on the way.
     if (cluster && cluster.name !== name) { $(id).dataset.cluster = ""; return; }

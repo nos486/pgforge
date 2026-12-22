@@ -20,6 +20,7 @@ import (
 type MonitoringURLs struct {
 	Metrics string // VictoriaMetrics
 	Rules   string // vmalert
+	Alerts  string // Alertmanager
 }
 
 func (m MonitoringURLs) metrics() string {
@@ -34,6 +35,13 @@ func (m MonitoringURLs) rules() string {
 		return m.Rules
 	}
 	return "http://127.0.0.1:8880"
+}
+
+func (m MonitoringURLs) alerts() string {
+	if m.Alerts != "" {
+		return m.Alerts
+	}
+	return "http://127.0.0.1:9093"
 }
 
 // promPaths are the read-only parts of the Prometheus API that a cluster

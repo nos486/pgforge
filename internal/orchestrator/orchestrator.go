@@ -311,6 +311,9 @@ func applyFiles(ctx context.Context, n Node, files []render.File, secrets map[st
 				if strings.HasPrefix(name, "repo2_s3_") {
 					return nil, fmt.Errorf("secret %q is not set: set the S3 credentials of repo2 (PUT /api/v1/clusters/{name}/backups/repo2/credentials) and apply again", name)
 				}
+				if name == spec.SecretSMTPPassword || name == spec.SecretTelegramToken {
+					return nil, fmt.Errorf("secret %q is not set: enter it under Monitoring, Alert settings (PUT /api/v1/clusters/{name}/alerts/settings) and apply again", name)
+				}
 				return nil, fmt.Errorf("secret %q is not set", name)
 			}
 			req.Secrets[name] = v

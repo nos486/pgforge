@@ -302,6 +302,11 @@ func Server(c *spec.Cluster, s spec.Server) ([]File, error) {
 		if err != nil {
 			return err
 		}
+		if tmplName == "vmalert-rules.yml.tmpl" {
+			if b, err = overrideAlerts(b, c.Monitoring.Alerts); err != nil {
+				return err
+			}
+		}
 		files = append(files, File{Path: path, Mode: mode, UID: uid, GID: uid, Content: b})
 		return nil
 	}
@@ -377,6 +382,12 @@ func Server(c *spec.Cluster, s spec.Server) ([]File, error) {
 			item{"/app/vmalert/config/rules/" + controllerRules, "vmalert-controller.yml.tmpl", 0o640, UIDVictoriaMetrics},
 			item{"/app/alertmanager/config/alertmanager.yml", "alertmanager.yml.tmpl", 0o640, UIDAlertmanager},
 		)
+		// Files of their own, because alertmanager.yml is shared: applying one
+		// cluster has no access to the secrets of another.
+		for _, n := range c.Monitoring.ReceiverSecrets() {
+			ext := map[string]string{spec.SecretSMTPPassword: "smtp-password", spec.SecretTelegramToken: "telegram-token"}[n]
+			files = append(files, File{Path: "/app/alertmanager/config/" + c.Name + "." + ext, Mode: 0o600, UID: UIDAlertmanager, GID: UIDAlertmanager, Content: []byte(Secret(n))})
+		}
 	}
 	items = append(items,
 		item{"/app/exporters/docker-compose.yml", "exporters-compose.yml.tmpl", 0o640, 0},

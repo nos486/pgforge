@@ -202,7 +202,12 @@ func (s *Server) launchJob(ctx context.Context, who, kind, name string, version 
 	}
 	go func() {
 		var stored storedVersions
+		unmute := func() {}
+		if kind != "alert-settings" { // restarts nothing, and a test alert follows it
+			unmute = s.jobSilence(name, kind, who)
+		}
 		primary, err := run(context.WithValue(context.Background(), storedKey{}, &stored), emit)
+		unmute()
 		result := "ok"
 		if err != nil {
 			result = "failed: " + err.Error()
