@@ -174,3 +174,96 @@ func TestNftablesPerRole(t *testing.T) {
 		t.Error("no open CIDR")
 	}
 }
+
+// Two clusters of one controller: one Alertmanager and one Loki serve both,
+// and it does not matter which cluster was applied last.
+func TestControllerFilesServeEveryCluster(t *testing.T) {
+	a, b := example(t), example(t)
+	a.Monitoring.WebhookURL, a.Monitoring.EmailTo = "https://hooks.internal/a", nil
+	a.Monitoring.Loki = spec.LokiSettings{Enabled: true, RetentionDays: 30, IngestionRateMB: 4}
+	b.Name = "second"
+	b.Servers[0].IP = "10.10.0.111"
+	b.Monitoring.WebhookURL, b.Monitoring.EmailTo = "", []string{"b@example.internal"}
+	b.Monitoring.SMTPSmarthost, b.Monitoring.SMTPFrom = "smtp-b.internal:25", "pg@example.internal"
+	b.Monitoring.Loki = spec.LokiSettings{Enabled: true, RetentionDays: 7, IngestionRateMB: 2}
+	a.ApplyDefaults()
+	b.ApplyDefaults()
+	SameController = func(c *spec.Cluster) []*spec.Cluster {
+		if c.Name == a.Name {
+			return []*spec.Cluster{b}
+		}
+		return []*spec.Cluster{a}
+	}
+	defer func() { SameController = nil }()
+	ctrl := func(c *spec.Cluster) []File {
+		t.Helper()
+		files, err := Server(c, c.With(spec.RoleController)[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return files
+	}
+	fa, fb := ctrl(a), ctrl(b)
+	for _, p := range []string{"/app/alertmanager/config/alertmanager.yml", "/app/loki/config/loki.yml", "/app/alloy/config/config.alloy", "/app/alloy/docker-compose.yml"} {
+		x, y := find(fa, p), find(fb, p)
+		if x == nil || y == nil || string(x.Content) != string(y.Content) {
+			t.Errorf("%s depends on the cluster that is applied", p)
+		}
+	}
+
+	var am struct {
+		Route struct {
+			Routes []struct {
+				Matchers []string
+				Receiver string
+			}
+		}
+		Receivers []struct {
+			Name    string
+			Webhook []struct{ URL string }                 `yaml:"webhook_configs"`
+			Email   []struct{ To, Smarthost, From string } `yaml:"email_configs"`
+		}
+	}
+	if err := yaml.Unmarshal(find(fa, "/app/alertmanager/config/alertmanager.yml").Content, &am); err != nil {
+		t.Fatal(err)
+	}
+	if len(am.Route.Routes) != 2 || am.Route.Routes[0].Receiver != "cluster-main" || am.Route.Routes[1].Matchers[0] != `cluster="second"` || len(am.Receivers) != 3 {
+		t.Fatalf("routes: %+v", am)
+	}
+	def, ra, rb := am.Receivers[0], am.Receivers[1], am.Receivers[2]
+	if len(ra.Webhook) != 1 || ra.Webhook[0].URL != "https://hooks.internal/a" || len(ra.Email) != 0 {
+		t.Errorf("receiver of main: %+v", ra)
+	}
+	if len(rb.Webhook) != 0 || len(rb.Email) != 1 || rb.Email[0].Smarthost != "smtp-b.internal:25" || rb.Email[0].From != "pg@example.internal" {
+		t.Errorf("receiver of second: %+v", rb)
+	}
+	if len(def.Webhook) != 1 || len(def.Email) != 1 {
+		t.Errorf("default receiver: %+v", def)
+	}
+
+	loki := string(find(fa, "/app/loki/config/loki.yml").Content)
+	for _, want := range []string{"retention_period: 720h", "ingestion_rate_mb: 6", "selector: '{cluster=\"main\"}'", "selector: '{cluster=\"second\"}'", "period: 168h"} {
+		if !strings.Contains(loki, want) {
+			t.Errorf("loki.yml lacks %q:\n%s", want, loki)
+		}
+	}
+
+	// Half-set e-mail must not make Alertmanager refuse the file for everyone.
+	b.Monitoring.SMTPFrom = ""
+	if am := string(find(ctrl(a), "/app/alertmanager/config/alertmanager.yml").Content); strings.Contains(am, "email_configs") {
+		t.Errorf("incomplete e-mail settings rendered:\n%s", am)
+	}
+
+	// Loki stays reachable when a cluster without logs is applied.
+	a.Monitoring.Loki.Enabled = false
+	fa = ctrl(a)
+	if find(fa, "/app/loki/config/loki.yml") != nil {
+		t.Error("a cluster without logs rendered Loki")
+	}
+	if nft := string(find(fa, NftablesPath).Content); !strings.Contains(nft, "tcp dport 3100 ip saddr @other_nodes accept") {
+		t.Errorf("Loki port closed for the other cluster:\n%s", nft)
+	}
+	if pol, err := Firewalld(a, a.With(spec.RoleController)[0]); err != nil || !strings.Contains(string(pol), "3100") {
+		t.Errorf("firewalld closed Loki for the other cluster: %v", err)
+	}
+}

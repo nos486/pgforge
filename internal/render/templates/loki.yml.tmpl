@@ -45,7 +45,15 @@ compactor:
 
 limits_config:
   retention_period: {{ .RetentionHours }}h
-  ingestion_rate_mb: {{ .C.Monitoring.Loki.IngestionRateMB }}
+{{- if gt (len .Clusters) 1 }}
+  retention_stream:
+{{- range .Clusters }}
+    - selector: '{cluster="{{ .Name }}"}'
+      priority: 1
+      period: {{ .Monitoring.Loki.RetentionHours }}h
+{{- end }}
+{{- end }}
+  ingestion_rate_mb: {{ .RateMB }}
   ingestion_burst_size_mb: {{ .BurstMB }}
   reject_old_samples: true
   reject_old_samples_max_age: 168h
