@@ -154,6 +154,9 @@ func (s *Server) rolloutJob(ctx context.Context, c *spec.Cluster, name string, v
 		}
 	}
 	return func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+		if err := s.rememberUnfinished(ctx, ro); err != nil {
+			return "", err
+		}
 		ro.OnEvent = emit
 		rep := ro.Run(ctx)
 		if rep.Error != "" {

@@ -432,9 +432,16 @@ func (s *Store) Setting(ctx context.Context, name string) (string, error) {
 	return v, err
 }
 
+// SetState stores what the controller itself remembers between two jobs. It
+// is not audited, since nobody decided it.
+func (s *Store) SetState(ctx context.Context, name, value string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO settings(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value`, name, value)
+	return err
+}
+
 // PutSetting stores a setting (audited without its value).
 func (s *Store) PutSetting(ctx context.Context, name, value, actor string) error {
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO settings(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value`, name, value); err != nil {
+	if err := s.SetState(ctx, name, value); err != nil {
 		return err
 	}
 	return s.Audit(ctx, actor, "setting.put", name, strconv.Itoa(len(value))+" bytes")

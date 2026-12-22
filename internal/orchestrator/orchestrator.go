@@ -6,11 +6,13 @@
 package orchestrator
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"sort"
@@ -146,6 +148,11 @@ type Rollout struct {
 	Probe   Prober
 	Secrets map[string]string
 	Options Options
+	// Unfinished are the files per server that an earlier apply wrote before
+	// it failed. They are the desired ones by now, but the services did not
+	// load them. KeepUnfinished stores the list, and nil when all is loaded.
+	Unfinished     map[string][]string
+	KeepUnfinished func(map[string][]string)
 	// OnEvent, when set, receives every event as it happens.
 	OnEvent func(Event)
 	// Previous is the version before this one, if any: it decides whether a
@@ -215,6 +222,7 @@ func (r *Rollout) run(ctx context.Context) (string, error) {
 		return "", err
 	}
 	changed, err := r.writeFiles(ctx, files)
+	r.addUnfinished(changed)
 	if err != nil {
 		return "", err
 	}
@@ -267,6 +275,9 @@ func (r *Rollout) run(ctx context.Context) (string, error) {
 	if err := r.monitoring(ctx); err != nil {
 		return primary, err
 	}
+	if r.KeepUnfinished != nil {
+		r.KeepUnfinished(nil)
+	}
 	r.emit("done", "", OK, "cluster is up; primary is "+primary)
 	return primary, nil
 }
@@ -315,6 +326,25 @@ func (r *Rollout) writeFiles(ctx context.Context, files map[string][]render.File
 		return fmt.Sprintf("%d files, %d changed", len(res), len(set)), nil
 	})
 	return changed, err
+}
+
+// addUnfinished treats files of an apply that failed as changed again.
+func (r *Rollout) addUnfinished(changed map[string]map[string]bool) {
+	keep := map[string][]string{}
+	for _, s := range r.Cluster.Servers {
+		for _, p := range r.Unfinished[s.Name] {
+			if changed[s.Name] == nil {
+				changed[s.Name] = map[string]bool{}
+			}
+			changed[s.Name][p] = true
+		}
+		if len(changed[s.Name]) > 0 {
+			keep[s.Name] = slices.Sorted(maps.Keys(changed[s.Name]))
+		}
+	}
+	if r.KeepUnfinished != nil {
+		r.KeepUnfinished(keep)
+	}
 }
 
 // applyFiles writes rendered files to a node with the secrets they name.
@@ -672,6 +702,9 @@ func (r *Rollout) repo2(ctx context.Context) error {
 	}
 	return r.forEach(ctx, "repo2", repos[:1], func(ctx context.Context, s spec.Server) (string, error) {
 		run, err := r.Nodes[s.Name].BackupRun(ctx, agent.BackupRequest{Kind: agent.KindRepo2Init, Wait: true})
+		if running := r.doneBefore(ctx, s, err, agent.KindRepo2Init); running != "" {
+			return "was ready before; not checked again while a backup runs (" + running + ")", nil
+		}
 		if err != nil {
 			return "", err
 		}
@@ -698,6 +731,9 @@ func (r *Rollout) backupStanza(ctx context.Context) error {
 	return r.forEach(ctx, "backup", repos[:1], func(ctx context.Context, s spec.Server) (string, error) {
 		for _, kind := range []string{agent.KindStanzaCreate, agent.KindCheck} {
 			run, err := r.Nodes[s.Name].BackupRun(ctx, agent.BackupRequest{Kind: kind, Wait: true})
+			if running := r.doneBefore(ctx, s, err, kind); running != "" {
+				return "stanza " + r.Cluster.Backup.Stanza + " was ready before; not checked again while a backup runs (" + running + ")", nil
+			}
 			if err != nil {
 				return "", fmt.Errorf("%s: %w", kind, err)
 			}
@@ -707,6 +743,23 @@ func (r *Rollout) backupStanza(ctx context.Context) error {
 		}
 		return "stanza " + r.Cluster.Backup.Stanza + " ready, WAL archiving checked", nil
 	})
+}
+
+// doneBefore returns the operation that runs on the backup server when it is
+// the reason for err and kind succeeded earlier. A full backup of terabytes
+// takes hours, and an Apply must not fail or wait for that long.
+func (r *Rollout) doneBefore(ctx context.Context, s spec.Server, err error, kind string) string {
+	if err == nil || !strings.Contains(err.Error(), agent.ErrBusy.Error()) {
+		return ""
+	}
+	st, serr := r.Nodes[s.Name].BackupStatus(ctx)
+	if serr != nil {
+		return ""
+	}
+	if last := cmp.Or(st.Last[kind], st.Repo2[kind]); last == nil || !last.OK {
+		return ""
+	}
+	return cmp.Or(st.Running, st.RunningRepo2, "just ended")
 }
 
 // monitoring starts the exporters everywhere and makes the controller's
