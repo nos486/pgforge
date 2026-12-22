@@ -327,3 +327,11 @@ body[data-lacks-all~="data.write"] [data-need-all="data.write"] { display: none 
 .wr-bar i { display: block; height: 100%; background: var(--accent); }
 .mon-table td { vertical-align: middle; }
 .mon-table input[type="checkbox"] { margin: 0; }
+
+/* Table and database backups. */
+.lb-tables { max-height: 260px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin-top: .4rem; }
+.lb-tables label { display: flex; gap: .6rem; align-items: center; padding: 3px 0; }
+.lb-tables label .muted { margin-left: auto; }
+.lb-run { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: .8rem; }
+.lb-run progress { display: block; width: 100%; margin-top: .5rem; }
+#lbRestore:not(:empty) { border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-bottom: .8rem; }

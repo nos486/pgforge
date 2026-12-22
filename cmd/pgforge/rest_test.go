@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"encoding/pem"
+	"flag"
 	"io"
 	"log/slog"
 	"net/http/httptest"
@@ -205,5 +206,26 @@ func TestCLIAgainstController(t *testing.T) {
 	readJSON(remote, &r)
 	if len(a["paths"].(map[string]any)) != len(r["paths"].(map[string]any)) {
 		t.Error("local and served documents differ")
+	}
+}
+
+// A path or query parameter must not take the name of a common flag such as
+// -server: the flag package panics.
+func TestRestFlagNames(t *testing.T) {
+	common := flag.NewFlagSet("", flag.ContinueOnError)
+	newAPIFlags(common)
+	for _, n := range []string{"reason", "if-match", "dry-run", "f", "d", "o", "no-follow"} {
+		common.String(n, "", "")
+	}
+	for _, rc := range restCmds {
+		for _, m := range pathVar.FindAllStringSubmatch(rc.Route, -1) {
+			n := m[1]
+			if f, ok := pathFlag[n]; ok {
+				n = f
+			}
+			if common.Lookup(n) != nil {
+				t.Errorf("%s: path parameter %s uses the common flag -%s", rc.Use, m[1], n)
+			}
+		}
 	}
 }

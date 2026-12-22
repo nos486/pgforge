@@ -177,7 +177,13 @@ func (e errBusy) Error() string { return "another operation is already running o
 // startJob registers a job (one per cluster at a time), audits its start and
 // end, runs it in the background and answers 202 with its id.
 func (s *Server) startJob(w http.ResponseWriter, r *http.Request, kind, name string, version int, reason string, run jobFunc) {
-	id, err := s.launchJob(r.Context(), actor(r), kind, name, version, reason, run)
+	s.startJobIn(w, r, name, kind, name, version, reason, run)
+}
+
+// startJobIn is startJob in a slot of its own: the job runs next to the
+// cluster's other jobs, and only one job per slot runs at a time.
+func (s *Server) startJobIn(w http.ResponseWriter, r *http.Request, slot, kind, name string, version int, reason string, run jobFunc) {
+	id, err := s.launchJobIn(r.Context(), slot, actor(r), kind, name, version, reason, run)
 	var busy errBusy
 	if errors.As(err, &busy) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "job": busy.job})

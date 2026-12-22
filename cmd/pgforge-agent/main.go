@@ -96,6 +96,7 @@ func run() error {
 	srv.Guard = &agent.DiskGuard{X: agent.OSExec{}, Root: *filesRoot, Log: log}
 	srv.Slots = &agent.SlotWatch{X: agent.OSExec{}, Root: *filesRoot, Log: log}
 	srv.Backup = &agent.Backup{X: agent.OSExec{}, Root: *filesRoot, Log: log, Hold: srv.Guard.Engaged}
+	srv.Logical = &agent.Logical{B: srv.Backup}
 	// A drill fault left behind by a crash or restart is undone first (plan §17).
 	srv.Chaos = &agent.Chaos{X: agent.OSExec{}, Root: *filesRoot, Log: log}
 	srv.Chaos.Recover(context.Background())
@@ -114,6 +115,8 @@ func run() error {
 	}()
 	// The schedule exists only on the repository host; elsewhere Tick is a no-op.
 	go srv.Backup.Loop(ctx)
+	// Table and database backups, on the servers that store them.
+	go srv.Logical.Loop(ctx)
 	// The disk guard works without the controller (plan §11.8).
 	go srv.Guard.Loop(ctx, 30*time.Second)
 	go srv.Slots.Loop(ctx, 30*time.Second)
