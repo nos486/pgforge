@@ -23,6 +23,7 @@ import (
 
 	"github.com/nos486/pgforge/internal/ca"
 	"github.com/nos486/pgforge/internal/catalog"
+	"github.com/nos486/pgforge/internal/chaos"
 	"github.com/nos486/pgforge/internal/compat"
 	"github.com/nos486/pgforge/internal/ctlbackup"
 	"github.com/nos486/pgforge/internal/orchestrator"
@@ -63,6 +64,8 @@ type Server struct {
 	CtlBackup *ctlbackup.Scheduler
 	// HA is the controller's role, its standbys and fencing (nil: always active).
 	HA *ControllerHA
+	// ChaosEnv replaces the live failover drill environment in tests.
+	ChaosEnv func(c *spec.Cluster) (chaos.Env, error)
 
 	// Bundles stores uploaded bundles and pushes their images; nil disables them.
 	Bundles *Bundles
@@ -74,6 +77,7 @@ type Server struct {
 	drift    driftCache
 	pitr     pitrRequests
 	vault    vaultState
+	drills   drillRuns
 
 	api      *http.ServeMux // the API routes, for replaying approved requests
 	authMu   sync.Mutex
@@ -172,6 +176,11 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/registry/consumers", s.listConsumers)
 	api.HandleFunc("PUT /api/v1/registry/consumers/{consumer}", s.putConsumer)
 	api.HandleFunc("DELETE /api/v1/registry/consumers/{consumer}", s.deleteConsumer)
+	api.HandleFunc("GET /api/v1/clusters/{name}/drills", s.listDrills)
+	api.HandleFunc("POST /api/v1/clusters/{name}/drills", s.startDrill)
+	api.HandleFunc("POST /api/v1/clusters/{name}/drills/stop", s.stopDrill)
+	api.HandleFunc("GET /api/v1/clusters/{name}/drills/{id}", s.getDrill)
+	api.HandleFunc("GET /api/v1/clusters/{name}/drills/{id}/export", s.exportDrill)
 	api.HandleFunc("GET /api/v1/templates", s.listTemplates)
 	api.HandleFunc("POST /api/v1/templates/import", s.importTemplate)
 	api.HandleFunc("GET /api/v1/templates/{tname}", s.getTemplate)

@@ -247,6 +247,9 @@ type Cluster struct {
 	// does not drop it (dropping is a separate, confirmed operation).
 	Users     []User     `yaml:"users,omitempty" json:"users,omitempty"`
 	Databases []Database `yaml:"databases,omitempty" json:"databases,omitempty"`
+	// Chaos marks a non-production cluster and holds the SLA a failover
+	// drill is compared with (chaos.go).
+	Chaos Chaos `yaml:"chaos,omitempty" json:"chaos,omitempty"`
 }
 
 // User is an application role. A login role gets a generated password,
@@ -803,6 +806,7 @@ func (c *Cluster) Validate() []Finding {
 	}
 	c.validateComponents(add)
 	c.validateObjects(add)
+	c.validateChaos(add)
 	if _, err := window.ParseAll(c.Maintenance.Windows); err != nil {
 		add(Blocker, "maintenance", "%v", err)
 	}

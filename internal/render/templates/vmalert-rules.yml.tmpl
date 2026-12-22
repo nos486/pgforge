@@ -241,3 +241,10 @@ groups:
         for: 5m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "This controller is fenced (a standby was promoted): it is read-only and runs no jobs", runbook: "11.15", runbook_url: "{{ $rb }}/ControllerFenced" }
+
+  - name: {{ $c }}-chaos
+    rules:
+      - alert: ChaosFaultNotUndone
+        expr: max by (node) (pgforge_chaos_undo_failed{cluster="{{ $c }}"}) == 1 or (max by (node) (pgforge_chaos_fault_active{cluster="{{ $c }}"}) == 1 and time() - max by (node) (pgforge_chaos_fault_since_timestamp_seconds{cluster="{{ $c }}"}) > 2700)
+        labels: { severity: critical, cluster: "{{ $c }}" }
+        annotations: { summary: "A failover drill fault on {{ "{{ $labels.node }}" }} was not taken back", runbook: "17", runbook_url: "{{ $rb }}/ChaosFaultNotUndone" }

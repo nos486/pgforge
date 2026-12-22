@@ -55,6 +55,8 @@ var fourEyesRules = map[string]fourEyesRule{
 		return true, "resume the image update of " + r.PathValue("name")
 	},
 	"POST /api/v1/clusters/{name}/update/extensions": always("ALTER EXTENSION ... UPDATE (no way back to the previous images) on"),
+	// A failover drill on a cluster not marked chaos.non_production (chaos.go).
+	"POST /api/v1/clusters/{name}/drills": drillFourEyes,
 	"POST /api/v1/clusters/{name}/upgrade": func(s *Server, r *http.Request, body []byte) (bool, string) {
 		var b upgradeBody
 		_ = json.Unmarshal(body, &b)

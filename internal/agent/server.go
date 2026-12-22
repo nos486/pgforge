@@ -44,7 +44,9 @@ type Server struct {
 	Guard   *DiskGuard
 	PITR    *PITR
 	// Vault keeps controller backups and desired states (nil: DefaultVaultDir).
-	Vault   *ControllerVault
+	Vault *ControllerVault
+	// Chaos injects and undoes failover drill faults (chaos.go).
+	Chaos   *Chaos
 	Upgrade *Upgrade
 	// Epoch fences older controllers (nil: no fencing).
 	Epoch *EpochGuard
@@ -263,6 +265,7 @@ func (s *Server) Handler() http.Handler {
 	s.metricsRoutes(mux)
 	s.rotateRoutes(mux)
 	s.queryRoutes(mux)
+	s.chaosRoutes(mux)
 	if s.Epoch != nil {
 		s.epochRoutes(mux)
 		return requireController(s.Epoch.wrap(mux, s.Log))

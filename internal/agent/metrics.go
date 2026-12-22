@@ -55,6 +55,9 @@ func (s *Server) WriteMetrics(w io.Writer, root string, now time.Time) {
 	if s.Guard != nil {
 		s.Guard.WriteMetrics(w)
 	}
+	if s.Chaos != nil {
+		s.Chaos.WriteMetrics(w)
+	}
 
 	fmt.Fprint(w, "# HELP pgforge_cert_expiry_timestamp_seconds NotAfter of each certificate file.\n# TYPE pgforge_cert_expiry_timestamp_seconds gauge\n")
 	var files []string
