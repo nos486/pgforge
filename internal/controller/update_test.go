@@ -199,6 +199,9 @@ func makeBundle(t *testing.T, priv ed25519.PrivateKey, pg, base string) string {
 	return out
 }
 
+// serverBundles is the bundle directory of each test server.
+var serverBundles = map[string]string{}
+
 func updateServer(t *testing.T, pub ed25519.PublicKey) (*httptest.Server, *store.Store, *updWorld, *registry.Memory) {
 	t.Helper()
 	st, err := store.Open(t.TempDir())
@@ -228,6 +231,7 @@ func updateServer(t *testing.T, pub ed25519.PublicKey) (*httptest.Server, *store
 		}}
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
+	serverBundles[ts.URL] = s.Bundles.Dir
 	body, _ := os.ReadFile("../../examples/standard.yaml")
 	if resp, _ := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"}); resp.StatusCode != 200 {
 		t.Fatalf("put: %d", resp.StatusCode)

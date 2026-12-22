@@ -162,7 +162,7 @@ func bundleList(args []string) error {
 
 // cmdUpdate plans and runs rolling image updates (plan §11.22a):
 //
-//	pgforge update plan|run -cluster C -bundle ID | -to-version N | -resume [-ack-collation] [-reason TEXT]
+//	pgforge update plan|run -cluster C -bundle ID [-agents-only] | -to-version N | -resume [-ack-collation] [-reason TEXT]
 //	pgforge update status -cluster C
 //	pgforge update extensions -cluster C [-run -reason TEXT] [-restore-point NAME]
 func cmdUpdate(args []string) error {
@@ -176,6 +176,7 @@ func cmdUpdate(args []string) error {
 	bundleID := fs.String("bundle", "", "pushed bundle whose images to roll out")
 	toVersion := fs.Int("to-version", 0, "roll the images of this earlier version out (rollback)")
 	resume := fs.Bool("resume", false, "finish the last image update after a failure")
+	agentsOnly := fs.Bool("agents-only", false, "with -bundle: update only the PGForge agents, nothing else restarts")
 	ack := fs.Bool("ack-collation", false, "accept a new base image (glibc/ICU) after planning the reindex")
 	maxLag := fs.Int64("max-lag-bytes", 0, "lag at which an updated replica counts as caught up (default 16 MiB)")
 	reason := fs.String("reason", "", "why (required to run, goes to the audit log)")
@@ -232,7 +233,7 @@ func cmdUpdate(args []string) error {
 		}
 		return api.follow(started.Job)
 	}
-	req := controller.UpdateRequest{Bundle: *bundleID, ToVersion: *toVersion, Resume: *resume, AckCollation: *ack, MaxLagBytes: *maxLag}
+	req := controller.UpdateRequest{Bundle: *bundleID, ToVersion: *toVersion, Resume: *resume, AgentsOnly: *agentsOnly, AckCollation: *ack, MaxLagBytes: *maxLag}
 	switch sub {
 	case "plan":
 		q := url.Values{}
@@ -244,6 +245,9 @@ func cmdUpdate(args []string) error {
 		}
 		if req.Resume {
 			q.Set("resume", "1")
+		}
+		if req.AgentsOnly {
+			q.Set("agents_only", "1")
 		}
 		if req.AckCollation {
 			q.Set("ack_collation", "1")

@@ -3,6 +3,8 @@ package controller
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -79,9 +81,12 @@ type BundleState struct {
 	// plain extension files were built for, and what the file held.
 	PGMajor  int              `json:"pg_major,omitempty"`
 	Packages []extpkg.Package `json:"packages,omitempty"`
-	Actor    string           `json:"actor"`
-	Created  time.Time        `json:"created"`
-	Updated  time.Time        `json:"updated"`
+	// Installed marks the bundle this controller was installed or updated
+	// from: its images are in the registry, its files are not kept here.
+	Installed bool      `json:"installed,omitempty"`
+	Actor     string    `json:"actor"`
+	Created   time.Time `json:"created"`
+	Updated   time.Time `json:"updated"`
 }
 
 // PostgresMajor is the PostgreSQL major of the bundle's components (0 when unknown).
@@ -215,6 +220,56 @@ func (b *Bundles) BaseImageOf(ref string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// PushInstalled pushes the images of an unpacked, already verified bundle
+// and records the bundle as pushed, so clusters can be updated to it without
+// uploading the file again. The installer runs it on the controller's host.
+func (b *Bundles) PushInstalled(ctx context.Context, dir string, progress func(BundleImage)) (*BundleState, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, bundle.ManifestName))
+	if err != nil {
+		return nil, err
+	}
+	var m bundle.Manifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, fmt.Errorf("%s: %w", bundle.ManifestName, err)
+	}
+	sum := sha256.Sum256(raw)
+	st := &BundleState{ID: hex.EncodeToString(sum[:8]), FileName: m.Name + " " + m.Version, Status: BundlePushed,
+		Manifest: &m, Installed: true, Actor: "installer", Created: time.Now().UTC()}
+	for _, f := range m.Files {
+		st.Size += f.Size
+	}
+	st.Received = st.Size
+	if err := os.MkdirAll(b.path(st.ID, "tmp"), 0o700); err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(b.path(st.ID, "tmp"))
+	for _, im := range m.Images {
+		p, err := b.pushFrom(ctx, dir, b.path(st.ID, "tmp"), im, m.Version)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", im.Ref, err)
+		}
+		bi := BundleImage{Image: im, Pushed: &p}
+		st.Images = append(st.Images, bi)
+		if progress != nil {
+			progress(bi)
+		}
+	}
+	return st, b.save(st)
+}
+
+func (b *Bundles) pushFrom(ctx context.Context, dir, tmp string, im bundle.Image, version string) (registry.Pushed, error) {
+	repo, tag, err := registry.SplitRef(im.Ref)
+	if err != nil {
+		return registry.Pushed{}, err
+	}
+	a, err := registry.OpenArchive(filepath.Join(dir, filepath.FromSlash(im.File)), tmp)
+	if err != nil {
+		return registry.Pushed{}, err
+	}
+	defer a.Close()
+	return b.Registry.PushKeeping(ctx, a, im.Ref, repo, tag, version)
 }
 
 func (s *Server) bundles(w http.ResponseWriter) *Bundles {
@@ -472,6 +527,10 @@ func (s *Server) pushBundle(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, fmt.Errorf("the bundle is %s; verify it first", st.Status))
 		return
 	}
+	if st.Installed {
+		writeErr(w, http.StatusConflict, errors.New("the installer already pushed this bundle's images"))
+		return
+	}
 	if len(st.Images) == 0 {
 		writeErr(w, http.StatusUnprocessableEntity, errors.New("the bundle carries no image"))
 		return
@@ -531,7 +590,12 @@ func (s *Server) pushImage(ctx context.Context, b *Bundles, id string, im bundle
 		return registry.Pushed{}, err
 	}
 	defer a.Close()
-	p, err := b.Registry.Push(ctx, a, im.Ref, repo, tag)
+	var p registry.Pushed
+	if st, _ := b.load(id); st != nil && st.Manifest != nil {
+		p, err = b.Registry.PushKeeping(ctx, a, im.Ref, repo, tag, st.Manifest.Version)
+	} else {
+		p, err = b.Registry.Push(ctx, a, im.Ref, repo, tag)
+	}
 	if err != nil {
 		return p, err
 	}

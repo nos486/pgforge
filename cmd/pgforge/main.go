@@ -205,7 +205,8 @@ Commands:
   catalog build -dump FILE -o FILE   build the catalog from a pg_settings dump
   bundle keygen -out PREFIX
   bundle build -key FILE -o FILE [flags]
-  bundle verify -pub FILE[,FILE] [-extract DIR] BUNDLE
+  bundle verify -pub FILE[,FILE] [-extract DIR] BUNDLE|PARTS...
+  bundle install-images [-data DIR] [-registry URL] BUNDLE_DIR   (the installer uses it)
   backup-controller keygen -out PREFIX    recovery key pair (keep PREFIX.key offline)
   backup-controller [-data DIR] [-recipient PUB | -passphrase-file F] [-o FILE]
                             encrypted archive of the controller state, keys, CA and config
@@ -227,7 +228,7 @@ Commands:
   extension fetch -profile FILE -o FILE EXTENSION ...   file to a machine that has it, fetch, upload
   extension build -base IMAGE -pg MAJOR -reason TEXT EXTENSION ...   an image for a major upgrade
   extension sources [-off | -on] [-proxy URL] [-mirror NAME=URL,...]
-  update plan|run -cluster NAME -bundle ID | -to-version N | -resume [-ack-collation] [-reason TEXT]
+  update plan|run -cluster NAME -bundle ID [-agents-only] | -to-version N | -resume [-ack-collation] [-reason TEXT]
                             rolling image update: replicas, switchover, old primary (plan §11.22)
   update status -cluster NAME        which service on which node runs an older image
   update extensions -cluster NAME [-run -reason TEXT] [-restore-point NAME]

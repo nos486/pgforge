@@ -1,0 +1,118 @@
+package orchestrator
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/nos486/pgforge/internal/agent"
+	"github.com/nos486/pgforge/internal/render"
+	"github.com/nos486/pgforge/internal/spec"
+)
+
+// Agents are updated before any other image: the controller may rely on what
+// the new agents can do. An agent restart does not touch PostgreSQL, etcd or
+// the load balancers.
+
+// agentUpdater is implemented by agents that can replace themselves.
+type agentUpdater interface {
+	UpdateAgent(ctx context.Context, image string) error
+}
+
+// AgentChanges reports whether the two versions name different agent images.
+func AgentChanges(before, after *spec.Cluster) bool { return before.Images.Agent != after.Images.Agent }
+
+// agentFile is the agent's rendered compose file on s.
+func agentFile(c *spec.Cluster, s spec.Server) (render.File, string, error) {
+	files, err := render.Server(c, s)
+	if err != nil {
+		return render.File{}, "", err
+	}
+	for _, f := range files {
+		if f.Path == composePath(agent.AgentProject) {
+			if im := composeImages(f.Content); len(im) == 1 {
+				return f, im[0], nil
+			}
+		}
+	}
+	return render.File{}, "", fmt.Errorf("no agent is rendered for %s", s.Name)
+}
+
+// agents updates the agents one server at a time and stops at the first one
+// that does not come back with the new image.
+func (u *MinorUpdate) agents(ctx context.Context) error {
+	if !AgentChanges(u.Previous, u.Cluster) {
+		return nil
+	}
+	const stage = "agent"
+	for _, s := range u.Cluster.Servers {
+		f, image, err := agentFile(u.Cluster, s)
+		if err != nil {
+			return err
+		}
+		if runsAgent(ctx, u.Nodes[s.Name], image) {
+			u.emit(stage, s.Name, Skipped, "already runs the new agent")
+			continue
+		}
+		up, ok := u.Nodes[s.Name].(agentUpdater)
+		if !ok {
+			u.emit(stage, s.Name, Skipped, agent.ErrNoSelfUpdate.Error())
+			continue
+		}
+		u.emit(stage, s.Name, Started, image)
+		if _, err := applyFiles(ctx, u.Nodes[s.Name], []render.File{f}, u.Secrets); err != nil {
+			u.emit(stage, s.Name, Failed, err.Error())
+			return fmt.Errorf("agent on %s: %w", s.Name, err)
+		}
+		if err := up.UpdateAgent(ctx, image); errors.Is(err, agent.ErrNoSelfUpdate) {
+			u.emit(stage, s.Name, Skipped, err.Error()+"; update it once over SSH (docs/offline.md, Older agents)")
+			continue
+		} else if err != nil {
+			u.emit(stage, s.Name, Failed, err.Error())
+			return fmt.Errorf("agent on %s: %w", s.Name, err)
+		}
+		if err := u.waitAgent(ctx, s, image); err != nil {
+			u.emit(stage, s.Name, Failed, err.Error())
+			return fmt.Errorf("agent on %s: %w", s.Name, err)
+		}
+		u.emit(stage, s.Name, OK, "runs "+image)
+	}
+	return nil
+}
+
+func runsAgent(ctx context.Context, n Node, image string) bool {
+	l, ok := n.(imageLister)
+	if !ok {
+		return false
+	}
+	running, err := l.RunningImages(ctx)
+	return err == nil && slices.ContainsFunc(running, func(r agent.RunningImage) bool {
+		return r.Project == agent.AgentProject && r.Ref == image && r.State == "running"
+	})
+}
+
+func (u *MinorUpdate) waitAgent(ctx context.Context, s spec.Server, image string) error {
+	timeout := u.Update.AgentTimeout
+	if timeout <= 0 {
+		timeout = 90 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	for {
+		pctx, done := context.WithTimeout(ctx, 5*time.Second)
+		ok := runsAgent(pctx, u.Nodes[s.Name], image)
+		done()
+		if ok {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			short, _, _ := strings.Cut(image, "@")
+			return fmt.Errorf("the agent did not come back with %s within %s; it goes back to its previous image by itself (see /app/pgforge-agent/logs/update.log on the server)", short, timeout)
+		case <-time.After(u.Options.PollInterval):
+		}
+	}
+}

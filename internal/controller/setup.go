@@ -602,6 +602,7 @@ func (s *Server) setupPropose(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnprocessableEntity, err)
 		return
 	}
+	s.newestImages(p.Spec)
 	text, err := yaml.Marshal(p.Spec)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -612,6 +613,29 @@ func (s *Server) setupPropose(w http.ResponseWriter, r *http.Request) {
 		out["exists"] = true
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// newestImages lets a new cluster start with the newest bundle's images. A
+// default tag stays with the first bundle's image (registry.PushKeeping), so
+// a later bundle's image is named by the tag it got.
+func (s *Server) newestImages(c *spec.Cluster) {
+	if s.Bundles == nil || s.Bundles.Dir == "" {
+		return
+	}
+	l, _ := s.Bundles.List()
+	for _, st := range l {
+		if st.Status != BundlePushed || st.Manifest == nil || st.PostgresMajor() != c.PGMajor {
+			continue
+		}
+		for _, f := range imageFields(&c.Images) {
+			for _, im := range st.Images {
+				if im.Ref == *f.ref && im.Pushed != nil && im.Pushed.Repo+":"+im.Pushed.Tag != im.Ref {
+					*f.ref = im.Pushed.Ref()
+				}
+			}
+		}
+		return
+	}
 }
 
 // ---- install -----------------------------------------------------------------

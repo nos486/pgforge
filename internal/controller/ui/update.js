@@ -115,6 +115,7 @@ async function loadBundles() {
         if (typeof loadRegistry === "function") setTimeout(loadRegistry, 3000);
       });
     }
+    if (b.status === "pushed" && cluster && b.kind !== "image") act("Update agents only", () => planUpdate("bundle=" + b.id + "&agents_only=1", { bundle: b.id, agents_only: true }, "Update the agents of " + cluster.name));
     if (b.status === "pushed" && cluster && b.kind !== "image") act("Plan update", () => planUpdate("bundle=" + b.id, { bundle: b.id }, "Update " + cluster.name + " to " + b.file_name));
     if (b.status !== "verifying" && b.status !== "pushing") {
       act("Delete", async () => {
@@ -168,7 +169,7 @@ async function planUpdate(query, body, title) {
   out.appendChild(actionButton("Start the rolling update", async () => {
     try {
       const r = reason();
-      if (!window.confirm(title + "? Services restart one at a time; a switchover moves the primary.")) return;
+      if (!window.confirm(title + (body.agents_only ? "? Only the PGForge agents restart." : "? Services restart one at a time; a switchover moves the primary."))) return;
       const res = await api("POST", base("/update"), Object.assign({ ack_collation: ack }, body), { "X-PGForge-Reason": r });
       updMsg("Version " + res.version + " stored; the update runs in the Job section.", "ok");
       out.replaceChildren();
