@@ -42,11 +42,18 @@ func recoveryConf(c *spec.Cluster) omap {
 // succeeds at once: a failing command would keep every segment in pg_wal
 // until the disk is full. archive_mode stays on, so adding a repository
 // later needs no restart.
+//
+// Before Patroni rewinds an old primary, it runs this command once for each
+// WAL file that is not archived yet, with an absolute path (PostgreSQL gives
+// a path relative to PGDATA). The asynchronous push needs a lock in the
+// repository that the new primary already holds, so there it fails, and the
+// WAL is lost for good: the old primary cannot start and the archive has a
+// gap. The synchronous push needs no lock.
 func archiveCommand(c *spec.Cluster) string {
 	if !c.HasArchive() {
 		return "/bin/true"
 	}
-	return fmt.Sprintf("pgbackrest --stanza=%s archive-push %%p", c.Backup.Stanza)
+	return fmt.Sprintf(`case "%%p" in /*) sync=--no-archive-async;; *) sync=;; esac; pgbackrest --stanza=%s $sync archive-push "%%p"`, c.Backup.Stanza)
 }
 
 func drArchiveGet(c *spec.Cluster) string {

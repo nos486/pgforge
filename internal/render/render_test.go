@@ -83,7 +83,7 @@ func TestPatroniYAML(t *testing.T) {
 		"shared_buffers":           "16GB",
 		"max_worker_processes":     "43",
 		"shared_preload_libraries": SharedPreloadLibraries,
-		"archive_command":          "pgbackrest --stanza=pgf-main archive-push %p",
+		"archive_command":          `case "%p" in /*) sync=--no-archive-async;; *) sync=;; esac; pgbackrest --stanza=pgf-main $sync archive-push "%p"`,
 		"cron.timezone":            "Asia/Tehran",
 		"allow_alter_system":       "off",
 	}
