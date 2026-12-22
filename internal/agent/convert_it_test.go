@@ -51,6 +51,13 @@ func TestBrowserITConvert(t *testing.T) {
 	convert := func(r ConvertRequest, writes ...string) int {
 		t.Helper()
 		must(r, "start")
+		if l, err := o.OpenConversions(ctx); err != nil || len(l) != 1 || l[0].Database != "conv" || l[0].Table != r.Table || l[0].LogBytes == 0 || l[0].Started.IsZero() || l[0].Running {
+			t.Errorf("open conversions: %v %+v", err, l)
+		}
+		m := &Monitor{O: o}
+		if text := monitorText(m, m.databases); !strings.Contains(text, `pgforge_convert_running{datname="conv",table="public.`+r.Table+`"} 0`) {
+			t.Errorf("no metric of the open conversion:\n%s", text)
+		}
 		stop, n := make(chan struct{}), 0
 		var wg sync.WaitGroup
 		var failed error
@@ -140,6 +147,9 @@ CREATE TRIGGER mirror AFTER INSERT OR UPDATE OR DELETE ON m FOR EACH ROW EXECUTE
 			t.Errorf("%d ranges, hypertable %v", n, hyper("m"))
 		}
 		same("m", "id, dev, at, v, note, seq")
+		if l, err := o.OpenConversions(ctx); err != nil || len(l) != 0 {
+			t.Errorf("a finished conversion is still open: %v %+v", err, l)
+		}
 		for q, want := range map[string]string{
 			"SELECT string_agg(indexname, ',' ORDER BY indexname) FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'm';":                                                                             `m Key,m on dev,m_at,m_u`,
 			"SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'm'::regclass AND contype = 'p';":                                                                                             "PRIMARY KEY (id, at)",

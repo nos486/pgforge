@@ -126,6 +126,7 @@ function attention(clusters, live) {
     if (o.alerts && o.alerts.firing) add(o.alerts.critical ? 0 : 2, o.alerts.critical ? "sev-critical" : "sev-warning", o.alerts.firing + " firing", o.name, o.alerts.critical ? o.alerts.critical + " critical alert(s)" : "alerts are firing");
     if (o.applied_version && o.applied_version < o.version) add(3, "pending", "not applied", o.name, "version v" + o.version + " is stored, the nodes run v" + o.applied_version);
     if (o.drift && o.drift.items) add(3, "differs", "drift", o.name, o.drift.items + " item(s) differ from the desired state");
+    if (o.conversions) add(3, "pending", "converting", o.name, o.conversions + (o.conversions === 1 ? " table conversion is" : " table conversions are") + " not finished; see Database browser");
     if (o.jobs && o.jobs.approvals) add(3, "pending", "approval", o.name, o.jobs.approvals + " operation(s) wait for approval");
   }
   rows.sort((a, b) => a.rank - b.rank);

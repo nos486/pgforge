@@ -191,7 +191,7 @@ func newRollout(t *testing.T, w *world) *Rollout {
 		nodes[s.Name] = fakeNode{w, s.Name}
 	}
 	return &Rollout{Cluster: w.c, Nodes: nodes, Probe: w, Secrets: secretsFor(t, w.c),
-		Options: Options{PollInterval: time.Millisecond, EtcdTimeout: time.Second, PrimaryTimeout: time.Second, ReplicaTimeout: time.Second}}
+		Options: Options{PollInterval: time.Millisecond, EtcdTimeout: time.Second, PrimaryTimeout: time.Second, ReplicaTimeout: time.Second, SyncTimeout: 10 * time.Millisecond}}
 }
 
 func TestRolloutOrder(t *testing.T) {

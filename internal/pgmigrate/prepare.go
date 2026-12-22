@@ -25,7 +25,9 @@ type foreignKey struct {
 	Name     string `json:"name"`
 	Def      string `json:"def"`
 	NotValid bool   `json:"not_valid"` // on the source
-	Plain    bool   `json:"plain"`     // neither partitioned nor a hypertable
+	// Leaves are the partitions that got the key one by one, because this
+	// version of PostgreSQL cannot add it to the whole table unvalidated.
+	Leaves []string `json:"leaves,omitempty"`
 }
 
 // prepare creates the target database with the source's schema, or picks up
@@ -43,8 +45,12 @@ func (e *Engine) prepare(ctx context.Context) error {
 	switch {
 	case e.run != nil && e.run.Source != e.SourceID:
 		return fmt.Errorf("database %s holds a migration from %s; drop it to start another one", e.Dst.Name, e.run.Source)
-	case e.run != nil && e.run.Phase == PhaseSwitched:
-		return nil
+	case e.run != nil && (e.run.Phase == PhaseSwitched || e.run.Phase == PhaseSwitching):
+		return nil // the source is not needed any more
+	case e.run != nil:
+		if _, err := e.Dst.Query(ctx, stateDDL); err != nil {
+			return err
+		}
 	case e.run == nil:
 		if err := e.create(ctx, exists == "1"); err != nil {
 			return err
@@ -55,6 +61,9 @@ func (e *Engine) prepare(ctx context.Context) error {
 			return err
 		}
 	} else if err := e.checkShapes(ctx); err != nil {
+		return err
+	}
+	if err := e.checkAccess(ctx); err != nil {
 		return err
 	}
 	if len(e.run.Failed) > 0 {
@@ -84,7 +93,7 @@ func (e *Engine) problems() []string {
 	for _, k := range slices.Sorted(maps.Keys(e.run.Failed)) {
 		out = append(out, e.run.Failed[k])
 	}
-	return append(out, e.run.Notes...)
+	return append(append(out, e.run.Notes...), e.run.Access...)
 }
 
 const rolesSQL = `SELECT coalesce(pg_catalog.jsonb_agg(DISTINCT pg_catalog.pg_get_userbyid(o)), '[]') FROM (
@@ -163,6 +172,9 @@ func (e *Engine) create(ctx context.Context, exists bool) error {
 	}
 	var err error
 	if run.Shapes, err = shapes(ctx, e.Src, false); err != nil {
+		return err
+	}
+	if run.Missing, err = missingValues(ctx, e.Src); err != nil {
 		return err
 	}
 	if run.Archive, err = e.dump(ctx); err != nil {
@@ -295,7 +307,7 @@ const tableObjectsSQL = `SELECT pg_catalog.jsonb_build_object(
    JOIN pg_catalog.pg_class c ON c.oid = coalesce(pg_catalog.pg_partition_root(q.r)::pg_catalog.oid, q.r) JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE ` + notUser + `),
  'foreign_ids', (SELECT coalesce(pg_catalog.jsonb_agg(k.oid::text), '[]') FROM pg_catalog.pg_constraint k WHERE k.contype = 'f'),
  'foreign', (SELECT coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('table', ` + relName + `, 'name', k.conname, 'def', pg_catalog.pg_get_constraintdef(k.oid),
-     'not_valid', NOT k.convalidated, 'plain', c.relkind = 'r') ORDER BY k.oid), '[]')
+     'not_valid', NOT k.convalidated) ORDER BY k.oid), '[]')
    FROM pg_catalog.pg_constraint k JOIN pg_catalog.pg_class c ON c.oid = k.conrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE k.contype = 'f' AND k.conparentid = 0 AND ` + notUser + `),
  'identities', (SELECT coalesce(pg_catalog.jsonb_agg(i.indexrelid::text), '[]') FROM pg_catalog.pg_index i WHERE i.indisreplident),
  'constraints', (SELECT coalesce(pg_catalog.jsonb_object_agg(k.oid, 'ALTER TABLE ' || ` + relName + ` || ' ADD CONSTRAINT ' || pg_catalog.quote_ident(k.conname) || ' ' || pg_catalog.pg_get_constraintdef(k.oid)), '{}')
@@ -368,11 +380,6 @@ func (e *Engine) restoreSchema(ctx context.Context) error {
 		known[t.SQL()] = true
 		if t.Hyper != nil {
 			hyper[t.SQL()] = t
-		}
-	}
-	for i := range r.Foreign {
-		if hyper[r.Foreign[i].Table] != nil {
-			r.Foreign[i].Plain = false
 		}
 	}
 	post, err := e.toc(ctx, "post-data")
@@ -565,7 +572,20 @@ func (e *Engine) checkShapes(ctx context.Context) error {
 	if d := changedShapes(dst, src); len(d) > 0 {
 		return fatal{fmt.Errorf("these tables still differ between source and target: %s", listSome(d, 5))}
 	}
-	e.run.Shapes = now
+	missing, err := missingValues(ctx, e.Src)
+	if err != nil {
+		return err
+	}
+	if e.run.Missing != nil {
+		have, err := missingValues(ctx, e.Dst)
+		if err != nil {
+			return err
+		}
+		if d := changedMissing(e.run.Missing, missing, have); len(d) > 0 {
+			return fatal{fmt.Errorf("the default of a new column gave the existing rows other values here than on the source: %s. Drop the column here and add it again with exactly that value as its default, then set the real default", listSome(d, 5))}
+		}
+	}
+	e.run.Shapes, e.run.Missing = now, missing
 	e.Opt.AcceptSchema = false
 	return e.saveRun(ctx)
 }

@@ -66,6 +66,22 @@ func init() {
 			Eval:  disks,
 		},
 		Check{
+			ID: "capacity.conversions", Area: AreaCapacity, Level: Important,
+			Title: "No table conversion was left unfinished",
+			Why:   "While a conversion to or from a hypertable is open, every change to the table is also written to a log that only grows, and the half-made copy takes space.",
+			Fix:   Fix{Page: "browser", How: "Open the table's menu there, choose the conversion again, and continue or cancel it."},
+			Eval: func(e *Evidence) Result {
+				l, ok := e.Conversions.Get()
+				switch {
+				case !ok:
+					return unknown("the table conversions (%s).", e.Conversions.Err())
+				case len(l) > 0:
+					return fail("Not finished: %s.", list(l, 4))
+				}
+				return pass("No conversion waits to be continued.")
+			},
+		},
+		Check{
 			ID: "capacity.hardware", Area: AreaCapacity, Level: Important,
 			Title: "The servers are big enough for their work",
 			Why:   "A server below the minimum becomes slow under load, or runs out of memory and restarts.",

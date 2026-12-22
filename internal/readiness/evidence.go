@@ -121,6 +121,7 @@ type Evidence struct {
 	DRSites          Known[[]string]
 	DRDrill          Known[*DRDrill] // nil value: none ran yet
 	ControllerBackup Known[ControllerBackup]
+	Conversions      Known[[]string] // tables whose conversion was left unfinished
 }
 
 // ParseBackups reads the backups of `pgbackrest info --output=json`.

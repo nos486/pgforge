@@ -2,12 +2,14 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/nos486/pgforge/internal/pgcopy"
 	"github.com/nos486/pgforge/internal/pgmigrate"
+	"github.com/nos486/pgforge/internal/render"
 )
 
 // The full copy of a migration. It runs in this agent, on the primary, for as
@@ -95,10 +98,14 @@ func (m MigrationSource) ID() string {
 	return m.Host + ":" + strconv.Itoa(m.Port) + "/" + m.Database
 }
 
+// migrationPatience keeps a connection to the source through a link that is
+// down for up to 15 minutes. Giving up earlier costs the piece under way.
+const migrationPatience = " keepalives_idle=60 keepalives_interval=30 keepalives_count=30 tcp_user_timeout=900000"
+
 // sourceTool runs client programs of the postgres container on the source.
 // The password goes through the environment of docker, never on a command line.
 func sourceTool(m MigrationSource) func(context.Context, string, string, ...string) *exec.Cmd {
-	conn := m.conninfo() + " keepalives_idle=30 keepalives_interval=10 keepalives_count=3 tcp_user_timeout=60000"
+	conn := m.conninfo() + migrationPatience
 	return func(ctx context.Context, _, program string, args ...string) *exec.Cmd {
 		a := append([]string{"exec", "-i", "-u", "postgres", "-e", "PGPASSWORD", "-e", "PGOPTIONS=-c default_transaction_read_only=on",
 			"postgres", program}, args...)
@@ -120,8 +127,59 @@ func targetTool(ctx context.Context, database, program string, args ...string) *
 
 const (
 	migrationMinFreeMB = 10 * 1024
-	migrationWALMB     = 32 * 1024
+	// Without a limit of its own a replica may be this far behind.
+	migrationMaxBehind = 32 << 30
+	// The default of archive-push-queue-max (spec.Backup).
+	migrationQueueMax = 20 << 30
 )
+
+// migrationWAL is how much WAL waits on this server, in bytes.
+type migrationWAL struct {
+	Archive int64 `json:"archive"` // finished segments not in the repository yet
+	// Behind is how far the slowest replica is that can still catch up, Limit
+	// is max_slot_wal_keep_size.
+	Behind int64  `json:"behind"`
+	Slot   string `json:"slot"`
+	Limit  int64  `json:"limit"`
+}
+
+const migrationWALSQL = `SELECT json_build_object(
+ 'archive', CASE WHEN current_setting('archive_mode') = 'off' THEN 0 ELSE (SELECT count(*) FROM pg_ls_archive_statusdir() WHERE name ~ '^[0-9A-F]{24}\.ready$') * pg_size_bytes(current_setting('wal_segment_size')) END,
+ 'behind', coalesce(s.behind, 0), 'slot', coalesce(s.slot_name, ''),
+ 'limit', pg_size_bytes(current_setting('max_slot_wal_keep_size')))
+FROM (SELECT 1) o LEFT JOIN (SELECT slot_name, pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)::int8 AS behind FROM pg_replication_slots
+ WHERE slot_type = 'physical' AND NOT temporary AND restart_lsn IS NOT NULL AND wal_status IS DISTINCT FROM 'lost' ORDER BY 2 DESC LIMIT 1) s ON true`
+
+// why holds the copy back at half of what the archive queue and the replica
+// slots allow. Beyond their limits pgBackRest drops WAL, which ends
+// point-in-time recovery until the next backup, and a replica has to be
+// built again. The other half is for the application and for what the
+// running statements still write.
+func (w migrationWAL) why(queueMax int64) string {
+	limit := w.Limit
+	if limit < 0 {
+		limit = 2 * migrationMaxBehind
+	}
+	switch {
+	case w.Archive > queueMax/2:
+		return fmt.Sprintf("%d MB of WAL wait for the backup repository", w.Archive>>20)
+	case w.Behind > limit/2:
+		return fmt.Sprintf("replica %s is %d MB behind", w.Slot, w.Behind>>20)
+	}
+	return ""
+}
+
+var queueMaxRE = regexp.MustCompile(`(?m)^archive-push-queue-max=(\S+)\s*$`)
+
+// archiveQueueMax reads the limit from pgBackRest's configuration.
+func archiveQueueMax(conf []byte) int64 {
+	if m := queueMaxRE.FindSubmatch(conf); m != nil {
+		if n, err := render.ParseSize(string(m[1])); err == nil && n > 0 {
+			return n
+		}
+	}
+	return migrationQueueMax
+}
 
 // migrationPause holds the copy back while the disk fills up or WAL waits for
 // the archive or a replica.
@@ -129,14 +187,16 @@ func (o *Ops) migrationPause(ctx context.Context) string {
 	if free := Gather("").AppFreeMB; free > 0 && free < migrationMinFreeMB {
 		return fmt.Sprintf("only %d MB are free under /app", free)
 	}
-	out, err := o.psql(ctx, "postgres", "SELECT (SELECT sum(size) FROM pg_ls_waldir())::int8 / 1048576 - (SELECT setting::int8 FROM pg_settings WHERE name = 'max_wal_size')")
+	out, err := o.psql(ctx, "postgres", migrationWALSQL)
 	if err != nil {
+		return "" // the copy itself tells when the server is down
+	}
+	var w migrationWAL
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &w); err != nil {
 		return ""
 	}
-	if n, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64); err == nil && n > migrationWALMB {
-		return fmt.Sprintf("%d MB of WAL wait for the archive or a replica", n)
-	}
-	return ""
+	conf, _ := os.ReadFile(rp("/app/pgbackrest/config/pgbackrest.conf"))
+	return w.why(archiveQueueMax(conf))
 }
 
 // MigrationCopyStart starts a copy, or continues the one in the database.
@@ -157,7 +217,7 @@ func (o *Ops) MigrationCopyStart(r MigrationCopyRequest) error {
 		Src:      pgcopy.DB{Tool: sourceTool(r.Source), Name: r.Source.Database},
 		Dst:      pgcopy.DB{Tool: targetTool, Name: r.Database},
 		Admin:    pgcopy.DB{Tool: targetTool, Name: "postgres"},
-		SourceID: r.Source.ID(), SubConn: r.Source.conninfo() + " password=" + conninfoValue(r.Source.Password) + " keepalives_idle=30 keepalives_interval=10 keepalives_count=3", Opt: r.Options, Pause: o.migrationPause,
+		SourceID: r.Source.ID(), SubConn: r.Source.conninfo() + " password=" + conninfoValue(r.Source.Password) + migrationPatience, Opt: r.Options, Pause: o.migrationPause,
 	}
 	e.Init()
 	ctx, cancel := context.WithCancel(context.Background())

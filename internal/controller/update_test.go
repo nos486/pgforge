@@ -221,7 +221,7 @@ func updateServer(t *testing.T, pub ed25519.PublicKey) (*httptest.Server, *store
 	close(open)
 	pg := &livePG{dcs: map[string]string{}}
 	s := &Server{Store: st, Compat: cf, Token: "t0ken", Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		ApplyOptions: orchestrator.Options{PollInterval: time.Millisecond, SkipFirewall: true, EtcdTimeout: time.Second, PrimaryTimeout: time.Second, ReplicaTimeout: time.Second},
+		ApplyOptions: orchestrator.Options{PollInterval: time.Millisecond, SkipFirewall: true, EtcdTimeout: time.Second, PrimaryTimeout: time.Second, ReplicaTimeout: time.Second, SyncTimeout: 10 * time.Millisecond},
 		Bundles:      &Bundles{Dir: t.TempDir(), Keys: []ed25519.PublicKey{pub}, Registry: &registry.Client{Base: rs.URL, HTTP: rs.Client()}},
 		Connect: func(c *spec.Cluster) (*orchestrator.Conn, error) {
 			nodes := map[string]orchestrator.Node{}

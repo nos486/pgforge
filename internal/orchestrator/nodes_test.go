@@ -44,7 +44,7 @@ func (p memberPatroni) Cluster(context.Context, string) (*patroni.Cluster, error
 		if !p.w.running[s.Name]["postgres"] {
 			continue
 		}
-		m := patroni.Member{Name: s.Name, Role: "replica", State: "streaming", Lag: json.RawMessage("0")}
+		m := patroni.Member{Name: s.Name, Role: "quorum_standby", State: "streaming", Lag: json.RawMessage("0")}
 		if s.Name == p.w.primary {
 			m.Role, m.State, m.Lag = "leader", "running", nil
 		}
@@ -163,7 +163,7 @@ func newMembership(t *testing.T, w *world, before, after *spec.Cluster, e EtcdAP
 	r := &Rollout{Cluster: after, Nodes: nodes, Probe: w, Secrets: secrets, Patroni: memberPatroni{worldPatroni{w}},
 		HTTP: &http.Client{Transport: statsRT{w}},
 		Options: Options{PollInterval: time.Millisecond, EtcdTimeout: time.Second, PrimaryTimeout: time.Second,
-			ReplicaTimeout: time.Second, DCSSettle: time.Millisecond, LBCheckTimeout: 20 * time.Millisecond}}
+			ReplicaTimeout: time.Second, SyncTimeout: 10 * time.Millisecond, DCSSettle: time.Millisecond, LBCheckTimeout: 20 * time.Millisecond}}
 	return &Membership{Rollout: r, Before: before, Etcd: e, Member: MemberOptions{MemberGoneTimeout: time.Second}}
 }
 
