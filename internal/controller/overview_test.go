@@ -102,8 +102,11 @@ func TestOverview(t *testing.T) {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	body, _ := os.ReadFile("../../examples/standard.yaml")
-	for _, n := range []string{"main", "reports", "broken"} {
-		b := strings.Replace(string(body), "name: main", "name: "+n, 1)
+	for i, n := range []string{"main", "reports", "broken"} {
+		b := string(body)
+		if i > 0 {
+			b = ownServers(b, n, i)
+		}
 		if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/"+n, []byte(b), map[string]string{"If-Match": "0", "X-PGForge-Reason": "init"}); resp.StatusCode != 200 {
 			t.Fatal(out)
 		}

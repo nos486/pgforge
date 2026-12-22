@@ -2,7 +2,7 @@
 
 > A Patroni member has not reached etcd for more than 30 seconds.
 
-**Severity:** critical · **Fires when:** `time() - patroni_dcs_last_seen > 30` for 30s · **Plan:** §11.12, §11.3
+**Severity:** critical · **Fires when:** `timestamp(patroni_dcs_last_seen) - patroni_dcs_last_seen > 30` (age at the moment of the scrape) for 30s · **Plan:** §11.12, §11.3
 
 ## What it means
 

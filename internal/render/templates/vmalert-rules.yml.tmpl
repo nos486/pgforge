@@ -3,12 +3,14 @@
 {{- $c := .C.Name }}
 {{- /* Runbooks are served by the controller panel (docs/runbooks). */}}
 {{- $rb := printf "https://%s/runbooks" .Ctrl.IP }}
+{{- /* A DR standby site has a standby_leader and no primary, takes no backups and needs no synchronous standby. */}}
+{{- $primarySite := printf "unless on () max(patroni_standby_leader{cluster=%q}) == 1" $c }}
 groups:
   - name: {{ $c }}-patroni
     interval: 15s
     rules:
       - alert: PatroniNoLeader
-        expr: sum(patroni_primary{cluster="{{ $c }}"}) < 1 or absent(patroni_primary{cluster="{{ $c }}"})
+        expr: (sum(patroni_primary{cluster="{{ $c }}"}) < 1 or absent(patroni_primary{cluster="{{ $c }}"})) {{ $primarySite }}
         for: 30s
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "No PostgreSQL primary in {{ $c }}", runbook: "11.3", runbook_url: "{{ $rb }}/PatroniNoLeader" }
@@ -23,7 +25,7 @@ groups:
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "Two or more Patroni members are down in {{ $c }}", runbook: "11.4", runbook_url: "{{ $rb }}/PatroniMembersDown" }
       - alert: PatroniDcsUnreachable
-        expr: time() - patroni_dcs_last_seen{cluster="{{ $c }}"} > 30
+        expr: timestamp(patroni_dcs_last_seen{cluster="{{ $c }}"}) - patroni_dcs_last_seen{cluster="{{ $c }}"} > 30
         for: 30s
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "{{ "{{ $labels.node }}" }} has not reached etcd for over 30s", runbook: "11.12", runbook_url: "{{ $rb }}/PatroniDcsUnreachable" }
@@ -43,7 +45,7 @@ groups:
         annotations: { summary: "{{ "{{ $labels.node }}" }} has waited over a day for a restart", runbook_url: "{{ $rb }}/PatroniPendingRestart" }
 {{- if ne .C.Replication.SynchronousMode "off" }}
       - alert: PgSyncDegraded
-        expr: sum({__name__=~"patroni_(sync|quorum)_standby",cluster="{{ $c }}"}) < 1 or absent(patroni_sync_standby{cluster="{{ $c }}"})
+        expr: (sum({__name__=~"patroni_(sync|quorum)_standby",cluster="{{ $c }}"}) < 1 or absent(patroni_sync_standby{cluster="{{ $c }}"})) {{ $primarySite }}
         for: 1m
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "No synchronous standby in {{ $c }}", runbook: "11.2", runbook_url: "{{ $rb }}/PgSyncDegraded" }
@@ -292,7 +294,7 @@ groups:
     interval: 15s
     rules:
       - alert: HaproxyBackendNoServer
-        expr: haproxy_backend_active_servers{cluster="{{ $c }}",proxy="pg_rw"} == 0
+        expr: haproxy_backend_active_servers{cluster="{{ $c }}",proxy="pg_rw"} == 0 {{ $primarySite }}
         for: 10s
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "HAProxy on {{ "{{ $labels.node }}" }} has no primary for pg_rw", runbook: "11.13", runbook_url: "{{ $rb }}/HaproxyBackendNoServer" }
@@ -479,17 +481,17 @@ groups:
     interval: 15s
     rules:
       - alert: BackupFullTooOld
-        expr: time() - max by (repo) (pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind="full"}) > 8 * 86400 or absent(pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind="full",repo="1"}){{ if .C.Backup.Repo2.Enabled }} or absent(pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind="full",repo="2"}){{ end }}
+        expr: (time() - max by (repo) (pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind="full"}) > 8 * 86400 or absent(pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind="full",repo="1"}){{ if .C.Backup.Repo2.Enabled }} or absent(pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind="full",repo="2"}){{ end }}) {{ $primarySite }}
         for: 1h
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "No successful full backup of {{ $c }} in 8 days on repo{{ "{{ $labels.repo }}" }}", runbook: "11.17", runbook_url: "{{ $rb }}/BackupFullTooOld" }
       - alert: BackupAnyTooOld
-        expr: time() - max by (repo) (pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind=~"full|diff|incr"}) > 26 * 3600
+        expr: (time() - max by (repo) (pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind=~"full|diff|incr"}) > 26 * 3600) {{ $primarySite }}
         for: 30m
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "No successful backup of {{ $c }} in 26 hours on repo{{ "{{ $labels.repo }}" }}", runbook: "11.17", runbook_url: "{{ $rb }}/BackupAnyTooOld" }
       - alert: BackupFailed
-        expr: pgforge_backup_last_run_ok{cluster="{{ $c }}",kind=~"full|diff|incr"} == 0
+        expr: (pgforge_backup_last_run_ok{cluster="{{ $c }}",kind=~"full|diff|incr"} == 0) {{ $primarySite }}
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "The last {{ "{{ $labels.kind }}" }} backup of {{ $c }} on repo{{ "{{ $labels.repo }}" }} failed", runbook: "11.17", runbook_url: "{{ $rb }}/BackupFailed" }
       - alert: RestoreTestStale

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nos486/pgforge/internal/agent"
 	"github.com/nos486/pgforge/internal/spec"
 	"github.com/nos486/pgforge/internal/store"
 )
@@ -79,6 +80,13 @@ var routeDocs = map[string]routeDoc{
 	"POST /api/v1/validate": {Tag: "specs", Summary: "Check a spec: topology rules, parameters, memory bar", YAML: true, Out: ValidationReport{}},
 	"POST /api/v1/preview": {Tag: "specs", Summary: "Wizard review: validation, spec with defaults, YAML, rendered files per node, DCS patch and ports; nothing is stored",
 		YAML: true, Query: []string{"content: 1 includes the rendered file contents (without secrets)"}},
+	"POST /api/v1/setup/probe": {Tag: "specs", Summary: "First setup: look at servers over SSH (OS, CPUs, RAM, network, prerequisites); nothing changes on them",
+		Body: "`{servers: [ip], ssh: {user, port?, key?, password?}}`; the login is used for this call only and never stored"},
+	"POST /api/v1/setup/propose": {Tag: "specs", Summary: "First setup: propose roles, network and parameters for probed servers; nothing is stored",
+		In: SetupRequest{}, Body: "the probed servers, the cluster name and the VIP"},
+	"POST /api/v1/setup/install": {Tag: "specs", Summary: "First setup: store the cluster, bootstrap every server over SSH and roll the first version out", Job: true,
+		Body: "`{yaml, ssh: {user, port?, key?, password?}, host_keys: {ip: fingerprint}, force?}`",
+		Desc: "Sending the same request again after a failure continues the setup; servers whose agent already answers are skipped."},
 	"GET /api/v1/tune":                   {Tag: "specs", Summary: "RAM-based starting values and the worst-case memory estimate", Query: []string{"ram_mb!: RAM of the smallest promotable DB node"}},
 	"GET /api/v1/catalog/{major}":        {Tag: "specs", Summary: "Parameter catalog of a PostgreSQL major", Query: []string{"q: search names and descriptions"}},
 	"POST /api/v1/catalog/{major}/check": {Tag: "specs", Summary: "Check one value against the catalog", Body: "`{name, value}`"},
@@ -112,6 +120,8 @@ var routeDocs = map[string]routeDoc{
 		Body: "`{action: revert | adopt, ids: [...]}`", Reason: true, Desc: "`adopt` needs `If-Match` with the base version."},
 	"GET /api/v1/clusters/{name}/effective": {Tag: "config", Summary: "The value a session gets on each DB server and the layer it comes from",
 		Query: []string{"name!: parameter", "database: database", "role: role"}},
+	"GET /api/v1/clusters/{name}/tuning": {Tag: "config", Summary: "Memory, workers and connections of every DB server: cluster value, own value, final value, a recommended change set, and what a failover changes",
+		Out: Tuning{}},
 	"GET /api/v1/clusters/{name}/suggestions": {Tag: "config", Summary: "Auto-tune suggestions from live RAM and the primary's counters"},
 
 	// Operations.
@@ -130,6 +140,9 @@ var routeDocs = map[string]routeDoc{
 		Query: []string{"node: DB server (default: the primary)", "database: filter", "role: filter", "order: total | mean | calls | io | temp | rows", "limit: default 50, at most 500"}},
 	"POST /api/v1/clusters/{name}/queries/reset": {Tag: "operations", Summary: "Reset statement statistics of everything, a database, a role or one statement",
 		Body: "`{database?, role?, queryid?, wait_sampling?}`", Reason: true, Query: []string{"node: DB server (default: the primary)"}},
+	"GET /api/v1/clusters/{name}/prometheus/{path...}": {Tag: "operations", Summary: "Read-only Prometheus API with this cluster's series only: query, query_range, series, labels, metadata and federate (Grafana data source, federation)"},
+	"GET /api/v1/clusters/{name}/alerts":               {Tag: "operations", Summary: "Firing and pending alerts of a cluster"},
+	"GET /api/v1/alerts":                               {Tag: "operations", Summary: "Firing and pending alerts of every cluster and of the controller"},
 	"GET /api/v1/clusters/{name}/metrics": {Tag: "operations", Summary: "Panel charts from VictoriaMetrics with rollouts as annotations",
 		Query: []string{"series: latency,tps,lag,temp_files,temp_bytes,checkpoints_req,checkpoints_timed", "from: unix seconds or RFC 3339", "to: unix seconds or RFC 3339", "step: resolution"}},
 	"GET /api/v1/clusters/{name}/correlation":       {Tag: "operations", Summary: "Configuration rollouts with their before/after reports", Query: []string{"limit: number of rollouts"}},
@@ -175,7 +188,13 @@ var routeDocs = map[string]routeDoc{
 	"POST /api/v1/clusters/{name}/timescale/jobs/{id}": {Tag: "objects", Summary: "Run, pause or resume a TimescaleDB job",
 		Body: "`{database, action: run | pause | resume}`", Reason: true},
 	"POST /api/v1/clusters/{name}/timescale/ops": {Tag: "objects", Summary: "Run a TimescaleDB wizard step as a job", Reason: true, Job: true,
-		Body: "`{op: create_hypertable | enable_compression | add_compression_policy | add_retention_policy | add_refresh_policy | remove_*_policy, database, ...}`"},
+		Body: "`{op: create_hypertable | enable_compression | add_refresh_policy | remove_*_policy, database, ...}`. Compression and retention policies are set with `timescale/lifetime`, which previews them."},
+	"GET /api/v1/clusters/{name}/storage": {Tag: "objects", Summary: "Data disk forecast per server, growth of every hypertable and what compression would free"},
+	"POST /api/v1/clusters/{name}/timescale/lifetime/preview": {Tag: "objects", Summary: "What a data lifetime would delete and compress now; changes nothing",
+		In: agent.LifetimeRequest{}, Out: agent.LifetimePreview{}},
+	"POST /api/v1/clusters/{name}/timescale/lifetime": {Tag: "objects", Summary: "Compress and delete old data of a hypertable by policy", Reason: true, Job: true,
+		Desc: "`drop` repeats the chunks of the preview. The request is refused when the chunks changed since, and nothing outside the list is deleted by the job.",
+		In:   LifetimeBody{}},
 
 	// Templates.
 	"GET /api/v1/templates":         {Tag: "templates", Summary: "Parameter templates", Out: []store.Template{}},

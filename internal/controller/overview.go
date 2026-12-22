@@ -11,6 +11,7 @@ import (
 	"github.com/nos486/pgforge/internal/correlate"
 	"github.com/nos486/pgforge/internal/patroni"
 	"github.com/nos486/pgforge/internal/pgconfig"
+	"github.com/nos486/pgforge/internal/readiness"
 	"github.com/nos486/pgforge/internal/spec"
 	"github.com/nos486/pgforge/internal/store"
 )
@@ -91,18 +92,22 @@ type TemplateState struct {
 
 // ClusterOverview is one row of the overview.
 type ClusterOverview struct {
-	Name           string          `json:"name"`
-	PGMajor        int             `json:"pg_major"`
-	Version        int             `json:"version"`         // desired-state version
-	AppliedVersion int             `json:"applied_version"` // newest successful rollout, 0 if none recorded
-	UpdatedAt      string          `json:"updated_at"`
-	Servers        int             `json:"servers"`
-	Health         ClusterHealth   `json:"health"`
-	Drift          *ClusterDrift   `json:"drift,omitempty"`
-	Alerts         *ClusterAlerts  `json:"alerts,omitempty"`
-	Jobs           ClusterJobs     `json:"jobs"`
-	Templates      []TemplateState `json:"templates"`
-	Error          string          `json:"error,omitempty"`
+	Name           string           `json:"name"`
+	PGMajor        int              `json:"pg_major"`
+	Version        int              `json:"version"`         // desired-state version
+	AppliedVersion int              `json:"applied_version"` // newest successful rollout, 0 if none recorded
+	UpdatedAt      string           `json:"updated_at"`
+	Servers        int              `json:"servers"`
+	Health         ClusterHealth    `json:"health"`
+	Drift          *ClusterDrift    `json:"drift,omitempty"`
+	Alerts         *ClusterAlerts   `json:"alerts,omitempty"`
+	Sessions       *ClusterSessions `json:"sessions,omitempty"`
+	Jobs           ClusterJobs      `json:"jobs"`
+	Templates      []TemplateState  `json:"templates"`
+	Error          string           `json:"error,omitempty"`
+
+	// Readiness is the last production readiness result, if there is one.
+	Readiness *readiness.Brief `json:"readiness,omitempty"`
 }
 
 // healthOf classifies a Patroni view.
@@ -217,6 +222,7 @@ func (s *Server) clusterOverview(ctx context.Context, row store.ClusterRow, appl
 	if l, err := s.Store.Scheduled(ctx, row.Name, true); err == nil {
 		o.Jobs.Scheduled = len(l)
 	}
+	o.Readiness = s.readinessBrief(row.Name, row.Version)
 	prefix := "/api/v1/clusters/" + row.Name + "/"
 	for _, a := range approvals {
 		if strings.HasPrefix(a.Path, prefix) || a.Path == strings.TrimSuffix(prefix, "/") {
@@ -251,9 +257,10 @@ func (s *Server) clusterOverview(ctx context.Context, row store.ClusterRow, appl
 	ctx, cancel := context.WithTimeout(ctx, overviewTimeout)
 	defer cancel()
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(3)
 	go func() { defer wg.Done(); o.Health = s.liveHealth(ctx, c) }()
 	go func() { defer wg.Done(); o.Alerts = s.liveAlerts(ctx, c) }()
+	go func() { defer wg.Done(); o.Sessions = s.clusterSessions(ctx, c.Name) }()
 	wg.Wait()
 	return o
 }
@@ -302,7 +309,7 @@ func (s *Server) getOverview(w http.ResponseWriter, r *http.Request) {
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 
 	summary := map[string]int{"clusters": len(out), HealthHealthy: 0, HealthDegraded: 0, HealthDown: 0, HealthUnknown: 0,
-		"drifted": 0, "alerts_firing": 0, "alerts_critical": 0, "jobs_running": 0, "not_applied": 0}
+		"drifted": 0, "alerts_firing": 0, "alerts_critical": 0, "jobs_running": 0, "not_applied": 0, "clients": 0, "sessions": 0}
 	for _, o := range out {
 		summary[o.Health.Status]++
 		if o.Drift != nil && o.Drift.Items > 0 {
@@ -311,6 +318,10 @@ func (s *Server) getOverview(w http.ResponseWriter, r *http.Request) {
 		if o.Alerts != nil {
 			summary["alerts_firing"] += o.Alerts.Firing
 			summary["alerts_critical"] += o.Alerts.Critical
+		}
+		if o.Sessions != nil {
+			summary["clients"] += o.Sessions.Clients
+			summary["sessions"] += o.Sessions.Sessions
 		}
 		if o.Jobs.Running != nil {
 			summary["jobs_running"]++

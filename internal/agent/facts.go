@@ -21,11 +21,17 @@ type Facts struct {
 	Arch       string `json:"arch"`
 	CPUs       int    `json:"cpus"`
 	MemTotalMB int    `json:"mem_total_mb"`
-	CgroupV2   bool   `json:"cgroup_v2"`
-	SELinux    string `json:"selinux"`
-	Watchdog   bool   `json:"watchdog"`
-	AppFreeMB  int64  `json:"app_free_mb"`
-	AgentVer   string `json:"agent_version"`
+	// MemAvailableMB is what the kernel can hand out without swapping.
+	MemAvailableMB int    `json:"mem_available_mb,omitempty"`
+	SwapTotalMB    int    `json:"swap_total_mb,omitempty"`
+	SwapFreeMB     int    `json:"swap_free_mb,omitempty"`
+	HugePagesTotal int    `json:"huge_pages_total,omitempty"`
+	HugePagesFree  int    `json:"huge_pages_free,omitempty"`
+	CgroupV2       bool   `json:"cgroup_v2"`
+	SELinux        string `json:"selinux"`
+	Watchdog       bool   `json:"watchdog"`
+	AppFreeMB      int64  `json:"app_free_mb"`
+	AgentVer       string `json:"agent_version"`
 	// Addresses are the host's IP addresses (the agent uses host networking),
 	// so the controller can tell which load balancer holds the VIP.
 	Addresses []string `json:"addresses,omitempty"`
@@ -49,7 +55,10 @@ func Gather(version string) Facts {
 	if b, err := os.ReadFile(rp("/proc/sys/kernel/osrelease")); err == nil {
 		f.Kernel = strings.TrimSpace(string(b))
 	}
-	f.MemTotalMB = memTotalMB(rp("/proc/meminfo"))
+	mem := meminfo(rp("/proc/meminfo"))
+	f.MemTotalMB, f.MemAvailableMB = mem["MemTotal"]/1024, mem["MemAvailable"]/1024
+	f.SwapTotalMB, f.SwapFreeMB = mem["SwapTotal"]/1024, mem["SwapFree"]/1024
+	f.HugePagesTotal, f.HugePagesFree = mem["HugePages_Total"], mem["HugePages_Free"]
 	if _, err := os.Stat(rp("/sys/fs/cgroup/cgroup.controllers")); err == nil {
 		f.CgroupV2 = true
 	}
@@ -97,18 +106,20 @@ func parseOSRelease(p string) map[string]string {
 	return kv
 }
 
-func memTotalMB(p string) int {
+// meminfo reads /proc/meminfo: sizes in kB, HugePages_* as counts.
+func meminfo(p string) map[string]int {
+	out := map[string]int{}
 	fh, err := os.Open(p)
 	if err != nil {
-		return 0
+		return out
 	}
 	defer fh.Close()
 	sc := bufio.NewScanner(fh)
 	for sc.Scan() {
-		if f := strings.Fields(sc.Text()); len(f) >= 2 && f[0] == "MemTotal:" {
-			kb, _ := strconv.Atoi(f[1])
-			return kb / 1024
+		k, v, ok := strings.Cut(sc.Text(), ":")
+		if f := strings.Fields(v); ok && len(f) > 0 {
+			out[k], _ = strconv.Atoi(f[0])
 		}
 	}
-	return 0
+	return out
 }

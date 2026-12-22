@@ -2,7 +2,7 @@
 
 > HAProxy has no server UP in the read-write backend `pg_rw`.
 
-**Severity:** critical · **Fires when:** `haproxy_backend_active_servers{proxy="pg_rw"} == 0` for 10s · **Plan:** §11.13
+**Severity:** critical · **Fires when:** `haproxy_backend_active_servers{proxy="pg_rw"} == 0` for 10s; not on a DR standby site · **Plan:** §11.13
 
 ## What it means
 
