@@ -152,6 +152,15 @@ func (n pitrNode) PITRRestoreStatus(context.Context) (*agent.PITRRun, error) {
 	return n.w.restore[n.name], nil
 }
 
+func (n pitrNode) WAL(context.Context) (*agent.WALReport, error) {
+	return &agent.WALReport{Location: agent.WALLocation{Dir: "/d", InData: n.name != "pg-node2"}}, nil
+}
+
+func (n pitrNode) WALMove(context.Context, agent.WALMoveRequest) (*agent.PITRRun, error) {
+	n.w.log("move-wal " + n.name)
+	return n.PITRRestoreStart(context.Background(), agent.PITRRestoreRequest{})
+}
+
 func (n pitrNode) RestorePoint(_ context.Context, name string) (string, error) {
 	n.w.log("restore-point " + n.name + " " + strings.SplitN(name, "_2", 2)[0])
 	return "1/2000090", nil
@@ -281,6 +290,23 @@ func TestPITR(t *testing.T) {
 	}
 	if resp, _ := req(t, "POST", u+"/pitr/in-place/"+id+"/approve", nil, map[string]string{"X-PGForge-Reason": "x", "X-PGForge-Actor": "carol"}); resp.StatusCode != 404 {
 		t.Fatalf("approved twice: %d", resp.StatusCode)
+	}
+
+	// pg_wal goes to its disk on a replica; the primary and a server where it
+	// already is are refused before anything stops.
+	for node, wrong := range map[string]string{"pg-node1": "switch over first", "pg-node2": "already on the WAL disk", "pg-node3": ""} {
+		w.mu.Lock()
+		w.calls = nil
+		w.mu.Unlock()
+		_, out = req(t, "POST", u+"/members/"+node+"/move-wal", nil, map[string]string{"X-PGForge-Reason": "wrong disk"})
+		j := waitJob(t, ts.URL, out["job"].(string))
+		w.mu.Lock()
+		got := strings.Join(w.calls, ", ")
+		w.mu.Unlock()
+		msg, _ := j["error"].(string)
+		if wrong != "" && (!strings.Contains(msg, wrong) || got != "") || wrong == "" && (msg != "" || !strings.HasPrefix(got, "stop pg-node3, move-wal pg-node3, ") || !strings.HasSuffix(got, "up pg-node3")) {
+			t.Fatalf("%s: %q %s", node, msg, got)
+		}
 	}
 
 	// Restore point on the primary.

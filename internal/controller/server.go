@@ -158,6 +158,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/v1/clusters/{name}/restore-points", s.restorePoint)
 	api.HandleFunc("POST /api/v1/clusters/{name}/members/{member}/restart", s.restartMember)
 	api.HandleFunc("POST /api/v1/clusters/{name}/members/{member}/reinit", s.reinitMember)
+	api.HandleFunc("POST /api/v1/clusters/{name}/members/{member}/move-wal", s.moveMemberWAL)
 	api.HandleFunc("GET /api/v1/clusters/{name}/nodes", s.listNodes)
 	api.HandleFunc("POST /api/v1/clusters/{name}/nodes", s.addNode)
 	api.HandleFunc("DELETE /api/v1/clusters/{name}/nodes/{node}", s.removeNode)

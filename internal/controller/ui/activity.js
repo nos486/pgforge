@@ -173,6 +173,7 @@ async function loadWAL() {
     const ar = w.archiver || {};
     const facts = [
       ["pg_wal", size(w.wal_bytes) + " in " + w.wal_files + " segments"],
+      ["Location", w.location ? w.location.dir + (w.location.in_data ? " (inside the data directory)" : "") : "unknown"],
       ["WAL disk", w.disk ? pct(w.disk.used_ratio) + " used, " + size(w.disk.avail_bytes) + " free of " + size(w.disk.size_bytes) : "unknown"],
       ["Archive backlog", w.ready_files + " segments waiting" + (w.archive_mode === "off" ? " (archive_mode is off)" : "")],
       ["Last archived", ar.last_archived_wal ? ar.last_archived_wal + ", " + ago(ar.last_archived_time, w.now) + " ago" : "never"],
@@ -184,6 +185,10 @@ async function loadWAL() {
     for (const [k, v] of facts) { dl.appendChild(el("strong", k)); dl.appendChild(el("span", v)); }
     box.appendChild(el("h3", "WAL on " + r.node));
     box.appendChild(dl);
+    if (w.location && w.location.in_data) {
+      box.appendChild(actionButton("Move WAL to its disk", () => run("POST", base("/members/" + encodeURIComponent(r.node) + "/move-wal"),
+        "Move the WAL of " + r.node + " to the WAL disk? PostgreSQL on " + r.node + " is stopped while " + size(w.wal_bytes) + " is copied. A primary with replicas is refused: switch over first.")));
+    }
     const ul = el("ul", null, "findings");
     for (const f of w.findings) {
       const li = el("li");

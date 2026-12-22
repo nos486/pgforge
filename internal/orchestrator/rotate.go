@@ -182,7 +182,7 @@ func (x *SecretRotation) apply(ctx context.Context, r *Rollout, primary, value, 
 		if len(mine) == 0 {
 			continue
 		}
-		if err := x.node(ctx, r, s, mine, value, prev); err != nil {
+		if err := x.node(ctx, r, s, render.WithCloneScript(mine, files[s.Name]), value, prev); err != nil {
 			return err
 		}
 	}

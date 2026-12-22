@@ -74,6 +74,8 @@ type DiskGuardState struct {
 	Paths     []FSUsage   `json:"paths"`
 	Paused    []PausedJob `json:"paused"`
 	Errors    []string    `json:"errors,omitempty"`
+	// WAL is where a database server keeps its WAL.
+	WAL *WALLocation `json:"wal,omitempty"`
 }
 
 func statfs(path string) (FSUsage, error) {
@@ -194,6 +196,11 @@ func (g *DiskGuard) Check(ctx context.Context, now time.Time) DiskGuardState {
 		st.Trigger = trigger
 	}
 
+	st.WAL = nil
+	if _, err := os.Stat(filepath.Join(g.Root, pgDataHost)); err == nil {
+		loc := locateWAL(g.Root)
+		st.WAL = &loc
+	}
 	st.Role = g.role(ctx)
 	if st.Role == "primary" {
 		if st.Engaged {

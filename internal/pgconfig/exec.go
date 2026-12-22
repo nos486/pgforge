@@ -194,11 +194,14 @@ func (e *Executor) writeFile(ctx context.Context, c *spec.Cluster, s spec.Server
 	if err != nil {
 		return err
 	}
-	req := agent.ApplyRequest{Secrets: map[string]string{}}
+	var mine []render.File
 	for _, f := range files {
-		if f.Path != path {
-			continue
+		if f.Path == path {
+			mine = append(mine, f)
 		}
+	}
+	req := agent.ApplyRequest{Secrets: map[string]string{}}
+	for _, f := range render.WithCloneScript(mine, files) {
 		req.Files = append(req.Files, agent.FileSpec{Path: f.Path, Mode: f.Mode, UID: f.UID, GID: f.GID, Content: f.Content})
 		for _, n := range render.SecretNames(f.Content) {
 			req.Secrets[n] = e.Secrets[n]

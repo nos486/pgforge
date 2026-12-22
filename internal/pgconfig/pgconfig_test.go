@@ -448,7 +448,8 @@ func TestNodeOverrideWritesFile(t *testing.T) {
 		// The simulated Patroni ignores local files, so convergence cannot be confirmed.
 		t.Fatalf("got %v\n%s", err, strings.Join(*log, "\n"))
 	}
-	if len(s.files) != 1 || !strings.HasSuffix(s.files[0], "/app/postgres/config/patroni.yml") {
+	// The script that patroni.yml calls goes first.
+	if len(s.files) != 2 || !strings.HasSuffix(s.files[0], "/clone_replica.sh") || !strings.HasSuffix(s.files[1], "/app/postgres/config/patroni.yml") {
 		t.Fatalf("files %v", s.files)
 	}
 }

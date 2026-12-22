@@ -46,6 +46,7 @@ var restCmds = []restCmd{
 	{Use: "setup install", Route: "POST /api/v1/setup/install"},
 	{Use: "cluster status", Route: "GET /api/v1/clusters/{name}/status"},
 	{Use: "cluster switchover", Route: "POST /api/v1/clusters/{name}/switchover"},
+	{Use: "member move-wal", Route: "POST /api/v1/clusters/{name}/members/{member}/move-wal"},
 	{Use: "member restart", Route: "POST /api/v1/clusters/{name}/members/{member}/restart"},
 	{Use: "member reinit", Route: "POST /api/v1/clusters/{name}/members/{member}/reinit"},
 	{Use: "job show", Route: "GET /api/v1/jobs/{id}"},

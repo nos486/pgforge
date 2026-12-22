@@ -66,6 +66,13 @@ func init() {
 			Eval:  disks,
 		},
 		Check{
+			ID: "capacity.wal_disk", Area: AreaCapacity, Level: Important,
+			Title: "The change log (WAL) is on its own disk",
+			Why:   "A server that keeps the WAL on the data disk leaves the WAL disk unused, and its data disk fills up sooner than planned.",
+			Fix:   Fix{Page: "activity", How: "Choose the server, and use \"Move WAL to its disk\" in the WAL and disk section. The server restarts, so switch over first when it is the primary."},
+			Eval:  walDisk,
+		},
+		Check{
 			ID: "capacity.conversions", Area: AreaCapacity, Level: Important,
 			Title: "No table conversion was left unfinished",
 			Why:   "While a conversion to or from a hypertable is open, every change to the table is also written to a log that only grows, and the half-made copy takes space.",
@@ -250,6 +257,31 @@ func disks(e *Evidence) Result {
 		return unknown("the disks of %s.", strings.Join(unread, ", "))
 	}
 	return pass("The fullest disk is %.0f%% used.", 100*worst)
+}
+
+func walDisk(e *Evidence) Result {
+	var wrong, unread []string
+	separate := false
+	for _, s := range e.Cluster.With(spec.RoleDB) {
+		st, ok := e.Disks[s.Name].Get()
+		switch {
+		case !ok || st == nil || st.WAL == nil:
+			unread = append(unread, s.Name)
+		case st.WAL.OtherDisk && st.WAL.InData:
+			wrong = append(wrong, s.Name)
+		case st.WAL.OtherDisk:
+			separate = true
+		}
+	}
+	switch {
+	case len(wrong) > 0:
+		return fail("On the data disk: %s.", strings.Join(wrong, ", "))
+	case len(unread) > 0:
+		return unknown("where %s keep the WAL.", strings.Join(unread, ", "))
+	case separate:
+		return pass("Every database server writes its WAL to the WAL disk.")
+	}
+	return pass("There is no separate WAL disk, so the WAL and the data share one.")
 }
 
 func hardware(e *Evidence) Result {
