@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -59,4 +60,20 @@ func (o *Ops) RegistryGC(ctx context.Context) (string, error) {
 		return out, fmt.Errorf("garbage collection ran, but the registry did not restart: %w", err)
 	}
 	return out, nil
+}
+
+// postgresShmMB reads the shared memory size the PostgreSQL container was
+// created with; 0 when there is no such container.
+func (o *Ops) postgresShmMB(ctx context.Context) int {
+	if o == nil || o.X == nil {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := o.X.Exec(ctx, "docker", "inspect", "-f", "{{.HostConfig.ShmSize}}", "postgres")
+	if err != nil {
+		return 0
+	}
+	n, _ := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
+	return int(n >> 20)
 }

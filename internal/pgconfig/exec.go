@@ -129,6 +129,9 @@ func (e *Executor) Apply(ctx context.Context) error {
 	if err := e.writeNodes(ctx, e.Cluster); err != nil {
 		return e.revert(ctx, err.Error())
 	}
+	if err := e.writeContainers(ctx, e.Cluster); err != nil {
+		return e.revert(ctx, err.Error())
+	}
 	if e.Plan.Patch != nil {
 		e.emit("dcs", "", orchestrator.Started, "PATCH /config")
 		if err := e.patch(ctx, e.Plan.Patch); err != nil {
@@ -354,6 +357,9 @@ func (e *Executor) revert(ctx context.Context, why string) error {
 	}
 	if e.Previous != nil {
 		if err := e.writeNodes(ctx, e.Previous); err != nil {
+			errs = append(errs, err)
+		}
+		if err := e.writeContainers(ctx, e.Previous); err != nil {
 			errs = append(errs, err)
 		}
 		if err := e.writePools(ctx, e.Previous, poolsRevert); err != nil {

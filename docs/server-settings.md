@@ -55,6 +55,20 @@ headroom for complex reports.
 The page shows the memory available right now. The alerts for memory, swap,
 disk and connections that run out are in monitoring.
 
+## Shared memory of the container
+
+Parallel queries and parallel VACUUM share data through `/dev/shm` of the
+PostgreSQL container. When it is full they fail with `could not resize shared
+memory segment`. New database servers get an eighth of their memory (2 GB at
+least), stored as `servers[].shm_mb`. It is an upper limit and reserves
+nothing.
+
+Clusters created before this setting existed keep 2 GB, and updating PGForge
+does not restart them. "Use recommended values" includes the larger size. The
+rolling restart then recreates the container: replicas first, and the primary
+after a switchover. Until then the plan is stored and nothing restarts. The
+agents must be updated first, because they report the size in use.
+
 ## What applying does
 
 1. Lower PgBouncer limits are written first, higher ones after PostgreSQL runs

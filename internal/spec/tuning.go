@@ -46,6 +46,17 @@ func (b *PgBouncerSettings) Field(name string) *int {
 	return nil
 }
 
+// DefaultShmMB is /dev/shm of a server without a shm_mb.
+const DefaultShmMB = 2048
+
+// Shm returns the size of /dev/shm in the server's PostgreSQL container in MB.
+func (s Server) Shm() int {
+	if s.ShmMB == 0 {
+		return DefaultShmMB
+	}
+	return s.ShmMB
+}
+
 // PgBouncerFor returns the PgBouncer settings of one server: the cluster's,
 // with the server's own limits on top.
 func (c *Cluster) PgBouncerFor(s Server) PgBouncerSettings {
@@ -143,6 +154,9 @@ func (c *Cluster) validateTuning(add func(Severity, string, string, ...any)) {
 		}
 		if !s.Has(RoleDB) {
 			continue
+		}
+		if s.ShmMB != 0 && (s.ShmMB < 64 || s.RAMMB > 0 && s.ShmMB > s.RAMMB/2) {
+			add(Blocker, "server.shm_mb", "server %q: shm_mb %d must be between 64 and half of the server's memory", s.Name, s.ShmMB)
 		}
 		for _, n := range PoolSettings {
 			if *s.PgBouncer.Field(n) < 0 {

@@ -35,3 +35,13 @@ func TestSetHostMemory(t *testing.T) {
 		t.Fatalf("script: %v %s", err, out)
 	}
 }
+
+func TestPostgresShm(t *testing.T) {
+	x := &fakeExec{out: map[string]string{"docker inspect": "8589934592\n"}}
+	if n := (&Ops{X: x}).postgresShmMB(context.Background()); n != 8192 {
+		t.Fatalf("%d", n)
+	}
+	if n := (&Ops{X: &fakeExec{}}).postgresShmMB(context.Background()); n != 0 {
+		t.Fatalf("no container: %d", n)
+	}
+}

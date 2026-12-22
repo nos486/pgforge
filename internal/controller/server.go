@@ -443,7 +443,7 @@ func (s *Server) tune(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("ram_mb is required"))
 		return
 	}
-	p := tune.Recommend(ram)
+	p := tune.Starting(ram)
 	e, _ := tune.EstimateMemory(p, ram)
 	writeJSON(w, http.StatusOK, map[string]any{"parameters": p, "memory": e})
 }
@@ -600,6 +600,11 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
+	}
+	// The wizard stores this text as version 1 of a new cluster.
+	sizing.SetShm(c.Servers)
+	if b, err := yaml.Marshal(c); err == nil {
+		text = string(b)
 	}
 	out := map[string]any{"report": s.report(r.Context(), c), "spec": c, "yaml": text}
 	if nodes, err := planFiles(c, r.URL.Query().Get("content") == "1"); err == nil {

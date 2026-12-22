@@ -10,6 +10,7 @@ import (
 
 	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/patroni"
+	"github.com/nos486/pgforge/internal/spec"
 )
 
 // RestartRequest selects what the rolling restart does.
@@ -84,9 +85,13 @@ func (e *Executor) rollingRestart(ctx context.Context, r RestartRequest) error {
 	}
 	sort.SliceStable(replicas, func(i, j int) bool { return rank(replicas[i]) < rank(replicas[j]) })
 
+	stale := e.staleContainers(ctx)
 	first := true
 	restart := func(m patroni.Member, wantLeader bool) error {
-		if !needsRestart(m, r.All) {
+		// The primary's container is recreated only where it has no replica to
+		// hand over to; otherwise its turn comes after the switchover.
+		recreate := stale[m.Name] && (!wantLeader || len(replicas) == 0)
+		if !recreate && !needsRestart(m, r.All) {
 			e.emit("restart", m.Name, orchestrator.Skipped, "no restart pending")
 			return nil
 		}
@@ -100,8 +105,21 @@ func (e *Executor) rollingRestart(ctx context.Context, r RestartRequest) error {
 		if canary {
 			label = "restarting (canary)"
 		}
+		if recreate {
+			label += " in a new container"
+		}
+		if wantLeader {
+			label += "; the primary restarts in place: short outage"
+		}
 		e.emit("restart", m.Name, orchestrator.Started, label)
-		if err := e.Patroni.Restart(ctx, e.base(s), !r.All); err != nil {
+		var err error
+		if recreate {
+			err = e.recreate(ctx, s)
+			delete(stale, m.Name)
+		} else {
+			err = e.Patroni.Restart(ctx, e.base(s), !r.All)
+		}
+		if err != nil {
 			e.emit("restart", m.Name, orchestrator.Failed, err.Error())
 			return err
 		}
@@ -117,6 +135,9 @@ func (e *Executor) rollingRestart(ctx context.Context, r RestartRequest) error {
 		return nil
 	}
 
+	if len(replicas) == 0 {
+		return restart(leader, true)
+	}
 	if r.Order == PrimaryFirst {
 		if err := restart(leader, true); err != nil {
 			return err
@@ -126,15 +147,17 @@ func (e *Executor) rollingRestart(ctx context.Context, r RestartRequest) error {
 				return err
 			}
 		}
-		return nil
-	}
-
-	for _, m := range replicas {
-		if err := restart(m, false); err != nil {
-			return err
+		if !stale[leader.Name] {
+			return nil
+		}
+	} else {
+		for _, m := range replicas {
+			if err := restart(m, false); err != nil {
+				return err
+			}
 		}
 	}
-	if !needsRestart(leader, r.All) {
+	if !stale[leader.Name] && !needsRestart(leader, r.All) {
 		e.emit("restart", leader.Name, orchestrator.Skipped, "no restart pending on the primary")
 		return nil
 	}
@@ -153,6 +176,7 @@ func (e *Executor) rollingRestart(ctx context.Context, r RestartRequest) error {
 		return err
 	}
 	e.emit("switchover", cand, orchestrator.OK, "new primary")
+	e.waitSync(ctx, leader.Name)
 	// The old primary rejoined as a replica; re-read its pending flag.
 	cl, err = e.state(ctx)
 	if err != nil {
@@ -169,6 +193,31 @@ func (e *Executor) rollingRestart(ctx context.Context, r RestartRequest) error {
 		e.emit("switchover", leader.Name, orchestrator.Skipped, leader.Name+" has the higher failover priority and is a replica now; switch over to it when a short interruption is fine")
 	}
 	return nil
+}
+
+// waitSync gives the new primary time to accept a synchronous standby other
+// than old, which is about to stop: until then commits may wait for old alone
+// and would stand still while it restarts. It never fails, it only shortens
+// the write pause.
+func (e *Executor) waitSync(ctx context.Context, old string) {
+	if m := e.Cluster.Replication.SynchronousMode; m == "" || m == "off" || len(e.Cluster.With(spec.RoleDB)) < 3 {
+		return
+	}
+	deadline := time.Now().Add(e.Options.ConvergeTimeout)
+	for time.Now().Before(deadline) {
+		if cl, err := e.state(ctx); err == nil {
+			for _, m := range cl.Members {
+				if m.Name != old && m.Healthy() && (m.Role == "sync_standby" || m.Role == "quorum_standby") {
+					return
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(e.Options.PollInterval):
+		}
+	}
 }
 
 // priority is the member's failover_priority tag (1 when it has none).

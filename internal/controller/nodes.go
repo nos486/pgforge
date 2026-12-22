@@ -16,6 +16,7 @@ import (
 
 	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/patroni"
+	"github.com/nos486/pgforge/internal/sizing"
 	"github.com/nos486/pgforge/internal/spec"
 )
 
@@ -74,6 +75,7 @@ func (s *Server) addNode(w http.ResponseWriter, r *http.Request) {
 				return fmt.Errorf("server %q already exists; use replace to rebuild it", sv.Name)
 			}
 			c.Servers = append(c.Servers, sv)
+			sizing.SetShm(c.Servers[len(c.Servers)-1:])
 			return nil
 		})
 }

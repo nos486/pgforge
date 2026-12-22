@@ -14,6 +14,19 @@ import (
 type ServerHardware struct {
 	RAMMB int `json:"ram_mb,omitempty"`
 	CPUs  int `json:"cpus,omitempty"`
+	// ShmMB is the shared memory of the PostgreSQL container.
+	ShmMB int `json:"shm_mb,omitempty"`
+}
+
+// SetShm sizes the shared memory of new database servers. Servers that
+// already run get it from Recommend, with a planned restart.
+func SetShm(servers []spec.Server) {
+	for i := range servers {
+		s := &servers[i]
+		if n := tune.ShmMB(s.RAMMB); s.Has(spec.RoleDB) && s.ShmMB == 0 && n > spec.DefaultShmMB {
+			s.ShmMB = n
+		}
+	}
 }
 
 // Changes are the per-server and cluster-wide sizing edits of a change set
@@ -89,14 +102,17 @@ func (e SizingEdits) Apply(c *spec.Cluster) error {
 		if err != nil {
 			return err
 		}
-		if h.RAMMB < 0 || h.CPUs < 0 {
-			return fmt.Errorf("%s: memory and CPUs must be positive", node)
+		if h.RAMMB < 0 || h.CPUs < 0 || h.ShmMB < 0 {
+			return fmt.Errorf("%s: memory, CPUs and shm_mb must be positive", node)
 		}
 		if h.RAMMB > 0 {
 			s.RAMMB = h.RAMMB
 		}
 		if h.CPUs > 0 {
 			s.CPUs = h.CPUs
+		}
+		if h.ShmMB > 0 {
+			s.ShmMB = h.ShmMB
 		}
 	}
 	return nil
@@ -185,6 +201,10 @@ func Recommend(c *spec.Cluster, hw map[string]tune.Hardware) (Changes, []string)
 		}
 		if h.CPUs > 0 && h.CPUs != s.CPUs {
 			fix.CPUs = h.CPUs
+		}
+		if n := tune.ShmMB(h.RAMMB); n > s.Shm() {
+			fix.ShmMB = n
+			notes = append(notes, fmt.Sprintf("The shared memory of the PostgreSQL container on %s (for parallel queries and VACUUM) grows from %s to %s with the rolling restart.", s.Name, tune.FormatBytes(int64(s.Shm())<<20), tune.FormatBytes(int64(n)<<20)))
 		}
 		if fix != (ServerHardware{}) {
 			out.Hardware[s.Name] = fix

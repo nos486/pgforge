@@ -70,7 +70,9 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/facts", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, Gather(s.Version))
+		f := Gather(s.Version)
+		f.PostgresShmMB = s.Ops.postgresShmMB(r.Context())
+		writeJSON(w, http.StatusOK, f)
 	})
 	mux.HandleFunc("POST /v1/files/apply", func(w http.ResponseWriter, r *http.Request) {
 		var req ApplyRequest

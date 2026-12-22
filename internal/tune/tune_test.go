@@ -95,3 +95,20 @@ func TestRecommendFitsEverySize(t *testing.T) {
 		}
 	}
 }
+
+// What real machines report: a few percent below the size on the label.
+func TestStarting(t *testing.T) {
+	for ram, want := range map[int]string{63500: "16GB", 62800: "16GB", 128600: "32GB", 125700: "32GB", 31800: "8GB", 48000: "8GB"} {
+		if got := Starting(ram)["shared_buffers"]; got != want {
+			t.Errorf("%d MB: shared_buffers %s, want %s", ram, got, want)
+		}
+	}
+}
+
+func TestShmMB(t *testing.T) {
+	for ram, want := range map[int]int{0: 2048, 7900: 2048, 31800: 4096, 63500: 8192, 128600: 16384, 48000: 5120, 2 << 20: 65536} {
+		if got := ShmMB(ram); got != want {
+			t.Errorf("%d MB: %d, want %d", ram, got, want)
+		}
+	}
+}
