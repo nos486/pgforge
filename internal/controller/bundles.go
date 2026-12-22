@@ -136,6 +136,15 @@ func (b *Bundles) claim(id string) bool {
 	return true
 }
 
+// finish saves the final state of a verify or push and ends its claim in
+// one step, so a client that sees the new status can act on it at once.
+func (b *Bundles) finish(st *BundleState) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.busy, st.ID)
+	return b.save(st)
+}
+
 func (b *Bundles) release(id string) {
 	b.mu.Lock()
 	delete(b.busy, id)
@@ -387,7 +396,6 @@ func (s *Server) verifyBundle(w http.ResponseWriter, r *http.Request) {
 	}
 	who := actor(r)
 	go func() {
-		defer b.release(id)
 		content := b.path(id, "content")
 		os.RemoveAll(content)
 		m, err := bundle.Verify(b.path(id, "upload.part"), b.Keys, content)
@@ -397,7 +405,7 @@ func (s *Server) verifyBundle(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			os.RemoveAll(content)
 			st.Status, st.Error = BundleRejected, err.Error()
-			_ = b.save(st)
+			_ = b.finish(st)
 			_ = s.Store.Audit(context.Background(), who, "bundle.reject", id, err.Error())
 			return
 		}
@@ -406,7 +414,7 @@ func (s *Server) verifyBundle(w http.ResponseWriter, r *http.Request) {
 		for _, im := range m.Images {
 			st.Images = append(st.Images, BundleImage{Image: im})
 		}
-		_ = b.save(st)
+		_ = b.finish(st)
 		_ = s.Store.Audit(context.Background(), who, "bundle.verify", id,
 			fmt.Sprintf("%s %s (%s), %d images, key %s: %s", m.Name, m.Version, m.Arch, len(m.Images), m.KeyID, reason))
 	}()
@@ -455,7 +463,6 @@ func (s *Server) pushBundle(w http.ResponseWriter, r *http.Request) {
 	}
 	who := actor(r)
 	go func() {
-		defer b.release(id)
 		ctx := context.Background()
 		var failed []string
 		for i := range st.Images {
@@ -475,7 +482,7 @@ func (s *Server) pushBundle(w http.ResponseWriter, r *http.Request) {
 			st.Status, st.Error = BundlePushFailed, "failed: "+strings.Join(failed, ", ")
 			detail = st.Error
 		}
-		_ = b.save(st)
+		_ = b.finish(st)
 		_ = s.Store.Audit(ctx, who, "bundle.push", id, detail)
 	}()
 	writeJSON(w, http.StatusAccepted, st)
