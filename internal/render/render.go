@@ -177,13 +177,28 @@ func (d data) NodeSets() []string {
 // Image returns the full registry reference of an image.
 func (d data) Image(ref string) string { return d.C.Images.Registry + "/" + ref }
 
+// EtcdQuorum is the number of etcd members that make a majority.
+func (d data) EtcdQuorum() int { return len(d.Etcd)/2 + 1 }
+
 var funcs = template.FuncMap{
 	"secret": Secret,
 	// one wraps a cluster for templates that take a list.
-	"one":    func(c *spec.Cluster) []*spec.Cluster { return []*spec.Cluster{c} },
-	"inc":    func(i int) int { return i + 1 },
+	"one": func(c *spec.Cluster) []*spec.Cluster { return []*spec.Cluster{c} },
+	"inc": func(i int) int { return i + 1 },
+	"monitoringPorts": func() map[string]int {
+		return map[string]int{"victoriametrics": 8428, "vmalert": 8880, "alertmanager": 9093}
+	},
+	"dec":    func(i int) int { return i - 1 },
 	"join":   func(s []string) string { return strings.Join(s, ", ") },
 	"joinsp": func(s []string) string { return strings.Join(s, " ") },
+	// names is a regular expression that matches the servers' names.
+	"names": func(ss []spec.Server) string {
+		var out []string
+		for _, s := range ss {
+			out = append(out, regexp.QuoteMeta(s.Name))
+		}
+		return strings.Join(out, "|")
+	},
 	"ips": func(ss []spec.Server) string {
 		var out []string
 		for _, s := range ss {
@@ -234,6 +249,10 @@ func newData(c *spec.Cluster, s spec.Server) data {
 	d.addOthers()
 	return d
 }
+
+// controllerRules holds the alerts of the controller itself. Cluster names
+// cannot start with an underscore, so no cluster's rules can replace it.
+const controllerRules = "_controller.yml"
 
 // Server renders all files for one server according to its roles.
 func Server(c *spec.Cluster, s spec.Server) ([]File, error) {
@@ -316,6 +335,7 @@ func Server(c *spec.Cluster, s spec.Server) ([]File, error) {
 			item{"/app/victoriametrics/config/scrape.yml", "vm-scrape-main.yml", 0o640, UIDVictoriaMetrics},
 			item{"/app/victoriametrics/config/scrape.d/" + c.Name + ".yml", "vm-scrape.yml.tmpl", 0o640, UIDVictoriaMetrics},
 			item{"/app/vmalert/config/rules/" + c.Name + ".yml", "vmalert-rules.yml.tmpl", 0o640, UIDVictoriaMetrics},
+			item{"/app/vmalert/config/rules/" + controllerRules, "vmalert-controller.yml.tmpl", 0o640, UIDVictoriaMetrics},
 			item{"/app/alertmanager/config/alertmanager.yml", "alertmanager.yml.tmpl", 0o640, UIDAlertmanager},
 		)
 	}
@@ -357,6 +377,11 @@ func Server(c *spec.Cluster, s spec.Server) ([]File, error) {
 		return nil, err
 	}
 	files = append(files, lf...)
+	mj, err := monitorJob(d, files)
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, File{Path: MonitorJobPath, Mode: 0o600, Content: mj})
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	return files, nil
 }

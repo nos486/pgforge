@@ -1,0 +1,166 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nos486/pgforge/internal/render"
+)
+
+func monitorText(m *Monitor, f func(context.Context, *promText)) string {
+	m.collect(context.Background(), "fast", time.Minute, f)
+	var sb strings.Builder
+	m.WriteMetrics(&sb)
+	return sb.String()
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMonitorFast(t *testing.T) {
+	const id = "aaaa"
+	x := &fakeExec{out: map[string]string{
+		"docker ps -aq": id + "\nbbbb\n",
+		"docker inspect": `[{"Id":"aaaa","Name":"/haproxy","RestartCount":4,"State":{"Running":true,"StartedAt":"2026-12-22T10:00:00Z","Health":{"Status":"unhealthy"}},
+		   "NetworkSettings":{"Ports":{"80/tcp":null}}},
+		  {"Id":"bbbb","Name":"/other","State":{"Running":true},"NetworkSettings":{"Ports":{"80/tcp":[{"HostIp":"0.0.0.0","HostPort":"8080"}],"81/tcp":[{"HostIp":"127.0.0.1","HostPort":"81"}]}}}]`,
+		"nft list chain inet pgforge input": "chain input { type filter hook input priority -5; policy drop; }",
+	}}
+	dir := t.TempDir()
+	SetHostRoot(dir)
+	defer SetHostRoot("/")
+	writeFile(t, filepath.Join(dir, "sys/fs/cgroup/system.slice/docker-aaaa.scope/cpu.stat"), "usage_usec 2500000\nuser_usec 1\n")
+	writeFile(t, filepath.Join(dir, "sys/fs/cgroup/system.slice/docker-aaaa.scope/memory.current"), "1000\n")
+	writeFile(t, filepath.Join(dir, "sys/fs/cgroup/system.slice/docker-aaaa.scope/memory.stat"), "inactive_file 400\n")
+	writeFile(t, filepath.Join(dir, "app/haproxy/docker-compose.yml"), "services:\n  haproxy:\n    container_name: haproxy\n")
+	writeFile(t, filepath.Join(dir, "app/keepalived/docker-compose.yml"), "services:\n  keepalived:\n    container_name: keepalived\n")
+	m := &Monitor{O: newOps(t, x), Root: dir, Addrs: func() ([]net.Addr, error) {
+		return []net.Addr{&net.IPNet{IP: net.ParseIP("10.0.0.100"), Mask: net.CIDRMask(24, 32)}}, nil
+	}}
+	if out := monitorText(m, m.fast); out != "" {
+		t.Fatalf("metrics without a job file:\n%s", out)
+	}
+	b, _ := json.Marshal(render.MonitorJob{Projects: []string{"haproxy", "keepalived"}, Firewall: "nftables", VIP: "10.0.0.100"})
+	writeFile(t, filepath.Join(dir, render.MonitorJobPath), string(b))
+	out := monitorText(m, m.fast)
+	for _, want := range []string{
+		"pgforge_docker_up 1\n",
+		`pgforge_container_running{container="haproxy",project="haproxy"} 1`,
+		`pgforge_container_running{container="keepalived",project="keepalived"} 0`,
+		`pgforge_container_restarts_total{container="haproxy",project="haproxy"} 4`,
+		`pgforge_container_healthy{container="haproxy",project="haproxy"} 0`,
+		`pgforge_container_cpu_seconds_total{container="haproxy",project="haproxy"} 2.5`,
+		`pgforge_container_memory_bytes{container="haproxy",project="haproxy"} 600`,
+		`pgforge_container_published_port{container="other",port="80/tcp",host_ip="0.0.0.0",host_port="8080"} 1`,
+		`pgforge_firewall_loaded{backend="nftables"} 1`,
+		`pgforge_vip_held{vip="10.0.0.100"} 1`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %s in\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "81/tcp") || strings.Contains(out, "pgforge_pg_") {
+		t.Errorf("unexpected metrics:\n%s", out)
+	}
+
+	x.fail = map[string]error{"docker ps": os.ErrDeadlineExceeded, "nft list": os.ErrNotExist}
+	out = monitorText(m, m.fast)
+	if !strings.Contains(out, "pgforge_docker_up 0\n") || strings.Contains(out, "container_running") || !strings.Contains(out, `firewall_loaded{backend="nftables"} 0`) {
+		t.Errorf("Docker down:\n%s", out)
+	}
+}
+
+func TestMonitorPostgresDown(t *testing.T) {
+	x := &fakeExec{fail: map[string]error{"docker exec": os.ErrNotExist}}
+	m := &Monitor{O: newOps(t, x), Root: t.TempDir()}
+	if out := monitorText(m, m.postgres); !strings.Contains(out, "pgforge_pg_answers 0") || strings.Contains(out, "wal_dir") {
+		t.Fatal(out)
+	}
+}
+
+// Opt-in like the other IT tests: PGFORGE_IT_DOCKER=1. PGFORGE_IT_IMAGE picks
+// another image; the TimescaleDB part needs one that has the extension.
+func TestMonitorIT(t *testing.T) {
+	if os.Getenv("PGFORGE_IT_DOCKER") != "1" {
+		t.Skip("set PGFORGE_IT_DOCKER=1")
+	}
+	image := os.Getenv("PGFORGE_IT_IMAGE")
+	if image == "" {
+		image = "timescale/timescaledb:latest-pg17"
+	}
+	ts := strings.Contains(image, "timescale")
+	args := []string{"run", "-d", "--name", itContainer, "-e", "POSTGRES_HOST_AUTH_METHOD=trust", image, "-c", "archive_mode=on", "-c", "archive_command=false"}
+	if ts {
+		args = append(args, "-c", "shared_preload_libraries=timescaledb")
+	}
+	_ = exec.Command("docker", "rm", "-f", itContainer).Run()
+	if out, err := exec.Command("docker", args...).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	defer exec.Command("docker", "rm", "-f", itContainer).Run()
+	ctx := context.Background()
+	o := &Ops{X: itExec{}}
+	m := &Monitor{O: o, Root: t.TempDir()}
+	ready := 0
+	for i := 0; i < 60 && ready < 3; i++ { // the image restarts PostgreSQL once
+		if _, err := o.psql(ctx, "postgres", "select 1"); err == nil {
+			ready++
+		} else {
+			ready = 0
+		}
+		time.Sleep(time.Second)
+	}
+	for _, q := range []string{
+		"CREATE TABLE t AS SELECT g FROM generate_series(1, 20000) g",
+		"ALTER TABLE t SET (autovacuum_enabled = off)", "DELETE FROM t",
+		"SELECT pg_create_physical_replication_slot('dr_site', true)", "SELECT pg_switch_wal()",
+	} {
+		if _, err := o.psql(ctx, "postgres", q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(2 * time.Second)
+	out := monitorText(m, m.postgres)
+	for _, want := range []string{"pgforge_pg_answers 1", "pgforge_pg_archive_ready_files ", "pgforge_pg_checksum_failures_total 0", "pgforge_pg_config_file_errors 0",
+		`pgforge_pg_replication_slot_active{slot="dr_site"} 0`, `pgforge_pg_replication_slot_lost{slot="dr_site"} 0`, "pgforge_pg_streaming_replicas 0"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %s in\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "archive_ready_files 0") {
+		t.Error("no WAL file waits for the failing archive command")
+	}
+	if ts {
+		for _, q := range []string{
+			"CREATE EXTENSION IF NOT EXISTS timescaledb",
+			"CREATE TABLE h (at timestamptz NOT NULL, v int)", "SELECT create_hypertable('h', 'at')",
+			"INSERT INTO h SELECT now() - g * interval '1 day', g FROM generate_series(0, 60) g",
+			"ALTER TABLE h SET (timescaledb.compress)", "SELECT add_compression_policy('h', interval '7 days')",
+		} {
+			if _, err := o.psql(ctx, "postgres", q); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	out = monitorText(m, m.databases)
+	if !strings.Contains(out, `pgforge_pg_table_dead_rows{datname="postgres",table="public.t"} 20000`) {
+		t.Errorf("dead rows:\n%s", out)
+	}
+	if ts && (!strings.Contains(out, "pgforge_tsdb_job_late_seconds") || !strings.Contains(out, `pgforge_tsdb_uncompressed_chunks{datname="postgres",hypertable="public.h"}`)) {
+		t.Errorf("TimescaleDB:\n%s", out)
+	}
+}
