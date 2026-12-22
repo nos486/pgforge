@@ -116,6 +116,20 @@ type BrowserCompressionRequest struct {
 	RemovePolicy  bool     `json:"remove_policy,omitempty"` // decompress: stop the automatic compression
 }
 
+func (s *Server) browserRoutes(api *http.ServeMux) {
+	api.HandleFunc("GET /api/v1/clusters/{name}/browser/databases", s.browseCatalog("databases"))
+	api.HandleFunc("GET /api/v1/clusters/{name}/browser/tree", s.browseCatalog("tree"))
+	api.HandleFunc("GET /api/v1/clusters/{name}/browser/table", s.browseCatalog("table"))
+	api.HandleFunc("GET /api/v1/clusters/{name}/browser/chunks", s.browseCatalog("chunks"))
+	api.HandleFunc("POST /api/v1/clusters/{name}/browser/rows", s.browseRows)
+	api.HandleFunc("POST /api/v1/clusters/{name}/browser/query", s.browseQuery)
+	api.HandleFunc("POST /api/v1/clusters/{name}/browser/execute", s.browseExecute)
+	api.HandleFunc("POST /api/v1/clusters/{name}/browser/edit", s.browseEdit)
+	api.HandleFunc("POST /api/v1/clusters/{name}/browser/table", s.browseTableOp)
+	api.HandleFunc("POST /api/v1/clusters/{name}/browser/compression", s.browseCompression)
+	api.HandleFunc("POST /api/v1/clusters/{name}/browser/jobs/{job}/stop", s.browseStop)
+}
+
 // errBrowser is a problem with the request or the statement, not the server.
 type errBrowser struct{ error }
 

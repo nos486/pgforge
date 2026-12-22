@@ -148,7 +148,7 @@ func TestPgBouncerPools(t *testing.T) {
 	}
 	write("app/pgbouncer/config/pgbouncer.ini", "[pgbouncer]\nlisten_addr = 10.0.0.11\nlisten_port = 6432\n")
 	write("app/exporters/.env", "# x\nMONITOR_PASSWORD=s3cret\n")
-	x := &sqlExec{rules: []sqlRule{{match: "SHOW POOLS", out: "database\tuser\tcl_active\tcl_waiting\tmaxwait\napp\tapp\t5\t2\t1\npgbouncer\tpgbouncer\t1\t0\t0\n"}}}
+	x := &sqlExec{rules: []sqlRule{{match: "dbname=pgbouncer", out: "database\tuser\tcl_active\tcl_waiting\tmaxwait\napp\tapp\t5\t2\t1\npgbouncer\tpgbouncer\t1\t0\t0\n"}}}
 	o.X = x
 	pools, err := o.PgBouncerPools(context.Background(), root)
 	if err != nil {
@@ -161,7 +161,7 @@ func TestPgBouncerPools(t *testing.T) {
 	if strings.Contains(call, "s3cret") || x.stdin[0] != "s3cret\n" {
 		t.Fatalf("password must go through stdin: %q / %q", call, x.stdin[0])
 	}
-	if !strings.Contains(call, "sh 10.0.0.11 6432") {
+	if !strings.HasSuffix(call, "sh 10.0.0.11 6432 SHOW POOLS") {
 		t.Fatalf("host and port not positional: %q", call)
 	}
 	write("app/pgbouncer/config/pgbouncer.ini", "listen_addr = x' host=evil\nlisten_port = 6432\n")

@@ -121,6 +121,10 @@ var routePerms = map[string]string{
 	"POST /api/v1/clusters/{name}/dr/rebuild":                 PermConfigApply,
 	"POST /api/v1/clusters/{name}/dr/switchover":              PermConfigApply,
 	"POST /api/v1/clusters/{name}/dr/drills":                  PermOps,
+	"PUT /api/v1/clusters/{name}/migration/{source}":          PermConfigApply,
+	"DELETE /api/v1/clusters/{name}/migration/{source}":       PermConfigApply,
+	"POST /api/v1/clusters/{name}/migration/{source}/check":   PermConfigApply,
+	"POST /api/v1/clusters/{name}/migration/{source}/trial":   PermConfigApply,
 
 	// Database browser: rows are more than a viewer may see.
 	"GET /api/v1/clusters/{name}/browser/databases":        PermDataRead,

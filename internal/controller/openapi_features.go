@@ -84,6 +84,16 @@ var featureDocs = map[string]routeDoc{
 	"POST /api/v1/clusters/{name}/upgrade/finalize": {Tag: "upgrade", Summary: "Drop the kept old-major replica and the old data", Reason: true, Job: true},
 	"POST /api/v1/clusters/{name}/upgrade/rollback": {Tag: "upgrade", Summary: "Go back to the old major (four-eyes; writes since the upgrade are lost)", Reason: true, Job: true},
 
+	// Migration from another PostgreSQL server.
+	"GET /api/v1/clusters/{name}/migration": {Tag: "migration", Summary: "Migration sources (never their passwords) with the last check, trial and time estimate"},
+	"PUT /api/v1/clusters/{name}/migration/{source}": {Tag: "migration", Summary: "Add or change a source (stored encrypted; an empty password keeps the stored one for the same server and user)",
+		Body: "`{host, port?, database, user, password?, sslmode?}`", Reason: true},
+	"DELETE /api/v1/clusters/{name}/migration/{source}": {Tag: "migration", Summary: "Remove a source, its password and its report", Reason: true},
+	"POST /api/v1/clusters/{name}/migration/{source}/check": {Tag: "migration", Summary: "Read the source from the primary and list blockers, warnings and sizes (read-only on the source)",
+		Reason: true, Job: true},
+	"POST /api/v1/clusters/{name}/migration/{source}/trial": {Tag: "migration", Summary: "Copy a sample of one table into a scratch database on the primary, compress it, measure and drop it",
+		Body: "`{schema, table, workers?, sample_mb?}` (4 workers, 512 MB each)", Reason: true, Job: true},
+
 	// Failover drills.
 	"GET /api/v1/clusters/{name}/drills": {Tag: "drills", Summary: "Failover drill reports, newest first"},
 	"POST /api/v1/clusters/{name}/drills": {Tag: "drills", Summary: "Start a failover drill (four-eyes unless the cluster is marked non-production)",

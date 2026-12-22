@@ -74,9 +74,13 @@ type Server struct {
 	// RegistryDataDir is the registry storage directory, for disk usage.
 	RegistryDataDir string
 
+	// MonitoringURLs are VictoriaMetrics and vmalert on this host.
+	MonitoringURLs MonitoringURLs
+
 	jobs     jobs
 	registry registryState
 	drift    driftCache
+	probes   probeCache
 	pitr     pitrRequests
 	vault    vaultState
 	drills   drillRuns
@@ -155,17 +159,11 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/clusters/{name}/timescale", s.getTimescale)
 	api.HandleFunc("POST /api/v1/clusters/{name}/timescale/jobs/{id}", s.timescaleJob)
 	api.HandleFunc("POST /api/v1/clusters/{name}/timescale/ops", s.timescaleOp)
-	api.HandleFunc("GET /api/v1/clusters/{name}/browser/databases", s.browseCatalog("databases"))
-	api.HandleFunc("GET /api/v1/clusters/{name}/browser/tree", s.browseCatalog("tree"))
-	api.HandleFunc("GET /api/v1/clusters/{name}/browser/table", s.browseCatalog("table"))
-	api.HandleFunc("GET /api/v1/clusters/{name}/browser/chunks", s.browseCatalog("chunks"))
-	api.HandleFunc("POST /api/v1/clusters/{name}/browser/rows", s.browseRows)
-	api.HandleFunc("POST /api/v1/clusters/{name}/browser/query", s.browseQuery)
-	api.HandleFunc("POST /api/v1/clusters/{name}/browser/execute", s.browseExecute)
-	api.HandleFunc("POST /api/v1/clusters/{name}/browser/edit", s.browseEdit)
-	api.HandleFunc("POST /api/v1/clusters/{name}/browser/table", s.browseTableOp)
-	api.HandleFunc("POST /api/v1/clusters/{name}/browser/compression", s.browseCompression)
-	api.HandleFunc("POST /api/v1/clusters/{name}/browser/jobs/{job}/stop", s.browseStop)
+	api.HandleFunc("GET /api/v1/clusters/{name}/migration", s.getMigration)
+	api.HandleFunc("PUT /api/v1/clusters/{name}/migration/{source}", s.putMigrationSource)
+	api.HandleFunc("DELETE /api/v1/clusters/{name}/migration/{source}", s.deleteMigrationSource)
+	api.HandleFunc("POST /api/v1/clusters/{name}/migration/{source}/check", s.migrationCheck)
+	api.HandleFunc("POST /api/v1/clusters/{name}/migration/{source}/trial", s.migrationTrial)
 	api.HandleFunc("GET /api/v1/clusters/{name}/suggestions", s.getSuggestions)
 	api.HandleFunc("GET /api/v1/clusters/{name}/effective", s.getEffective)
 	api.HandleFunc("GET /api/v1/clusters/{name}/activity", s.getActivity)
@@ -173,6 +171,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/clusters/{name}/wal", s.getWAL)
 	api.HandleFunc("GET /api/v1/clusters/{name}/diskguard", s.getDiskGuard)
 	api.HandleFunc("GET /api/v1/clusters/{name}/metrics", s.getMetrics)
+	api.HandleFunc("GET /api/v1/clusters/{name}/prometheus/{path...}", s.getPrometheus)
+	api.HandleFunc("GET /api/v1/clusters/{name}/alerts", s.getClusterAlerts)
+	api.HandleFunc("GET /api/v1/alerts", s.getAlerts)
 	api.HandleFunc("GET /api/v1/clusters/{name}/correlation", s.getCorrelation)
 	api.HandleFunc("GET /api/v1/clusters/{name}/correlation/{job}", s.getCorrelationOne)
 	api.HandleFunc("GET /api/v1/clusters/{name}/secrets", s.getSecrets)
@@ -238,6 +239,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	root.HandleFunc("GET /metrics", s.metrics)
 	root.HandleFunc("GET /runbooks/", s.runbooks)
+	s.browserRoutes(api)
 	s.registerAuthRoutes(api)
 	s.api = api
 	root.Handle("/api/", s.auth(api))

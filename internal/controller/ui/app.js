@@ -15,9 +15,9 @@ function el(tag, text, cls) {
   return e;
 }
 
-async function api(method, path, body, headers) {
+async function api(method, path, body, headers, signal) {
   const h = Object.assign({ Authorization: "Bearer " + (sessionStorage.getItem(tokenKey) || "") }, headers || {});
-  const opt = { method, headers: h };
+  const opt = { method, headers: h, signal };
   if (body !== undefined) {
     h["Content-Type"] = "application/json";
     opt.body = JSON.stringify(body);
@@ -84,6 +84,7 @@ async function selectCluster(name) {
   if (typeof loadTemplates === "function") loadTemplates();
   if (typeof loadObjects === "function") loadObjects();
   if (typeof loadTimescale === "function") loadTimescale();
+  if (typeof loadMigration === "function") loadMigration();
   if (typeof loadUpgrade === "function") loadUpgrade();
   if (typeof loadDR === "function") loadDR();
   if (typeof loadActivity === "function") loadActivity();
