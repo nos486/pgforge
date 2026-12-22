@@ -343,7 +343,7 @@ func cmdServe(args []string) error {
 		if srv.Bundles, err = bundleStore(*dataDir, *bundleKeys, *registryURL, *registryUser, *registryPass, root); err != nil {
 			return nil, err
 		}
-		srv.RegistryDataDir = rg.dataDir
+		srv.RegistryDataDir = cbf.registry // also the disk usage metric
 		gw, err := rg.server(*dataDir, *registryURL, srv, log)
 		if err != nil {
 			return nil, err

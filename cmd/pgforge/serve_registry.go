@@ -22,7 +22,6 @@ type registryGatewayFlags struct {
 	listen   string
 	cert     string
 	key      string
-	dataDir  string
 	hostname string
 }
 
@@ -30,7 +29,6 @@ func (f *registryGatewayFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.listen, "registry-listen", "", "address of the registry gateway, e.g. :5000 (empty disables it)")
 	fs.StringVar(&f.cert, "registry-cert", "", "gateway TLS certificate (default: issued from the internal CA)")
 	fs.StringVar(&f.key, "registry-key", "", "gateway TLS key")
-	fs.StringVar(&f.dataDir, "registry-data", "", "registry storage directory, mounted read-only, for the disk usage metric")
 	fs.StringVar(&f.hostname, "registry-hostname", "registry.pgforge.local", "name the nodes reach the registry by")
 }
 
