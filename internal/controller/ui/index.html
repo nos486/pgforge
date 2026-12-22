@@ -63,21 +63,22 @@
       <a data-nav="c:monitoring">Monitoring</a>
       <a data-nav="c:activity">Activity and locks</a>
       <a data-nav="c:queries" data-detail>Query insights</a>
-      <div class="cap">Change</div>
-      <a data-nav="c:config">Configuration</a>
-      <a data-nav="c:tuning">Server settings</a>
+      <div class="cap">Data</div>
       <a data-nav="c:databases">Databases and users</a>
       <a data-nav="c:browser" data-need="data.read">Database browser</a>
       <a data-nav="c:extensions">Extensions</a>
       <a data-nav="c:storage">Storage and data lifetime</a>
+      <a data-nav="c:migration">Migration</a>
+      <div class="cap">Settings</div>
+      <a data-nav="c:tuning">Server settings</a>
+      <a data-nav="c:config">Configuration</a>
       <a data-nav="c:nodes" data-detail>Nodes and components</a>
       <a data-nav="c:security" data-detail>Credentials and certificates</a>
       <a data-nav="c:access" data-need="admin">Access</a>
-      <a data-nav="c:migration">Migration</a>
       <div class="cap">Protect</div>
       <a data-nav="c:readiness">Production readiness</a>
       <a data-nav="c:backups">Backups and restore</a>
-      <a data-nav="c:hadr" data-detail>Failover and DR</a>
+      <a data-nav="c:hadr">Failover and DR</a>
       <a data-nav="c:updates">Updates and upgrades</a>
       <div class="cap">Record</div>
       <a data-nav="c:history">Jobs and versions</a>
@@ -167,6 +168,7 @@
         <select id="apprFilter"><option value="pending">pending</option><option value="">all</option></select>
         <button id="apprRefresh">Refresh</button>
       </div>
+      <p class="help">Risky actions, such as a restore or a failover drill, can require a second person. A request waits here until someone else with the right approves or rejects it; nobody can approve their own request.</p>
       <p class="muted">Destructive operations (removing or replacing a node, changing etcd members, reinitializing a member, dropping a database or using CASCADE, dangerous parameters) wait here until a second person with the approve permission approves them. They run in the requester's name.</p>
       <table id="approvals"><thead><tr><th>Requested</th><th>By</th><th>Operation</th><th>Reason</th><th>Status</th><th></th></tr></thead><tbody></tbody></table>
       <p id="apprMsg" class="muted"></p>
@@ -891,7 +893,7 @@
         <span class="spacer"></span>
         <button id="rotRefresh">Refresh</button>
       </div>
-      <p class="muted">Rotation sets the new password in PostgreSQL, rolls the files out (replicas first, the primary last), reloads each service, checks the new value from every node and only then drops the old one. A failed step puts the old value back.</p>
+      <p class="help">Rotation sets the new password in PostgreSQL, rolls the files out (replicas first, the primary last), reloads each service, checks the new value from every node and only then drops the old one. A failed step puts the old value back.</p>
       <div class="row">
         <h3>Secrets</h3>
         <span class="spacer"></span>
@@ -913,7 +915,7 @@
 
     <section data-page="c:access" id="clusterAccess" data-need="admin">
       <div class="row"><h2>Access to this cluster</h2></div>
-      <p class="muted">Everyone who can reach this cluster. A role on all clusters is changed under Users and access; a role given here holds on this cluster only and adds to it.</p>
+      <p class="help">Everyone who can reach this cluster. A role on all clusters is changed under Users and access; a role given here holds on this cluster only and adds to it.</p>
       <table id="accUsers"><thead><tr><th>User</th><th>Role on all clusters</th><th>Role on this cluster</th></tr></thead><tbody></tbody></table>
       <div class="row">
         <input id="accUser" placeholder="existing user name" size="20">
@@ -1081,9 +1083,9 @@
       <div id="pitrSide"></div>
     </section>
 
-    <section data-page="c:hadr" data-tab="Replication" id="replBox">
+    <section data-page="c:hadr" data-tab="Failover safety" id="replBox">
       <div class="row">
-        <h2>Replication and failover</h2>
+        <h2>Failover safety</h2>
         <span class="spacer"></span>
         <button id="replSave" class="primary" data-need="config.edit" title="Store the choices as a new version; Apply version rolls it out">Save as new version</button>
       </div>
@@ -1144,7 +1146,7 @@
       <table id="drillReports"><thead><tr><th>Started</th><th>Scenario</th><th>By</th><th>Primary</th><th>RTO</th><th>RPO</th><th>Result</th><th></th></tr></thead><tbody></tbody></table>
     </section>
 
-    <section data-page="c:hadr" data-tab="DR site" id="drBox">
+    <section data-detail data-page="c:hadr" data-tab="DR site" id="drBox">
       <div class="row"><h2>DR site</h2> <span id="drState" class="muted"></span></div>
       <p class="help">A second copy of the cluster in another location that follows this one. It takes over when the whole primary site is lost.</p>
         <p class="muted">A DR site is a separate cluster with its own etcd that follows this one as a Patroni standby cluster (dr.standby_of), streaming from the primary site's VIP through the permanent slot dr_site and, with repo2, replaying its WAL archive. Promotion is always manual: two sites cannot tell a dead site from a cut link.</p>
@@ -1250,7 +1252,7 @@
 
     <section data-detail data-page="c:updates" data-tab="Major upgrade" id="upgradeBox">
       <div class="row"><h2>Major upgrade</h2> <span id="upgState" class="muted"></span></div>
-        <p class="muted">pg_upgrade with a bridge image that holds both majors and the same TimescaleDB version. The rehearsal restores the newest backup on the repository host and upgrades that copy; it is required within 14 days before the upgrade. One replica stays stopped on the old major until Finalize, so Rollback can return to it (writes since the upgrade are lost).</p>
+        <p class="help">pg_upgrade with a bridge image that holds both majors and the same TimescaleDB version. The rehearsal restores the newest backup on the repository host and upgrades that copy; it is required within 14 days before the upgrade. One replica stays stopped on the old major until Finalize, so Rollback can return to it (writes since the upgrade are lost).</p>
         <div class="row">
           <label for="upgTo">Target major</label><input id="upgTo" type="number" min="14" max="99" size="4">
           <label for="upgBridge">Bridge image</label><input id="upgBridge" size="30" placeholder="pgforge/postgres:18-to-19">
