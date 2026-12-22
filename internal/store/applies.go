@@ -138,6 +138,39 @@ func (s *Store) LastApplyOK(ctx context.Context) (map[string]bool, error) {
 	return out, nil
 }
 
+// LinkApplied records that a finished job (a DR operation, an upgrade, an
+// image update, a membership change) stored version to and brought nodes that
+// ran version from to it. If from was not rolled out, neither is to.
+func (s *Store) LinkApplied(ctx context.Context, cluster string, from, to int) error {
+	if to <= from {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO applied_links(cluster,from_version,to_version) VALUES(?,?,?)`, cluster, from, to)
+	return err
+}
+
+// followLinks moves every rollout to the version later jobs brought it to.
+func (s *Store) followLinks(ctx context.Context, applied map[string]Apply) error {
+	// Links always lead to a higher version, so ascending order follows chains.
+	rows, err := s.db.QueryContext(ctx, `SELECT cluster,from_version,to_version FROM applied_links ORDER BY cluster,from_version`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var c string
+		var from, to int
+		if err := rows.Scan(&c, &from, &to); err != nil {
+			return err
+		}
+		if a, ok := applied[c]; ok && a.Version == from {
+			a.Version = to
+			applied[c] = a
+		}
+	}
+	return rows.Err()
+}
+
 // LatestApplies returns, per cluster, the newest successful rollout and the
 // newest finished report (for the controller's /metrics).
 func (s *Store) LatestApplies(ctx context.Context) (applied, reported map[string]Apply, err error) {
@@ -148,6 +181,9 @@ func (s *Store) LatestApplies(ctx context.Context) (applied, reported map[string
 	}
 	for _, a := range l {
 		applied[a.Cluster] = a
+	}
+	if err := s.followLinks(ctx, applied); err != nil {
+		return nil, nil, err
 	}
 	l, err = scanApplies(s.db.QueryContext(ctx, `SELECT `+applyCols+` FROM applies a WHERE status=? AND started=(SELECT MAX(started) FROM applies b WHERE b.cluster=a.cluster AND b.status=?)`, ReportDone, ReportDone))
 	if err != nil {

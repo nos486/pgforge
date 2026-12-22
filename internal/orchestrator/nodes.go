@@ -426,8 +426,9 @@ func (m *Membership) spread(ctx context.Context, c *spec.Cluster) error {
 	}
 	sub := m.on(c)
 	return sub.forEach(ctx, "firewall", servers, func(ctx context.Context, s spec.Server) (string, error) {
+		defer lockServer(s)()
 		n := m.node(s.Name)
-		if err := n.ApplyFirewall(ctx, m.Options.FirewallConfirmSeconds); err != nil {
+		if err := applyFirewall(ctx, n, c.FirewallOn(s), m.Options.FirewallConfirmSeconds); err != nil {
 			return "", err
 		}
 		if err := n.ConfirmFirewall(ctx); err != nil {

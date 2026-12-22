@@ -54,6 +54,33 @@ func (s *Server) recordApply(j Job, finished time.Time, err error) {
 	}
 }
 
+// storedVersions are the versions a job wrote itself, see noteStored.
+type storedVersions []struct {
+	cluster  string
+	from, to int
+}
+
+type storedKey struct{}
+
+// noteStored tells the running job that it stored version to on top of from.
+// When the job succeeds the nodes run the new version if they ran from.
+func noteStored(ctx context.Context, cluster string, from, to int) {
+	if l, ok := ctx.Value(storedKey{}).(*storedVersions); ok {
+		*l = append(*l, struct {
+			cluster  string
+			from, to int
+		}{cluster, from, to})
+	}
+}
+
+func (s *Server) linkApplied(l storedVersions) {
+	for _, v := range l {
+		if err := s.Store.LinkApplied(context.Background(), v.cluster, v.from, v.to); err != nil && s.Log != nil {
+			s.Log.Warn("could not record the applied version", "cluster", v.cluster, "version", v.to, "err", err)
+		}
+	}
+}
+
 // metricsSource returns a fetcher that runs catalog series through the
 // agent on the cluster's controller server.
 func (s *Server) metricsSource(ctx context.Context, c *spec.Cluster) (correlate.Fetcher, error) {

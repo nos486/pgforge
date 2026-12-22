@@ -1,0 +1,689 @@
+package controller
+
+// First setup from the panel: the user names a few servers and how to log in
+// to them; PGForge looks at each one, proposes what runs where, and after one
+// review installs everything. Three calls:
+//
+//	POST /api/v1/setup/probe    look at the servers over SSH (nothing changes)
+//	POST /api/v1/setup/propose  roles, network and parameters for those servers
+//	POST /api/v1/setup/install  store version 1, bootstrap every server, roll out
+//
+// SSH is used only here, as in "pgforge bootstrap" (plan §1b.3). The login is
+// part of the request, lives in memory for the length of the job and is never
+// stored or logged. Install is safe to repeat: every step is idempotent, so a
+// failed setup is continued by sending the same request again.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/netip"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/nos486/pgforge/internal/bootstrap"
+	"github.com/nos486/pgforge/internal/doctor"
+	"github.com/nos486/pgforge/internal/orchestrator"
+	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgforge/internal/sshx"
+	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgforge/internal/tune"
+)
+
+// SetupSSH is how the controller logs in to the servers during setup.
+type SetupSSH struct {
+	User string `json:"user"`
+	Port int    `json:"port,omitempty"`
+	// Key is a private key (OpenSSH or PEM text); Password is the alternative.
+	Key      string `json:"key,omitempty"`
+	Password string `json:"password,omitempty"`
+}
+
+// SetupRemote is an open SSH connection and the host key it showed.
+type SetupRemote struct {
+	sshx.Remote
+	HostKey string
+}
+
+// SetupDialer opens the SSH connection of setup; tests replace it.
+type SetupDialer func(ctx context.Context, ip string, login SetupSSH, pin string) (*SetupRemote, error)
+
+func dialSetup(ctx context.Context, ip string, login SetupSSH, pin string) (*SetupRemote, error) {
+	cfg := sshx.Config{User: login.User, Password: login.Password, HostKey: pin, Timeout: 10 * time.Second}
+	if cfg.User == "" {
+		cfg.User = "root"
+	}
+	port := login.Port
+	if port == 0 {
+		port = 22
+	}
+	cfg.Addr = net.JoinHostPort(ip, strconv.Itoa(port))
+	if strings.TrimSpace(login.Key) != "" {
+		signer, err := sshx.ParseKey([]byte(login.Key))
+		if err != nil {
+			return nil, fmt.Errorf("the private key cannot be read: %w", err)
+		}
+		cfg.Signer = signer
+	}
+	if cfg.Signer == nil && cfg.Password == "" {
+		return nil, errors.New("a private key or a password is required")
+	}
+	cl, err := sshx.Dial(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &SetupRemote{Remote: cl, HostKey: cl.HostKey}, nil
+}
+
+func (s *Server) setupDial() SetupDialer {
+	if s.SetupDial != nil {
+		return s.SetupDial
+	}
+	return dialSetup
+}
+
+// ProbedServer is what setup learned about one server.
+type ProbedServer struct {
+	IP    string `json:"ip"`
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+	// HostKey is the SSH host key fingerprint; install connects only to it.
+	HostKey   string `json:"host_key,omitempty"`
+	Name      string `json:"name,omitempty"`
+	OS        string `json:"os,omitempty"`
+	CPUs      int    `json:"cpus,omitempty"`
+	RAMMB     int    `json:"ram_mb,omitempty"`
+	Interface string `json:"interface,omitempty"`
+	// CIDR is the network of IP as the server has it configured.
+	CIDR string `json:"cidr,omitempty"`
+	// Controller is true for the server this controller runs on.
+	Controller bool `json:"controller,omitempty"`
+	// Problems are failed required checks that setup does not repair itself.
+	Problems []doctor.Check `json:"problems,omitempty"`
+	Warnings int            `json:"warnings,omitempty"`
+}
+
+type probeRequest struct {
+	Servers []string `json:"servers"`
+	SSH     SetupSSH `json:"ssh"`
+}
+
+// maxSetupServers bounds one setup; a cluster is a handful of servers.
+const maxSetupServers = 32
+
+func cleanIPs(in []string) ([]string, error) {
+	seen := map[string]bool{}
+	var out []string
+	for _, raw := range in {
+		a, err := netip.ParseAddr(strings.TrimSpace(raw))
+		if err != nil || !a.Is4() {
+			return nil, fmt.Errorf("%q is not an IPv4 address", raw)
+		}
+		if !seen[a.String()] {
+			seen[a.String()] = true
+			out = append(out, a.String())
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("add at least one server")
+	}
+	if len(out) > maxSetupServers {
+		return nil, fmt.Errorf("at most %d servers in one setup", maxSetupServers)
+	}
+	return out, nil
+}
+
+// setupProbe looks at every server in parallel. It changes nothing on them.
+func (s *Server) setupProbe(w http.ResponseWriter, r *http.Request) {
+	var in probeRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	ips, err := cleanIPs(in.Servers)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	out := make([]ProbedServer, len(ips))
+	var wg sync.WaitGroup
+	for i, ip := range ips {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+			defer cancel()
+			out[i] = s.probeOne(ctx, ip, in.SSH)
+		}()
+	}
+	wg.Wait()
+	_ = s.Store.Audit(r.Context(), actor(r), "setup.probe", "", strings.Join(ips, ", "))
+	writeJSON(w, http.StatusOK, map[string]any{"servers": out})
+}
+
+func (s *Server) probeOne(ctx context.Context, ip string, login SetupSSH) ProbedServer {
+	p := ProbedServer{IP: ip}
+	rm, err := s.setupDial()(ctx, ip, login, "")
+	if err != nil {
+		p.Error = sshHint(err)
+		return p
+	}
+	defer rm.Close()
+	p.HostKey = rm.HostKey
+	rep := doctor.Run(ctx, sshx.Host{R: rm, Ctx: ctx}, doctor.Options{Compat: s.Compat, PGMaj: 18, Clock: s.now})
+	p.OS, p.CPUs, p.RAMMB = rep.OS.Pretty, rep.CPUs, rep.MemMB
+	for _, ch := range rep.Checks {
+		switch {
+		case ch.Status == doctor.Fail && ch.Required && !ch.AutoFix && !bootstrap.FixedByStandards(ch.ID):
+			p.Problems = append(p.Problems, ch)
+		case ch.Status == doctor.Fail || ch.Status == doctor.Warn:
+			p.Warnings++
+		}
+	}
+	if out, err := rm.Run(ctx, "hostname -s 2>/dev/null || hostname", nil); err == nil {
+		p.Name = serverName(out)
+	}
+	if out, err := rm.Run(ctx, "ip -o -4 addr show", nil); err == nil {
+		p.Interface, p.CIDR = ifaceOf(out, ip)
+	}
+	if out, err := rm.Run(ctx, "if [ -d /app/pgforge/data ]; then echo yes; fi", nil); err == nil {
+		p.Controller = strings.TrimSpace(out) == "yes"
+	}
+	p.OK = true
+	return p
+}
+
+// sshHint turns the common SSH failures into something a person can act on.
+func sshHint(err error) string {
+	msg := err.Error()
+	switch {
+	case strings.Contains(msg, "unable to authenticate"):
+		return "The server refused the login. Check the user and the key or password."
+	case strings.Contains(msg, "connection refused"):
+		return "Nothing answers on the SSH port. Check the address and the port."
+	case strings.Contains(msg, "i/o timeout") || errors.Is(err, context.DeadlineExceeded):
+		return "The server does not answer. Check the address and that the controller can reach it."
+	case errors.Is(err, sshx.ErrHostKeyMismatch):
+		return "The server shows a different SSH host key than when it was checked. Check the servers again if it was reinstalled: " + msg
+	}
+	return msg
+}
+
+// serverName makes a host name usable as a server name of the spec.
+func serverName(host string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(strings.TrimSpace(host)) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '-':
+			b.WriteRune(r)
+		case r == '_' || r == '.':
+			b.WriteRune('-')
+		}
+	}
+	return strings.Trim(b.String(), "-")
+}
+
+// ifaceOf finds the interface and network of ip in "ip -o -4 addr show".
+func ifaceOf(out, ip string) (iface, cidr string) {
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		for i := 2; i+1 < len(f); i++ {
+			if f[i] != "inet" {
+				continue
+			}
+			p, err := netip.ParsePrefix(f[i+1])
+			if err == nil && p.Addr().String() == ip {
+				return f[1], p.Masked().String()
+			}
+		}
+	}
+	return "", ""
+}
+
+// ---- proposal ----------------------------------------------------------------
+
+// SetupServer is one server of a proposal request (the facts of a probe).
+type SetupServer struct {
+	IP         string `json:"ip"`
+	Name       string `json:"name,omitempty"`
+	CPUs       int    `json:"cpus,omitempty"`
+	RAMMB      int    `json:"ram_mb,omitempty"`
+	Interface  string `json:"interface,omitempty"`
+	CIDR       string `json:"cidr,omitempty"`
+	Controller bool   `json:"controller,omitempty"`
+}
+
+// SetupRequest asks for a proposal.
+type SetupRequest struct {
+	Name    string        `json:"name"`
+	Servers []SetupServer `json:"servers"`
+	// VIP is the free address clients connect to (not needed for one or two servers).
+	VIP string `json:"vip,omitempty"`
+	// ClientNets are the networks of the applications; default: the servers' network.
+	ClientNets []string `json:"client_nets,omitempty"`
+}
+
+// Proposal is a full cluster description and why it looks that way.
+type Proposal struct {
+	Spec *spec.Cluster `json:"spec"`
+	// Notes say in plain words what was decided, one per decision.
+	Notes []string `json:"notes"`
+	// Needs lists what the user still has to supply (for example "vip").
+	Needs []string `json:"needs,omitempty"`
+}
+
+// Propose lays a cluster out on the given servers: the largest machines run
+// PostgreSQL, the smallest carry the load balancers and the backup
+// repository, and the memory settings follow the smallest database server.
+// It needs the controller's own server among them.
+func Propose(in SetupRequest) (*Proposal, error) {
+	var ctl *SetupServer
+	var rest []SetupServer
+	for i := range in.Servers {
+		sv := in.Servers[i]
+		if sv.Controller && ctl == nil {
+			ctl = &sv
+			continue
+		}
+		sv.Controller = false
+		rest = append(rest, sv)
+	}
+	if ctl == nil {
+		return nil, errors.New("the server this panel runs on is not in the list; add its address so it can be managed and can hold the backups")
+	}
+	sort.SliceStable(rest, func(i, j int) bool { return rest[i].RAMMB > rest[j].RAMMB })
+
+	p := &Proposal{}
+	note := func(format string, a ...any) { p.Notes = append(p.Notes, fmt.Sprintf(format, a...)) }
+	roles := map[string][]spec.Role{}
+	give := func(sv SetupServer, r ...spec.Role) { roles[sv.IP] = append(roles[sv.IP], r...) }
+	give(*ctl, spec.RoleController)
+
+	c := &spec.Cluster{Name: in.Name}
+	n := len(rest)
+	var db []SetupServer
+	switch {
+	case n == 0:
+		c.Profile = spec.ProfileLab
+		db = []SetupServer{*ctl}
+		give(*ctl, spec.RoleDB, spec.RoleEtcd, spec.RoleRepo)
+		note("One server: everything runs on it. This is a lab layout with no failover; add servers for a cluster that survives a failure.")
+	case n == 1:
+		c.Profile = spec.ProfileLab
+		db = rest[:1]
+		give(rest[0], spec.RoleDB, spec.RoleEtcd)
+		give(*ctl, spec.RoleRepo)
+		note("One database server: a lab layout with no failover. Backups go to the controller server.")
+	case n == 2:
+		c.Profile = spec.ProfileMinimalWitness
+		db = rest[:2]
+		for _, sv := range db {
+			give(sv, spec.RoleDB, spec.RoleEtcd, spec.RoleLB)
+		}
+		give(*ctl, spec.RoleEtcd, spec.RoleRepo)
+		note("Two database servers: one leads, the other follows and takes over on failure. The controller server is the third voter that decides who leads, and holds the backups.")
+		note("The load balancers run on the two database servers.")
+	case n <= 4:
+		c.Profile = spec.ProfileMinimalHA
+		db = rest[:3]
+		for i, sv := range db {
+			give(sv, spec.RoleDB, spec.RoleEtcd)
+			if i < 2 {
+				give(sv, spec.RoleLB)
+			}
+		}
+		note("Three database servers: one leads and two follow; the cluster survives the loss of any one of them.")
+		note("The load balancers run on two of the database servers. With two more servers they get machines of their own.")
+		if n == 4 {
+			give(rest[3], spec.RoleRepo)
+			note("%s is the smallest server and holds the backups.", rest[3].label())
+		} else {
+			give(*ctl, spec.RoleRepo)
+			note("Backups go to the controller server.")
+		}
+	default:
+		c.Profile = spec.ProfileStandard
+		// Smallest two: load balancers. With six or more, the next one holds the backups.
+		lb := rest[n-2:]
+		others := rest[:n-2]
+		for _, sv := range lb {
+			give(sv, spec.RoleLB)
+		}
+		note("%s and %s are the smallest servers and run the load balancers.", lb[0].label(), lb[1].label())
+		if len(others) >= 4 {
+			repo := others[len(others)-1]
+			others = others[:len(others)-1]
+			give(repo, spec.RoleRepo)
+			note("%s holds the backups.", repo.label())
+		} else {
+			give(*ctl, spec.RoleRepo)
+			note("Backups go to the controller server.")
+		}
+		db = others
+		for i, sv := range db {
+			give(sv, spec.RoleDB)
+			if i < 3 {
+				give(sv, spec.RoleEtcd)
+			}
+		}
+		note("%d database servers: one leads and the others follow; the cluster survives the loss of any one of them.", len(db))
+	}
+
+	// Names: the host name when it is usable and unique, else a role-based one.
+	used := map[string]bool{}
+	name := func(sv SetupServer, fallback string) string {
+		nm := serverName(sv.Name)
+		if nm == "" || nm == "localhost" || used[nm] {
+			nm = fallback
+		}
+		for i := 2; used[nm]; i++ {
+			nm = fmt.Sprintf("%s-%d", fallback, i)
+		}
+		used[nm] = true
+		return nm
+	}
+	add := func(sv SetupServer, fallback string) {
+		rs := roles[sv.IP]
+		out := spec.Server{Name: name(sv, fallback), IP: sv.IP, Roles: rs, RAMMB: sv.RAMMB, CPUs: sv.CPUs}
+		for _, r := range rs {
+			if r == spec.RoleLB {
+				out.Interface = sv.Interface
+			}
+		}
+		c.Servers = append(c.Servers, out)
+	}
+	dbIP := map[string]bool{}
+	for i, sv := range db {
+		dbIP[sv.IP] = true
+		if sv.IP != ctl.IP {
+			add(sv, fmt.Sprintf("pg-node%d", i+1))
+		}
+	}
+	i := 0
+	for _, sv := range rest {
+		if dbIP[sv.IP] {
+			continue
+		}
+		i++
+		fallback := "server" + strconv.Itoa(i)
+		switch rs := roles[sv.IP]; {
+		case len(rs) > 0 && rs[0] == spec.RoleLB:
+			fallback = "lb" + strconv.Itoa(i)
+		case len(rs) > 0 && rs[0] == spec.RoleRepo:
+			fallback = "repo"
+		}
+		add(sv, fallback)
+	}
+	add(*ctl, "controller")
+
+	// Network: the servers' own network, unless they disagree.
+	cidr := ctl.CIDR
+	for _, sv := range rest {
+		if sv.CIDR != "" && cidr == "" {
+			cidr = sv.CIDR
+		}
+	}
+	if pfx, err := netip.ParsePrefix(cidr); err == nil {
+		for _, sv := range in.Servers {
+			if a, err := netip.ParseAddr(sv.IP); err == nil && !pfx.Contains(a) {
+				cidr = ""
+				note("The servers are not all in one network; enter the cluster network by hand in the detailed setup.")
+				break
+			}
+		}
+	}
+	if cidr == "" {
+		p.Needs = append(p.Needs, "cluster_cidr")
+	} else {
+		c.Network.ClusterCIDR = cidr
+		if pfx, err := netip.ParsePrefix(cidr); err == nil {
+			c.Network.VIPPrefix = pfx.Bits()
+		}
+	}
+	c.Network.ClientNets = in.ClientNets
+	if len(c.Network.ClientNets) == 0 && cidr != "" {
+		c.Network.ClientNets = []string{cidr}
+		note("Applications may connect from the servers' own network (%s). Add the networks of your applications if they live elsewhere.", cidr)
+	}
+	if cidr != "" {
+		c.Network.AdminNets = []string{cidr}
+	}
+	if c.Profile != spec.ProfileLab {
+		c.Network.VIP = strings.TrimSpace(in.VIP)
+		c.Network.VRID = 57
+		if c.Network.VIP == "" {
+			p.Needs = append(p.Needs, "vip")
+		} else {
+			note("Applications connect to %s. The address moves to the other load balancer when one fails.", c.Network.VIP)
+		}
+		c.Replication.SynchronousMode = "quorum"
+		c.Replication.SynchronousNodes = 1
+		note("A change is confirmed only after a second server has it, so a failover loses no confirmed data.")
+	} else {
+		c.Replication.SynchronousMode = "off"
+	}
+
+	// Parameters follow the smallest database server.
+	minRAM := 0
+	for _, sv := range db {
+		if sv.RAMMB > 0 && (minRAM == 0 || sv.RAMMB < minRAM) {
+			minRAM = sv.RAMMB
+		}
+	}
+	if minRAM > 0 {
+		c.Parameters = tune.Recommend(minRAM)
+		note("Memory settings are sized for %d GB of RAM, the smallest database server.", (minRAM+512)/1024)
+	}
+	c.ApplyDefaults()
+	p.Spec = c
+	return p, nil
+}
+
+func (s SetupServer) label() string {
+	if n := serverName(s.Name); n != "" {
+		return n + " (" + s.IP + ")"
+	}
+	return s.IP
+}
+
+func (s *Server) setupPropose(w http.ResponseWriter, r *http.Request) {
+	var in SetupRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	in.Name = strings.TrimSpace(in.Name)
+	if len(in.Servers) > maxSetupServers {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("at most %d servers in one setup", maxSetupServers))
+		return
+	}
+	p, err := Propose(in)
+	if err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, err)
+		return
+	}
+	text, err := yaml.Marshal(p.Spec)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	out := map[string]any{"spec": p.Spec, "yaml": string(text), "notes": p.Notes, "needs": p.Needs, "report": s.report(p.Spec)}
+	if _, err := s.Store.GetCluster(r.Context(), in.Name); err == nil {
+		out["exists"] = true
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// ---- install -----------------------------------------------------------------
+
+type installRequest struct {
+	YAML string   `json:"yaml"`
+	SSH  SetupSSH `json:"ssh"`
+	// HostKeys are the fingerprints the probe saw, by server address.
+	HostKeys map[string]string `json:"host_keys"`
+	// Force continues past failed required prerequisites.
+	Force bool `json:"force,omitempty"`
+}
+
+// setupInstall stores the cluster and starts the setup job: bootstrap every
+// server over SSH, then roll the first version out. Sending it again after a
+// failure continues the same setup.
+func (s *Server) setupInstall(w http.ResponseWriter, r *http.Request) {
+	var in installRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if s.Connect == nil || s.CA == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("agent connections are not configured"))
+		return
+	}
+	if strings.TrimSpace(in.SSH.Key) == "" && in.SSH.Password == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("a private key or a password is required"))
+		return
+	}
+	c, text, err := parseSpec(strings.NewReader(in.YAML))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if rep := s.report(c); rep.Blocked {
+		writeJSON(w, http.StatusUnprocessableEntity, rep)
+		return
+	}
+	for _, sv := range c.Servers {
+		if in.HostKeys[sv.IP] == "" {
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("server %s (%s) was not checked; check the servers again", sv.Name, sv.IP))
+			return
+		}
+	}
+	ctx := r.Context()
+	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	if reason == "" {
+		reason = "first setup from the panel"
+	}
+	// A repeated install continues: the cluster is stored already. A changed
+	// description becomes the next version.
+	version := 0
+	row, err := s.Store.GetCluster(ctx, c.Name)
+	switch {
+	case err == nil && row.Spec == text:
+		version = row.Version
+	case err == nil:
+		if s.jobs.busy(c.Name) {
+			writeErr(w, http.StatusConflict, errBusy{})
+			return
+		}
+		version, err = s.Store.PutCluster(ctx, c.Name, text, row.Version, actor(r), reason)
+	case errors.Is(err, store.ErrNotFound):
+		version, err = s.Store.PutCluster(ctx, c.Name, text, 0, actor(r), reason)
+	}
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	if err := s.storeSecretsFor(ctx, c.Name, c); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	// The registry lets a server pull as soon as it belongs to a stored cluster.
+	s.registry.mu.Lock()
+	s.registry.nodes = nil
+	s.registry.mu.Unlock()
+
+	rollout, err := s.rolloutJob(ctx, c, c.Name, version)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	conn, err := s.Connect(c)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	dial, login, pins, force := s.setupDial(), in.SSH, in.HostKeys, in.Force
+	s.startJob(w, r, "setup", c.Name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+		var failed []string
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+		for _, sv := range c.Servers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if err := s.bootstrapOne(ctx, c, sv, conn, dial, login, pins[sv.IP], force, emit); err != nil {
+					mu.Lock()
+					failed = append(failed, sv.Name)
+					mu.Unlock()
+				}
+			}()
+		}
+		wg.Wait()
+		if len(failed) > 0 {
+			sort.Strings(failed)
+			return "", fmt.Errorf("preparing the servers failed on %s; fix what the step reports and run the setup again", strings.Join(failed, ", "))
+		}
+		return rollout(ctx, emit)
+	})
+}
+
+// bootstrapOne prepares one server and reports each step as a job event.
+func (s *Server) bootstrapOne(ctx context.Context, c *spec.Cluster, sv spec.Server, conn *orchestrator.Conn, dial SetupDialer, login SetupSSH, pin string, force bool, emit func(orchestrator.Event)) error {
+	fail := func(stage string, err error) error {
+		emit(orchestrator.Event{Stage: stage, Node: sv.Name, Status: orchestrator.Failed, Detail: err.Error()})
+		return err
+	}
+	// An agent that already answers was prepared by an earlier run.
+	if node, ok := conn.Nodes[sv.Name]; ok && node != nil {
+		pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		f, err := node.Facts(pctx)
+		cancel()
+		if err == nil {
+			emit(orchestrator.Event{Stage: "prepare", Node: sv.Name, Status: orchestrator.Skipped, Detail: "agent " + f.AgentVer + " already answers"})
+			return nil
+		}
+	}
+	emit(orchestrator.Event{Stage: "connect", Node: sv.Name, Status: orchestrator.Started, Detail: sv.IP})
+	rm, err := dial(ctx, sv.IP, login, pin)
+	if err != nil {
+		return fail("connect", errors.New(sshHint(err)))
+	}
+	defer rm.Close()
+	res, err := bootstrap.Run(ctx, bootstrap.Options{
+		Cluster: c, Server: sv, CA: s.CA, Compat: s.Compat, Remote: rm, Force: force, PullImage: true,
+		Probe: func(ctx context.Context, sv spec.Server) (string, error) {
+			f, err := conn.Nodes[sv.Name].Facts(ctx)
+			if err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("agent %s on %s %s", f.AgentVer, f.OSID, f.OSVersion), nil
+		},
+		Progress: func(st bootstrap.Step) {
+			status := orchestrator.OK
+			if st.Status == bootstrap.Failed {
+				status = orchestrator.Failed
+			}
+			emit(orchestrator.Event{Stage: st.Name, Node: sv.Name, Status: status, Detail: st.Detail})
+		},
+		Now: s.now,
+	})
+	if err != nil && errors.Is(err, bootstrap.ErrNotReady) && res != nil {
+		for _, ch := range res.Report.Checks {
+			if ch.Required && ch.Status == doctor.Fail && !bootstrap.FixedByStandards(ch.ID) {
+				d := ch.Title + ": " + ch.Detail
+				if ch.Fix != "" {
+					d += " Fix: " + ch.Fix
+				}
+				emit(orchestrator.Event{Stage: "prerequisites", Node: sv.Name, Status: orchestrator.Failed, Detail: d})
+			}
+		}
+	}
+	return err
+}

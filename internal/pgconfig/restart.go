@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -17,7 +18,8 @@ type RestartRequest struct {
 	// All restarts every member, not only those with pending_restart.
 	All bool
 	// OnCanaryFail runs when the first restarted member does not come back
-	// (plan §8b.8: revert the DCS so Patroni starts it with the old values).
+	// (plan §8b.8: revert the DCS so Patroni starts it with the old values),
+	// or a member whose own overrides changed.
 	OnCanaryFail func(ctx context.Context, why string) error
 }
 
@@ -39,6 +41,17 @@ func canPromote(m patroni.Member) bool {
 // switchover to a restarted replica and finally the old primary. With
 // PrimaryFirst the primary restarts in place first (short outage).
 func (e *Executor) RollingRestart(ctx context.Context, r RestartRequest) error {
+	if err := e.reserveHostMemory(ctx, false); err != nil {
+		return err
+	}
+	if err := e.rollingRestart(ctx, r); err != nil {
+		return err
+	}
+	e.trimHostMemory(ctx)
+	return nil
+}
+
+func (e *Executor) rollingRestart(ctx context.Context, r RestartRequest) error {
 	e.Options.defaults()
 	cl, err := e.state(ctx)
 	if err != nil {
@@ -94,7 +107,8 @@ func (e *Executor) RollingRestart(ctx context.Context, r RestartRequest) error {
 		}
 		if err := e.waitMember(ctx, m.Name, wantLeader); err != nil {
 			e.emit("restart", m.Name, orchestrator.Failed, err.Error())
-			if canary && r.OnCanaryFail != nil {
+			// A server with values of its own is the first one to try them.
+			if (canary || slices.Contains(e.Plan.Nodes, m.Name)) && r.OnCanaryFail != nil {
 				return r.OnCanaryFail(ctx, fmt.Sprintf("%s did not come back after the restart: %v", m.Name, err))
 			}
 			return fmt.Errorf("stopped: %s did not come back (%w); the other members were not touched", m.Name, err)
@@ -148,12 +162,27 @@ func (e *Executor) RollingRestart(ctx context.Context, r RestartRequest) error {
 	if !ok {
 		return fmt.Errorf("%s left the cluster after the switchover", leader.Name)
 	}
-	return restart(old, false)
+	if err := restart(old, false); err != nil {
+		return err
+	}
+	if n, ok := cl.Member(cand); ok && priority(leader) > priority(n) {
+		e.emit("switchover", leader.Name, orchestrator.Skipped, leader.Name+" has the higher failover priority and is a replica now; switch over to it when a short interruption is fine")
+	}
+	return nil
+}
+
+// priority is the member's failover_priority tag (1 when it has none).
+func priority(m patroni.Member) int {
+	if v, ok := m.Tags["failover_priority"].(float64); ok {
+		return int(v)
+	}
+	return 1
 }
 
 // candidate picks the switchover target: a healthy replica without a
 // pending restart that may be promoted, preferring a synchronous standby
-// (Patroni refuses others in synchronous mode).
+// (Patroni refuses others in synchronous mode), then the higher
+// failover priority.
 func (e *Executor) candidate(ctx context.Context) (string, error) {
 	cl, err := e.state(ctx)
 	if err != nil {
@@ -164,9 +193,9 @@ func (e *Executor) candidate(ctx context.Context) (string, error) {
 		if m.IsLeader() || !m.Healthy() || m.PendingRestart || !canPromote(m) {
 			continue
 		}
-		rank := 1
+		rank := priority(m)
 		if m.Role == "sync_standby" || m.Role == "quorum_standby" {
-			rank = 2
+			rank += 1 << 20
 		}
 		if rank > bestRank {
 			best, bestRank = m.Name, rank

@@ -20,6 +20,11 @@ type WALArchiver struct {
 	LastFailedTime   *time.Time `json:"last_failed_time"`
 }
 
+// Failing reports whether the newest archive attempt failed.
+func (a WALArchiver) Failing() bool {
+	return a.FailedCount > 0 && a.LastFailedTime != nil && (a.LastArchivedTime == nil || a.LastFailedTime.After(*a.LastArchivedTime))
+}
+
 // WALSlot is one replication slot and the WAL it keeps.
 type WALSlot struct {
 	Name          string `json:"slot_name"`
@@ -151,7 +156,7 @@ func gib(b int64) string {
 func DiagnoseWAL(r *WALReport) []WALFinding {
 	f := []WALFinding{}
 	a := r.Archiver
-	failing := a.FailedCount > 0 && a.LastFailedTime != nil && (a.LastArchivedTime == nil || a.LastFailedTime.After(*a.LastArchivedTime))
+	failing := a.Failing()
 	if failing {
 		f = append(f, WALFinding{"critical", "archive_command is failing",
 			fmt.Sprintf("last failure on %s at %s; %d segments wait for archiving", a.LastFailedWAL, a.LastFailedTime.Format(time.RFC3339), r.ReadyFiles),

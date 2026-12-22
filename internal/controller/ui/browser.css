@@ -11,6 +11,7 @@
 .br-kind { font-size: 11px; color: var(--muted); margin-inline-start: 6px; }
 .br-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 10px; }
 .br-tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--muted); }
+.br-tabs button.br-more { border: 1px solid var(--line); border-radius: 6px; color: var(--ink); align-self: center; margin-bottom: 4px; }
 .br-tabs button.on { color: var(--ink); font-weight: 600; border-bottom-color: var(--accent); }
 .br-tabs .br-name { align-self: center; font-weight: 600; margin-inline-end: 8px; overflow-wrap: anywhere; }
 .br-scroll { overflow: auto; max-height: 62vh; border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; }

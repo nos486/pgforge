@@ -18,6 +18,10 @@ var featureDocs = map[string]routeDoc{
 	"POST /api/v1/templates/{tname}/plan": {Tag: "templates", Summary: "Plan the template's parameters for several clusters (plans only; each cluster is applied on its own)",
 		Body: "`{clusters: [...]}`", IfMatch: true},
 
+	// Production readiness.
+	"GET /api/v1/clusters/{name}/readiness": {Tag: "clusters", Summary: "Production readiness: verdict, score (0-100) and every check with its status (pass, fail, unknown, not_applicable), reason and fix",
+		Query: []string{"refresh: 1 checks again instead of reusing a report of the last minutes"}},
+
 	// Controller backup and standby.
 	"GET /api/v1/controller/backups":  {Tag: "controller", Summary: "Controller backups: schedule, last result, archives and their copies"},
 	"POST /api/v1/controller/backups": {Tag: "controller", Summary: "Write an encrypted controller backup now", Reason: true},

@@ -15,18 +15,18 @@ auth_type = scram-sha-256
 auth_user = pgbouncer_auth
 auth_file = /etc/pgbouncer/userlist.txt
 auth_query = SELECT usename, passwd FROM pgforge.user_lookup($1)
-pool_mode = {{ .C.PgBouncer.PoolMode }}
-max_client_conn = {{ .C.PgBouncer.MaxClientConn }}
-default_pool_size = {{ .C.PgBouncer.DefaultPoolSize }}
-reserve_pool_size = {{ .C.PgBouncer.ReservePoolSize }}
-{{- if .C.PgBouncer.MaxDBConnections }}
-max_db_connections = {{ .C.PgBouncer.MaxDBConnections }}
+pool_mode = {{ .PgBouncer.PoolMode }}
+max_client_conn = {{ .PgBouncer.MaxClientConn }}
+default_pool_size = {{ .PgBouncer.DefaultPoolSize }}
+reserve_pool_size = {{ .PgBouncer.ReservePoolSize }}
+{{- if .PgBouncer.MaxDBConnections }}
+max_db_connections = {{ .PgBouncer.MaxDBConnections }}
 {{- end }}
-max_prepared_statements = {{ .C.PgBouncer.MaxPreparedStatements }}
-server_lifetime = {{ .C.PgBouncer.ServerLifetime }}
-server_idle_timeout = {{ .C.PgBouncer.ServerIdleTimeout }}
+max_prepared_statements = {{ .PgBouncer.MaxPreparedStatements }}
+server_lifetime = {{ .PgBouncer.ServerLifetime }}
+server_idle_timeout = {{ .PgBouncer.ServerIdleTimeout }}
 server_login_retry = 2
-query_wait_timeout = {{ .C.PgBouncer.QueryWaitTimeout }}
+query_wait_timeout = {{ .PgBouncer.QueryWaitTimeout }}
 client_tls_sslmode = require
 client_tls_cert_file = /etc/pgbouncer/certs/server.crt
 client_tls_key_file = /etc/pgbouncer/certs/server.key

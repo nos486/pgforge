@@ -301,7 +301,7 @@ async function brDraw() {
   }
   if (t) {
     bar.push(el("span", null, "spacer"));
-    const more = brButton("Table actions", () => { const p = more.getBoundingClientRect(); brMenu(p.left, p.bottom + 2, brTableMenu(t)); }, "on");
+    const more = brButton("Table actions", () => { const p = more.getBoundingClientRect(); brMenu(p.left, p.bottom + 2, brTableMenu(t)); }, "br-more");
     more.setAttribute("aria-haspopup", "menu");
     bar.push(more);
   }

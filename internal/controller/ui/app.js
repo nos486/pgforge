@@ -64,7 +64,7 @@ async function loadClusters() {
   const keep = sel.value;
   sel.replaceChildren(...rows.map((c) => { const o = el("option", c.name); o.value = c.name; return o; }));
   if (rows.length === 0) {
-    report("No cluster stored yet. PUT a spec to /api/v1/clusters/{name} (the wizard comes later).");
+    report("No cluster yet. Use Add a cluster on the Clusters page.");
     return;
   }
   if (keep && rows.some((c) => c.name === keep)) sel.value = keep;
@@ -73,7 +73,7 @@ async function loadClusters() {
 
 async function selectCluster(name) {
   cluster = await api("GET", "/api/v1/clusters/" + encodeURIComponent(name));
-  $("clusterVer").textContent = "version " + cluster.version + ", updated " + cluster.updated_at;
+  $("clusterVer").textContent = "version " + cluster.version + ", updated " + new Date(cluster.updated_at).toLocaleString();
   catalog = null;
   $("paramHint").textContent = "";
   if (cluster.pg_major) {
@@ -90,11 +90,13 @@ async function selectCluster(name) {
   if (typeof loadActivity === "function") loadActivity();
   if (typeof loadPITR === "function") loadPITR();
   if (typeof loadNodes === "function") loadNodes();
+  if (typeof loadTuning === "function") loadTuning();
   if (typeof loadCorrelation === "function") loadCorrelation();
   if (typeof loadRotation === "function") loadRotation();
   if (typeof loadQueries === "function") loadQueries();
   if (typeof loadUpdates === "function") loadUpdates();
   if (typeof loadDrills === "function") loadDrills();
+  if (typeof loadReadiness === "function") loadReadiness();
   await Promise.all([loadStatus(), loadHistory(), loadBackups(), loadDrift(false), loadScheduled()]);
 }
 
@@ -244,8 +246,8 @@ function changeSet() {
   return cs;
 }
 
-function showPlan(res) {
-  const out = $("planOut");
+// planView shows a plan in out and returns whether it must not be applied.
+function planView(res, out) {
   out.replaceChildren();
   const plan = res.plan;
   const t = el("table");
@@ -273,6 +275,11 @@ function showPlan(res) {
   const sandboxFailed = (res.sandbox || []).some((r) => !r.result.ok);
   const blocked = plan.problems.length > 0 || rep.blocked || plan.changes.length === 0 || sandboxFailed;
   if (plan.changes.length === 0) out.appendChild(el("p", "Nothing changes.", "muted"));
+  return blocked;
+}
+
+function showPlan(res) {
+  const blocked = planView(res, $("planOut"));
   plannedBase = res.base_version;
   $("cfgApplyBtn").disabled = blocked;
 }
@@ -374,7 +381,7 @@ async function loadHistory() {
   const h = await api("GET", base("/history"));
   $("history").querySelector("tbody").replaceChildren(...h.map((v) => {
     const tr = el("tr");
-    for (const x of [v.version, v.author, v.reason, v.created_at]) tr.appendChild(el("td", x));
+    for (const x of [v.version, v.author, v.reason, new Date(v.created_at).toLocaleString()]) tr.appendChild(el("td", x));
     const td = el("td");
     if (v.version !== cluster.version) {
       td.appendChild(actionButton("Plan rollback", () => {

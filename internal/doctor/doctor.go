@@ -101,6 +101,27 @@ var minimums = map[spec.Role]minimum{
 // an 8 GB RHEL 9 VM reports about 7680 MB and a 2 GB one about 1770 MB.
 func usableMB(ramMB int) int { return ramMB * 85 / 100 }
 
+// minimumFor is the least a server with these roles needs. Colocated roles
+// share the host: the largest of each counts.
+func minimumFor(roles []spec.Role) minimum {
+	need := minimum{}
+	for _, r := range roles {
+		need.CPU = max(need.CPU, minimums[r].CPU)
+		need.RAMMB = max(need.RAMMB, minimums[r].RAMMB)
+	}
+	return need
+}
+
+// TooSmall says what a server lacks for its roles ("" when it is enough). It
+// is the same rule as the res.cpu_ram check, for facts read by the agent.
+func TooSmall(roles []spec.Role, cpus, memMB int) string {
+	need := minimumFor(roles)
+	if cpus >= need.CPU && memMB >= usableMB(need.RAMMB) {
+		return ""
+	}
+	return fmt.Sprintf("%d CPU / %d MB, needs at least %d CPU / %d MB", cpus, memMB, need.CPU, need.RAMMB)
+}
+
 // xfsMagic is the statfs f_type of XFS.
 const xfsMagic = 0x58465342
 
@@ -305,17 +326,7 @@ func (c *collector) osChecks() {
 }
 
 func (c *collector) resourceChecks() {
-	need := minimum{}
-	for _, r := range c.o.Roles {
-		m := minimums[r]
-		// Colocated roles share the host: take the largest of each.
-		if m.CPU > need.CPU {
-			need.CPU = m.CPU
-		}
-		if m.RAMMB > need.RAMMB {
-			need.RAMMB = m.RAMMB
-		}
-	}
+	need := minimumFor(c.o.Roles)
 	ch := Check{ID: "res.cpu_ram", Category: "resources", Title: "CPU and RAM for the server's roles", Required: true}
 	switch {
 	case need.CPU == 0:
