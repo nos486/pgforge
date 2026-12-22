@@ -74,13 +74,14 @@ type Server struct {
 	// RegistryDataDir is the registry storage directory, for disk usage.
 	RegistryDataDir string
 
-	jobs     jobs
-	registry registryState
-	drift    driftCache
-	pitr     pitrRequests
-	vault    vaultState
-	drills   drillRuns
-	gitops   gitopsState
+	jobs      jobs
+	registry  registryState
+	drift     driftCache
+	pitr      pitrRequests
+	vault     vaultState
+	drills    drillRuns
+	readiness readinessCache
+	gitops    gitopsState
 
 	api      *http.ServeMux // the API routes, for replaying approved requests
 	authMu   sync.Mutex
@@ -154,6 +155,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/clusters/{name}/timescale", s.getTimescale)
 	api.HandleFunc("POST /api/v1/clusters/{name}/timescale/jobs/{id}", s.timescaleJob)
 	api.HandleFunc("POST /api/v1/clusters/{name}/timescale/ops", s.timescaleOp)
+	api.HandleFunc("GET /api/v1/clusters/{name}/readiness", s.getReadiness)
 	api.HandleFunc("GET /api/v1/clusters/{name}/suggestions", s.getSuggestions)
 	api.HandleFunc("GET /api/v1/clusters/{name}/effective", s.getEffective)
 	api.HandleFunc("GET /api/v1/clusters/{name}/activity", s.getActivity)

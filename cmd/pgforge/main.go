@@ -381,6 +381,7 @@ func cmdServe(args []string) error {
 		}
 		go srv.DriftLoop(wctx, *driftEvery)
 		go srv.SchedulerLoop(wctx, 30*time.Second)
+		go srv.ReadinessLoop(wctx, *driftEvery+time.Minute, 15*time.Minute)
 		go srv.VaultSyncLoop(wctx, cbf.stateSync)
 		if srv.CtlBackup != nil && cbf.at != "off" {
 			go srv.CtlBackup.Loop(wctx)
