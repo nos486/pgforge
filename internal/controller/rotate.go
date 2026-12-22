@@ -286,7 +286,8 @@ func (s *Server) getCerts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	nodes := s.collectCerts(r.Context(), c, conn)
-	resp := map[string]any{"cluster": c.Name, "nodes": nodes, "warn_days": certWarnDays, "critical_days": certCritDays}
+	resp := map[string]any{"cluster": c.Name, "nodes": nodes, "warn_days": certWarnDays, "critical_days": certCritDays,
+		"auto_renew": s.renewInfo(c, nodes)}
 	if s.CA != nil {
 		d, st := certStatus(s.CA.Cert.NotAfter, true, time.Now())
 		resp["ca"] = map[string]any{"subject": s.CA.Cert.Subject.CommonName, "not_after": s.CA.Cert.NotAfter.UTC(), "days_left": d, "status": st}

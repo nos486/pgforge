@@ -46,6 +46,8 @@ var featureDocs = map[string]routeDoc{
 	"GET /api/v1/clusters/{name}/certs": {Tag: "security", Summary: "Every certificate on every node and the internal CA, with days left"},
 	"POST /api/v1/clusters/{name}/certs/reissue": {Tag: "security", Summary: "Re-issue leaf certificates one server at a time with rolling reloads",
 		Body: "`{nodes?: [...], all?: true, within_days?: 60}`", Reason: true, Job: true},
+	"POST /api/v1/clusters/{name}/certs/rescue": {Tag: "security", Summary: "Replace every certificate at once when some have already expired (reaches agents with expired, CA-signed certificates)",
+		Reason: true, Job: true},
 
 	// Backups.
 	"PUT /api/v1/clusters/{name}/backups/repo2/credentials": {Tag: "backups", Summary: "Set the S3 access key of the second backup repository (stored encrypted)",

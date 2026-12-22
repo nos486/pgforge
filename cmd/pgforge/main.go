@@ -284,6 +284,7 @@ func cmdServe(args []string) error {
 	catalogDir := fs.String("catalog", "/app/pgforge/config/catalog", "directory of pg<major>.json catalogs")
 	tlsCert := fs.String("tls-cert", "", "TLS certificate (default: issued from the internal CA)")
 	tlsKey := fs.String("tls-key", "", "TLS key")
+	certRenewEvery := fs.Duration("cert-renew-interval", 6*time.Hour, "how often certificates are checked and renewed past two thirds of their life (0 disables)")
 	driftEvery := fs.Duration("drift-interval", 5*time.Minute, "how often every cluster is checked for configuration drift (0 disables)")
 	cbf := ctlBackupFlags(fs)
 	unsealFile := fs.String("unseal-passphrase-file", "", "passphrase of sealed keys (default $PGFORGE_UNSEAL_PASSPHRASE; without either, a sealed controller waits for an unseal in the panel)")
@@ -348,6 +349,9 @@ func cmdServe(args []string) error {
 		srv := &controller.Server{Store: st, Compat: cf, Catalogs: cats, Token: token, Version: version.Version, Log: log, CA: root,
 			Connect: func(c *spec.Cluster) (*orchestrator.Conn, error) {
 				return orchestrator.Connect(c, root)
+			},
+			ConnectRescue: func(c *spec.Cluster) (*orchestrator.Conn, error) {
+				return orchestrator.ConnectRescue(c, root)
 			}}
 		render.SameController = srv.SameController
 		if *gitopsRepo != "" {
@@ -398,6 +402,7 @@ func cmdServe(args []string) error {
 		}
 		go srv.DriftLoop(wctx, *driftEvery)
 		go srv.SchedulerLoop(wctx, 30*time.Second)
+		go srv.CertRenewLoop(wctx, *certRenewEvery)
 		go srv.MigrationLoop(wctx, 30*time.Second)
 		go srv.ReadinessLoop(wctx, *driftEvery+time.Minute, 15*time.Minute)
 		go srv.ProbeLoop(wctx, 15*time.Second)

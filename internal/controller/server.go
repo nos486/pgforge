@@ -58,6 +58,8 @@ type Server struct {
 	BackupPoll time.Duration
 	// CA is the internal CA; certificate re-issue needs it.
 	CA *ca.CA
+	// ConnectRescue reaches agents whose certificates expired (certs/rescue).
+	ConnectRescue Connector
 	// AuditExport ships the audit log to syslog/SIEM; nil disables it.
 	AuditExport *siem.Shipper
 	// Clock replaces time.Now in tests of maintenance windows.
@@ -89,6 +91,7 @@ type Server struct {
 	MonitoringURLs MonitoringURLs
 
 	jobs     jobs
+	renew    renewState
 	registry registryState
 	drift    driftCache
 	probes   probeCache
@@ -230,6 +233,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/v1/clusters/{name}/secrets/{secret}/rotate", s.rotateSecret)
 	api.HandleFunc("GET /api/v1/clusters/{name}/certs", s.getCerts)
 	api.HandleFunc("POST /api/v1/clusters/{name}/certs/reissue", s.reissueCerts)
+	api.HandleFunc("POST /api/v1/clusters/{name}/certs/rescue", s.rescueCerts)
 	api.HandleFunc("GET /api/v1/clusters/{name}/queries", s.getQueries)
 	api.HandleFunc("POST /api/v1/clusters/{name}/queries/reset", s.resetQueries)
 	api.HandleFunc("GET /api/v1/clusters/{name}/update", s.updatePlan)

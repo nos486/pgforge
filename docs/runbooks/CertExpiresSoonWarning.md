@@ -6,7 +6,8 @@
 
 ## What it means
 
-A certificate has less than a month left. It is the early warning for
+A certificate has less than a month left. Automatic renewal should have replaced it long ago (at
+two thirds of its life), so something keeps it from running. It is the early warning for
 [CertExpiresSoon](CertExpiresSoon.md).
 
 ## Impact
@@ -15,7 +16,8 @@ None yet.
 
 ## Diagnose and fix
 
-Follow [CertExpiresSoon](CertExpiresSoon.md). There is time to renew one node at a time in a quiet hour.
+Look at the automatic renewal line in the panel's Certificates section for the reason, fix it, and
+follow [CertExpiresSoon](CertExpiresSoon.md). There is time to renew one node at a time in a quiet hour.
 
 If the file is the intermediate or root CA, plan a CA rotation with overlap: distribute a bundle
 with both CAs, issue new leaves, then retire the old CA.
