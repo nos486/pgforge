@@ -65,7 +65,7 @@ async function loadClusters() {
   sel.replaceChildren(...rows.map((c) => { const o = el("option", c.name); o.value = c.name; return o; }));
   if (rows.length === 0) {
     if (me && !can("read")) { report("You have no access to a cluster yet. Ask an administrator."); return; }
-    report("No cluster stored yet. PUT a spec to /api/v1/clusters/{name} (the wizard comes later).");
+    report("No cluster yet. Use Add a cluster on the Clusters page.");
     return;
   }
   if (keep && rows.some((c) => c.name === keep)) sel.value = keep;

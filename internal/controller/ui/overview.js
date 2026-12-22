@@ -145,6 +145,8 @@ function renderOverview(res) {
   $("ovAt").textContent = (res.live ? "read " : "stored state, reading live... ") + new Date(res.generated_at).toLocaleTimeString();
 
   attention(res.clusters);
+  $("ovEmpty").hidden = res.clusters.length > 0;
+  $("ovClusters").hidden = res.clusters.length === 0;
   const tb = $("ovClusters").querySelector("tbody");
   tb.replaceChildren(...res.clusters.map((o) => {
     const tr = el("tr");

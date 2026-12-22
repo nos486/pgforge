@@ -98,6 +98,9 @@ var routeScopes = map[string]routeScope{
 	"DELETE /api/v1/me/sessions/{id}": scopeSelf,
 
 	"GET /api/v1/audit/export":                     scopeAll,
+	"POST /api/v1/setup/probe":                     scopeAll,
+	"POST /api/v1/setup/propose":                   scopeAll,
+	"POST /api/v1/setup/install":                   scopeAll,
 	"POST /api/v1/bundles":                         scopeAll,
 	"PUT /api/v1/bundles/{id}/data":                scopeAll,
 	"POST /api/v1/bundles/{id}/verify":             scopeAll,

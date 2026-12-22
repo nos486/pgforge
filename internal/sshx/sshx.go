@@ -31,6 +31,9 @@ type Config struct {
 	User string
 	// Signer is the private key used to log in.
 	Signer ssh.Signer
+	// Password logs in with a password, alone or after the key (first setup
+	// from the panel, where a server may not have a key yet).
+	Password string
 	// HostKey is the expected SHA256 fingerprint ("SHA256:..."). Empty means
 	// trust on first use: the key is accepted and returned in Client.HostKey.
 	HostKey string
@@ -64,7 +67,7 @@ func Dial(ctx context.Context, cfg Config) (*Client, error) {
 	c := &Client{sudo: cfg.User != "root"}
 	cc := &ssh.ClientConfig{
 		User: cfg.User,
-		Auth: []ssh.AuthMethod{ssh.PublicKeys(cfg.Signer)},
+		Auth: authMethods(cfg),
 		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
 			fp := ssh.FingerprintSHA256(key)
 			if cfg.HostKey != "" && fp != cfg.HostKey {
@@ -87,6 +90,22 @@ func Dial(ctx context.Context, cfg Config) (*Client, error) {
 	}
 	c.conn = ssh.NewClient(sc, chans, reqs)
 	return c, nil
+}
+
+func authMethods(cfg Config) []ssh.AuthMethod {
+	var m []ssh.AuthMethod
+	if cfg.Signer != nil {
+		m = append(m, ssh.PublicKeys(cfg.Signer))
+	}
+	if cfg.Password != "" {
+		m = append(m, ssh.Password(cfg.Password))
+	}
+	return m
+}
+
+// ParseKey reads a private key from memory (OpenSSH or PEM, not encrypted).
+func ParseKey(pem []byte) (ssh.Signer, error) {
+	return ssh.ParsePrivateKey(pem)
 }
 
 // RunError carries the remote exit status and stderr.
