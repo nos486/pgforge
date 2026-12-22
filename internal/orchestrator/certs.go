@@ -5,10 +5,23 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"sync"
 
 	"github.com/nos486/pgforge/internal/agent"
 	"github.com/nos486/pgforge/internal/spec"
 )
+
+var serverLocks sync.Map // server IP -> *sync.Mutex
+
+// lockServer keeps rollouts of different clusters from changing the same
+// server at once (they share the controller server): the second firewall
+// ruleset would take over the first one's confirmation, and two issued
+// certificates could mix. It returns the unlock function.
+func lockServer(s spec.Server) func() {
+	m, _ := serverLocks.LoadOrStore(s.IP, &sync.Mutex{})
+	m.(*sync.Mutex).Lock()
+	return m.(*sync.Mutex).Unlock
+}
 
 // missingCerts places the certificates of services that have none on a
 // server yet. Existing certificates are never touched; replacing those is
@@ -18,6 +31,7 @@ func (r *Rollout) missingCerts(ctx context.Context) error {
 		return nil
 	}
 	return r.forEach(ctx, "certificates", r.Cluster.Servers, func(ctx context.Context, s spec.Server) (string, error) {
+		defer lockServer(s)()
 		n := r.Nodes[s.Name]
 		cn, ok := n.(CertNode)
 		if !ok {
