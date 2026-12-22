@@ -522,6 +522,43 @@
       <div id="tunPlanOut"></div>
     </section>
 
+    <section data-page="c:tuning" data-tab="Replication and WAL" id="replication">
+      <h2>Replication and WAL</h2>
+      <p class="help">When a replica loses its network, the primary keeps the changes (WAL) it missed, so it can continue where it stopped. The limit below decides how much is kept. Below the limit the replica returns on its own; above it the primary protects its disk and drops the WAL.</p>
+      <p id="replMsg" class="muted"></p>
+      <table id="replServers"><thead><tr><th>Server</th><th>State</th><th>Behind</th><th>WAL runs out in</th><th>Disk free at the limit</th><th>Weak network</th></tr></thead><tbody></tbody></table>
+      <p class="muted">Weak network: the server still gets every change and can serve reads, but commits never wait for it and it never becomes primary by itself.</p>
+      <div class="row">
+        <label><span>Keep at most</span> <input id="replLimit" type="number" min="1" step="1" style="width: 7rem"> GB of WAL for a replica that is behind</label>
+        <label><span>and at most</span> <input id="replTTL" type="number" min="1" step="1" style="width: 6rem"> hours</label>
+      </div>
+      <p id="replLasts"></p>
+      <div class="row" data-detail>
+        <label><span>Send no reads to a replica more than</span> <input id="replLag" type="number" min="1" step="1" style="width: 7rem"> MB behind</label>
+        <label id="replQueueBox"><span>If the backup repository is unreachable, keep at most</span> <input id="replQueue" type="number" min="1" step="1" style="width: 7rem"> GB</label>
+      </div>
+      <ul id="replFindings" class="findings"></ul>
+      <div class="row">
+        <button id="replCheck">Check</button>
+        <button id="replApply" class="primary" data-need="config.apply">Apply</button>
+        <button id="replRefresh">Refresh</button>
+      </div>
+      <details>
+        <summary>Server in another datacenter: replica or DR site?</summary>
+        <table>
+          <thead><tr><th></th><th>Replica marked weak network</th><th>DR site (own cluster)</th></tr></thead>
+          <tbody>
+            <tr><td>Best for</td><td>Reads near the other site, one more copy</td><td>Losing the whole main datacenter</td></tr>
+            <tr><td>Link is cut</td><td>The main site keeps working if most etcd members are there</td><td>The main site keeps working; the sites share no etcd</td></tr>
+            <tr><td>Main site is lost</td><td>The replica stays read-only until someone acts by hand</td><td>Promote it with the checklist under Failover and DR</td></tr>
+            <tr><td>WAL while cut</td><td>Limited by this page</td><td>Limited by this page, on the main site</td></tr>
+            <tr><td>Servers needed there</td><td>One</td><td>Its own database servers and its own etcd</td></tr>
+          </tbody>
+        </table>
+        <p class="muted">Keep the etcd majority in the main datacenter, or in three separate ones. Never put half of the members behind the weak link.</p>
+      </details>
+    </section>
+
     <section data-page="c:databases">
       <div class="row">
         <h2>Users, databases and extensions</h2>
@@ -977,6 +1014,7 @@
 <script src="readiness.js"></script>
 <script src="ctlstandby.js"></script>
 <script src="drills.js"></script>
+<script src="replication.js"></script>
 <script src="kit.js"></script>
 <script src="shell.js"></script>
 </body>

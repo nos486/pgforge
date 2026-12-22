@@ -163,7 +163,7 @@ func Patroni(c *spec.Cluster, s spec.Server) ([]byte, error) {
 	// Patroni 4 rejects nofailover together with failover_priority;
 	// failover_priority 0 is the same as nofailover: true.
 	prio := s.FailoverPriority
-	if s.NoFailover {
+	if !s.Promotable() {
 		prio = 0
 	} else if prio <= 0 {
 		prio = 1
@@ -230,16 +230,15 @@ func Patroni(c *spec.Cluster, s spec.Server) ([]byte, error) {
 				{"no_leader", true},
 			}},
 			{"basebackup", omap{{"checkpoint", "fast"}, {"max-rate", "200M"}}},
-			{"recovery_conf", omap{{"restore_command", restoreCommand(c)}}},
 			{"remove_data_directory_on_rewind_failure", false},
 			{"remove_data_directory_on_diverged_timelines", false},
 			{"callbacks", omap{{"on_role_change", "/etc/patroni/callbacks/on_role_change.sh"}}},
-		}, drReplicaMethod(c)...)},
+		}, append(recoveryConf(c), drReplicaMethod(c)...)...)},
 		{"watchdog", watchdog},
 		{"tags", omap{
 			{"noloadbalance", s.NoLoadBalance},
-			{"nosync", s.NoSync},
-			{"clonefrom", true},
+			{"nosync", !s.SyncEligible()},
+			{"clonefrom", !s.WeakNetwork}, // new replicas never copy the database over a weak link
 			{"failover_priority", prio},
 		}},
 	}
