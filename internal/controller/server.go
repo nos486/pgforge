@@ -81,6 +81,7 @@ type Server struct {
 	vault    vaultState
 	drills   drillRuns
 	gitops   gitopsState
+	browser  browserState
 
 	api      *http.ServeMux // the API routes, for replaying approved requests
 	authMu   sync.Mutex
@@ -154,6 +155,17 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/clusters/{name}/timescale", s.getTimescale)
 	api.HandleFunc("POST /api/v1/clusters/{name}/timescale/jobs/{id}", s.timescaleJob)
 	api.HandleFunc("POST /api/v1/clusters/{name}/timescale/ops", s.timescaleOp)
+	api.HandleFunc("GET /api/v1/clusters/{name}/browser/databases", s.browseCatalog("databases"))
+	api.HandleFunc("GET /api/v1/clusters/{name}/browser/tree", s.browseCatalog("tree"))
+	api.HandleFunc("GET /api/v1/clusters/{name}/browser/table", s.browseCatalog("table"))
+	api.HandleFunc("GET /api/v1/clusters/{name}/browser/chunks", s.browseCatalog("chunks"))
+	api.HandleFunc("POST /api/v1/clusters/{name}/browser/rows", s.browseRows)
+	api.HandleFunc("POST /api/v1/clusters/{name}/browser/query", s.browseQuery)
+	api.HandleFunc("POST /api/v1/clusters/{name}/browser/execute", s.browseExecute)
+	api.HandleFunc("POST /api/v1/clusters/{name}/browser/edit", s.browseEdit)
+	api.HandleFunc("POST /api/v1/clusters/{name}/browser/table", s.browseTableOp)
+	api.HandleFunc("POST /api/v1/clusters/{name}/browser/compression", s.browseCompression)
+	api.HandleFunc("POST /api/v1/clusters/{name}/browser/jobs/{job}/stop", s.browseStop)
 	api.HandleFunc("GET /api/v1/clusters/{name}/suggestions", s.getSuggestions)
 	api.HandleFunc("GET /api/v1/clusters/{name}/effective", s.getEffective)
 	api.HandleFunc("GET /api/v1/clusters/{name}/activity", s.getActivity)

@@ -40,7 +40,7 @@ type Job struct {
 type jobs struct {
 	mu     sync.Mutex
 	byID   map[string]*Job
-	active map[string]string // cluster -> running job id
+	active map[string]string // slot (the cluster name, or finer) -> running job id
 }
 
 func (j *jobs) get(id string) (Job, bool) {
@@ -169,17 +169,23 @@ func (s *Server) startJob(w http.ResponseWriter, r *http.Request, kind, name str
 
 // launchJob starts a job without an HTTP request (also used by the scheduler).
 func (s *Server) launchJob(ctx context.Context, who, kind, name string, version int, reason string, run jobFunc) (string, error) {
+	return s.launchJobIn(ctx, name, who, kind, name, version, reason, run)
+}
+
+// launchJobIn is launchJob with its own slot: jobs in different slots run side
+// by side. Work on one table takes hours and must not block a switchover.
+func (s *Server) launchJobIn(ctx context.Context, slot, who, kind, name string, version int, reason string, run jobFunc) (string, error) {
 	s.jobs.mu.Lock()
 	if s.jobs.byID == nil {
 		s.jobs.byID, s.jobs.active = map[string]*Job{}, map[string]string{}
 	}
-	if id, busy := s.jobs.active[name]; busy {
+	if id, busy := s.jobs.active[slot]; busy {
 		s.jobs.mu.Unlock()
 		return "", errBusy{id}
 	}
 	job := &Job{ID: newID(), Kind: kind, Cluster: name, Version: version, Actor: who, Reason: reason, Started: time.Now().UTC(), Running: true, Events: []orchestrator.Event{}}
 	s.jobs.byID[job.ID] = job
-	s.jobs.active[name] = job.ID
+	s.jobs.active[slot] = job.ID
 	s.jobs.mu.Unlock()
 
 	_ = s.Store.Audit(ctx, job.Actor, kind+".start", name, fmt.Sprintf("version %d, job %s: %s", version, job.ID, reason))
@@ -207,7 +213,7 @@ func (s *Server) launchJob(ctx context.Context, who, kind, name string, version 
 		if err != nil {
 			job.Error = err.Error()
 		}
-		delete(s.jobs.active, name)
+		delete(s.jobs.active, slot)
 		s.jobs.mu.Unlock()
 		if s.Log != nil {
 			s.Log.Info("job finished", "kind", kind, "cluster", name, "job", job.ID, "result", result)

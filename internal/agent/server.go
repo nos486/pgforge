@@ -264,6 +264,7 @@ func (s *Server) Handler() http.Handler {
 		s.reply(w, r, "postgresql.auto.conf reset", map[string]bool{"reset": true}, s.Ops.ResetAutoConf(r.Context()))
 	})
 	s.activityRoutes(mux)
+	s.browserRoutes(mux)
 	s.pitrRoutes(mux)
 	s.vaultRoutes(mux)
 	s.upgradeRoutes(mux)
