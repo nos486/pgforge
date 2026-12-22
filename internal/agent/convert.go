@@ -462,6 +462,67 @@ FROM (SELECT (SELECT min(`+quoteIdent(col)+`) FROM `+rel+`) lo, (SELECT max(`+qu
 	return &p, nil
 }
 
+// convertApp is the application name of the sessions that run a step.
+const convertApp = "pgforge-convert"
+
+// OpenConversion is a table whose conversion was started and is neither
+// finished nor cancelled: every change to it is logged.
+type OpenConversion struct {
+	Database string    `json:"database"`
+	Schema   string    `json:"schema"`
+	Table    string    `json:"table"`
+	Started  time.Time `json:"started"`
+	LogBytes int64     `json:"log_bytes"`
+	// Running: a step of a conversion runs in this database right now.
+	Running bool `json:"running"`
+}
+
+const openConversionsSQL = `SET statement_timeout = '20s'; SELECT coalesce(json_agg(json_build_object('schema', n.nspname, 'table', c.relname, 'started', j.started,
+ 'log_bytes', coalesce(pg_total_relation_size(to_regclass('pgforge_convert.log_' || j.src)), 0),
+ 'running', EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname = current_database() AND a.application_name = '` + convertApp + `')) ORDER BY n.nspname, c.relname), '[]')
+FROM pgforge_convert.jobs j JOIN pg_class c ON c.oid = j.src JOIN pg_namespace n ON n.oid = c.relnamespace`
+
+// openConversions reads one database that has pgforge_convert.jobs.
+func (o *Ops) openConversions(ctx context.Context, db string) ([]OpenConversion, error) {
+	out, err := o.psql(ctx, db, openConversionsSQL)
+	if err != nil {
+		return nil, err
+	}
+	var l []OpenConversion
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &l); err != nil {
+		return nil, fmt.Errorf("unexpected psql output: %w", err)
+	}
+	for i := range l {
+		l[i].Database = db
+	}
+	return l, nil
+}
+
+// OpenConversions lists the unfinished conversions of every database.
+func (o *Ops) OpenConversions(ctx context.Context) ([]OpenConversion, error) {
+	out, err := o.psql(ctx, "postgres", `SELECT coalesce(json_agg(datname ORDER BY datname), '[]') FROM pg_database WHERE datallowconn AND NOT datistemplate`)
+	if err != nil {
+		return nil, err
+	}
+	var dbs []string
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &dbs); err != nil {
+		return nil, fmt.Errorf("unexpected psql output: %w", err)
+	}
+	res := []OpenConversion{}
+	for _, db := range dbs {
+		has, err := o.psql(ctx, db, `SELECT to_regclass('pgforge_convert.jobs') IS NOT NULL`)
+		if err == nil && strings.TrimSpace(has) == "t" {
+			var l []OpenConversion
+			l, err = o.openConversions(ctx, db)
+			res = append(res, l...)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", db, err)
+		}
+	}
+	return res, nil
+}
+
 // StartConvertStep runs one step on the node.
 func (o *Ops) StartConvertStep(ctx context.Context, r ConvertRequest) (*TableOpRun, error) {
 	f, err := o.convertFacts(ctx, r)
@@ -472,7 +533,7 @@ func (o *Ops) StartConvertStep(ctx context.Context, r ConvertRequest) (*TableOpR
 	if err != nil {
 		return nil, err
 	}
-	return o.startRun(r.Database, "SET client_min_messages = warning;\nSET lock_timeout = '5s';\nSET statement_timeout = 0;\nSET search_path = pg_catalog;\nSET timezone = 'UTC';\nSET datestyle = 'ISO';\nSET application_name = 'pgforge-convert';\n"+script, nil)
+	return o.startRun(r.Database, "SET client_min_messages = warning;\nSET lock_timeout = '5s';\nSET statement_timeout = 0;\nSET search_path = pg_catalog;\nSET timezone = 'UTC';\nSET datestyle = 'ISO';\nSET application_name = '"+convertApp+"';\n"+script, nil)
 }
 
 // convertNames are the names of one conversion, quoted.

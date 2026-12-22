@@ -600,6 +600,10 @@ func (s *Server) browserRoutes(mux *http.ServeMux) {
 		s.Log.Info("table conversion", "step", q.Step, "db", q.Database, "table", q.Schema+"."+q.Table)
 		return s.Ops.StartConvertStep(ctx, q)
 	})
+	mux.HandleFunc("GET /v1/browser/conversions", func(w http.ResponseWriter, r *http.Request) {
+		out, err := s.Ops.OpenConversions(r.Context())
+		s.reply(w, r, "", out, err)
+	})
 	handle(mux, "POST /v1/browser/access", s, func(ctx context.Context, q SchemaAccess) (any, error) {
 		s.Log.Info("schema access", "db", q.Database, "schema", q.Schema, "role", q.Role, "level", q.Level)
 		return s.Ops.StartSchemaAccess(ctx, q)
@@ -674,6 +678,12 @@ func (c *Client) ConvertPlan(ctx context.Context, r ConvertRequest) (*ConvertPla
 func (c *Client) StartConvertStep(ctx context.Context, r ConvertRequest) (*TableOpRun, error) {
 	var out TableOpRun
 	return &out, c.do(ctx, http.MethodPost, "/v1/browser/convert/step", r, &out)
+}
+
+// OpenConversions lists the unfinished table conversions of every database.
+func (c *Client) OpenConversions(ctx context.Context) ([]OpenConversion, error) {
+	var out []OpenConversion
+	return out, c.do(ctx, http.MethodGet, "/v1/browser/conversions", nil, &out)
 }
 
 // StartSchemaAccess sets a role's rights in a schema; TableOpRun follows it.

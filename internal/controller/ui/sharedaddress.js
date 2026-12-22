@@ -70,6 +70,7 @@ function saShow() {
   const may = can("config.apply", $("saHome").value);
   for (const x of $("saForm").querySelectorAll("input,select,button")) x.disabled = !may;
   saApplyList(v.apply);
+  mvShow();
 }
 
 async function saLoad() {

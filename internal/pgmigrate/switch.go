@@ -37,11 +37,12 @@ func (e *Engine) switchOver(ctx context.Context, o SwitchOptions) (done bool, er
 		}
 		return false, nil
 	}
+	e.set(func(s *Status) { s.Switch.Copied = true })
 	e.run.Phase = PhaseSwitching
-	if err := e.saveRun(ctx); err != nil {
+	if err := e.patiently(ctx, e.saveRun); err != nil {
 		return false, err
 	}
-	if err := e.complete(ctx); err != nil {
+	if err := e.patiently(ctx, e.complete); err != nil {
 		return false, err
 	}
 	now := time.Now().UTC()
@@ -89,12 +90,28 @@ func (e *Engine) lastCopy(ctx context.Context, o SwitchOptions) error {
 		return err
 	}
 	e.step("last check of the source")
-	if n, err := e.passN(ctx, true, false); err != nil {
-		return err
-	} else if n > 0 {
-		return errors.New("the source changed during the switch: something still writes to it")
+	for i := 0; ; i++ {
+		if n, err := e.passN(ctx, true, false); err != nil {
+			return err
+		} else if n > 0 {
+			return errors.New("the source changed during the switch: something still writes to it")
+		}
+		// Monitoring may just look at the source. When such a session has
+		// gone, its counters are checked like everybody's.
+		err := e.quiet(ctx, 0)
+		if err == nil {
+			break
+		}
+		if i == 2 || e.quiet(ctx, 5*time.Second) != nil {
+			return err
+		}
 	}
-	return e.quiet(ctx, 0)
+	// The last look at the source: from here on the switch goes through
+	// without it.
+	if err := e.readPolicies(ctx); err != nil {
+		return err
+	}
+	return e.checkAccess(ctx)
 }
 
 type session struct {
@@ -106,7 +123,9 @@ type session struct {
 
 // quiet makes sure that no other session uses the source database. Counters
 // alone are not enough: an idle session can still hold back the counts of its
-// last transaction.
+// last transaction. Without pg_read_all_stats the type of a session is hidden,
+// but an autovacuum worker has no user and a walsender is in
+// pg_stat_replication for everybody.
 func (e *Engine) quiet(ctx context.Context, patience time.Duration) error {
 	deadline := time.Now().Add(patience)
 	for {
@@ -114,7 +133,7 @@ func (e *Engine) quiet(ctx context.Context, patience time.Duration) error {
 		var prepared int
 		if err := e.Src.QueryJSON(ctx, `SELECT coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('pid', pid, 'user', coalesce(usename, ''), 'app', coalesce(application_name, ''), 'type', coalesce(backend_type, '')) ORDER BY pid), '[]')
 FROM pg_catalog.pg_stat_activity WHERE datname = pg_catalog.current_database() AND pid <> pg_catalog.pg_backend_pid() AND coalesce(application_name, '') <> 'pgforge-migration'
- AND coalesce(backend_type, '') NOT IN ('walsender', 'autovacuum worker', 'parallel worker');`, &l); err != nil {
+ AND coalesce(backend_type, '') NOT IN ('walsender', 'autovacuum worker', 'parallel worker') AND usesysid IS NOT NULL AND pid NOT IN (SELECT pid FROM pg_catalog.pg_stat_replication);`, &l); err != nil {
 			return err
 		}
 		if err := e.Src.QueryJSON(ctx, `SELECT pg_catalog.count(*) FROM pg_catalog.pg_prepared_xacts WHERE database = pg_catalog.current_database();`, &prepared); err != nil {
@@ -179,27 +198,19 @@ WHERE c.relkind = 'S' AND `+notUser+` AND `+notExtension+`;`, &names); err != ni
 // complete adds what would have been in the way of the copy: foreign keys,
 // triggers, policies. The rows are all there, so a part that fails becomes a
 // note for the user and does not stop the switch. It can run again after a
-// crash.
+// crash. It does not use the source, which may be gone by now, and leaves
+// what takes long for afterSwitch, because the application is waiting.
 func (e *Engine) complete(ctx context.Context) error {
-	note := func(what string, err error) {
-		if n := what + ": " + plainErr(err); !slices.Contains(e.run.Notes, n) {
-			e.run.Notes = append(e.run.Notes, n)
-		}
-	}
 	if err := dropSubscription(ctx, e.Dst); err != nil {
 		if !SlotLeft(err) {
 			return err
 		}
-		note("logical replication", err)
+		e.note("logical replication", err)
 	}
 	e.step("foreign keys and triggers")
-	for _, f := range e.run.Foreign {
-		def := f.Def
-		if f.Plain && !strings.HasSuffix(def, "NOT VALID") {
-			def += " NOT VALID"
-		}
-		if _, err := e.Dst.Query(ctx, "ALTER TABLE "+f.Table+" ADD CONSTRAINT "+pgcopy.Ident(f.Name)+" "+def+";"); err != nil && !strings.Contains(err.Error(), "already exists") {
-			note("foreign key "+f.Name+" of "+f.Table, err)
+	for i := range e.run.Foreign {
+		if err := e.addForeignKey(ctx, &e.run.Foreign[i]); err != nil {
+			return err
 		}
 	}
 	failed, err := e.restore(ctx, e.run.Final)
@@ -207,32 +218,12 @@ func (e *Engine) complete(ctx context.Context) error {
 		return err
 	}
 	maps.Copy(e.run.Failed, failed)
-
 	e.step("materialized views")
-	var views []string
-	if err := e.Dst.QueryJSON(ctx, `SELECT coalesce(pg_catalog.jsonb_agg(pg_catalog.format('%I.%I', n.nspname, c.relname) ORDER BY c.oid), '[]') FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-WHERE c.relkind = 'm' AND NOT c.relispopulated AND `+notUser+`;`, &views); err != nil {
+	if err := e.quickRefresh(ctx); err != nil {
 		return err
 	}
-	for len(views) > 0 {
-		var left []string
-		errs := map[string]error{}
-		for _, v := range views {
-			if _, err := e.Dst.Query(ctx, "REFRESH MATERIALIZED VIEW "+v+";"); err != nil {
-				left, errs[v] = append(left, v), err
-			}
-		}
-		if len(left) == len(views) {
-			for v, err := range errs {
-				note("materialized view "+v, err)
-			}
-			break
-		}
-		views = left
-	}
-
 	e.step("continuous aggregates and policies")
-	if err := e.policies(ctx, note); err != nil {
+	if err := e.policies(ctx); err != nil {
 		return err
 	}
 	now := time.Now().UTC()
@@ -243,50 +234,130 @@ WHERE c.relkind = 'm' AND NOT c.relispopulated AND `+notUser+`;`, &views); err !
 	return e.saveRun(ctx)
 }
 
-func (e *Engine) policies(ctx context.Context, note func(string, error)) error {
-	ts, err := e.Dst.TimescaleSchema(ctx)
-	if err != nil || ts == "" {
+// note keeps an error for the user.
+func (e *Engine) note(what string, err error) {
+	if n := what + ": " + plainErr(err); !slices.Contains(e.run.Notes, n) {
+		e.run.Notes = append(e.run.Notes, n)
+	}
+}
+
+// try runs a statement on the target. When it is refused the error becomes a
+// note; only an error that may pass by itself is returned.
+func (e *Engine) try(ctx context.Context, what, sql string) error {
+	_, err := e.Dst.Query(ctx, sql+";")
+	switch {
+	case err == nil:
+		return nil
+	case ctx.Err() != nil || unreachable(err):
 		return err
 	}
-	for _, a := range e.run.Caggs {
-		if err := e.watermark(ctx, a); err != nil {
-			note("continuous aggregate "+a.Rel.String(), err)
+	e.note(what, err)
+	return nil
+}
+
+// addForeignKey adds a key without checking the rows, which came from a
+// table that fulfils it. On a large table the check takes long.
+func (e *Engine) addForeignKey(ctx context.Context, f *foreignKey) error {
+	what := "foreign key " + f.Name + " of " + f.Table
+	add := func(table string) error {
+		_, err := e.Dst.Query(ctx, "ALTER TABLE "+table+" ADD CONSTRAINT "+pgcopy.Ident(f.Name)+" "+strings.TrimSuffix(f.Def, " NOT VALID")+" NOT VALID;")
+		if err != nil && strings.Contains(err.Error(), "already exists") {
+			return nil
 		}
-		for _, p := range a.Policies {
-			q, why := a.policySQL(ts, p)
-			if why != "" {
-				note("continuous aggregate "+a.Rel.String(), errors.New(why))
-				continue
-			}
-			if _, err := e.Dst.Query(ctx, q+";"); err != nil {
-				note("policy of "+a.Rel.String(), err)
-			}
+		return err
+	}
+	err := add(f.Table)
+	if err != nil && strings.Contains(err.Error(), "cannot add NOT VALID foreign key on partitioned table") {
+		// Before PostgreSQL 18. Every partition can have it, and the table
+		// itself takes over those keys after the switch.
+		if err := e.Dst.QueryJSON(ctx, `SELECT coalesce(pg_catalog.jsonb_agg(`+relName+`), '[]') FROM pg_catalog.pg_partition_tree(`+pgcopy.Literal(f.Table)+`::pg_catalog.regclass) p
+JOIN pg_catalog.pg_class c ON c.oid = p.relid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE p.isleaf AND c.relkind = 'r';`, &f.Leaves); err != nil {
+			return err
 		}
+		err = nil
+		for _, l := range f.Leaves {
+			err = errors.Join(err, add(l))
+		}
+	}
+	if err != nil {
+		if ctx.Err() != nil || unreachable(err) {
+			return err
+		}
+		e.note(what, err)
+	}
+	return nil
+}
+
+// tablePolicies are the policies of one hypertable.
+type tablePolicies struct {
+	pgcopy.Rel
+	Policies []pgcopy.Policy `json:"policies"`
+}
+
+// readPolicies notes the source's policies and jobs as they are now.
+func (e *Engine) readPolicies(ctx context.Context) error {
+	e.run.Policies, e.run.Jobs = nil, nil
+	ts, err := e.Src.TimescaleSchema(ctx)
+	if err != nil || ts == "" {
+		return err
 	}
 	tables, err := e.Src.List(ctx, nil, []pgcopy.Selector{{Schema: "*", Name: "*"}}, pgcopy.ListOptions{})
 	if err != nil {
 		return err
 	}
 	for _, t := range tables {
-		if t.Hyper == nil {
-			continue
+		if t.Hyper != nil && len(t.Hyper.Policies) > 0 {
+			e.run.Policies = append(e.run.Policies, tablePolicies{t.Rel, t.Hyper.Policies})
 		}
-		sql, skipped := t.Hyper.PolicySQL(ts, t.Rel)
+	}
+	if len(e.run.Caggs) > 0 {
+		now, err := readCaggs(ctx, e.Src)
+		if err != nil {
+			return err
+		}
+		for i := range e.run.Caggs {
+			if j := slices.IndexFunc(now, func(a cagg) bool { return a.Rel == e.run.Caggs[i].Rel }); j >= 0 {
+				e.run.Caggs[i].Policies = now[j].Policies
+			}
+		}
+	}
+	return e.Src.QueryJSON(ctx, `SELECT coalesce(pg_catalog.jsonb_agg(pg_catalog.format('%I.%I', proc_schema, proc_name)), '[]') FROM timescaledb_information.jobs WHERE proc_schema !~ '^_timescaledb_';`, &e.run.Jobs)
+}
+
+func (e *Engine) policies(ctx context.Context) error {
+	ts, err := e.Dst.TimescaleSchema(ctx)
+	if err != nil || ts == "" {
+		return err
+	}
+	for _, a := range e.run.Caggs {
+		if err := e.watermark(ctx, a); err != nil {
+			if unreachable(err) {
+				return err
+			}
+			e.note("continuous aggregate "+a.Rel.String(), err)
+		}
+		for _, p := range a.Policies {
+			q, why := a.policySQL(ts, p)
+			if why != "" {
+				e.note("continuous aggregate "+a.Rel.String(), errors.New(why))
+			} else if err := e.try(ctx, "policy of "+a.Rel.String(), q); err != nil {
+				return err
+			}
+		}
+	}
+	for _, t := range e.run.Policies {
+		sql, skipped := (&pgcopy.Hypertable{Policies: t.Policies}).PolicySQL(ts, t.Rel)
 		for _, q := range sql {
-			if _, err := e.Dst.Query(ctx, q+";"); err != nil {
-				note("policy of "+t.Rel.String(), err)
+			if err := e.try(ctx, "policy of "+t.Rel.String(), q); err != nil {
+				return err
 			}
 		}
 		for _, s := range skipped {
-			note("policy of "+t.Rel.String(), fmt.Errorf("%s is not copied, add it by hand", s))
+			e.note("policy of "+t.Rel.String(), fmt.Errorf("%s is not copied, add it by hand", s))
 		}
 	}
-	var jobs []string
-	if err := e.Src.QueryJSON(ctx, `SELECT coalesce(pg_catalog.jsonb_agg(pg_catalog.format('%I.%I', proc_schema, proc_name)), '[]') FROM timescaledb_information.jobs WHERE proc_schema !~ '^_timescaledb_';`, &jobs); err != nil {
-		return err
-	}
-	for _, j := range jobs {
-		note("job "+j, errors.New("jobs of your own are not copied, add it with add_job"))
+	for _, j := range e.run.Jobs {
+		e.note("job "+j, errors.New("jobs of your own are not copied, add it with add_job"))
 	}
 	return nil
 }
@@ -330,24 +401,50 @@ func (a cagg) policySQL(ts string, p pgcopy.Policy) (sql, why string) {
 	return "", p.Proc + " is not copied, add it by hand"
 }
 
-// afterSwitch validates the foreign keys. The application already works.
+// afterSwitch does what takes long while the application already works: it
+// checks the foreign keys and refreshes the large materialized views.
 func (e *Engine) afterSwitch(ctx context.Context) error {
-	changed := false
+	if e.run.Settled {
+		e.set(func(s *Status) { s.Settled = true })
+		return nil
+	}
 	for _, f := range e.run.Foreign {
-		if !f.Plain || f.NotValid {
+		if f.NotValid {
 			continue
 		}
-		if _, err := e.Dst.Query(ctx, "ALTER TABLE "+f.Table+" VALIDATE CONSTRAINT "+pgcopy.Ident(f.Name)+";"); err != nil {
-			if n := "foreign key " + f.Name + " of " + f.Table + ": " + plainErr(err); !slices.Contains(e.run.Notes, n) {
-				e.run.Notes, changed = append(e.run.Notes, n), true
+		what, name := "foreign key "+f.Name+" of "+f.Table, pgcopy.Ident(f.Name)
+		for _, l := range f.Leaves {
+			if err := e.try(ctx, what, "ALTER TABLE "+l+" VALIDATE CONSTRAINT "+name); err != nil {
+				return err
+			}
+		}
+		q := "ALTER TABLE " + f.Table + " VALIDATE CONSTRAINT " + name
+		if len(f.Leaves) > 0 {
+			q = "ALTER TABLE " + f.Table + " ADD CONSTRAINT " + name + " " + f.Def
+			if n, err := e.Dst.Query(ctx, `SELECT pg_catalog.count(*) FROM pg_catalog.pg_constraint WHERE conrelid = `+pgcopy.Literal(f.Table)+`::pg_catalog.regclass AND conname = `+pgcopy.Literal(f.Name)+`;`); err != nil {
+				return err
+			} else if n != "0" {
+				continue
+			}
+		}
+		if err := e.try(ctx, what, q); err != nil {
+			return err
+		}
+	}
+	for _, v := range e.run.Later {
+		// Readers go on with the old rows where the view allows it.
+		if _, err := e.Dst.Query(ctx, "REFRESH MATERIALIZED VIEW CONCURRENTLY "+v+";"); err != nil {
+			if ctx.Err() != nil || unreachable(err) {
+				return err
+			}
+			if err := e.try(ctx, "materialized view "+v, "REFRESH MATERIALIZED VIEW "+v); err != nil {
+				return err
 			}
 		}
 	}
-	e.set(func(s *Status) { s.Problems = e.problems() })
-	if changed {
-		return e.saveRun(ctx)
-	}
-	return nil
+	e.run.Settled = true
+	e.set(func(s *Status) { s.Problems, s.Settled = e.problems(), true })
+	return e.saveRun(ctx)
 }
 
 // watermark tells a real-time aggregate up to where its stored rows reach.

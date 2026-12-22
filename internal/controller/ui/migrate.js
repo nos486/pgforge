@@ -274,6 +274,9 @@ function mgProgress(r) {
     d.append(el("summary", "Expected write stop: about " + mgTime(st.pause_seconds) + ", and a few seconds for the checks"),
       tsTable(["Changed since its last copy", "To copy", "Measured time"], st.pauses.map((p) => tsRow([p.table, bytes(p.bytes), mgTime(p.seconds)]))));
   }
+  if (st.phase === "switched" && st.running) {
+    box.appendChild(el("p", "The application can work here. PGForge is still checking the foreign keys and refreshing large materialized views.", "muted"));
+  }
   if (st.waiting) box.appendChild(el("p", "Waiting: " + st.waiting + ".", "err"));
   const err = st.error || r.run.error;
   if (err && err !== "stopped") box.appendChild(el("p", (st.running ? "Last error, trying again: " : "Stopped: ") + err, "err"));
@@ -336,7 +339,7 @@ function mgActions(s, r) {
     };
     const err = st.error || r.run.error || "";
     const problems = err.includes("could not be created") ? check("Accept objects that could not be created") : null;
-    const schema = err.includes("tables changed since") || err.includes("still differ") ? check("The same schema change was made here") : null;
+    const schema = err.includes("tables changed since") || err.includes("still differ") || err.includes("existing rows other values") ? check("The same schema change was made here") : null;
     const logical = mgLogical(box, s, r.run.logical);
     row.appendChild(actionButton("Continue the copy", () =>
       mgCall(s, "/copy", { logical: logical.checked, accept_problems: !!(problems && problems.checked), accept_schema: !!(schema && schema.checked) }, "The copy continues.")));

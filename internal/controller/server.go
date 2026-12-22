@@ -64,6 +64,9 @@ type Server struct {
 	Clock func() time.Time
 	// CtlBackup writes the controller's own nightly backup (nil: not configured).
 	CtlBackup *ctlbackup.Scheduler
+	// Restart ends the process so that it starts again on a restored state
+	// (docker restarts it); nil refuses a restore from the panel.
+	Restart func()
 	// HA is the controller's role, its standbys and fencing (nil: always active).
 	HA *ControllerHA
 	// ChaosEnv replaces the live failover drill environment in tests.
@@ -271,11 +274,18 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/write-load", s.getWriteLoad)
 	api.HandleFunc("GET /api/v1/clusters/{name}/entry", s.getEntry)
 	api.HandleFunc("PUT /api/v1/clusters/{name}/entry", s.putEntry)
+	api.HandleFunc("GET /api/v1/clusters/{name}/moves", s.getMoves)
+	api.HandleFunc("POST /api/v1/clusters/{name}/moves", s.postMove)
+	api.HandleFunc("POST /api/v1/clusters/{name}/moves/check", s.postMoveCheck)
+	api.HandleFunc("POST /api/v1/clusters/{name}/moves/{database}", s.postMoveAction)
 	api.HandleFunc("GET /api/v1/catalog/{major}", s.getCatalog)
 	api.HandleFunc("POST /api/v1/catalog/{major}/check", s.checkParam)
 	api.HandleFunc("GET /api/v1/audit", s.audit)
 	api.HandleFunc("GET /api/v1/controller/backups", s.getControllerBackups)
 	api.HandleFunc("POST /api/v1/controller/backups", s.runControllerBackup)
+	api.HandleFunc("GET /api/v1/controller/backups/{file}", s.downloadControllerBackup)
+	api.HandleFunc("POST /api/v1/controller/recovery-key", s.createRecoveryKey)
+	api.HandleFunc("POST /api/v1/controller/restore", s.restoreController)
 	api.HandleFunc("GET /api/v1/audit/export", s.getAuditExport)
 	api.HandleFunc("GET /api/v1/controller/ha", s.getControllerHA)
 	api.HandleFunc("POST /api/v1/controller/standbys", s.addStandby)

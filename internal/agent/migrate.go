@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +23,8 @@ import (
 
 // MigrationSource is the database to copy from.
 type MigrationSource struct {
+	// Host may list the servers of a cluster, separated by commas; the
+	// primary among them is used.
 	Host     string `json:"host"`
 	Port     int    `json:"port"`
 	Database string `json:"database"`
@@ -41,8 +44,8 @@ func (m *MigrationSource) Validate() error {
 		m.SSLMode = "prefer"
 	}
 	switch {
-	case !migrationHostRE.MatchString(m.Host):
-		return errors.New("host must be a host name or an IP address")
+	case slices.ContainsFunc(strings.Split(m.Host, ","), func(h string) bool { return !migrationHostRE.MatchString(h) }):
+		return errors.New("host must be a host name or an IP address, or several with commas between them")
 	case m.Port < 1 || m.Port > 65535:
 		return errors.New("port must be between 1 and 65535")
 	case m.Database == "" || !validName(m.Database):
@@ -66,8 +69,12 @@ func conninfoValue(v string) string {
 // process list.
 func (m MigrationSource) conninfo() string {
 	q := conninfoValue
-	return fmt.Sprintf("host=%s port=%d dbname=%s user=%s sslmode=%s connect_timeout=10 application_name=pgforge-migration",
+	s := fmt.Sprintf("host=%s port=%d dbname=%s user=%s sslmode=%s connect_timeout=10 application_name=pgforge-migration",
 		q(m.Host), m.Port, q(m.Database), q(m.User), m.SSLMode)
+	if strings.Contains(m.Host, ",") {
+		s += " target_session_attrs=primary"
+	}
+	return s
 }
 
 // migrationOptions are the settings of every source session. The fixed
@@ -242,6 +249,10 @@ func (o *Ops) MigrationInspect(ctx context.Context, m MigrationSource) (*Migrati
 	if err := m.Validate(); err != nil {
 		return nil, err
 	}
+	return o.inspect(ctx, m)
+}
+
+func (o *Ops) inspect(ctx context.Context, m MigrationSource) (*MigrationFacts, error) {
 	read := func(q string, v any) error {
 		out, err := o.sourceSQL(ctx, m, q)
 		if err != nil {
@@ -274,9 +285,12 @@ type MigrationTarget struct {
 	Available  []MigrationExtension `json:"available"`
 	Databases  []string             `json:"databases"`
 	FreeMB     int64                `json:"free_mb"`
+	// Preload is shared_preload_libraries.
+	Preload string `json:"preload"`
 }
 
 const migrationTargetSQL = `SELECT json_build_object('version', current_setting('server_version'), 'version_num', current_setting('server_version_num')::int,
+ 'preload', current_setting('shared_preload_libraries'),
  'available', (SELECT json_agg(json_build_object('name', name, 'version', coalesce(default_version, '')) ORDER BY name) FROM pg_available_extensions),
  'databases', (SELECT json_agg(datname ORDER BY datname) FROM pg_database WHERE NOT datistemplate))`
 

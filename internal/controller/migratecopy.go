@@ -402,7 +402,7 @@ func (s *Server) resumeMigration(ctx context.Context, cluster, name string, src 
 		return err
 	case st != nil && st.Running:
 		return nil
-	case st != nil && st.Phase == pgmigrate.PhaseSwitched:
+	case st != nil && st.Phase == pgmigrate.PhaseSwitched && (st.Settled || st.Error != ""):
 		run.Want, run.Error = "done", ""
 		return s.putMigrationRun(ctx, cluster, name, "migration", run)
 	case st != nil && st.Error != "":

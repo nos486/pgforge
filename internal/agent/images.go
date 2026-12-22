@@ -19,7 +19,8 @@ type RunningImage struct {
 	State string `json:"state"`
 }
 
-// RunningImages lists the containers of the managed compose projects.
+// RunningImages lists the containers of the managed compose projects and the
+// agent's own.
 func (o *Ops) RunningImages(ctx context.Context) ([]RunningImage, error) {
 	ids, err := o.X.Exec(ctx, "docker", "ps", "--all", "--quiet", "--no-trunc", "--filter", "label=com.docker.compose.project")
 	if err != nil {
@@ -38,7 +39,7 @@ func (o *Ops) RunningImages(ctx context.Context) ([]RunningImage, error) {
 	}
 	for _, line := range strings.Split(strings.TrimSpace(text), "\n") {
 		f := strings.Split(line, "|")
-		if len(f) != 5 || !ManagedProject(f[1]) {
+		if len(f) != 5 || !ManagedProject(f[1]) && f[1] != AgentProject {
 			continue
 		}
 		out = append(out, RunningImage{Container: strings.TrimPrefix(f[0], "/"), Project: f[1], Ref: f[2], ID: f[3], State: f[4]})

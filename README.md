@@ -51,11 +51,9 @@ bin/pgforge serve -listen :8443 -data ./data -compat compat.yaml -catalog catalo
 # Later starts need -unseal-passphrase-file, PGFORGE_UNSEAL_PASSPHRASE, or the unseal page.
 read -rs P && printf '%s\n' "$P" | bin/pgforge keys seal -data ./data
 
-# Images, catalog and bundle (on an internet-connected build machine)
-make images catalog
-bin/pgforge bundle keygen -out pgforge-signing
-make bundle
-bin/pgforge bundle verify -pub pgforge-signing.pub pgforge-bundle-*.tar.zst
+# The controller and everything for servers without internet, in one file, see docs/offline.md
+KIT=docker make offline                      # needs only Docker
+docker load -i pgforge-VERSION.tar.gz && docker compose up -d     # on the controller server
 
 # Controller backup (nightly once data/recovery.pub exists) and recovery, see docs/controller-recovery.md
 bin/pgforge backup-controller keygen -out recovery        # keep recovery.key offline
@@ -194,7 +192,7 @@ Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer 
 | `POST /api/v1/registry/gc` | Admin: garbage collection through the controller host's agent; the gateway refuses pushes meanwhile, then the registry restarts (reason required) |
 | `GET /api/v1/registry/consumers`, `PUT`/`DELETE .../{consumer}` | Admin: servers outside the clusters with a pull-only `pgfr_` token limited to `{"cidrs": [...]}`; the token is shown once |
 | `GET /api/v1/clusters/{name}/update?bundle=ID` | Plan a rolling image update (or `?to_version=N` to roll back to that version's images, `?resume=1` to finish a stopped one): images that change, steps, checks (same PostgreSQL major, pushed bundle, node architecture, recent backup, base image change needs `ack_collation=1`) |
-| `POST /api/v1/clusters/{name}/update` | `{"bundle"\|"to_version"\|"resume", "ack_collation"?, "max_lag_bytes"?}`: store the version pinned to the new digests and roll it out as a job: pre-pull everywhere, etcd (leader last), repository, replicas one at a time with a lag wait, switchover, old primary, load balancers (VIP holder last), exporters; every container is checked to run the new image |
+| `POST /api/v1/clusters/{name}/update` | `{"bundle"\|"to_version"\|"resume", "agents_only"?, "ack_collation"?, "max_lag_bytes"?}`: store the version pinned to the new digests and roll it out as a job: the agents, pre-pull everywhere, etcd (leader last), repository, replicas one at a time with a lag wait, switchover, old primary, load balancers (VIP holder last), exporters; every container is checked to run the new image |
 | `GET /api/v1/clusters/{name}/update/status` | Per server and service: wanted and running images (current, outdated, stopped) |
 | `GET`/`POST /api/v1/clusters/{name}/update/extensions` | Extensions with a newer default version; POST (`{"restore_point"?, "only"?}`, reason required) refuses while a database server runs another image, creates a restore point and runs `ALTER EXTENSION ... UPDATE` on the primary (the point of no return) |
 | `GET /api/v1/jobs/{id}` | Progress and result of an apply, config or restart job |
@@ -320,7 +318,8 @@ runbooks, read `pgbackrest-repo-<cluster>` for the `pgbackrest` container of suc
 ### One address for the databases of several clusters (optional)
 
 The shared address sends each database to its own cluster by name. It is off by default and only
-useful with two or more clusters. See [docs/shared-address.md](docs/shared-address.md).
+useful with two or more clusters. A database can move to another cluster behind it while the
+application works; its queries wait for some seconds at the switch. See [docs/shared-address.md](docs/shared-address.md).
 
 ### Backups of tables and databases (optional)
 

@@ -30,7 +30,47 @@ type Host struct {
 	SELinux bool // enforcing: label /app, load the PGForge module, Docker selinux-enabled
 	// CAPEM is the internal CA; when set, Docker trusts the local registry with it.
 	CAPEM []byte
+	// Docker is set when the host's Docker already holds images or containers
+	// in another place than ours: its storage stays where it is.
+	Docker *DockerStorage
 }
+
+// DockerStorage is where a Docker that is in use keeps its data. Moving it
+// would hide every image and container of the host, the controller's own
+// included when it was started with docker compose (docs/offline.md).
+type DockerStorage struct {
+	Root     string          // docker info: DockerRootDir
+	Driver   string          // storage-driver of its daemon.json; empty: Docker's choice
+	Features map[string]bool // features of its daemon.json (containerd-snapshotter)
+}
+
+// DockerProbe prints what ParseDockerStorage reads.
+const DockerProbe = `docker info -f '{{.DockerRootDir}} {{.Driver}} {{.Containers}} {{.Images}}' 2>/dev/null || echo none
+cat /etc/docker/daemon.json 2>/dev/null || true
+`
+
+// ParseDockerStorage returns the storage to keep, or nil when Docker is
+// missing, empty, or already where the Standards step puts it.
+func ParseDockerStorage(out string) *DockerStorage {
+	line, file, _ := strings.Cut(out, "\n")
+	f := strings.Fields(line)
+	if len(f) != 4 || f[2] == "0" && f[3] == "0" || f[0] == dockerRoot && f[1] == dockerDriver {
+		return nil
+	}
+	d := &DockerStorage{Root: f[0]}
+	var conf struct {
+		Driver   string          `json:"storage-driver"`
+		Features map[string]bool `json:"features"`
+	}
+	_ = json.Unmarshal([]byte(file), &conf)
+	d.Driver, d.Features = conf.Driver, conf.Features
+	return d
+}
+
+const (
+	dockerRoot   = "/app/docker/data"
+	dockerDriver = "overlay2"
+)
 
 // Kernel holds computed kernel memory settings (shown in the Plan).
 type Kernel struct {
@@ -147,8 +187,8 @@ WantedBy=basic.target
 	add("/etc/systemd/journald.conf.d/90-pgforge.conf", 0o644, "# Rendered by PGForge (plan §5.2).\n[Journal]\nSystemMaxUse=1G\nMaxRetentionSec=14day\n")
 
 	daemon := map[string]any{
-		"data-root":                "/app/docker/data",
-		"storage-driver":           "overlay2",
+		"data-root":                dockerRoot,
+		"storage-driver":           dockerDriver,
 		"exec-opts":                []string{"native.cgroupdriver=systemd"},
 		"log-driver":               "json-file",
 		"log-opts":                 map[string]string{"max-size": "50m", "max-file": "5", "compress": "true"},
@@ -160,6 +200,16 @@ WantedBy=basic.target
 		"default-address-pools":    []map[string]any{{"base": "172.30.0.0/16", "size": 24}},
 		"icc":                      false,
 		"max-concurrent-downloads": 3,
+	}
+	if k := h.Docker; k != nil {
+		daemon["data-root"] = k.Root
+		delete(daemon, "storage-driver")
+		if k.Driver != "" {
+			daemon["storage-driver"] = k.Driver
+		}
+		if len(k.Features) > 0 {
+			daemon["features"] = k.Features
+		}
 	}
 	if h.labels() {
 		// Docker labels containers (container_t) only with this on (plan §5b.3).
@@ -361,7 +411,9 @@ func ApplyScript(c *spec.Cluster, h Host) string {
 	b.WriteString(firewalldScript(c, h.Server))
 
 	b.WriteString("\n# ---- Docker: daemon.json changed? restart (live-restore keeps containers up) ----\n")
-	b.WriteString("systemctl enable docker\nsystemctl restart docker\n")
+	// live-restore counts at the stop: load it into the running daemon first, or
+	// a Docker that ran without it stops the controller that runs this setup.
+	b.WriteString("systemctl enable docker\nsystemctl reload docker 2>/dev/null && sleep 2 || true\nsystemctl restart docker\n")
 	if s.Has(spec.RoleDB) {
 		b.WriteString("\n# Hugepages take effect immediately only if memory is not fragmented; check:\ngrep -E 'HugePages_(Total|Free)' /proc/meminfo\n")
 	}

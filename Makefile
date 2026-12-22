@@ -18,7 +18,9 @@ ALERTMANAGER    ?= v0.35.1
 # Controller services of deploy/controller/docker-compose.yml.
 CONTROLLER_IMAGES = pgforge/registry:2,pgforge/victoria-metrics:stable,pgforge/vmalert:stable,pgforge/alertmanager:latest
 
-.PHONY: all build test lint render-example check check-rendered smoke images image-postgres image-postgres-bridge images-controller catalog packages bundle clean
+BUNDLE_IMAGES = $(PG_IMAGE),pgforge/etcd:3.6,pgforge/haproxy:3.2,pgforge/keepalived:2.3,pgforge/pgbouncer:1.26,pgforge/node-exporter:$(NODE_EXPORTER),pgforge/postgres-exporter:$(PG_EXPORTER),pgforge/pgbouncer-exporter:$(PGB_EXPORTER),pgforge/loki:$(LOKI),pgforge/alloy:$(ALLOY),pgforge/minio:$(MINIO),pgforge/pgforge:$(VERSION),pgforge/pgforge-agent:$(VERSION),$(CONTROLLER_IMAGES)
+
+.PHONY: all build test lint render-example check check-rendered smoke images image-postgres image-postgres-bridge images-controller catalog images-services images-app packages bundle print-bundle-images offline clean
 
 all: lint test build
 
@@ -55,7 +57,11 @@ image-postgres-bridge:
 	test -n "$(PG_OLD_MAJOR)" || { echo "set PG_OLD_MAJOR"; exit 1; }
 	docker build -t pgforge/postgres:$(PG_OLD_MAJOR)-to-$(PG_MAJOR) --build-arg PG_MAJOR=$(PG_MAJOR) --build-arg PG_OLD_MAJOR=$(PG_OLD_MAJOR) images/postgres
 
-images: image-postgres images-controller
+# The controller image holds the parameter catalog, so on a fresh checkout run
+# make image-postgres catalog before this (make offline does it in order).
+images: image-postgres images-controller images-services images-app
+
+images-services:
 	docker build -t pgforge/etcd:3.6 images/etcd
 	docker build -t pgforge/haproxy:3.2 images/haproxy
 	docker build -t pgforge/keepalived:2.3 images/keepalived
@@ -68,6 +74,8 @@ images: image-postgres images-controller
 	         "docker.io/grafana/loki:$(LOKI) pgforge/loki:$(LOKI)" \
 	         "docker.io/grafana/alloy:$(ALLOY) pgforge/alloy:$(ALLOY)"; do \
 	  set -- $$p; docker pull -q $$1 && docker tag $$1 $$2 || exit 1; done
+
+images-app:
 	docker build --target controller -t pgforge/pgforge:$(VERSION) --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) .
 	docker build --target agent -t pgforge/pgforge-agent:$(VERSION) --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) .
 
@@ -89,7 +97,15 @@ catalog: build
 bundle: build
 	bin/pgforge bundle build -key pgforge-signing.key -pg $(PG_MAJOR) \
 	  -bin bin/pgforge,bin/pgforge-agent,bin/pgforge-check -include deploy,docs,examples,packages \
-	  -images $(PG_IMAGE),pgforge/etcd:3.6,pgforge/haproxy:3.2,pgforge/keepalived:2.3,pgforge/pgbouncer:1.26,pgforge/node-exporter:$(NODE_EXPORTER),pgforge/postgres-exporter:$(PG_EXPORTER),pgforge/pgbouncer-exporter:$(PGB_EXPORTER),pgforge/loki:$(LOKI),pgforge/alloy:$(ALLOY),pgforge/minio:$(MINIO),pgforge/pgforge:$(VERSION),pgforge/pgforge-agent:$(VERSION),$(CONTROLLER_IMAGES)
+	  -images $(BUNDLE_IMAGES)
+
+print-bundle-images:
+	@echo $(BUNDLE_IMAGES)
+
+# Everything a site without internet needs, in one folder: offline/pgforge-VERSION
+# (docs/offline.md). Needs only Docker, also on a Mac.
+offline:
+	scripts/offline-bundle.sh
 
 clean:
 	rm -rf bin rendered

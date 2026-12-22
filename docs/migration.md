@@ -4,7 +4,7 @@ The Migration page (or `pgforge migration ...`) moves one database at a time fro
 
 ## Steps
 
-1. **Add a source.** A user that can read everything is enough: `CREATE ROLE pgforge_migration LOGIN PASSWORD '...'; GRANT pg_read_all_data TO pgforge_migration;` (PostgreSQL 14 or newer). Every database node must reach the server itself, not a PgBouncer.
+1. **Add a source.** A user that can read everything is enough: `CREATE ROLE pgforge_migration LOGIN PASSWORD '...'; GRANT pg_read_all_data TO pgforge_migration;` (PostgreSQL 14 or newer). Every database node must reach the server itself, not a PgBouncer. If the source is a cluster, list its servers as the host, with commas; the copy uses the primary among them.
 2. **Check**, and solve the blockers. **Run trial** measures the speed.
 3. **Create the roles** that own or use the source's objects in the cluster, under Databases and roles. The copy names the ones that are missing.
 4. **Start full copy.** It creates a new database with the source's schema and copies the rows in parallel. It can be stopped and continued, and goes on by itself after a restart of the agent or a failover.
@@ -16,10 +16,12 @@ The Migration page (or `pgforge migration ...`) moves one database at a time fro
 - A hypertable is copied by the time ranges of its chunks, read through the hypertable. That works for compressed chunks and between different PostgreSQL and TimescaleDB versions. Each range is compressed again right after its copy when the source has it compressed.
 - A plain table is copied as a whole; a large one by several workers in one snapshot. Its indexes are built after the rows.
 - The rows of a continuous aggregate are copied too, not computed again, so history whose raw rows were dropped is kept.
-- Before a range or table is copied, the source's counters of inserted, updated and deleted rows are noted. When they differ later, it is copied again. After a crash of the source the counters prove nothing, and every range is read and compared.
+- Before a range or table is copied, the source's counters of inserted, updated and deleted rows are noted. When they differ later, it is copied again. After a crash of the source, also of a single backend, the counters start at zero and prove nothing. PGForge notices that; every range is then read and compared, and plain tables are copied again. For terabytes that takes long, so do not switch right after a crash.
 - The rows sent and the rows found on the target are compared with a digest. A piece only counts as copied when they are equal.
-- Until the switch the new database is read-only for everybody else (`default_transaction_read_only`), and its triggers, foreign keys and TimescaleDB policies are missing. The switch adds them. Foreign keys are validated right after it, while the application already works.
-- The copy waits while less than 10 GB are free under /app, or while WAL piles up because the archive or a replica is behind.
+- Until the switch the new database is read-only for everybody else (`default_transaction_read_only`), and its triggers, foreign keys and TimescaleDB policies are missing. The switch adds them. Foreign keys are validated right after it, while the application already works. This part does not use the source any more, so it goes through when the source is gone.
+- Materialized views are filled after the first copy. The switch refreshes those that take less than 10 seconds together; the others keep their rows until PGForge refreshes them right after the switch.
+- The copy waits, also in the middle of a table, while less than 10 GB are free under /app, while half of `archive_push_queue_max` waits for the backup repository, or while a replica is behind by half of `max_slot_wal_keep_size`. The page says which. A replica that is off for long makes the copy wait too; bring it back or remove it.
+- **Weak links.** A connection survives a cut of up to 15 minutes. After a longer one the copy goes on by itself when the source is back, however long that takes. A large plain table (over 1.5 GB) keeps the parts it has, unless the table changed since its copy began; then it starts again. For large tables that change all the time over a poor link, use logical replication.
 
 ## The pause
 
@@ -37,14 +39,15 @@ The source needs:
 - a user with the `REPLICATION` attribute and a `pg_hba.conf` that lets it in,
 - the publication `pgforge_migration` with the tables, each with a primary key or a replica identity. The page shows the SQL for the tables from 1 GB; change the list as you like.
 
-PGForge creates a replication slot on the source. While the cluster cannot be reached the source keeps WAL for it, so watch the source's disk, or set `max_slot_wal_keep_size` there. Stop the copy does not stop the replication; Forget and the switch remove the slot. If the source does not answer then, the page shows the SQL that removes it. The subscription holds the source's password in the cluster's catalog, readable by superusers and part of its backups, until then. Drop the publication when you are done.
+PGForge creates a replication slot on the source. While the cluster cannot be reached the source keeps WAL for it, so watch the source's disk, or set `max_slot_wal_keep_size` there. Stop the copy does not stop the replication; Forget and the switch remove the slot. Replication tries again by itself after a cut link or an error; when it keeps failing the page says so, and the source keeps WAL meanwhile. If the source does not answer then, the page shows the SQL that removes it. The subscription holds the source's password in the cluster's catalog, readable by superusers and part of its backups, until then. Drop the publication when you are done.
 
 After a failover of the cluster these tables start again from nothing, because a replica that was behind would silently miss changes the source believes delivered.
 
 ## What to know
 
-- **Schema changes on the source stop the copy**, also a new partition or index. Make the same change in the new database (`SET default_transaction_read_only = off` first), then continue with "The same schema change was made here".
+- **Schema changes on the source stop the copy**, also a new partition or index. Make the same change in the new database (`SET default_transaction_read_only = off` first), then continue with "The same schema change was made here". Tables in logical replication go on where they stopped. A new column with a default must give the existing rows the same value as on the source; PGForge compares that, because `now()` or a random value differs. Do it soon when you use logical replication: until then the source keeps WAL.
 - **Going back** is possible until the application has written to the cluster. Later writes are not copied back.
+- **Logins, role memberships, privileges on the database and pg_cron jobs** are not copied. The page lists the ones the cluster lacks, with the SQL where there is some. pg_cron is only noticed when it is in the migrated database or its settings are readable.
 - Not copied: large objects, roles and their passwords, settings of the database (`ALTER DATABASE ... SET`), publications and subscriptions, tablespaces, your own TimescaleDB jobs. A refresh policy without a start offset is not added, because its first run would delete aggregate history whose raw rows are gone; the page lists it.
 - Continuous aggregates in the format before TimescaleDB 2.7 must be converted on the source first (`cagg_migrate`).
 - The copy writes a lot of WAL, which also goes to the backup repository. Check its space first.

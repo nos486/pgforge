@@ -80,6 +80,10 @@ type Engine struct {
 	slots    chan struct{}
 	// endPass ends the running pass, so that a switch does not wait for it.
 	endPass context.CancelFunc
+	hold    hold
+	// How often in a row logical replication had new errors and no progress.
+	stuck    int
+	lastSync syncProgress
 	// Looked up once: the target extension's schema, and the schemas of
 	// show_chunk on the source and create_chunk on the target.
 	dstTS, showChunk, createChunk string
@@ -114,6 +118,8 @@ type Status struct {
 	LastPass       *time.Time `json:"last_pass,omitempty"`
 	Active         []string   `json:"active,omitempty"`
 	Switch         *Switch    `json:"switch,omitempty"`
+	// Settled means that nothing is left to do after the switch.
+	Settled bool `json:"settled,omitempty"`
 
 	// Pauses are the tables that change, with the time the switch needs to
 	// copy them again, longest first. PauseSeconds is for all of them.
@@ -139,6 +145,9 @@ type Switch struct {
 	OK       bool       `json:"ok"`
 	Error    string     `json:"error,omitempty"`
 	Step     string     `json:"step,omitempty"`
+	// Copied: every row is here and compared; only triggers, foreign keys
+	// and the like are missing.
+	Copied bool `json:"copied,omitempty"`
 	// Seconds is how long the application had to wait for PGForge.
 	Seconds float64  `json:"seconds,omitempty"`
 	Pieces  int      `json:"pieces"` // copied during the pause
@@ -218,8 +227,9 @@ func (e *Engine) Init() {
 	e.st = Status{Database: e.Dst.Name, Source: e.SourceID, Phase: PhasePreparing, Running: true, Started: e.started.UTC(), Updated: e.started.UTC()}
 }
 
-// maxFailures is how many passes in a row may fail before the run stops,
-// about an hour without a server.
+// maxFailures is how many passes in a row may fail before the run stops. A
+// server that cannot be reached does not count: links can be down for hours,
+// and the copy goes on when they are back.
 const maxFailures = 30
 
 // fatal errors are not retried.
@@ -228,11 +238,14 @@ type fatal struct{ error }
 func (f fatal) Unwrap() error { return f.error }
 
 // patiently tries a first step again while a server cannot be reached, so
-// that a copy which continues by itself survives an outage of the source.
+// that a copy which continues by itself survives an outage of any length.
 func (e *Engine) patiently(ctx context.Context, step func(context.Context) error) error {
 	for i := 1; ; i++ {
 		err := step(ctx)
-		if err == nil || ctx.Err() != nil || i == maxFailures || !unreachable(err) {
+		if err == nil && i > 1 {
+			e.set(func(s *Status) { s.Error = "" })
+		}
+		if err == nil || ctx.Err() != nil || !unreachable(err) {
 			return err
 		}
 		e.set(func(s *Status) { s.Error = err.Error() })
@@ -244,9 +257,19 @@ func (e *Engine) patiently(ctx context.Context, step func(context.Context) error
 	}
 }
 
+// unreachable tells whether an error may pass by itself because a server or
+// the link to it is down. A refused login is not one of them.
 func unreachable(err error) bool {
-	for _, s := range []string{"connection to server", "Connection refused", "the database system is", "is not running", "server closed the connection", "terminating connection"} {
-		if strings.Contains(err.Error(), s) && !strings.Contains(err.Error(), "authentication failed") && !strings.Contains(err.Error(), "does not exist") {
+	m := err.Error()
+	for _, s := range []string{"authentication failed", "does not exist", "no pg_hba.conf entry", "permission denied"} {
+		if strings.Contains(m, s) {
+			return false
+		}
+	}
+	for _, s := range []string{"connection to server", "Connection refused", "Connection reset", "Connection timed out", "timeout expired", "No route to host", "Network is unreachable",
+		"could not translate host name", "could not receive data", "could not send data", "could not connect to the publisher", "SSL SYSCALL", "SSL connection has been closed", "no connection to the server",
+		"the database system is", "is not running", "is restarting", "No such container", "server closed the connection", "terminating connection"} {
+		if strings.Contains(m, s) {
 			return true
 		}
 	}
@@ -273,14 +296,14 @@ func (e *Engine) Run(ctx context.Context) (err error) {
 	}
 	if e.run.Phase == PhaseSwitched {
 		e.set(func(s *Status) { s.Phase = PhaseSwitched })
-		return e.afterSwitch(ctx)
+		return e.patiently(ctx, e.afterSwitch)
 	}
 	if e.run.Phase == PhaseSwitching {
 		// The last copy was complete; only the rest of the switch is missing.
 		e.set(func(s *Status) {
 			s.Phase, s.Switch = PhaseSwitching, &Switch{Started: time.Now().UTC()}
 		})
-		if err := e.complete(ctx); err != nil {
+		if err := e.patiently(ctx, e.complete); err != nil {
 			return err
 		}
 		now := time.Now().UTC()
@@ -288,7 +311,7 @@ func (e *Engine) Run(ctx context.Context) (err error) {
 			s.Phase = PhaseSwitched
 			s.Switch.Finished, s.Switch.OK, s.Switch.Step, s.Switch.Notes = &now, true, "", e.problems()
 		})
-		return e.afterSwitch(ctx)
+		return e.patiently(ctx, e.afterSwitch)
 	}
 	if err := e.patiently(ctx, e.startLogical); err != nil {
 		return err
@@ -317,7 +340,9 @@ func (e *Engine) Run(ctx context.Context) (err error) {
 			return err
 		case ended:
 		case err != nil:
-			if failures++; failures >= maxFailures {
+			if failures++; unreachable(err) {
+				failures = min(failures, maxFailures-1)
+			} else if failures >= maxFailures {
 				return fmt.Errorf("gave up after %d failed attempts: %w", failures, err)
 			}
 			e.Log.Warn("migration pass failed", "database", e.Dst.Name, "err", err)
@@ -345,7 +370,7 @@ func (e *Engine) Run(ctx context.Context) (err error) {
 				return err
 			}
 			if done {
-				return e.afterSwitch(ctx)
+				return e.patiently(ctx, e.afterSwitch)
 			}
 		}
 	}

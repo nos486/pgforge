@@ -223,6 +223,7 @@ func (s *Server) handler() http.Handler {
 		s.reply(w, r, "shared address reloaded", map[string]bool{"reloaded": true}, s.Ops.ReloadEntry(r.Context()))
 	})
 	mux.HandleFunc("POST /v1/host/memory", s.setHostMemory)
+	mux.HandleFunc("POST /v1/agent/update", s.updateAgent)
 	mux.HandleFunc("POST /v1/pg/sandbox", func(w http.ResponseWriter, r *http.Request) {
 		var req SandboxRequest
 		if err := decode(r, &req); err != nil {
@@ -304,6 +305,7 @@ func (s *Server) handler() http.Handler {
 	s.chaosRoutes(mux)
 	s.migrateRoutes(mux)
 	s.migrateCopyRoutes(mux)
+	s.moveRoutes(mux)
 	if s.Epoch != nil {
 		s.epochRoutes(mux)
 		return requireController(s.Epoch.wrap(mux, s.Log))
@@ -407,6 +409,9 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 		var e map[string]string
 		_ = json.NewDecoder(resp.Body).Decode(&e)
 		return fmt.Errorf("agent %s %s: %s: %s", method, path, resp.Status, e["error"])
+	}
+	if out == nil {
+		return nil
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
 }

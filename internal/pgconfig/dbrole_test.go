@@ -48,6 +48,11 @@ func TestApplyDBRoleOnPrimaryAndRevert(t *testing.T) {
 	if s.dbrole["/app"]["work_mem"] != "64MB" {
 		t.Fatalf("pg_db_role_setting: %v", s.dbrole)
 	}
+	// What the agent sets on the database browser's roles is not drift.
+	s.dbrole["/pgforge_browse_read"] = map[string]string{"temp_file_limit": "2GB"}
+	if live, err := e.LiveDBRole(context.Background()); err != nil || len(live) != 1 {
+		t.Fatalf("live settings: %v %v", live, err)
+	}
 
 	// A rejected value changes nothing else.
 	e2, s2, _ := executor(t, load(t), with(t, "work_mem", "99MB"))

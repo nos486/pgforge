@@ -11,6 +11,10 @@ Archives are encrypted to an X25519 recovery key. The controller holds only
 the public half, so it can write backups unattended; the private half is the
 only way to open them.
 
+The panel asks for it on the first screen: **Create the recovery key** downloads
+the private half, and after **I have stored the key** the backups start. It is
+not kept and cannot be shown again. The same by hand:
+
 ```sh
 pgforge backup-controller keygen -out recovery
 # recovery.pub -> /app/pgforge/data/recovery.pub on the controller
@@ -20,6 +24,15 @@ pgforge backup-controller keygen -out recovery
 Without `recovery.pub` the controller logs a warning and writes no nightly
 backup. Ad hoc archives can use a passphrase instead (`-passphrase-file`, at
 least 12 characters).
+
+The panel never replaces a key, so that nobody who signs in later can have the
+backups encrypted to a key of their own. If the private half is lost, remove the
+public one on the server, restart, and create a new key; the old backups cannot
+be opened any more:
+
+```sh
+sudo rm /app/pgforge/data/recovery.pub && sudo docker restart pgforge
+```
 
 ## What an archive holds
 
@@ -60,7 +73,19 @@ pgforge backup-controller list -dir /app/pgforge/backups
 With a warm standby controller the switch takes minutes instead: see
 [controller-standby.md](controller-standby.md).
 
-1. Install the controller on the new server (bundle, compose). Do not start it.
+**In the panel of a new controller:** install PGForge on the new server
+([offline.md](offline.md)), sign in with its token, and give the backup file and
+the recovery key to **Or bring back a controller that was lost**. It is offered
+only while the controller has no cluster. The controller checks the archive,
+restarts, and is the old one: same users, admin token and CA. It counts as newer
+than the old controller (its epoch is one higher), so the agents refuse the old
+one if it comes back. The state it had before is kept in
+`/app/pgforge/data/pre-restore-<time>/`. Use the same or a newer version of
+PGForge than the one that wrote the backup.
+
+**On the command line:**
+
+1. Install the controller on the new server and stop it: `docker stop pgforge`.
 2. Fetch the newest archive: the controller's backup directory if the disk
    survived, otherwise `/app/pgforge-agent/data/controller/backups/` on the
    repository host or the DB node that holds a copy.
@@ -81,6 +106,31 @@ recorded in the manifest, and records `controller.restore` in the audit log.
 
 The restored CA is the one the agents trust, so the controller reaches them
 right away.
+
+### The new server's agent
+
+The controller server is a server of its clusters too: it runs an agent, and
+node exporter and the log collector. On a new machine they are missing, and the
+panel shows that server as not answering. Prepare it once for every cluster, on
+the controller server as root:
+
+```sh
+export PGFORGE_TOKEN=$(cat /app/pgforge/data/admin.token)
+pgforge export -server https://127.0.0.1 -cacert /app/pgforge/data/ca/ca.crt -cluster main -o main.yaml
+pgforge bootstrap -f main.yaml -ca /app/pgforge/data/ca -server CONTROLLER_NAME -ssh-key KEY -new-host-key
+```
+
+Then apply the cluster in the panel.
+
+### Another address
+
+The firewalls of the servers admit only the controller's address, and the
+servers find the registry by it. If the new server cannot have the old address,
+the servers must have been told beforehand: list a spare address under
+`network.standby_controllers` of every cluster and apply, while the old
+controller still runs. After the restore on that address, follow the last part
+of [controller-standby.md](controller-standby.md) for a controller that is gone
+for good.
 
 ## Adopt (no archive left)
 

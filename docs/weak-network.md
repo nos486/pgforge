@@ -70,7 +70,7 @@ point-in-time recovery, and a replica that passes the limit must be rebuilt.
 
 ## The weak-network mark
 
-`weak_network: true` on a server changes three things:
+`weak_network: true` on a server changes four things:
 
 - **Commits never wait for it.** A synchronous replica on a slow link adds its round trip to
   every commit, and a cut stops all commits until the replica is dropped from the synchronous
@@ -79,6 +79,10 @@ point-in-time recovery, and a replica that passes the limit must be rebuilt.
 - **It never becomes primary by itself.** It may be behind, and clients would be across the
   weak link.
 - **New replicas are not copied from it.**
+- **Large jobs do not wait for it.** The first deletion of old data and the conversion of a table
+  pause while another replica is more than 1 GiB behind. They do not pause for this one. Converting
+  a table writes about as much WAL as the table is large, so it can push this replica past the WAL
+  limit; the section above says what happens then.
 
 It still receives every change and can serve reads while it is within the read limit. At least
 two servers without the mark are needed for automatic failover.

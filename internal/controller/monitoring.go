@@ -145,7 +145,7 @@ type ClusterSessions struct {
 }
 
 // ownRoles are PGForge's roles, as a regular expression for queries.
-const ownRoles = "postgres|replicator|rewind_user|pgbouncer_auth|pgforge_monitor|pgforge_entry_.*"
+const ownRoles = "postgres|replicator|rewind_user|pgbouncer_auth|pgforge_monitor|pgforge_move|pgforge_entry_.*"
 
 func (s *Server) clusterSessions(ctx context.Context, cluster string) *ClusterSessions {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -163,6 +163,18 @@ func (s *Server) clusterSessions(ctx context.Context, cluster string) *ClusterSe
 	out.Clients, _ = one(`sum(pgbouncer_pools_client_active_connections{database!="pgbouncer"}) + sum(pgbouncer_pools_client_waiting_connections{database!="pgbouncer"})`)
 	out.Users, _ = one(`count(count by (usename) ({__name__=~"pgforge_pg_sessions|pgforge_client_sessions",usename!~"` + ownRoles + `|\\(other\\)"}))`)
 	return out
+}
+
+// openConversions counts the unfinished table conversions of a cluster. After
+// a failover two servers report the same table for some minutes.
+func (s *Server) openConversions(ctx context.Context, cluster string) int {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	m, err := s.instant(ctx, cluster, `count(count by (datname, table) (pgforge_convert_running))`, "")
+	if err != nil {
+		return 0
+	}
+	return int(m[""])
 }
 
 // Alert is one alert that is firing or waiting for its delay.

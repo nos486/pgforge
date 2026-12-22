@@ -2,9 +2,11 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -31,4 +33,15 @@ func (s *Store) IntegrityCheck(ctx context.Context) error {
 		return fmt.Errorf("store: integrity check: %s", res)
 	}
 	return nil
+}
+
+// CheckDatabase runs the integrity check on the database of dir without its
+// keys, for a state with a sealed master key.
+func CheckDatabase(ctx context.Context, dir string) error {
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, dbName)+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return (&Store{db: db}).IntegrityCheck(ctx)
 }

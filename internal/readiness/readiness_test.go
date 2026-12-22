@@ -49,6 +49,7 @@ func good(t *testing.T) *Evidence {
 		ClientProbe:      Got(ClientProbe{At: before(10 * time.Second), OK: true}),
 		DRSites:          Got([]string{"dr"}),
 		ControllerBackup: Got(ControllerBackup{Configured: true, Last: before(10 * time.Hour), Copies: 2}),
+		Conversions:      Got([]string{}),
 	}
 	for _, s := range c.Servers {
 		e.Disks[s.Name] = Got(&agent.DiskGuardState{Paths: []agent.FSUsage{{Path: "/app", UsedRatio: .4}}})

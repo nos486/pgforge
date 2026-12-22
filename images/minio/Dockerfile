@@ -2,11 +2,12 @@
 # publishes container images) with the fixed UID 1006 (plan §4.3). It is the
 # S3 store of the optional second pgBackRest repository (backup.repo2).
 ARG MINIO_RELEASE=RELEASE.2025-10-15T17-29-55Z
-FROM golang:1.25-trixie AS build
+FROM --platform=$BUILDPLATFORM golang:1.25-trixie AS build
 ARG MINIO_RELEASE
+ARG TARGETOS TARGETARCH
 RUN git clone --depth 1 --branch "${MINIO_RELEASE}" https://github.com/minio/minio /src
 WORKDIR /src
-RUN CGO_ENABLED=0 go build -trimpath -tags kqueue \
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -tags kqueue \
       -ldflags "-s -w -X github.com/minio/minio/cmd.ReleaseTag=${MINIO_RELEASE}" -o /out/minio .
 
 FROM debian:trixie-slim
