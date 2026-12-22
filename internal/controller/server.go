@@ -479,6 +479,8 @@ func (s *Server) getCluster(w http.ResponseWriter, r *http.Request) {
 		out["pg_major"] = c.PGMajor
 		out["servers"] = c.Servers
 		out["spec_json"] = c
+		head, tail := c.ManagedHBA()
+		out["managed_hba"] = map[string][]string{"head": head, "tail": tail}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

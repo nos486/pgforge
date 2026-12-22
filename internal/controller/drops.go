@@ -239,6 +239,9 @@ func asPrimarySite(dr *spec.Cluster, old *spec.Cluster) *spec.Cluster {
 	c.DR.DrillSchedule = ""
 	if len(c.DR.SiteNets) == 0 && old != nil && old.Network.ClusterCIDR != "" {
 		c.DR.SiteNets = []string{old.Network.ClusterCIDR}
+		for _, s := range old.OutsideServers() {
+			c.DR.SiteNets = append(c.DR.SiteNets, s.IP+"/32")
+		}
 	}
 	c.Network.EnableRWDirect = true
 	c.ApplyDefaults()

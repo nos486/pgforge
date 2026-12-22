@@ -1,6 +1,9 @@
 package spec
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestComponentRules(t *testing.T) {
 	c := load(t)
@@ -63,7 +66,8 @@ func TestMatchHBA(t *testing.T) {
 		"hostssl all all 10.20.0.0/24 reject",
 	}
 	rules := c.HBARules()
-	if !rules[hbaExtraAt].Extra || rules[hbaExtraAt-1].Extra || rules[len(rules)-1].Extra {
+	head, _ := c.ManagedHBA()
+	if !rules[len(head)].Extra || rules[len(head)-1].Extra || rules[len(rules)-1].Extra {
 		t.Fatalf("extra flags wrong: %+v", rules)
 	}
 	check := func(conn HBAConnection, method string, ok bool) {
@@ -79,4 +83,45 @@ func TestMatchHBA(t *testing.T) {
 	check(HBAConnection{Database: "app", User: "postgres", Address: "local"}, "peer", true)
 	check(HBAConnection{Database: "x", User: "y", Address: "192.168.1.1", SSL: true}, "", false)
 	check(HBAConnection{Database: "app", User: "y", Address: "127.0.0.1", SSL: true}, "scram-sha-256", true)
+}
+
+func TestHBAOfAServerInAnotherNetwork(t *testing.T) {
+	c := load(t)
+	before := strings.Join(c.HBA(), "\n")
+	if len(c.OutsideServers()) != 0 {
+		t.Fatal(c.OutsideServers())
+	}
+	ask := func(ip, db, user string) bool {
+		_, ok := MatchHBA(c.HBARules(), HBAConnection{Database: db, User: user, Address: ip, SSL: true})
+		return ok
+	}
+	if ask("172.20.5.9", "replication", "replicator") {
+		t.Fatal("an unknown address may replicate")
+	}
+	c.Servers = append(c.Servers, Server{Name: "far", IP: "172.20.5.9", Roles: []Role{RoleDB}, WeakNetwork: true, NoFailover: true, RAMMB: 65536, CPUs: 16})
+	for _, x := range [][2]string{{"replication", "replicator"}, {"postgres", "rewind_user"}, {"app", "app"}} {
+		if !ask("172.20.5.9", x[0], x[1]) {
+			t.Errorf("%s may not use %s", x[1], x[0])
+		}
+	}
+	if ask("172.20.5.10", "replication", "replicator") {
+		t.Fatal("its neighbour may replicate")
+	}
+	for _, f := range c.Validate() {
+		if strings.Contains(f.Message, "outside") && f.Severity != Info {
+			t.Fatal(f)
+		}
+	}
+	c.Servers = c.Servers[:len(c.Servers)-1]
+	if got := strings.Join(c.HBA(), "\n"); got != before {
+		t.Fatal(got)
+	}
+	c.Network.ClusterCIDR = "0.0.0.0/0"
+	blocked := false
+	for _, f := range c.Validate() {
+		blocked = blocked || f.Severity == Blocker && f.Rule == "network.cluster_cidr"
+	}
+	if !blocked {
+		t.Fatal("a cluster network of every address is accepted")
+	}
 }
