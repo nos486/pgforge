@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -29,12 +30,38 @@ type apiClient struct {
 	timeout               time.Duration // of one call; 0 is 60 seconds
 }
 
+// controllerData is the data directory of a controller installed on this server.
+var controllerData = "/app/pgforge/data"
+
+// localServer is the panel of a controller installed on this server.
+const localServer = "https://127.0.0.1"
+
 func newAPIFlags(fs *flag.FlagSet) *apiClient {
-	return &apiClient{
-		server: fs.String("server", envOr("PGFORGE_SERVER", "https://127.0.0.1:8443"), "controller URL (or PGFORGE_SERVER)"),
-		token:  fs.String("token", "", "API token (default: PGFORGE_TOKEN)"), // not as the default: -help prints defaults
-		caFile: fs.String("cacert", os.Getenv("PGFORGE_CACERT"), "CA certificate of the controller's TLS certificate (or PGFORGE_CACERT)"),
+	server, cacert := "https://127.0.0.1:8443", ""
+	// root on the controller server needs no settings: its certificate and
+	// token are read from the data directory.
+	if f, err := os.Open(filepath.Join(controllerData, "ca/ca.crt")); err == nil {
+		_ = f.Close()
+		server, cacert = localServer, f.Name()
 	}
+	return &apiClient{
+		server: fs.String("server", envOr("PGFORGE_SERVER", server), "controller URL (or PGFORGE_SERVER)"),
+		token:  fs.String("token", "", "API token (default: PGFORGE_TOKEN, or the admin token on the controller server)"), // not as the default: -help prints defaults
+		caFile: fs.String("cacert", envOr("PGFORGE_CACERT", cacert), "CA certificate of the controller's TLS certificate (or PGFORGE_CACERT)"),
+	}
+}
+
+// apiToken is the token to use: the flag, the environment, or, for the
+// controller on this server only, its admin token.
+func (a *apiClient) apiToken() string {
+	if *a.token != "" {
+		return *a.token
+	}
+	if t := os.Getenv("PGFORGE_TOKEN"); t != "" || *a.server != localServer {
+		return t
+	}
+	b, _ := os.ReadFile(filepath.Join(controllerData, "admin.token"))
+	return strings.TrimSpace(string(b))
 }
 
 func envOr(k, def string) string {
@@ -74,11 +101,7 @@ func (a *apiClient) call(method, path string, hdr map[string]string, in, out any
 	if err != nil {
 		return err
 	}
-	token := *a.token
-	if token == "" {
-		token = os.Getenv("PGFORGE_TOKEN")
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", "Bearer "+a.apiToken())
 	if isRaw {
 		req.Header.Set("Content-Type", "application/yaml")
 	} else if in != nil {

@@ -70,8 +70,8 @@ An agent that does not start with the new image goes back to its previous one by
 registry are never replaced: a new PostgreSQL image gets a new tag, so a cluster changes only when you
 update it, and can go back.
 
-On the command line: `pgforge update plan -cluster NAME -bundle ID -agents-only`, then `run` with a
-`-reason`.
+On the command line, as root on the controller server: `pgforge update plan -cluster NAME -bundle ID
+-agents-only`, then `run` with a `-reason`; `pgforge bundle list` shows the IDs.
 
 ### Way back
 
