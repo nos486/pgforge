@@ -515,6 +515,10 @@ groups:
         expr: (pgforge_backup_last_run_ok{cluster="{{ $c }}",kind=~"full|diff|incr"} == 0) {{ $primarySite }}
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "The last {{ "{{ $labels.kind }}" }} backup of {{ $c }} on repo{{ "{{ $labels.repo }}" }} failed", runbook: "11.17", runbook_url: "{{ $rb }}/BackupFailed" }
+      - alert: WalArchiveGap
+        expr: (max(pgforge_archive_missing_segments{cluster="{{ $c }}"}) > 0) {{ $primarySite }}
+        labels: { severity: critical, cluster: "{{ $c }}" }
+        annotations: { summary: "{{ "{{ $value }}" }} WAL files of {{ $c }} are missing in the backup repository since the newest backup: a restore to a later moment fails. Take a backup now", runbook: "11.9", runbook_url: "{{ $rb }}/WalArchiveGap" }
       - alert: RestoreTestStale
         expr: (time() - max(pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind="restore-test"}) > 14 * 86400) {{ $primarySite }}
         for: 1h

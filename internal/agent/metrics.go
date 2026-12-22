@@ -70,6 +70,7 @@ func (s *Server) writeMetrics(w io.Writer, root string, now time.Time, backups b
 			running = 1
 		}
 		fmt.Fprintf(w, "# HELP pgforge_backup_running 1 while a pgBackRest operation runs.\n# TYPE pgforge_backup_running gauge\npgforge_backup_running %d\n", running)
+		s.Backup.writeArchiveGap(w)
 	}
 	if s.Logical != nil && backups {
 		s.Logical.WriteMetrics(w, now)
