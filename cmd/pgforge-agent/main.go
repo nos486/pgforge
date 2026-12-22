@@ -83,6 +83,11 @@ func run() error {
 			BackupPath: filepath.Join(*filesRoot, "app/pgforge-agent/data/nftables.prev"),
 		},
 	}
+	if ok, err := srv.Ops.RestoreFirewallAtStart(context.Background()); err != nil {
+		log.Error("firewall not restored", "err", err)
+	} else if ok {
+		log.Info("confirmed firewall ruleset loaded")
+	}
 	srv.Vault = &agent.ControllerVault{Dir: filepath.Join(*filesRoot, "app/pgforge-agent/data/controller")}
 	srv.Epoch = &agent.EpochGuard{Path: filepath.Join(*filesRoot, "app/pgforge-agent/data/controller/epoch")}
 	if *vmURL != "" {

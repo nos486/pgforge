@@ -21,12 +21,15 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -442,11 +445,22 @@ func serverCert(dir, cert, key string) (string, string, error) {
 		return cert, key, nil
 	}
 	host, _ := os.Hostname()
-	return issuedCert(dir, "panel", ca.Request{CommonName: "pgforge-panel", DNSNames: []string{host, "localhost"}, IPs: []string{"127.0.0.1"}, Usage: ca.Server})
+	req := ca.Request{CommonName: "pgforge-panel", DNSNames: []string{host, "localhost"}, IPs: []string{"127.0.0.1"}, Usage: ca.Server}
+	// In a container the host name is the container's: the addresses that
+	// people open come from the installer (deploy/install.sh).
+	for _, h := range split(os.Getenv("PGFORGE_PANEL_HOSTS")) {
+		if net.ParseIP(h) != nil {
+			req.IPs = append(req.IPs, h)
+		} else {
+			req.DNSNames = append(req.DNSNames, h)
+		}
+	}
+	return issuedCert(dir, "panel", req)
 }
 
 // issuedCert keeps dir/ca/NAME.crt and NAME.key issued from the internal CA
-// (created on first start) and renews them 30 days before they expire.
+// (created on first start) and renews them 30 days before they expire or
+// when a requested address is missing.
 func issuedCert(dir, name string, req ca.Request) (string, string, error) {
 	caDir := filepath.Join(dir, "ca")
 	root, err := ca.Load(caDir)
@@ -460,7 +474,7 @@ func issuedCert(dir, name string, req ca.Request) (string, string, error) {
 	}
 	cert, key := filepath.Join(caDir, name+".crt"), filepath.Join(caDir, name+".key")
 	if b, err := os.ReadFile(cert); err == nil {
-		if soon, _, _ := ca.ExpiresWithin(b, 30*24*time.Hour); !soon {
+		if soon, _, _ := ca.ExpiresWithin(b, 30*24*time.Hour); !soon && covers(b, req) {
 			return cert, key, nil
 		}
 	}
@@ -472,6 +486,26 @@ func issuedCert(dir, name string, req ca.Request) (string, string, error) {
 		return "", "", err
 	}
 	return cert, key, os.WriteFile(key, leaf.KeyPEM, 0o600)
+}
+
+// covers reports whether the certificate is valid for every address of req.
+// The host name is left out: a container gets a new one each time.
+func covers(certPEM []byte, req ca.Request) bool {
+	block, _ := pem.Decode(certPEM)
+	if block == nil {
+		return false
+	}
+	crt, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return false
+	}
+	host, _ := os.Hostname()
+	for _, n := range append(append([]string{}, req.IPs...), req.DNSNames...) {
+		if n != host && crt.VerifyHostname(n) != nil {
+			return false
+		}
+	}
+	return true
 }
 
 func loadSpec(path string) (*spec.Cluster, error) {

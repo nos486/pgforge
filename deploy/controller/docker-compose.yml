@@ -18,6 +18,9 @@ services:
       # recognised by source IP, so the firewall opens it to the cluster
       # servers and to registered consumers only.
       - "${MGMT_IP:-127.0.0.1}:5000:5000"
+    environment:
+      # Addresses in the panel's certificate (comma-separated IPs or names).
+      PGFORGE_PANEL_HOSTS: ${PANEL_HOSTS:-${MGMT_IP:-}}
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     read_only: true
@@ -87,14 +90,3 @@ services:
       - /app/alertmanager/data:/alertmanager
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-
-  chrony:
-    # NTP server for the offline cluster (plan §6.2 port 123/udp).
-    image: ${REGISTRY_LOCAL:-pgforge}/chrony:latest
-    container_name: chrony
-    restart: unless-stopped
-    network_mode: host
-    cap_drop: [ALL]
-    cap_add: [SYS_TIME, NET_BIND_SERVICE]
-    volumes:
-      - /app/chrony/config/chrony.conf:/etc/chrony/chrony.conf:ro

@@ -13,7 +13,12 @@ ALLOY         ?= v1.22.0
 # Optional second backup repository (backup.repo2.type minio).
 MINIO         ?= RELEASE.2025-10-15T17-29-55Z
 
-.PHONY: all build test lint render-example check check-rendered smoke images image-postgres image-postgres-bridge catalog bundle clean
+VICTORIAMETRICS ?= v1.159.0
+ALERTMANAGER    ?= v0.35.1
+# Controller services of deploy/controller/docker-compose.yml.
+CONTROLLER_IMAGES = pgforge/registry:2,pgforge/victoria-metrics:stable,pgforge/vmalert:stable,pgforge/alertmanager:latest
+
+.PHONY: all build test lint render-example check check-rendered smoke images image-postgres image-postgres-bridge images-controller catalog packages bundle clean
 
 all: lint test build
 
@@ -50,7 +55,7 @@ image-postgres-bridge:
 	test -n "$(PG_OLD_MAJOR)" || { echo "set PG_OLD_MAJOR"; exit 1; }
 	docker build -t pgforge/postgres:$(PG_OLD_MAJOR)-to-$(PG_MAJOR) --build-arg PG_MAJOR=$(PG_MAJOR) --build-arg PG_OLD_MAJOR=$(PG_OLD_MAJOR) images/postgres
 
-images: image-postgres
+images: image-postgres images-controller
 	docker build -t pgforge/etcd:3.6 images/etcd
 	docker build -t pgforge/haproxy:3.2 images/haproxy
 	docker build -t pgforge/keepalived:2.3 images/keepalived
@@ -62,18 +67,29 @@ images: image-postgres
 	         "quay.io/prometheuscommunity/pgbouncer-exporter:$(PGB_EXPORTER) pgforge/pgbouncer-exporter:$(PGB_EXPORTER)" \
 	         "docker.io/grafana/loki:$(LOKI) pgforge/loki:$(LOKI)" \
 	         "docker.io/grafana/alloy:$(ALLOY) pgforge/alloy:$(ALLOY)"; do \
-	  set -- $$p; docker pull -q $$1 && docker tag $$1 $$2; done
+	  set -- $$p; docker pull -q $$1 && docker tag $$1 $$2 || exit 1; done
 	docker build --target controller -t pgforge/pgforge:$(VERSION) --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) .
 	docker build --target agent -t pgforge/pgforge-agent:$(VERSION) --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) .
+
+images-controller:
+	for p in "docker.io/library/registry:2 pgforge/registry:2" \
+	         "docker.io/victoriametrics/victoria-metrics:$(VICTORIAMETRICS) pgforge/victoria-metrics:stable" \
+	         "docker.io/victoriametrics/vmalert:$(VICTORIAMETRICS) pgforge/vmalert:stable" \
+	         "docker.io/prom/alertmanager:$(ALERTMANAGER) pgforge/alertmanager:latest"; do \
+	  set -- $$p; docker pull -q $$1 && docker tag $$1 $$2 || exit 1; done
+
+# Offline host packages (Docker, chrony, ...) for every supported distribution.
+packages:
+	scripts/fetch-packages.sh packages
 
 catalog: build
 	bin/pgforge catalog gen -image $(PG_IMAGE) -o catalog/pg$(PG_MAJOR).json
 
-# Requires a signing key from: bin/pgforge bundle keygen -out pgforge-signing
+# Requires make images catalog packages, and a signing key from: bin/pgforge bundle keygen -out pgforge-signing
 bundle: build
 	bin/pgforge bundle build -key pgforge-signing.key -pg $(PG_MAJOR) \
-	  -bin bin/pgforge,bin/pgforge-agent -include deploy,docs,examples \
-	  -images $(PG_IMAGE),pgforge/etcd:3.6,pgforge/haproxy:3.2,pgforge/keepalived:2.3,pgforge/pgbouncer:1.26,pgforge/node-exporter:$(NODE_EXPORTER),pgforge/postgres-exporter:$(PG_EXPORTER),pgforge/pgbouncer-exporter:$(PGB_EXPORTER),pgforge/loki:$(LOKI),pgforge/alloy:$(ALLOY),pgforge/minio:$(MINIO),pgforge/pgforge:$(VERSION),pgforge/pgforge-agent:$(VERSION)
+	  -bin bin/pgforge,bin/pgforge-agent,bin/pgforge-check -include deploy,docs,examples,packages \
+	  -images $(PG_IMAGE),pgforge/etcd:3.6,pgforge/haproxy:3.2,pgforge/keepalived:2.3,pgforge/pgbouncer:1.26,pgforge/node-exporter:$(NODE_EXPORTER),pgforge/postgres-exporter:$(PG_EXPORTER),pgforge/pgbouncer-exporter:$(PGB_EXPORTER),pgforge/loki:$(LOKI),pgforge/alloy:$(ALLOY),pgforge/minio:$(MINIO),pgforge/pgforge:$(VERSION),pgforge/pgforge-agent:$(VERSION),$(CONTROLLER_IMAGES)
 
 clean:
 	rm -rf bin rendered

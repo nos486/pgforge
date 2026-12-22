@@ -111,6 +111,7 @@ func (o *Ops) applyFirewalld(ctx context.Context, within time.Duration) error {
 		o.rollback.Stop()
 	}
 	o.rollback = time.AfterFunc(within, func() { _ = o.restoreFirewalld(context.Background()) })
+	o.pending = "firewalld"
 	return nil
 }
 

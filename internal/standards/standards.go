@@ -146,7 +146,11 @@ WantedBy=basic.target
 	dj, _ := json.MarshalIndent(daemon, "", "  ")
 	add("/etc/docker/daemon.json", 0o644, string(dj)+"\n")
 
-	add("/etc/chrony.conf", 0o644, chrony(c, s))
+	chronyConf := "/etc/chrony.conf"
+	if !h.RHEL {
+		chronyConf = "/etc/chrony/chrony.conf" // Debian and Ubuntu packages
+	}
+	add(chronyConf, 0o644, chrony(c, s))
 	if len(h.CAPEM) > 0 {
 		// Trust the controller registry without insecure-registries (plan §5.2, §13b.1).
 		add("/etc/docker/certs.d/"+c.Images.Registry+"/ca.crt", 0o644, string(h.CAPEM))

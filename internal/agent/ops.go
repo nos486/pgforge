@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -65,6 +67,8 @@ type Ops struct {
 
 	mu       sync.Mutex
 	rollback *time.Timer
+	// pending is the backend waiting for a confirmation.
+	pending string
 }
 
 // ComposeRequest starts or inspects a compose project under /app/<project>.
@@ -175,6 +179,7 @@ func (o *Ops) ApplyFirewall(ctx context.Context, r FirewallRequest) error {
 		o.rollback.Stop()
 	}
 	o.rollback = time.AfterFunc(within, func() { _ = o.restoreFirewall(context.Background()) })
+	o.pending = "nftables"
 	return nil
 }
 
@@ -187,7 +192,41 @@ func (o *Ops) ConfirmFirewall() bool {
 	}
 	stopped := o.rollback.Stop()
 	o.rollback = nil
+	if stopped {
+		o.keepFirewall()
+	}
 	return stopped
+}
+
+// confirmedPath holds the last confirmed ruleset. nftables rules live only in
+// the kernel, so RestoreFirewallAtStart loads them again after a reboot.
+func (o *Ops) confirmedPath() string {
+	return filepath.Join(filepath.Dir(o.BackupPath), "nftables.confirmed")
+}
+
+func (o *Ops) keepFirewall() {
+	if o.pending != "nftables" {
+		_ = os.Remove(o.confirmedPath()) // firewalld keeps its own policy across reboots
+		return
+	}
+	if b, err := os.ReadFile(o.RulesPath); err == nil {
+		_ = writeAtomic(o.confirmedPath(), b, 0o600)
+	}
+}
+
+// RestoreFirewallAtStart loads the last confirmed ruleset when the agent
+// starts: after a reboot the kernel has none, and after a crash inside the
+// confirmation window it may hold one that was never confirmed.
+func (o *Ops) RestoreFirewallAtStart(ctx context.Context) (bool, error) {
+	p := o.confirmedPath()
+	if _, err := os.Stat(p); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	_, err := o.X.Exec(ctx, "nft", "-f", p)
+	return err == nil, err
 }
 
 // restoreFirewall puts the previous table back (or removes ours).

@@ -96,6 +96,11 @@ var minimums = map[spec.Role]minimum{
 	spec.RoleController: {4, 8 * 1024},
 }
 
+// usableMB is the MemTotal to expect on a machine sold with ramMB: the kernel
+// image, the firmware and (on RHEL) the kdump reservation are not counted, so
+// an 8 GB RHEL 9 VM reports about 7680 MB and a 2 GB one about 1770 MB.
+func usableMB(ramMB int) int { return ramMB * 85 / 100 }
+
 // xfsMagic is the statfs f_type of XFS.
 const xfsMagic = 0x58465342
 
@@ -315,10 +320,10 @@ func (c *collector) resourceChecks() {
 	switch {
 	case need.CPU == 0:
 		ch.Status, ch.Detail = Skip, "no role given"
-	case c.r.CPUs < need.CPU || c.r.MemMB < need.RAMMB-256:
+	case c.r.CPUs < need.CPU || c.r.MemMB < usableMB(need.RAMMB):
 		ch.Status = Fail
 		ch.Detail = fmt.Sprintf("%d CPU / %d MB; role needs at least %d CPU / %d MB", c.r.CPUs, c.r.MemMB, need.CPU, need.RAMMB)
-	case c.o.Production && has(c.o.Roles, spec.RoleDB) && (c.r.CPUs < 16 || c.r.MemMB < 64*1024-512):
+	case c.o.Production && has(c.o.Roles, spec.RoleDB) && (c.r.CPUs < 16 || c.r.MemMB < usableMB(64*1024)):
 		ch.Status = Warn
 		ch.Detail = fmt.Sprintf("%d CPU / %d MB; production DB recommendation is 16 CPU / 64 GB", c.r.CPUs, c.r.MemMB)
 	default:

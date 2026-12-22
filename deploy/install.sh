@@ -24,17 +24,35 @@ case "$ID:$VERSION_ID" in
 esac
 say "host: $PRETTY_NAME"
 
-# ---- 2. Docker Engine from the bundle (offline) ----
-if ! command -v docker >/dev/null 2>&1; then
-  say "installing Docker from the bundle"
+# ---- 2. Docker Engine and zstd from the bundle (offline) ----
+# packages/ in the bundle is a dnf or apt repository (scripts/fetch-packages.sh):
+# only what is missing is installed, with the dependencies this host needs.
+PKGS=
+command -v docker >/dev/null 2>&1 || PKGS="docker-ce docker-ce-cli containerd.io docker-compose-plugin"
+command -v zstd >/dev/null 2>&1 || PKGS="$PKGS zstd"
+if [ -n "$PKGS" ]; then
+  say "installing from the bundle: $PKGS"
   if [ "$FAMILY" = rpm ]; then
-    dnf install -y --disablerepo='*' "$BUNDLE_DIR"/packages/rpm/"$EL"/*.rpm
+    REPO="$BUNDLE_DIR/packages/rpm/$EL"
+    [ -d "$REPO/repodata" ] || die "the bundle has no packages for $EL; install $PKGS and run this again"
+    # shellcheck disable=SC2086
+    dnf install -y --disablerepo='*' --repofrompath="pgforge-$EL,file://$REPO" \
+      --setopt="pgforge-$EL.gpgcheck=0" --setopt="pgforge-$EL.module_hotfixes=1" $PKGS
   else
-    dpkg -i "$BUNDLE_DIR"/packages/deb/"$ID$VERSION_ID"/*.deb || die "dpkg failed"
+    REPO="$BUNDLE_DIR/packages/deb/$ID$VERSION_ID"
+    [ -f "$REPO/Packages" ] || die "the bundle has no packages for $ID$VERSION_ID; install $PKGS and run this again"
+    echo "deb [trusted=yes] file://$REPO ./" > /run/pgforge-bundle.list
+    APT="-o Dir::Etc::sourcelist=/run/pgforge-bundle.list -o Dir::Etc::sourceparts=- -o APT::Sandbox::User=root"
+    # shellcheck disable=SC2086
+    apt-get update $APT -o APT::Get::List-Cleanup=0
+    # shellcheck disable=SC2086
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT $PKGS
   fi
-  install -d -m 0711 "$APP/docker/data"
-  install -d /etc/docker
-  [ -f /etc/docker/daemon.json ] || cat > /etc/docker/daemon.json <<JSON
+fi
+install -d -m 0711 "$APP/docker/data"
+install -d /etc/docker
+if [ ! -f /etc/docker/daemon.json ]; then
+  cat > /etc/docker/daemon.json <<JSON
 {
   "data-root": "$APP/docker/data",
   "live-restore": true,
@@ -43,8 +61,9 @@ if ! command -v docker >/dev/null 2>&1; then
   "userland-proxy": false
 }
 JSON
-  systemctl enable --now docker
+  systemctl restart docker # the deb starts it with the default data-root
 fi
+systemctl enable --now docker
 docker compose version >/dev/null 2>&1 || die "docker compose plugin is missing"
 
 # ---- 3. images ----
@@ -62,14 +81,15 @@ install -d -m 0755 "$APP/pgforge/config" "$APP/pgforge/config/catalog"
 install -d -o 1003 -g 1003 -m 0750 "$APP/registry/data" "$APP/registry/config/certs"
 install -d -o 1004 -g 1004 -m 0750 "$APP/victoriametrics/data" "$APP/vmalert/config/rules"
 install -d -o 1005 -g 1005 -m 0750 "$APP/alertmanager/data" "$APP/alertmanager/config"
-install -d -m 0755 "$APP/chrony/config"
 install -m 0644 "$BUNDLE_DIR/compat.yaml" "$APP/pgforge/config/compat.yaml"
 cp "$BUNDLE_DIR"/catalog/*.json "$APP/pgforge/config/catalog/" 2>/dev/null || true
 install -m 0640 "$BUNDLE_DIR/deploy/controller/docker-compose.yml" "$APP/pgforge/docker-compose.yml"
 [ -f "$APP/alertmanager/config/alertmanager.yml" ] || printf 'route:\n  receiver: default\nreceivers:\n  - name: default\n' > "$APP/alertmanager/config/alertmanager.yml"
-[ -f "$APP/chrony/config/chrony.conf" ] || printf 'local stratum 8\nallow all\ndriftfile /var/lib/chrony/drift\n' > "$APP/chrony/config/chrony.conf"
 VERSION=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$BUNDLE_DIR/manifest.json" | head -n1)
-printf 'PGFORGE_VERSION=%s\n' "$VERSION" > "$APP/pgforge/.env"
+# The registry gateway listens on this address: the nodes pull their images from it.
+MGMT_IP=${MGMT_IP:-$(hostname -I 2>/dev/null | awk '{print $1}')}
+[ -n "$MGMT_IP" ] || die "cannot find this server's address; run again with MGMT_IP=<cluster network address>"
+printf 'PGFORGE_VERSION=%s\nMGMT_IP=%s\n' "$VERSION" "$MGMT_IP" > "$APP/pgforge/.env"
 chmod 0600 "$APP/pgforge/.env"
 
 # ---- 5. start ----
@@ -79,8 +99,7 @@ say "starting the controller"
 # ---- 6. one-time admin token ----
 i=0
 while [ ! -s "$APP/pgforge/data/admin.token" ] && [ $i -lt 30 ]; do sleep 1; i=$((i+1)); done
-IP=$(hostname -I 2>/dev/null | awk '{print $1}')
-say "PGForge is running: https://${IP:-<controller-ip>}/"
+say "PGForge is running: https://$MGMT_IP/"
 if [ -s "$APP/pgforge/data/admin.token" ]; then
   say "one-time admin token: $(cat "$APP/pgforge/data/admin.token")"
 fi
