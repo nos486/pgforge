@@ -400,7 +400,16 @@ func (u *Upgrade) clearAside(major int) error {
 	} else if err != nil {
 		return err
 	}
-	return os.Rename(old, old+"."+time.Now().UTC().Format("20060102T150405.000"))
+	// Two copies set aside within the same millisecond must not collide.
+	dated := old + "." + time.Now().UTC().Format("20060102T150405.000")
+	for i, name := 2, dated; ; i++ {
+		if _, err := os.Lstat(name); errors.Is(err, fs.ErrNotExist) {
+			return os.Rename(old, name)
+		} else if err != nil {
+			return err
+		}
+		name = dated + "-" + strconv.Itoa(i)
+	}
 }
 
 var oldWALRE = regexp.MustCompile(`^([0-9A-F]{24}(\.partial|\.[0-9A-F]{8}\.backup)?|[0-9A-F]{8}\.history)$`)
