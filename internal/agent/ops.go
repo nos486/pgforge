@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -111,6 +112,34 @@ func (o *Ops) ComposeUp(ctx context.Context, r ComposeRequest) (string, error) {
 		return out, err
 	}
 	return out, o.settled(ctx, r.Project)
+}
+
+var recreateRE = regexp.MustCompile(`Container (\S+)\s+Recreate`)
+
+// ComposeRecreates lists the containers that "docker compose up -d" would
+// replace now, because the compose file, its .env or the image changed.
+// Nothing is touched.
+func (o *Ops) ComposeRecreates(ctx context.Context, project string) ([]string, error) {
+	if !ManagedProject(project) {
+		return nil, fmt.Errorf("project %q is not managed by PGForge", project)
+	}
+	args := composeArgs(project, "up", "-d", "--remove-orphans")
+	args = append([]string{args[0], "--dry-run"}, args[1:]...)
+	// Compose reports its steps on stderr.
+	out, err := o.X.Exec(ctx, "sh", append([]string{"-c", `exec docker "$@" 2>&1`, "sh"}, args...)...)
+	if err != nil {
+		return nil, fmt.Errorf("%w %s", err, strings.TrimSpace(out))
+	}
+	if !strings.Contains(out, "Container ") {
+		return nil, fmt.Errorf("unexpected output of docker compose --dry-run: %q", strings.TrimSpace(out))
+	}
+	names := []string{}
+	for _, m := range recreateRE.FindAllStringSubmatch(out, -1) {
+		if !slices.Contains(names, m[1]) {
+			names = append(names, m[1])
+		}
+	}
+	return names, nil
 }
 
 // How long a container must have been up to count as started, and how long

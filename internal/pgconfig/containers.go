@@ -27,6 +27,15 @@ func (e *Executor) writeContainers(ctx context.Context, c *spec.Cluster) error {
 			e.emit("container", name, orchestrator.Failed, err.Error())
 			return err
 		}
+		if e.recreated == name { // a revert: the container that did not come back is replaced too
+			if err := e.Nodes[name].ComposeUp(ctx, "postgres", false); err != nil {
+				e.emit("container", name, orchestrator.Failed, err.Error())
+				return err
+			}
+			e.recreated = ""
+			e.emit("container", name, orchestrator.OK, fmt.Sprintf("replaced, with shared memory of %d MB", s.Shm()))
+			continue
+		}
 		e.emit("container", name, orchestrator.OK, fmt.Sprintf("shared memory of %d MB written; used after the rolling restart", s.Shm()))
 	}
 	return nil
@@ -57,5 +66,6 @@ func (e *Executor) recreate(ctx context.Context, s spec.Server) error {
 	if err := e.writeFile(ctx, e.Cluster, s, postgresCompose); err != nil {
 		return err
 	}
+	e.recreated = s.Name
 	return e.Nodes[s.Name].ComposeUp(ctx, "postgres", false)
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nos486/pgforge/internal/orchestrator"
+	"github.com/nos486/pgforge/internal/patroni"
 )
 
 // Switchover hands the primary role to candidate ("" picks the best healthy
@@ -43,7 +44,7 @@ func (e *Executor) Switchover(ctx context.Context, candidate string) (string, er
 	}
 	ls, _ := e.server(leader.Name)
 	e.emit("switchover", candidate, orchestrator.Started, "from "+leader.Name)
-	if err := e.Patroni.Switchover(ctx, e.base(ls), leader.Name, candidate); err != nil {
+	if err := e.switchover(ctx, ls, candidate); err != nil {
 		e.emit("switchover", candidate, orchestrator.Failed, err.Error())
 		return "", err
 	}
@@ -78,7 +79,8 @@ func (e *Executor) RestartMember(ctx context.Context, name string) error {
 		detail = "primary restarts in place: short outage"
 	}
 	e.emit("restart", name, orchestrator.Started, detail)
-	if err := e.Patroni.Restart(ctx, e.base(s), false); err != nil {
+	err = e.patroniRestart(ctx, s, false)
+	if err != nil && !patroni.Unknown(err) {
 		e.emit("restart", name, orchestrator.Failed, err.Error())
 		return err
 	}

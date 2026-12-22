@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -568,6 +569,13 @@ func (r *Rollout) postgres(ctx context.Context, changed map[string]map[string]bo
 		order = append(order, p)
 	}
 	for _, s := range order {
+		if existing && s.Name == primary {
+			p, err := r.handOver(ctx, s, changed[s.Name])
+			if err != nil {
+				return primary, err
+			}
+			primary = p
+		}
 		r.emit("postgres", s.Name, Started, "")
 		if err := r.Nodes[s.Name].ComposeUp(ctx, "postgres", false); err != nil {
 			r.emit("postgres", s.Name, Failed, err.Error())
@@ -595,6 +603,54 @@ func (r *Rollout) postgres(ctx context.Context, changed map[string]map[string]bo
 		r.emit("postgres", s.Name, OK, detail)
 	}
 	return primary, nil
+}
+
+// recreatesNode is an agent that can say what a compose up would replace.
+type recreatesNode interface {
+	ComposeRecreates(ctx context.Context, project string) ([]string, error)
+}
+
+// newContainer reports whether compose up replaces the PostgreSQL container of s.
+func (r *Rollout) newContainer(ctx context.Context, s spec.Server, changed map[string]bool) bool {
+	if n, ok := r.Nodes[s.Name].(recreatesNode); ok {
+		if l, err := n.ComposeRecreates(ctx, "postgres"); err == nil {
+			return slices.Contains(l, "postgres")
+		}
+	}
+	// An older agent: judge by the files and the shared memory in use.
+	if changed[composePath("postgres")] || changed["/app/postgres/.env"] {
+		return true
+	}
+	f, err := r.Nodes[s.Name].Facts(ctx)
+	return err == nil && f.PostgresShmMB > 0 && f.PostgresShmMB != s.Shm()
+}
+
+// handOver moves the primary role away from s when its container is about to
+// be replaced. Replacing it in place stops the primary, and the rollout then
+// waits for a primary that is somewhere else. It returns the primary.
+func (r *Rollout) handOver(ctx context.Context, s spec.Server, changed map[string]bool) (string, error) {
+	if !r.newContainer(ctx, s, changed) {
+		return s.Name, nil
+	}
+	others := slices.ContainsFunc(r.Cluster.With(spec.RoleDB), func(o spec.Server) bool { return o.Name != s.Name && o.Promotable() })
+	if !others || r.Patroni == nil {
+		r.emit("postgres", s.Name, Started, "a new container for the primary, with no other server that may take over: short outage")
+		return s.Name, nil
+	}
+	m := &Membership{Rollout: r, Before: r.Cluster}
+	m.cur = r.Cluster
+	cl, base, err := m.patroniCluster(ctx, r.Cluster, "")
+	if err != nil {
+		r.emit("switchover", s.Name, Failed, err.Error())
+		return s.Name, err
+	}
+	if err := m.switchAway(ctx, cl, base, s.Name); err != nil {
+		return s.Name, fmt.Errorf("the primary needs a new container and was left as it is: %w", err)
+	}
+	if p := r.currentPrimary(ctx); p != "" {
+		return p, nil
+	}
+	return s.Name, errors.New("no primary after the switchover")
 }
 
 // repo2 starts MinIO (backup.repo2.type minio) and makes sure repo2's

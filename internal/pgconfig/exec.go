@@ -32,7 +32,7 @@ func (o *Options) defaults() {
 		o.ConvergeTimeout = 60 * time.Second
 	}
 	if o.RestartTimeout <= 0 {
-		o.RestartTimeout = 5 * time.Minute
+		o.RestartTimeout = 15 * time.Minute // shutdown checkpoint and start with large shared_buffers
 	}
 	if o.PollInterval <= 0 {
 		o.PollInterval = 2 * time.Second
@@ -59,6 +59,7 @@ type Executor struct {
 	Emit     func(stage, node string, st orchestrator.Status, detail string)
 
 	poolsDone map[string]bool // servers whose pgbouncer.ini was written
+	recreated string          // server whose new PostgreSQL container is not healthy yet
 }
 
 func (e *Executor) emit(stage, node string, st orchestrator.Status, detail string) {
