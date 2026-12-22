@@ -121,6 +121,7 @@ func (m *Monitor) fast(ctx context.Context, p *promText) {
 	}
 	if j.Postgres {
 		m.postgres(ctx, p)
+		m.sessions(ctx, p)
 	}
 	p.gauge("pgforge_monitor_collected_timestamp_seconds", "When the agent last finished a collection.", float64(time.Now().Unix()), "part", "fast")
 }
@@ -139,6 +140,7 @@ func (m *Monitor) slow(ctx context.Context, p *promText) {
 	}
 	if j.Postgres {
 		m.databases(ctx, p)
+		m.clients(ctx, p)
 	}
 	p.gauge("pgforge_monitor_collected_timestamp_seconds", "When the agent last finished a collection.", float64(time.Now().Unix()), "part", "slow")
 }

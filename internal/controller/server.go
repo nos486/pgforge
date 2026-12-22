@@ -74,15 +74,19 @@ type Server struct {
 	// RegistryDataDir is the registry storage directory, for disk usage.
 	RegistryDataDir string
 
-	jobs      jobs
-	registry  registryState
-	drift     driftCache
-	probes    probeCache
-	pitr      pitrRequests
-	vault     vaultState
-	drills    drillRuns
+	// MonitoringURLs are VictoriaMetrics and vmalert on this host.
+	MonitoringURLs MonitoringURLs
+
+	jobs     jobs
+	registry registryState
+	drift    driftCache
+	probes   probeCache
+	pitr     pitrRequests
+	vault    vaultState
+	drills   drillRuns
+	gitops   gitopsState
+
 	readiness readinessCache
-	gitops    gitopsState
 
 	api      *http.ServeMux // the API routes, for replaying approved requests
 	authMu   sync.Mutex
@@ -169,6 +173,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/clusters/{name}/wal", s.getWAL)
 	api.HandleFunc("GET /api/v1/clusters/{name}/diskguard", s.getDiskGuard)
 	api.HandleFunc("GET /api/v1/clusters/{name}/metrics", s.getMetrics)
+	api.HandleFunc("GET /api/v1/clusters/{name}/prometheus/{path...}", s.getPrometheus)
+	api.HandleFunc("GET /api/v1/clusters/{name}/alerts", s.getClusterAlerts)
+	api.HandleFunc("GET /api/v1/alerts", s.getAlerts)
 	api.HandleFunc("GET /api/v1/clusters/{name}/correlation", s.getCorrelation)
 	api.HandleFunc("GET /api/v1/clusters/{name}/correlation/{job}", s.getCorrelationOne)
 	api.HandleFunc("GET /api/v1/clusters/{name}/secrets", s.getSecrets)
