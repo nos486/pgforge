@@ -134,7 +134,11 @@ var featureDocs = map[string]routeDoc{
 		Desc: "Quick operations answer when done; vacuum, analyze and index work answer 202 with a job.", In: agent.TableOp{}, Reason: true},
 	"POST /api/v1/clusters/{name}/browser/compression": {Tag: "browser", Summary: "Compress or decompress a hypertable chunk by chunk, with a disk space check before each chunk",
 		In: BrowserCompressionRequest{}, Reason: true, Job: true},
-	"POST /api/v1/clusters/{name}/browser/jobs/{job}/stop": {Tag: "browser", Summary: "Stop a compression job after the chunk it works on"},
+	"POST /api/v1/clusters/{name}/browser/convert/plan": {Tag: "browser", Summary: "Preview turning a table into a TimescaleDB hypertable, or back: what stops it, the space it needs and what changes for applications",
+		In: agent.ConvertRequest{}, Out: agent.ConvertPlan{}},
+	"POST /api/v1/clusters/{name}/browser/convert": {Tag: "browser", Summary: "Turn a table into a hypertable, or back, while applications keep using it",
+		Desc: "The rows are copied to a second table in time ranges, changes made meanwhile are repeated, and the tables are exchanged under a short lock. The old copy is kept. A stopped or failed conversion is continued or cancelled with `action`.", In: ConvertBody{}, Reason: true, Job: true},
+	"POST /api/v1/clusters/{name}/browser/jobs/{job}/stop": {Tag: "browser", Summary: "Stop a compression or conversion job after the part it works on"},
 
 	// DR site.
 	"GET /api/v1/clusters/{name}/dr":       {Tag: "dr", Summary: "DR state of a primary or standby cluster: role, lag, last sync and drills"},

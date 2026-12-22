@@ -127,6 +127,8 @@ func (s *Server) browserRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/v1/clusters/{name}/browser/edit", s.browseEdit)
 	api.HandleFunc("POST /api/v1/clusters/{name}/browser/table", s.browseTableOp)
 	api.HandleFunc("POST /api/v1/clusters/{name}/browser/compression", s.browseCompression)
+	api.HandleFunc("POST /api/v1/clusters/{name}/browser/convert/plan", s.browseConvertPlan)
+	api.HandleFunc("POST /api/v1/clusters/{name}/browser/convert", s.browseConvert)
 	api.HandleFunc("POST /api/v1/clusters/{name}/browser/jobs/{job}/stop", s.browseStop)
 }
 
@@ -463,7 +465,7 @@ func (s *Server) browseEdit(w http.ResponseWriter, r *http.Request) {
 }
 
 // longTableOps run as jobs; the others finish within the lock timeout.
-var longTableOps = map[string]bool{"analyze": true, "vacuum": true, "create_index": true, "drop_index": true, "reindex": true}
+var longTableOps = map[string]bool{"analyze": true, "vacuum": true, "create_index": true, "drop_index": true, "reindex": true, "drop_old": true}
 
 // waitTableOp runs an operation on the primary and waits for its end.
 func (t *browserTarget) waitTableOp(ctx context.Context, op agent.TableOp) error {
@@ -471,11 +473,18 @@ func (t *browserTarget) waitTableOp(ctx context.Context, op agent.TableOp) error
 	if err != nil {
 		return err
 	}
-	run, err := n.StartTableOp(ctx, op)
+	_, err = t.wait(ctx, n, func() (*agent.TableOpRun, error) { return n.StartTableOp(ctx, op) })
+	return err
+}
+
+// wait starts work on the primary, follows it to its end and returns what it
+// printed.
+func (t *browserTarget) wait(ctx context.Context, n browserNode, start func() (*agent.TableOpRun, error)) (string, error) {
+	run, err := start()
 	for fails := 0; err == nil && run.Running; {
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("still running on %s: %w", t.primary, ctx.Err())
+			return "", fmt.Errorf("still running on %s: %w", t.primary, ctx.Err())
 		case <-time.After(2 * time.Second):
 		}
 		next, perr := n.TableOpRun(ctx, run.ID)
@@ -489,12 +498,12 @@ func (t *browserTarget) waitTableOp(ctx context.Context, op agent.TableOp) error
 		}
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	if run.Error != "" {
-		return errors.New(run.Error)
+		return "", errors.New(run.Error)
 	}
-	return nil
+	return run.Output, nil
 }
 
 func (s *Server) tableSlot(c, db, schema, table string) string {

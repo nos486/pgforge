@@ -29,6 +29,7 @@ type browseDB struct {
 	avail  uint64
 	chunks []browserChunk
 	busy   int // chunk operations to fail with a lock timeout
+	conv   convertDB
 }
 
 func (d *browseDB) log(s string) {

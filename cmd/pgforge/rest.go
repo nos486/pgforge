@@ -107,6 +107,8 @@ var restCmds = []restCmd{
 	{Use: "browser edit", Route: "POST /api/v1/clusters/{name}/browser/edit"},
 	{Use: "browser table-op", Route: "POST /api/v1/clusters/{name}/browser/table"},
 	{Use: "browser compression", Route: "POST /api/v1/clusters/{name}/browser/compression"},
+	{Use: "browser convert-plan", Route: "POST /api/v1/clusters/{name}/browser/convert/plan"},
+	{Use: "browser convert", Route: "POST /api/v1/clusters/{name}/browser/convert"},
 	{Use: "browser stop", Route: "POST /api/v1/clusters/{name}/browser/jobs/{job}/stop"},
 	{Use: "timescale lifetime-preview", Route: "POST /api/v1/clusters/{name}/timescale/lifetime/preview"},
 	{Use: "timescale lifetime", Route: "POST /api/v1/clusters/{name}/timescale/lifetime"},

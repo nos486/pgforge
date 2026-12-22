@@ -591,6 +591,11 @@ func (s *Server) browserRoutes(mux *http.ServeMux) {
 		s.Log.Info("table operation", "op", q.Op, "db", q.Database, "table", q.Schema+"."+q.Table)
 		return s.Ops.StartTableOp(ctx, q)
 	})
+	handle(mux, "POST /v1/browser/convert/plan", s, func(ctx context.Context, q ConvertRequest) (any, error) { return s.Ops.ConvertPlan(ctx, q) })
+	handle(mux, "POST /v1/browser/convert/step", s, func(ctx context.Context, q ConvertRequest) (any, error) {
+		s.Log.Info("table conversion", "step", q.Step, "db", q.Database, "table", q.Schema+"."+q.Table)
+		return s.Ops.StartConvertStep(ctx, q)
+	})
 	mux.HandleFunc("GET /v1/browser/op/{id}", func(w http.ResponseWriter, r *http.Request) {
 		out, err := s.Ops.TableOpRun(r.PathValue("id"))
 		s.reply(w, r, "", out, err)
@@ -649,6 +654,18 @@ func (c *Client) Edit(ctx context.Context, q BrowseEdit) (int, error) {
 func (c *Client) StartTableOp(ctx context.Context, op TableOp) (*TableOpRun, error) {
 	var out TableOpRun
 	return &out, c.do(ctx, http.MethodPost, "/v1/browser/op", op, &out)
+}
+
+// ConvertPlan previews turning a table into a hypertable, or back.
+func (c *Client) ConvertPlan(ctx context.Context, r ConvertRequest) (*ConvertPlan, error) {
+	var out ConvertPlan
+	return &out, c.do(ctx, http.MethodPost, "/v1/browser/convert/plan", r, &out)
+}
+
+// StartConvertStep starts one step of a conversion; TableOpRun follows it.
+func (c *Client) StartConvertStep(ctx context.Context, r ConvertRequest) (*TableOpRun, error) {
+	var out TableOpRun
+	return &out, c.do(ctx, http.MethodPost, "/v1/browser/convert/step", r, &out)
 }
 
 // TableOpRun reads the state of a table operation.
