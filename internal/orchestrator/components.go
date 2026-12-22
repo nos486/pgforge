@@ -404,6 +404,8 @@ func PgRWUp(csvBody []byte) bool {
 	}
 }
 
+// pgRWUp reports whether HAProxy on s has a primary for pg_rw. A DR standby
+// site has none by design, so there it is enough that HAProxy answers.
 func (r *Rollout) pgRWUp(ctx context.Context, s spec.Server) bool {
 	url := fmt.Sprintf("https://%s:%d/stats;csv", s.IP, r.Cluster.Network.Ports.HAStats)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -417,7 +419,7 @@ func (r *Rollout) pgRWUp(ctx context.Context, s spec.Server) bool {
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	return resp.StatusCode == http.StatusOK && PgRWUp(body)
+	return resp.StatusCode == http.StatusOK && (r.Cluster.IsStandbyCluster() || PgRWUp(body))
 }
 
 // loadBalancers starts HAProxy and keepalived one LB at a time, the VIP
@@ -457,7 +459,11 @@ func (r *Rollout) loadBalancers(ctx context.Context, changed map[string]map[stri
 				if err := r.waitRW(ctx, s); err != nil {
 					return r.revertHAProxy(ctx, s, all[i+1:], err)
 				}
-				detail += ", pg_rw has a server UP"
+				if r.Cluster.IsStandbyCluster() {
+					detail += ", DR standby site: pg_rw stays without a server"
+				} else {
+					detail += ", pg_rw has a server UP"
+				}
 			}
 		}
 		if err := n.ComposeUp(ctx, "keepalived", false); err != nil {
