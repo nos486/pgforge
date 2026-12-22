@@ -318,7 +318,8 @@ runbooks, read `pgbackrest-repo-<cluster>` for the `pgbackrest` container of suc
 ### One address for the databases of several clusters (optional)
 
 The shared address sends each database to its own cluster by name. It is off by default and only
-useful with two or more clusters. See [docs/shared-address.md](docs/shared-address.md).
+useful with two or more clusters. A database can move to another cluster behind it while the
+application works; its queries wait for some seconds at the switch. See [docs/shared-address.md](docs/shared-address.md).
 
 ### Backups of tables and databases (optional)
 

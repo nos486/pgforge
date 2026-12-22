@@ -30,6 +30,48 @@ address in your applications.
 
 `GET` and `PUT /api/v1/clusters/{name}/entry` do the same, and `pgforge shared-address`.
 
+## Move a database to another cluster
+
+**Write distribution**, **Shared address**, **Move a database**. All applications of the database
+must use the shared address before the switch.
+
+1. **Check** changes nothing. It compares versions, extensions, disk space and users, and says what
+   makes the pause long. Blockers must be solved first.
+2. **Start copy** applies both clusters: the old one lets the database servers of the new one read
+   (`network.move_readers`, role `pgforge_move`), the new one lets the shared address in. It creates
+   the database's users with the same passwords, and starts the copy, which works like a
+   [migration](migration.md). The application works on the old cluster as before. With
+   `wal_level = logical` on the old cluster, plain tables from 64 MB that change and have a primary
+   key stay in sync through logical replication; otherwise they are copied again in the pause.
+3. **Switch**, at a quiet moment. New queries wait in the shared address and open transactions
+   finish. The old database is closed for writes, the last changes are copied and compared, and the
+   route changes. Then the waiting queries go on at the new cluster. Clients stay connected, except
+   with session pooling, where they connect again.
+4. The old copy refuses connections and stays until you press **Drop the old copy**. Take a full
+   backup of the new cluster first.
+
+If a transaction stays open too long, the pause gets longer than the limit, something still uses
+the old database directly, or the comparison finds a difference, the switch is taken back and the
+application goes on at the old cluster. After the route has changed a move only goes forward,
+because the application may have written to the new cluster. To go back then, drop the old copy and
+move the database in the other direction. When the controller restarts in the middle, it finishes the
+switch or takes it back by itself.
+
+What to know:
+
+- The pause must be shorter than the longest wait of the shared address (default 120 seconds),
+  because a query that waits longer fails. Once every row is copied, the switch may take up to five
+  minutes more, for triggers, foreign keys and materialized views, rather than throw the copy away.
+- One database moves at a time. Do not change its schema during the copy.
+- A user that exists on the new cluster with another password stops the move.
+- The [limits of the copy](migration.md#what-to-know) apply: large objects, publications and your
+  own TimescaleDB jobs do not move. The page lists what is left to do by hand.
+- Backup schedules of single tables or of the database stay with the old cluster. Set them up on the
+  new one.
+- PostgreSQL major upgrades refuse a cluster that has a locked old copy. Drop it first.
+
+`GET` and `POST /api/v1/clusters/{name}/moves` do the same, and `pgforge move`.
+
 ## Limits
 
 - Writes and reads on the primary only. Reads from replicas use the read-only port of the cluster.
