@@ -2,14 +2,33 @@
 scrape_config_files:
   - /config/scrape.d/*.yml
 
-# The controller's own metrics (configuration drift per cluster). The panel
+# The controller's own metrics (configuration drift, jobs). The panel
 # certificate is issued by the same internal CA for 127.0.0.1.
 scrape_configs:
   - job_name: pgforge-controller
-    scrape_interval: 60s
+    scrape_interval: 15s
     scheme: https
     honor_labels: true
     tls_config:
       ca_file: /config/certs/ca.crt
     static_configs:
       - targets: ["127.0.0.1:443"]
+
+  # The monitoring services watch each other.
+{{- range $job, $port := monitoringPorts }}
+  - job_name: {{ $job }}
+    scrape_interval: 15s
+    static_configs:
+      - targets: ["127.0.0.1:{{ $port }}"]
+{{- end }}
+{{- if .LokiClusters }}
+  - job_name: loki
+    scrape_interval: 15s
+    scheme: https
+    tls_config:
+      ca_file: /config/certs/ca.crt
+      cert_file: /config/certs/scrape.crt
+      key_file: /config/certs/scrape.key
+    static_configs:
+      - targets: ["{{ .Ctrl.IP }}:{{ .LokiPort }}"]
+{{- end }}
