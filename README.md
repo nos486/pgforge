@@ -61,6 +61,10 @@ bin/pgforge restore -data /app/pgforge/data -key recovery.key pgforge-controller
 bin/pgforge adopt -hosts 10.10.0.11 -ssh-key ~/.ssh/id_ed25519 -reason "controller lost" -dry-run
 ```
 
+### First cluster from the panel
+
+Open the panel, choose **Add a cluster**, list the server addresses (including the server the panel runs on) and give an SSH login. PGForge looks at every server, proposes what runs where (database, leader vote, load balancers, backups) with settings sized for the machines, and after one review prepares the servers and installs the cluster with live progress. A failed step is fixed and continued with **Try again**. The SSH login is used for that setup only and is never stored. The ten-step wizard remains for every detail (**Change the details**), and `pgforge bootstrap` does the same from the command line.
+
 ## Controller API
 
 Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer <value>`: a login session (`pgfs_...`), an API token (`pgft_...`) or the bootstrap admin token printed at the first start (break-glass; it can be turned off once named admin users exist).

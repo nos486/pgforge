@@ -136,6 +136,15 @@ body.simple [data-detail] { display: none !important; }
 body.nohelp .help { display: none; }
 .topbar .pf-range button.on, #helpBtn.on { background: var(--side); color: #fff; border-color: var(--side); }
 
+.empty { text-align: center; padding: 2.2rem 1rem; }
+.empty p { color: var(--muted); max-width: 52ch; margin: .4rem auto 1rem; }
+a.filebtn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+a.filebtn:hover { text-decoration: none; }
+main.setup { max-width: 980px; }
+main.setup .grid { max-width: 760px; margin-bottom: 1rem; }
+main.setup .grid textarea { min-height: 0; }
+main.setup .steps li { cursor: default; }
+
 /* Shared monitoring parts (kit.js). */
 .pf-status { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; }
 .pf-status::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--unk); }

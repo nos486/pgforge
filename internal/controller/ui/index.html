@@ -48,7 +48,8 @@
       <div class="cap">Admin</div>
       <a href="#/users" data-nav="f:users">Users and access</a>
       <a href="#/account" data-nav="f:account">My account</a>
-      <a href="wizard.html">New cluster wizard</a>
+      <a href="setup.html" data-need="admin">Add a cluster</a>
+      <a href="wizard.html" data-detail data-need="admin">Detailed cluster wizard</a>
     </nav>
 
     <nav id="navCluster" aria-label="Cluster" hidden>
@@ -100,9 +101,15 @@
         <span id="ovSummary" class="row"></span>
         <span class="spacer"></span>
         <span id="ovAt" class="muted"></span>
+        <a href="setup.html" class="filebtn" data-need="admin">Add a cluster</a>
         <button id="ovRefresh" title="Read health and alerts from every cluster again">Refresh</button>
       </div>
       <p class="help">Every cluster this controller manages. The list on top shows what needs a person, worst first. Open a cluster to work on it.</p>
+      <div id="ovEmpty" class="empty" hidden>
+        <h3>No cluster yet</h3>
+        <p>Name a few servers and PGForge checks them, proposes what runs where and installs everything after one review.</p>
+        <a href="setup.html" class="filebtn primary" data-need="admin">Set up the first cluster</a>
+      </div>
       <div id="ovAttention" hidden></div>
       <table id="ovClusters">
         <thead><tr><th>Cluster</th><th>Health</th><th>PostgreSQL</th><th>Version</th><th>Drift</th><th>Alerts</th><th>Jobs</th><th>Shared templates</th></tr></thead>
