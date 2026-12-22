@@ -126,7 +126,7 @@ table inet pgforge {
     # Registry consumers outside the clusters (pull with a consumer token).
     tcp dport {{ .P.Registry }} ip saddr @registry_consumers accept
 {{- end }}
-{{- if .C.Monitoring.Loki.Enabled }}
+{{- if .LokiClusters }}
     # Optional central logs: Alloy on every node pushes to Loki (TLS, client certificate).
 {{- range $set := .NodeSets }}
     tcp dport {{ $.LokiPort }} ip saddr @{{ $set }} accept

@@ -105,6 +105,9 @@ type data struct {
 	// Others are the servers of the other clusters of this controller, set
 	// for the controller server only.
 	Others []string
+	// Sharing are all clusters of this controller, C included, by name. It
+	// is C alone on the other servers and when a cluster is rendered alone.
+	Sharing []*spec.Cluster
 }
 
 // SameController returns the other clusters that name the same controller
@@ -114,6 +117,7 @@ var SameController func(c *spec.Cluster) []*spec.Cluster
 
 // addOthers opens the controller server for the clusters it also serves.
 func (d *data) addOthers() {
+	d.Sharing = []*spec.Cluster{d.C}
 	if SameController == nil || !d.S.Has(spec.RoleController) {
 		return
 	}
@@ -128,6 +132,7 @@ func (d *data) addOthers() {
 		*l = out
 	}
 	for _, o := range SameController(d.C) {
+		d.Sharing = append(d.Sharing, o)
 		for _, s := range o.Servers {
 			if s.IP != d.S.IP {
 				merge(&d.Others, []string{s.IP})
@@ -137,6 +142,8 @@ func (d *data) addOthers() {
 		merge(&c.Network.RegistryConsumerNets, o.Network.RegistryConsumerNets)
 		merge(&c.Network.StandbyControllers, o.Network.StandbyControllers)
 	}
+	// By name, so that every cluster renders the same shared files.
+	slices.SortFunc(d.Sharing, func(a, b *spec.Cluster) int { return strings.Compare(a.Name, b.Name) })
 	d.C = &c
 }
 
@@ -172,6 +179,8 @@ func (d data) Image(ref string) string { return d.C.Images.Registry + "/" + ref 
 
 var funcs = template.FuncMap{
 	"secret": Secret,
+	// one wraps a cluster for templates that take a list.
+	"one":    func(c *spec.Cluster) []*spec.Cluster { return []*spec.Cluster{c} },
 	"inc":    func(i int) int { return i + 1 },
 	"join":   func(s []string) string { return strings.Join(s, ", ") },
 	"joinsp": func(s []string) string { return strings.Join(s, " ") },

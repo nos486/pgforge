@@ -3,6 +3,7 @@ package render
 import (
 	"bytes"
 	"fmt"
+	"slices"
 
 	"github.com/nos486/pgforge/internal/spec"
 )
@@ -13,10 +14,26 @@ const UIDLoki = 10001
 // lokiData adds what the Loki and Alloy templates need to data.
 type lokiData struct {
 	data
+	// Clusters are the clusters of this controller that ship logs, by name.
+	Clusters []*spec.Cluster
+	// Label is the cluster label of this server's logs.
+	Label          string
 	ConfigSHA      string
 	LogDirs        []string
 	RetentionHours int
+	RateMB         int
 	BurstMB        int
+}
+
+// LokiClusters are the clusters of this controller that ship logs.
+func (d data) LokiClusters() []*spec.Cluster {
+	var out []*spec.Cluster
+	for _, c := range d.Sharing {
+		if c.Monitoring.Loki.Enabled {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // LogDirs are the log directories of a server's roles that Alloy reads
@@ -58,16 +75,34 @@ func executeAny(name string, d any) ([]byte, error) {
 
 // lokiFiles renders Loki on the controller and Alloy on every server when
 // monitoring.loki is enabled. Each compose file carries the hash of its
-// configuration, so a configuration change recreates the container.
+// configuration, so a configuration change recreates the container. The
+// controller has one Loki and one Alloy for all its clusters: the ingestion
+// budgets add up, each cluster keeps its own retention, and the controller's
+// own logs carry the first cluster's name.
 func lokiFiles(d data) ([]File, error) {
-	l := d.C.Monitoring.Loki
-	if !l.Enabled {
+	if !d.C.Monitoring.Loki.Enabled {
 		return nil, nil
 	}
 	if d.Ctrl.IP == "" {
 		return nil, fmt.Errorf("render: monitoring.loki needs a controller server")
 	}
-	ld := lokiData{data: d, LogDirs: LogDirs(d.S), RetentionHours: 24 * l.RetentionDays, BurstMB: 2 * l.IngestionRateMB}
+	ld := lokiData{data: d, Clusters: d.LokiClusters()}
+	ld.Label = ld.Clusters[0].Name
+	for _, c := range ld.Clusters {
+		ld.RetentionHours = max(ld.RetentionHours, 24*c.Monitoring.Loki.RetentionDays)
+		ld.RateMB += c.Monitoring.Loki.IngestionRateMB
+		for _, s := range c.Servers {
+			if s.IP != d.S.IP {
+				continue
+			}
+			for _, dir := range LogDirs(s) {
+				if !slices.Contains(ld.LogDirs, dir) {
+					ld.LogDirs = append(ld.LogDirs, dir)
+				}
+			}
+		}
+	}
+	ld.BurstMB = 2 * ld.RateMB
 	var out []File
 	pair := func(dir, conf, confTmpl, composeTmpl string, uid int) error {
 		c, err := executeAny(confTmpl, ld)

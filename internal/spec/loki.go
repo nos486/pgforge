@@ -16,6 +16,9 @@ type LokiSettings struct {
 	IngestionRateMB int `yaml:"ingestion_rate_mb,omitempty" json:"ingestion_rate_mb,omitempty"`
 }
 
+// RetentionHours is the retention in the unit Loki reads.
+func (l LokiSettings) RetentionHours() int { return 24 * l.RetentionDays }
+
 func (c *Cluster) lokiDefaults() {
 	l := &c.Monitoring.Loki
 	if !l.Enabled {

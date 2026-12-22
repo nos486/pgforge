@@ -232,6 +232,12 @@ type Monitoring struct {
 	Loki LokiSettings `yaml:"loki,omitempty" json:"loki,omitzero"`
 }
 
+// SendsEmail reports whether the e-mail settings are complete. Alertmanager
+// refuses its whole configuration, for every cluster, over one half-set receiver.
+func (m Monitoring) SendsEmail() bool {
+	return len(m.EmailTo) > 0 && m.SMTPSmarthost != "" && m.SMTPFrom != ""
+}
+
 // Cluster is the full desired state of one PGForge-managed cluster.
 type Cluster struct {
 	Name             string            `yaml:"name" json:"name"`
@@ -868,6 +874,9 @@ func (c *Cluster) Validate() []Finding {
 				add(Blocker, "db_role_settings", "%s: invalid parameter name %q", d.Scope(), k)
 			}
 		}
+	}
+	if m := c.Monitoring; len(m.EmailTo) > 0 && !m.SendsEmail() {
+		fs = append(fs, Finding{Warning, "monitoring", "email_to needs smtp_smarthost and smtp_from; without them no alert e-mail is sent"})
 	}
 	fs = append(fs, c.validateLoki()...)
 	fs = append(fs, c.validateDR()...)

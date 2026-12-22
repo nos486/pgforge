@@ -211,6 +211,10 @@ bin/pgforge serve ... \
 - Every record carries `id`, `hash` and `prev_hash`, so the chain can be checked on the SIEM side. An entry that does not follow the previous one shipped is still sent, marked `chain="broken"`, and logged as an error.
 - `/metrics` exposes `pgforge_audit_export_lag_entries`, `pgforge_audit_export_failures`, `pgforge_audit_export_last_shipped_timestamp_seconds` and `pgforge_audit_export_chain_broken_entry` per sink.
 
+### Alert receivers
+
+`monitoring.webhook_url` and `monitoring.email_to` (with `smtp_smarthost` and `smtp_from`) are set per cluster. Clusters that share a controller share its Alertmanager: the file is rendered from all of them, and each cluster's alerts go only to its own receivers.
+
 ### Central logs with Loki (optional)
 
 Off by default. With
@@ -222,7 +226,7 @@ monitoring:
 
 Apply renders and starts:
 
-- On the controller server, `/app/loki` (`loki` compose project): single-binary Loki with local storage in the `loki-data` volume, listening on the controller's IP, port 3100, with TLS and a required client certificate. Retention runs in the compactor; `ingestion_rate_mb` caps a log storm before it fills the disk. nftables opens 3100 to the cluster's servers only.
+- On the controller server, `/app/loki` (`loki` compose project): single-binary Loki with local storage in the `loki-data` volume, listening on the controller's IP, port 3100, with TLS and a required client certificate. Retention runs in the compactor; `ingestion_rate_mb` caps a log storm before it fills the disk. The firewall opens 3100 to the servers of this controller's clusters only. Clusters that share a controller share this Loki: their ingestion budgets add up and each keeps its own `retention_days`.
 - On every server, `/app/alloy` (`alloy` compose project): Grafana Alloy tails the role's `/app/*/logs` directories and the containers' json-file logs (read-only mounts, `DAC_READ_SEARCH` only) and pushes to Loki with a `log-shipper` client certificate. Labels: `cluster`, `host`, `component` (the `/app` directory, or `docker` with `container_id`), `filename`, and `level` for PostgreSQL.
 
 Each compose file carries a hash of its configuration, so a configuration change recreates the container. Turning Loki off again stops rendering the files but leaves the containers running until they are removed by hand. Query Loki with any client that presents a certificate from the internal CA (for example Grafana).
