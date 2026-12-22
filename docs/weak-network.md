@@ -35,6 +35,8 @@ limit, plus `max_wal_size`. They are not added up, because they keep the same WA
 
 - Deleting tens of GB of WAL takes seconds to a minute, and what is written meanwhile also
   comes on top. The panel warns when less than 10% of the disk would stay free at the limit.
+- While the repository is unreachable, pgBackRest checks its limit only when an attempt starts,
+  and an attempt takes 20 seconds to give up. Up to 40 seconds of WAL can come on top.
 - The limit is per cluster; PostgreSQL has no limit per replica. Two absent replicas do not
   double it.
 - Replicas that can become primary keep the same WAL for each other, so **every** such server
