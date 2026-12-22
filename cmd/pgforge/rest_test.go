@@ -155,7 +155,7 @@ func TestCLIAgainstController(t *testing.T) {
 	changed := strings.Replace(string(spec), "cron.timezone: Asia/Tehran", "cron.timezone: UTC", 1)
 	os.MkdirAll(filepath.Join(repo, "main"), 0o755)
 	os.WriteFile(filepath.Join(repo, "main", "cluster.yaml"), []byte(changed), 0o644)
-	other := strings.Replace(string(spec), "name: main", "name: second", 1)
+	other := strings.NewReplacer("name: main", "name: second", "10.10.0.1", "10.20.0.1", "10.10.0.2", "10.20.0.2", "10.10.0.6", "10.20.0.6", "10.50.0.100", "10.50.0.101").Replace(string(spec))
 	os.WriteFile(filepath.Join(repo, "second.cluster.yaml"), []byte(other), 0o644)
 	md := filepath.Join(dir, "plan.md")
 	if err := cmdGitOps(append([]string{"plan", "-dir", repo, "-format", "markdown", "-o", md, "-source", "mr !3"}, conn...)); err != nil {

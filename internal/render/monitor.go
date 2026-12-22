@@ -27,6 +27,15 @@ type MonitorJob struct {
 	Postgres bool     `json:"postgres,omitempty"` // database servers only
 }
 
+// roleProjects are the compose projects of the roles that another cluster of
+// the same controller can have on the controller server.
+var roleProjects = map[spec.Role][]string{
+	spec.RoleEtcd:  {"etcd"},
+	spec.RoleRepo:  {"pgbackrest"},
+	spec.RoleLB:    {"haproxy", "keepalived"},
+	spec.RoleMinIO: {strings.TrimPrefix(MinIODir, "/app/")},
+}
+
 // monitorJob derives the job from the files rendered for the server.
 func monitorJob(d data, files []File) ([]byte, error) {
 	j := MonitorJob{Firewall: d.C.FirewallOn(d.S), Postgres: d.S.Has(spec.RoleDB)}
@@ -46,16 +55,28 @@ func monitorJob(d data, files []File) ([]byte, error) {
 			}
 		}
 	}
+	for _, d := range append([]data{d}, d.Guests...) {
+		for _, r := range d.S.Roles {
+			for _, p := range roleProjects[r] {
+				if r == spec.RoleMinIO && d.C.Backup.Repo2.Type != spec.Repo2MinIO {
+					continue
+				}
+				if !slices.Contains(j.Projects, p) {
+					j.Projects = append(j.Projects, p)
+				}
+			}
+		}
+		if d.S.Has(spec.RoleLB) && j.VIP == "" {
+			j.VIP = d.C.Network.VIP
+		}
+		if d.S.Has(spec.RoleEtcd) && j.Etcd == "" {
+			j.Etcd = "https://127.0.0.1:" + strconv.Itoa(d.P.EtcdClient)
+		}
+		if d.S.Has(spec.RoleMinIO) && j.MinIO == "" {
+			j.MinIO = net.JoinHostPort(d.S.IP, strconv.Itoa(d.MinIOPort()))
+		}
+	}
 	slices.Sort(j.Projects)
-	if d.S.Has(spec.RoleLB) {
-		j.VIP = d.C.Network.VIP
-	}
-	if d.S.Has(spec.RoleEtcd) {
-		j.Etcd = "https://127.0.0.1:" + strconv.Itoa(d.P.EtcdClient)
-	}
-	if d.S.Has(spec.RoleMinIO) {
-		j.MinIO = net.JoinHostPort(d.S.IP, strconv.Itoa(d.MinIOPort()))
-	}
 	b, err := json.MarshalIndent(j, "", "  ")
 	return append(b, '\n'), err
 }

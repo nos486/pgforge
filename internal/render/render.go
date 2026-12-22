@@ -108,6 +108,9 @@ type data struct {
 	// Sharing are all clusters of this controller, C included, by name. It
 	// is C alone on the other servers and when a cluster is rendered alone.
 	Sharing []*spec.Cluster
+	// Guests are the roles other than controller that the clusters in Others
+	// have on this server; its firewall and monitor job cover them too.
+	Guests []data
 }
 
 // SameController returns the other clusters that name the same controller
@@ -136,6 +139,11 @@ func (d *data) addOthers() {
 		for _, s := range o.Servers {
 			if s.IP != d.S.IP {
 				merge(&d.Others, []string{s.IP})
+				continue
+			}
+			s.Roles = slices.DeleteFunc(slices.Clone(s.Roles), func(r spec.Role) bool { return r == spec.RoleController })
+			if len(s.Roles) > 0 {
+				d.Guests = append(d.Guests, newData(o, s))
 			}
 		}
 		merge(&c.Network.AdminNets, o.Network.AdminNets)
@@ -143,6 +151,7 @@ func (d *data) addOthers() {
 		merge(&c.Network.StandbyControllers, o.Network.StandbyControllers)
 	}
 	// By name, so that every cluster renders the same shared files.
+	slices.SortFunc(d.Guests, func(a, b data) int { return strings.Compare(a.C.Name, b.C.Name) })
 	slices.SortFunc(d.Sharing, func(a, b *spec.Cluster) int { return strings.Compare(a.Name, b.Name) })
 	d.C = &c
 }
@@ -154,6 +163,33 @@ func (d data) Controllers() []string {
 		out = append(out, d.Ctrl.IP)
 	}
 	return append(out, d.C.Network.StandbyControllers...)
+}
+
+// SharedPort is a listener of another cluster on this server.
+type SharedPort struct {
+	Set, Match, From string
+}
+
+// SharedPorts are the nftables rules for the roles in Guests. The agent and
+// node exporter ports are open to the controller already.
+func (d data) SharedPorts() []SharedPort {
+	var out []SharedPort
+	for _, g := range d.Guests {
+		for _, sv := range firewallServices(g) {
+			if sv.proto == "tcp" && (sv.port == g.P.Agent || sv.port == 9100) {
+				continue
+			}
+			m := fmt.Sprintf("%s dport %d", sv.proto, sv.port)
+			if sv.proto == "vrrp" {
+				m = "ip protocol 112"
+			}
+			if sv.dest != "" {
+				m = "ip daddr " + sv.dest + " " + m
+			}
+			out = append(out, SharedPort{Set: fmt.Sprintf("shared_%d", len(out)+1), Match: m, From: strings.Join(sv.from, ", ")})
+		}
+	}
+	return out
 }
 
 // NodeSets lists the nftables sets that contain managed nodes.

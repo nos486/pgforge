@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/nos486/pgforge/internal/compat"
+	"gopkg.in/yaml.v3"
+
 	"github.com/nos486/pgforge/internal/spec"
 	"github.com/nos486/pgforge/internal/store"
 )
@@ -48,6 +50,58 @@ func TestProposeValid(t *testing.T) {
 		}
 		if len(p.Notes) == 0 {
 			t.Errorf("n=%d: no notes", n)
+		}
+	}
+}
+
+// A second cluster leaves the controller server to the first one.
+func TestProposeBesideAnotherCluster(t *testing.T) {
+	for n := 0; n <= 9; n++ {
+		p, err := Propose(SetupRequest{Name: "second", Servers: setupServers(n), VIP: "10.10.0.100", ControllerUsedBy: "main"})
+		if n < 2 {
+			if err == nil || !strings.Contains(err.Error(), "at least two servers") {
+				t.Errorf("n=%d: %v", n, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("n=%d: %v", n, err)
+		}
+		if fs := p.Spec.Validate(); spec.Blocked(fs) {
+			t.Errorf("n=%d: %v", n, fs)
+		}
+		if len(p.Spec.Servers) != n+1 || len(p.Spec.With(spec.RoleRepo)) != 1 || !onlyController(p.Spec.With(spec.RoleController)[0]) {
+			t.Errorf("n=%d: %+v", n, p.Spec.Servers)
+		}
+	}
+}
+
+func TestSetupSecondCluster(t *testing.T) {
+	ts, s := newServerWith(t)
+	first, err := Propose(SetupRequest{Name: "main", Servers: setupServers(3), VIP: "10.10.0.100"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, _ := yaml.Marshal(first.Spec)
+	if _, err := s.Store.PutCluster(context.Background(), "main", string(text), 0, "t", "setup"); err != nil {
+		t.Fatal(err)
+	}
+	servers := setupServers(3)
+	for i := range servers[1:] {
+		servers[i+1].IP = fmt.Sprintf("10.10.0.%d", 31+i)
+	}
+	for name, want := range map[string]bool{"main": true, "second": false} { // controller also holds backups
+		in := SetupRequest{Name: name, Servers: servers, VIP: "10.10.0.101"}
+		body, _ := json.Marshal(in)
+		resp, out := req(t, "POST", ts.URL+"/api/v1/setup/propose", body, nil)
+		if resp.StatusCode != 200 {
+			t.Fatalf("%s: %d %v", name, resp.StatusCode, out)
+		}
+		if out["report"].(map[string]any)["blocked"] == true {
+			t.Errorf("%s: blocked: %v", name, out["report"])
+		}
+		if got := strings.Contains(out["yaml"].(string), "- controller\n        - repo"); got != want {
+			t.Errorf("%s: repository on the controller: %v\n%s", name, got, out["yaml"])
 		}
 	}
 }
