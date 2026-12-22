@@ -2,6 +2,7 @@ package render
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -128,5 +129,55 @@ func TestAlertReceivers(t *testing.T) {
 	}
 	if n != 2 {
 		t.Errorf("%d blockers, want 2 (webhook address, password without TLS)", n)
+	}
+}
+
+func TestWeakNetworkAlerts(t *testing.T) {
+	c := example(t)
+	for i := range c.Servers {
+		if c.Servers[i].Name == "pg-node3" {
+			c.Servers[i].WeakNetwork = true
+		}
+	}
+	exprs := func() map[string]string {
+		rules, err := AlertRules(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]string{}
+		for _, r := range rules {
+			m[r.Name] = r.Expr
+		}
+		return m
+	}
+	m := exprs()
+	for _, name := range []string{"PatroniNoFailoverCandidate", "PgReplicationLagBytes", "PgReplicaCountLow"} {
+		if m[name] == "" || strings.Contains(m[name], "node3") {
+			t.Errorf("%s counts the weak server: %q", name, m[name])
+		}
+	}
+	if !strings.Contains(m["PgReplicationLagBytesCritical"], "node3") {
+		t.Error("a weak server far behind raises no critical alert")
+	}
+	if !strings.HasSuffix(m["HaproxyRoPoolDegraded"], "< 1") || !strings.Contains(m["PgSlotInactive"], `slot=~"pg_node3"`) {
+		t.Errorf("%q %q", m["HaproxyRoPoolDegraded"], m["PgSlotInactive"])
+	}
+	var keep []spec.Server
+	for _, s := range c.Servers {
+		s.Roles = slices.DeleteFunc(slices.Clone(s.Roles), func(r spec.Role) bool { return r == spec.RoleRepo })
+		if s.Name == "pg-node2" {
+			s.WeakNetwork = true
+		}
+		keep = append(keep, s)
+	}
+	c.Servers = keep
+	m = exprs()
+	for _, name := range []string{"PgSyncDegraded", "PatroniNoFailoverCandidate", "PgArchiveFailing", "PgArchiveLagSeconds", "BackupFullTooOld", "PgReplicaCountLow", "HaproxyRoPoolDegraded"} {
+		if m[name] != "" {
+			t.Errorf("%s has no meaning here but is rendered", name)
+		}
+	}
+	if m["ReplicaWalMissing"] == "" || m["ReplicaWalLowCritical"] == "" {
+		t.Error("the WAL alerts are missing")
 	}
 }

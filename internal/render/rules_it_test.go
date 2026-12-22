@@ -154,6 +154,8 @@ func healthySeries() series {
 			add("pgforge_pg_replication_slot_active", `node="pg-node1",slot="`+n+`"`, flat(1))
 			add("pgforge_pg_replication_slot_lost", `node="pg-node1",slot="`+n+`"`, flat(0))
 			add("pgforge_pg_replication_slot_retained_bytes", `node="pg-node1",slot="`+n+`"`, flat(1000))
+			add("pgforge_replica_streamable", `node="pg-node1",slot="`+n+`"`, flat(1))
+			add("pgforge_replica_wal_left_bytes", `node="pg-node1",slot="`+n+`"`, flat(49*gb))
 		}
 	}
 	add("pgforge_pg_replica_lag_bytes", `node="pg-node1",replica="dr-node1"`, flat(5*gb)) // a DR site may be far behind
@@ -294,7 +296,10 @@ func TestRulesIT(t *testing.T) {
 		"PgReplicationLagSeconds":         set(flat(60), n("pg_replication_lag_seconds", "pg-node2", "")),
 		"PgReplicationLagSecondsCritical": set(flat(600), n("pg_replication_lag_seconds", "pg-node2", "")),
 		"PgArchiveFailing":                set(perMin(1), n("pg_stat_archiver_failed_count", "pg-node1", "")),
-		"PgSlotRetainedBytes":             set(flat(60*gb), n("pgforge_pg_replication_slot_retained_bytes", "pg-node1", `slot="pg-node2"`)),
+		"PgSlotRetainedBytes":             set(flat(60*gb), n("pgforge_pg_replication_slot_retained_bytes", "pg-node1", `slot="dr_site"`)),
+		"ReplicaWalLow":                   set(flat(15*gb), n("pgforge_replica_wal_left_bytes", "pg-node1", `slot="pg-node2"`)),
+		"ReplicaWalLowCritical":           set(flat(1200), n("pgforge_replica_wal_left_seconds", "pg-node1", `slot="pg-node2"`)),
+		"ReplicaWalMissing":               set(flat(0), n("pgforge_replica_streamable", "pg-node1", `slot="pg-node2"`)),
 		"PgConnectionsUsage":              set(flat(170), n("pg_stat_activity_count", "pg-node1", `state="active"`)),
 		"PgConnectionsUsageCritical":      set(flat(195), n("pg_stat_activity_count", "pg-node1", `state="active"`)),
 		"PgXidAge":                        set(flat(1.2e9), n("pg_database_wraparound_age_datfrozenxid_seconds", "pg-node1", `datname="app"`)),
