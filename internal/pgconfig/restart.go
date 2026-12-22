@@ -10,6 +10,7 @@ import (
 
 	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/patroni"
+	"github.com/nos486/pgforge/internal/spec"
 )
 
 // RestartRequest selects what the rolling restart does.
@@ -175,6 +176,7 @@ func (e *Executor) rollingRestart(ctx context.Context, r RestartRequest) error {
 		return err
 	}
 	e.emit("switchover", cand, orchestrator.OK, "new primary")
+	e.waitSync(ctx, leader.Name)
 	// The old primary rejoined as a replica; re-read its pending flag.
 	cl, err = e.state(ctx)
 	if err != nil {
@@ -191,6 +193,31 @@ func (e *Executor) rollingRestart(ctx context.Context, r RestartRequest) error {
 		e.emit("switchover", leader.Name, orchestrator.Skipped, leader.Name+" has the higher failover priority and is a replica now; switch over to it when a short interruption is fine")
 	}
 	return nil
+}
+
+// waitSync gives the new primary time to accept a synchronous standby other
+// than old, which is about to stop: until then commits may wait for old alone
+// and would stand still while it restarts. It never fails, it only shortens
+// the write pause.
+func (e *Executor) waitSync(ctx context.Context, old string) {
+	if m := e.Cluster.Replication.SynchronousMode; m == "" || m == "off" || len(e.Cluster.With(spec.RoleDB)) < 3 {
+		return
+	}
+	deadline := time.Now().Add(e.Options.ConvergeTimeout)
+	for time.Now().Before(deadline) {
+		if cl, err := e.state(ctx); err == nil {
+			for _, m := range cl.Members {
+				if m.Name != old && m.Healthy() && (m.Role == "sync_standby" || m.Role == "quorum_standby") {
+					return
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(e.Options.PollInterval):
+		}
+	}
 }
 
 // priority is the member's failover_priority tag (1 when it has none).

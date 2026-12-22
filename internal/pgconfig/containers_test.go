@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/nos486/pgforge/internal/patroni"
 )
 
 // ups are the containers recreated so far.
@@ -59,5 +61,42 @@ func TestRollingRestartSingleServer(t *testing.T) {
 	}
 	if !slices.Equal(s.restarts, []string{"pg-node1"}) || len(h.ups()) != 0 {
 		t.Fatalf("restarts %v, %v", s.restarts, h.log)
+	}
+}
+
+// syncAfter lists another synchronous standby only from the fourth look.
+type syncAfter struct {
+	*sim
+	calls *int
+}
+
+func (p syncAfter) Cluster(ctx context.Context, base string) (*patroni.Cluster, error) {
+	cl, err := p.sim.Cluster(ctx, base)
+	*p.calls++
+	for i := range cl.Members {
+		m := &cl.Members[i]
+		switch {
+		case m.Name == "pg-node1":
+			m.Role = "quorum_standby"
+		case m.Name == "pg-node2":
+			m.Role = "leader"
+		case *p.calls >= 4:
+			m.Role = "quorum_standby"
+		default:
+			m.Role = "replica"
+		}
+	}
+	return cl, err
+}
+
+func TestOldPrimaryWaitsForAnotherSyncStandby(t *testing.T) {
+	c := load(t)
+	c.Replication.SynchronousMode = "quorum"
+	e, s, _, _ := memExecutor(t, c, c)
+	calls := 0
+	e.Patroni = syncAfter{s, &calls}
+	e.waitSync(context.Background(), "pg-node1")
+	if calls != 4 {
+		t.Fatalf("looked %d times", calls)
 	}
 }
