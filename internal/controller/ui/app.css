@@ -91,6 +91,9 @@ details > summary { cursor: pointer; color: var(--accent); margin: .6rem 0; }
 .warn { color: var(--warn); }
 .ok { color: var(--ok); }
 .secret { font-family: var(--mono); background: var(--warn-bg); border: 1px solid #f0d58c; border-radius: 8px; padding: .5rem; }
+/* A warning a person must read and confirm, in the text font (.secret is for values to copy). */
+.notice { background: var(--warn-bg); border: 1px solid #f0d58c; border-radius: 8px; padding: .6rem .8rem; margin: .6rem 0; max-width: 52rem; }
+.notice p { margin: 0 0 .3rem; }
 
 /* Status chips. Every state also carries its word, never colour alone. */
 .badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; background: var(--unk-bg); color: var(--unk); }
