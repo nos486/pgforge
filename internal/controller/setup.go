@@ -37,6 +37,7 @@ import (
 	"github.com/nos486/pgforge/internal/sizing"
 	"github.com/nos486/pgforge/internal/spec"
 	"github.com/nos486/pgforge/internal/sshx"
+	"github.com/nos486/pgforge/internal/standards"
 	"github.com/nos486/pgforge/internal/store"
 	"github.com/nos486/pgforge/internal/tune"
 )
@@ -826,6 +827,17 @@ func (s *Server) bootstrapOne(ctx context.Context, c *spec.Cluster, sv spec.Serv
 		f, err := node.Facts(pctx)
 		cancel()
 		if err == nil {
+			if len(sv.Roles) > 1 && sv.Has(spec.RoleController) {
+				// It may be prepared for another cluster, without this one's roles.
+				rm, err := dial(ctx, sv.IP, login, pin)
+				if err != nil {
+					return fail("prepare", errors.New(sshHint(err)))
+				}
+				defer rm.Close()
+				if out, err := rm.Run(ctx, "sh -es", []byte(standards.DirScript(c, sv))); err != nil {
+					return fail("prepare", fmt.Errorf("the directories could not be made: %w %s", err, strings.TrimSpace(out)))
+				}
+			}
 			emit(orchestrator.Event{Stage: "prepare", Node: sv.Name, Status: orchestrator.Skipped, Detail: "agent " + f.AgentVer + " already answers"})
 			return nil
 		}

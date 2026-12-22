@@ -367,12 +367,10 @@ func appDirs(c *spec.Cluster, s spec.Server) []dirSpec {
 	return d
 }
 
-// ApplyScript is run as root after the files are copied. It is idempotent.
-func ApplyScript(c *spec.Cluster, h Host) string {
-	s := h.Server
+// DirScript makes the service users and the directories of a server's roles.
+// It is all a server needs that another cluster already prepared.
+func DirScript(c *spec.Cluster, s spec.Server) string {
 	var b strings.Builder
-	b.WriteString("#!/bin/sh\n# PGForge Standards step (plan §5.2) for " + s.Name + ". Idempotent; run as root.\nset -eu\n\n")
-
 	b.WriteString("# ---- service users with fixed UIDs (plan §4.3), no login shell ----\n")
 	users := [][3]string{{"postgres", "999", "/var/lib/postgresql"}, {"etcd", "1001", "/var/lib/etcd"}, {"pgbouncer", "1002", "/var/run/pgbouncer"}}
 	for _, u := range users {
@@ -384,6 +382,16 @@ func ApplyScript(c *spec.Cluster, h Host) string {
 	for _, d := range appDirs(c, s) {
 		fmt.Fprintf(&b, "install -d -o %d -g %d -m %s %s\n", d.uid, d.uid, d.mode, d.path)
 	}
+	return b.String()
+}
+
+// ApplyScript is run as root after the files are copied. It is idempotent.
+func ApplyScript(c *spec.Cluster, h Host) string {
+	s := h.Server
+	var b strings.Builder
+	b.WriteString("#!/bin/sh\n# PGForge Standards step (plan §5.2) for " + s.Name + ". Idempotent; run as root.\nset -eu\n\n")
+
+	b.WriteString(DirScript(c, s))
 
 	b.WriteString("\n# ---- /etc/hosts managed block ----\n")
 	b.WriteString("sed -i '/^# BEGIN PGFORGE$/,/^# END PGFORGE$/d' /etc/hosts\ncat >> /etc/hosts <<'HOSTS'\n" + HostsBlock(c) + "HOSTS\n")
