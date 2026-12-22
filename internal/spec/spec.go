@@ -59,6 +59,9 @@ type Server struct {
 	// (initial-cluster-state: existing). PGForge sets it when it adds the
 	// member (plan §11.12); a member of the first cluster leaves it unset.
 	EtcdJoin bool `yaml:"etcd_join,omitempty" json:"etcd_join,omitempty"`
+	// Firewall overrides network.firewall for this server, for clusters whose
+	// servers do not all run firewalld (often the controller).
+	Firewall string `yaml:"firewall,omitempty" json:"firewall,omitempty"`
 	// Per-node PostgreSQL overrides (rendered into the local patroni.yml).
 	Overrides map[string]string `yaml:"overrides,omitempty" json:"overrides,omitempty"`
 }
@@ -647,6 +650,11 @@ func (c *Cluster) Validate() []Finding {
 		ips[s.IP] = true
 		if len(s.Roles) == 0 {
 			add(Blocker, "server.roles", "server %q has no roles", s.Name)
+		}
+		switch s.Firewall {
+		case "", FirewallNftables, FirewallFirewalld:
+		default:
+			add(Blocker, "server.firewall", "server %q: firewall must be %q or %q, got %q", s.Name, FirewallNftables, FirewallFirewalld, s.Firewall)
 		}
 	}
 

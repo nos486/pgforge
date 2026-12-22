@@ -348,7 +348,7 @@ func ApplyScript(c *spec.Cluster, h Host) string {
 	if h.labels() {
 		b.WriteString(selinuxScript(c, h))
 	}
-	b.WriteString(firewalldScript(c))
+	b.WriteString(firewalldScript(c, h.Server))
 
 	b.WriteString("\n# ---- Docker: daemon.json changed? restart (live-restore keeps containers up) ----\n")
 	b.WriteString("systemctl enable docker\nsystemctl restart docker\n")

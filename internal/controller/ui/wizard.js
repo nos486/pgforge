@@ -174,7 +174,7 @@ function stepNetwork() {
   field(g, "Client networks", ["network", "client_nets"], { list: true, hint: "comma separated CIDRs allowed to reach the VIP" });
   field(g, "Admin networks", ["network", "admin_nets"], { list: true, hint: "SSH, panel and the optional direct RW port" });
   field(g, "Direct RW port (no PgBouncer)", ["network", "enable_rw_direct"], { bool: true });
-  field(g, "Host firewall", ["network", "firewall"], { options: ["", "nftables", "firewalld"], hint: "nftables (default) or firewalld: PGForge adds its own policy next to the organization's zones and never stops firewalld" });
+  field(g, "Host firewall", ["network", "firewall"], { options: ["", "nftables", "firewalld"], hint: "nftables (default) or firewalld: PGForge adds its own policy next to the organization's zones and never stops firewalld. A server's own firewall field in the YAML wins" });
   s.appendChild(el("h2", "Ports"));
   const p = grid(s);
   for (const [k, label] of [["rw", "Read-write (VIP)"], ["ro", "Read-only (VIP)"], ["rw_direct", "Direct RW (VIP)"], ["postgres", "PostgreSQL"], ["pgbouncer", "PgBouncer"], ["patroni_api", "Patroni REST"], ["etcd_client", "etcd client"], ["etcd_peer", "etcd peer"], ["pgbackrest", "pgBackRest"], ["haproxy_stats", "HAProxy stats"], ["agent", "Agent"]]) {

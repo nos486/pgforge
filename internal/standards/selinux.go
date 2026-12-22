@@ -77,8 +77,8 @@ func selinuxScript(c *spec.Cluster, h Host) string {
 
 // firewalldScript prepares the firewalld backend (plan §5b.4). PGForge never
 // starts, stops or reconfigures firewalld itself; it only adds its policy.
-func firewalldScript(c *spec.Cluster) string {
-	if c.Network.FirewallBackend() != spec.FirewallFirewalld {
+func firewalldScript(c *spec.Cluster, s spec.Server) string {
+	if c.FirewallOn(s) != spec.FirewallFirewalld {
 		return ""
 	}
 	return "\n# ---- firewalld backend (plan §5b.4): the agent manages policies/pgforge.xml ----\n" +

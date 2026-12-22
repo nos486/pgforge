@@ -54,6 +54,23 @@ func TestFirewallBackendFiles(t *testing.T) {
 	}
 }
 
+// One server may use the other backend, such as a controller without firewalld.
+func TestFirewallPerServer(t *testing.T) {
+	c := example(t)
+	c.Network.Firewall = spec.FirewallFirewalld
+	c.Servers[0].Firewall = spec.FirewallNftables
+	for i, s := range c.Servers[:2] {
+		files, err := Server(c, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mounted := strings.Contains(string(find(files, "/app/pgforge-agent/docker-compose.yml").Content), "system_bus_socket")
+		if (find(files, NftablesPath) != nil) != (i == 0) || (find(files, FirewalldPath) != nil) != (i == 1) || mounted != (i == 1) {
+			t.Errorf("%s: wrong backend", s.Name)
+		}
+	}
+}
+
 func TestFirewalldPolicyShape(t *testing.T) {
 	c := example(t)
 	c.Network.Firewall = spec.FirewallFirewalld

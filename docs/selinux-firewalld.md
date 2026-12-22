@@ -35,6 +35,14 @@ network:
   firewall: firewalld   # default: nftables
 ```
 
+When not every server runs firewalld (often the controller), a server can name
+its own backend:
+
+```yaml
+servers:
+  - {name: ctl, ip: 10.0.0.5, roles: [controller], firewall: nftables}
+```
+
 With `firewalld`, each node gets `/app/pgforge-agent/config/firewalld.xml`
 instead of `nftables.nft`. It is a firewalld **policy** named `pgforge`
 (firewalld 0.9 or later): ingress zone `ANY`, egress zone `HOST`, priority
@@ -42,7 +50,8 @@ instead of `nftables.nft`. It is a firewalld **policy** named `pgforge`
 (§6.2) and then drops and logs (5/s) everything else on PGForge's own ports.
 SSH, ICMP and every other port stay with the organization's zones.
 
-Apply works like the nftables backend:
+The bootstrap loads the first policy (unless there is one), because the zones
+would block the agent's port. After that, Apply works like the nftables backend:
 
 1. The agent checks the file, keeps the current `/etc/firewalld/policies/pgforge.xml`
    (if any), writes the new one and reloads firewalld over the system bus.

@@ -338,7 +338,7 @@ func WriteServerFiles(ctx context.Context, c *spec.Cluster, n Node, server strin
 func (r *Rollout) firewall(ctx context.Context) error {
 	return r.forEach(ctx, "firewall", r.Cluster.Servers, func(ctx context.Context, s spec.Server) (string, error) {
 		n := r.Nodes[s.Name]
-		if err := applyFirewall(ctx, n, r.Cluster.Network.FirewallBackend(), r.Options.FirewallConfirmSeconds); err != nil {
+		if err := applyFirewall(ctx, n, r.Cluster.FirewallOn(s), r.Options.FirewallConfirmSeconds); err != nil {
 			return "", err
 		}
 		if err := n.ConfirmFirewall(ctx); err != nil {

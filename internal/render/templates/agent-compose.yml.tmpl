@@ -20,7 +20,7 @@ services:
       - /etc/os-release:/host/etc/os-release:ro
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
-{{- if eq .C.Network.FirewallBackend "firewalld" }}
+{{- if eq (.C.FirewallOn .S) "firewalld" }}
       # firewalld backend (plan §5b.4): the agent owns only policies/pgforge.xml
       # and reloads firewalld over the system bus.
       - /etc/firewalld/policies:/host/etc/firewalld/policies

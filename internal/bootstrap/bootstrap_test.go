@@ -40,6 +40,9 @@ func (f *fakeRemote) Run(_ context.Context, cmd string, stdin []byte) (string, e
 		return "", nil
 	case strings.HasPrefix(cmd, "sh /app/pgforge-agent/data/standards.sh"), strings.HasPrefix(cmd, "cd /app/pgforge-agent"):
 		return "", nil
+	case cmd == firewalldFirstPolicy:
+		f.uploads["/etc/firewalld/policies/pgforge.xml"] = string(stdin)
+		return "", nil
 	case cmd == "sh -s":
 		f.probes = append(f.probes, string(stdin))
 		if f.avc != "" {
@@ -133,5 +136,32 @@ func TestNoSELinuxProbeWhenPermissive(t *testing.T) {
 	}
 	if len(fr.probes) != 0 {
 		t.Fatal("the SELinux pre-flight runs only in enforcing mode")
+	}
+}
+
+// firewalld blocks the agent's port until a policy opens it, so the first
+// policy has to come with the bootstrap.
+func TestFirewalldPolicyBeforeTheAgent(t *testing.T) {
+	const policy = "/etc/firewalld/policies/pgforge.xml"
+	o, fr := setup(t)
+	o.Force = true
+	if _, err := Run(context.Background(), o); err != nil || fr.uploads[policy] != "" {
+		t.Fatalf("no policy for the nftables backend: %v", err)
+	}
+	o, fr = setup(t)
+	o.Force = true
+	o.Cluster.Network.Firewall = spec.FirewallFirewalld
+	if _, err := Run(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(fr.uploads[policy], `port="9443"`) {
+		t.Fatalf("the agent's port is not opened:\n%s", fr.uploads[policy])
+	}
+	var loaded bool
+	for _, c := range fr.cmds {
+		loaded = loaded || c == firewalldFirstPolicy
+		if strings.HasSuffix(c, "docker compose up -d --remove-orphans") && !loaded {
+			t.Fatal("the agent started before the policy was loaded")
+		}
 	}
 }

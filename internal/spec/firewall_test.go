@@ -12,6 +12,14 @@ func TestFirewallBackend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	s := c.Servers[0]
+	if c.FirewallOn(s) != FirewallNftables {
+		t.Fatal("the cluster's backend is the default")
+	}
+	s.Firewall = FirewallFirewalld
+	if c.FirewallOn(s) != FirewallFirewalld {
+		t.Fatal("the server's own backend wins")
+	}
 	c.Network.Firewall = "iptables"
 	found := false
 	for _, f := range c.Validate() {

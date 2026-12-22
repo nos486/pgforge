@@ -112,7 +112,7 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 		res.Report = doctor.Run(ctx, sshx.Host{R: r, Ctx: ctx}, doctor.Options{
 			Roles: s.Roles, Compat: o.Compat, PGMaj: c.PGMajor, Ports: c.PortsOn(s),
 			Clock: o.Now, Production: c.Profile == spec.ProfileProduction,
-			Firewall: c.Network.FirewallBackend(),
+			Firewall: c.FirewallOn(s),
 		})
 		var failed []string
 		for _, ch := range res.Report.Checks {
@@ -197,6 +197,14 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 					return "", err
 				}
 			}
+			// firewalld's zones block the agent's port, and the agent cannot
+			// open it before the controller reaches it: load the policy here
+			// once. Later versions come from Apply.
+			if f.Path == render.FirewalldPath {
+				if _, err := r.Run(ctx, firewalldFirstPolicy, f.Content); err != nil {
+					return "", fmt.Errorf("firewalld policy: %w", err)
+				}
+			}
 		}
 		cmd, from := "cd /app/pgforge-agent && ", ""
 		if o.PullImage && o.sendImage(ctx, r, c.Images.Registry+"/"+c.Images.Agent) {
@@ -250,6 +258,17 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 	res.OK = true
 	return res, nil
 }
+
+// firewalldFirstPolicy installs the policy from stdin unless there is one.
+// It names only PGForge's own ports, so SSH stays with the server's zones.
+const firewalldFirstPolicy = `set -e
+p=/etc/firewalld/policies/pgforge.xml
+[ ! -e "$p" ] || { cat >/dev/null; exit 0; }
+umask 022
+cat > "$p"
+! command -v restorecon >/dev/null || restorecon "$p"
+firewall-cmd --reload >/dev/null || { rm -f "$p"; firewall-cmd --reload >/dev/null 2>&1; exit 1; }
+`
 
 // MarshalReport is a helper for storing the result.
 func (r *Result) MarshalReport() string {

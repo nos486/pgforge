@@ -317,7 +317,7 @@ func Server(c *spec.Cluster, s spec.Server) ([]File, error) {
 	if s.Has(spec.RoleDB) {
 		items = append(items, item{"/app/exporters/.env", "exporters-env.tmpl", 0o600, 0})
 	}
-	if c.Network.FirewallBackend() == spec.FirewallFirewalld {
+	if c.FirewallOn(s) == spec.FirewallFirewalld {
 		pol, err := firewalldPolicy(d)
 		if err != nil {
 			return nil, err
