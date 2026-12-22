@@ -56,6 +56,10 @@ type PGImage struct {
 // Ref is repo:tag@digest.
 func (p *PGImage) Ref() string { return p.Repo + ":" + p.Tag + "@" + p.Digest }
 
+// ConfigDigest is the digest of the image's configuration, which Docker's
+// classic image store uses as the image ID.
+func (p *PGImage) ConfigDigest() string { return p.manifest.Config.Digest }
+
 // BaseRef is the reference of the image underneath (its own without packages).
 func (p *PGImage) BaseRef() string {
 	if p.Base != "" {

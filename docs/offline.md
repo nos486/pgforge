@@ -3,6 +3,9 @@
 PGForge installs from one file: load it into Docker, start it, and the panel comes up with every image
 the clusters need. The other servers get everything from there.
 
+> The installation from one file is new and still being tested on real servers. Until this note is gone, use
+> [the folder with `install.sh`](#servers-without-docker) for production; it is tested.
+
 ## 1. Build the file (with internet)
 
 A Mac or a Linux machine with Docker, git and make, and about 40 GB of free disk. The result is for
@@ -60,7 +63,8 @@ its firewall.
    - **Update agents only** updates PGForge's agents. PostgreSQL keeps running. Do this first: new
      features of the panel need the new agents.
    - **Plan update** then shows what else changes (PostgreSQL, etcd, HAProxy and so on) and rolls it out
-     one server at a time, with a switchover. Choose a quiet hour for it.
+     one server at a time, with a switchover. Choose a quiet hour for it. A service whose image is the
+     same in the new bundle is not restarted.
 
 An agent that does not start with the new image goes back to its previous one by itself. Images in the
 registry are never replaced: a new PostgreSQL image gets a new tag, so a cluster changes only when you

@@ -170,6 +170,7 @@ func (s *Server) planUpdate(ctx context.Context, name string, req UpdateRequest)
 			}
 		}
 		if st.Status == BundlePushed {
+			s.keepSameImages(ctx, p)
 			s.carryPackages(ctx, p)
 		}
 		for _, im := range st.Images {
@@ -265,6 +266,83 @@ func (s *Server) planUpdate(ctx context.Context, name string, req UpdateRequest)
 	}
 	s.liveUpdateChecks(ctx, p)
 	return p, nil
+}
+
+// keepSameImages keeps the reference of every image that a bundle brings
+// again unchanged: another name for the running image would restart the
+// service, and switch the cluster over, for nothing. The registry says that
+// the two references are one image; the servers must confirm that they run it,
+// because tags could move in older versions.
+func (s *Server) keepSameImages(ctx context.Context, p *UpdatePlan) {
+	if s.Bundles.Registry == nil || s.Connect == nil {
+		return
+	}
+	var running []agent.RunningImage
+	asked := false
+	var same []string
+	after := imageFields(&p.after.Images)
+	for i, f := range imageFields(&p.before.Images) {
+		if *f.ref == *after[i].ref {
+			continue
+		}
+		_, digest, ok := strings.Cut(*after[i].ref, "@")
+		old, err := s.Bundles.Registry.Open(ctx, *f.ref)
+		if err != nil || !ok {
+			continue
+		}
+		base := old
+		if len(old.Packages) > 0 { // added extensions stand on the bundle's image
+			if base, err = s.Bundles.Registry.Open(ctx, old.BaseRef()); err != nil {
+				continue
+			}
+		}
+		if base.Digest != digest {
+			continue
+		}
+		if !asked {
+			asked = true
+			if running, err = s.allRunning(ctx, p.before); err != nil {
+				return
+			}
+		}
+		runs := true
+		for _, r := range running {
+			if repo, _, err := registry.SplitRef(r.Ref); err == nil && repo == old.Repo && r.ID != old.Digest && r.ID != old.ConfigDigest() {
+				runs = false
+			}
+		}
+		if runs {
+			*after[i].ref = *f.ref
+			same = append(same, f.name)
+		}
+	}
+	if len(same) > 0 {
+		p.check("ok", "already the bundle's image, stays running: %s", strings.Join(same, ", "))
+	}
+}
+
+// allRunning lists the containers of every server; an error when one server
+// does not say.
+func (s *Server) allRunning(ctx context.Context, c *spec.Cluster) ([]agent.RunningImage, error) {
+	conn, err := s.Connect(c)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var out []agent.RunningImage
+	for _, sv := range c.Servers {
+		l, ok := conn.Nodes[sv.Name].(runningLister)
+		if !ok {
+			return nil, fmt.Errorf("the agent on %s cannot report images", sv.Name)
+		}
+		r, err := l.RunningImages(ctx)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r...)
+	}
+	return out, nil
 }
 
 func firstBlocker(rep ValidationReport) string {
