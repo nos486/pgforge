@@ -232,7 +232,7 @@ REFRESH MATERIALIZED VIEW public.totals;`)
 	}
 	t.Logf("refused: %s", s.Switch.Error)
 
-	query(t, "src", "postgres", StopSQL(itDB, false))
+	query(t, "src", "postgres", StopSQL(itDB, ""))
 	query(t, "src", itDB, "SET default_transaction_read_only = off; SELECT _timescaledb_functions.stop_background_workers();")
 	waitFor(t, e, "following again", time.Minute, func(s Status) bool { return s.Phase == PhaseFollowing })
 	if err := e.SwitchOver(SwitchOptions{MaxPause: 3 * time.Minute}); err != nil {
@@ -330,7 +330,7 @@ CREATE PROCEDURE public.load() LANGUAGE plpgsql AS $$ BEGIN LOOP
 	_ = w.Wait()
 	w = load()
 	time.Sleep(2 * time.Second)
-	query(t, "src", "postgres", StopSQL(db, false))
+	query(t, "src", "postgres", StopSQL(db, ""))
 	query(t, "src", db, "SET default_transaction_read_only = off; SELECT _timescaledb_functions.stop_background_workers();")
 	_ = w.Wait()
 	waitFor(t, e, "following after the crash", time.Minute, func(s Status) bool { return s.Phase == PhaseFollowing && s.Error == "" })

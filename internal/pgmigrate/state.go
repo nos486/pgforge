@@ -137,23 +137,33 @@ func Forget(ctx context.Context, dst pgcopy.DB) error {
 }
 
 // StopSQL is what the user runs on the source to stop its writers. PGForge
-// does not run it.
-func StopSQL(database string, timescale bool) string {
+// does not run it. timescale is the extension's version, "" without it.
+func StopSQL(database, timescale string) string {
 	db := pgcopy.Ident(database)
 	q := "ALTER DATABASE " + db + " SET default_transaction_read_only = on;\n"
-	if timescale {
-		q += "SELECT _timescaledb_functions.stop_background_workers();\n"
+	if timescale != "" {
+		q += "SELECT " + functions(timescale) + ".stop_background_workers();\n"
 	}
 	return q + "SELECT pg_terminate_backend(pid) FROM pg_stat_activity\n WHERE datname = " + pgcopy.Literal(database) + " AND pid <> pg_backend_pid() AND application_name <> 'pgforge-migration';"
 }
 
 // ResumeSQL gives the source back to its application.
-func ResumeSQL(database string, timescale bool) string {
+func ResumeSQL(database, timescale string) string {
 	q := "ALTER DATABASE " + pgcopy.Ident(database) + " RESET default_transaction_read_only;"
-	if timescale {
-		q += "\nSELECT _timescaledb_functions.start_background_workers();"
+	if timescale != "" {
+		q += "\nSELECT " + functions(timescale) + ".start_background_workers();"
 	}
 	return q
+}
+
+// functions is the schema of TimescaleDB's internal functions, which moved in
+// 2.12.
+func functions(version string) string {
+	var minor int
+	if n, _ := fmt.Sscanf(version, "2.%d", &minor); n == 1 && minor < 12 {
+		return "_timescaledb_internal"
+	}
+	return "_timescaledb_functions"
 }
 
 func plural(n int, one string) string {

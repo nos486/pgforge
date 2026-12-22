@@ -35,7 +35,7 @@ func TestCheck(t *testing.T) {
 	fs := Check(&bad, dst, "postgres")
 	got := codes(fs)
 	for code, sev := range map[string]string{"pg.newer": Blocker, "source.standby": Blocker, "source.track_counts": Blocker, "extension.missing": Blocker,
-		"privilege": Blocker, "disk": Blocker, "table.big": Warning, "table.identity": Warning, "large_objects": Warning, "ssl": Warning, "cagg.history": Info, "wal_level": Info} {
+		"privilege": Blocker, "disk": Blocker, "table.big": Warning, "large_objects": Warning, "ssl": Warning, "cagg.history": Info} {
 		if got[code] != sev {
 			t.Errorf("%s: got %q, want %q", code, got[code], sev)
 		}

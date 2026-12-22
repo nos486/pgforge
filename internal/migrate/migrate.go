@@ -76,10 +76,10 @@ func Check(src *agent.MigrationFacts, dst *agent.MigrationTarget, database strin
 		add(Info, "physical.possible", "", "PostgreSQL %d and TimescaleDB %s match on both sides, so a physical standby is also possible", srcMajor, ts)
 	}
 	if src.Encoding != "UTF8" {
-		add(Warning, "encoding", "check the text columns with a trial", "the source encoding is %s; the copy is stored as UTF8", src.Encoding)
+		add(Warning, "encoding", "", "the source encoding is %s, not UTF8; the new database gets the same encoding", src.Encoding)
 	}
 
-	var closed, noIdentity, big []string
+	var closed, big []string
 	for _, h := range src.Hypertables {
 		if !h.Readable {
 			closed = append(closed, h.Schema+"."+h.Name)
@@ -94,25 +94,16 @@ func Check(src *agent.MigrationFacts, dst *agent.MigrationTarget, database strin
 		}
 		if t.CopyBytes >= BigTable && t.Changes > 0 {
 			big = append(big, t.Schema+"."+t.Name)
-			if !t.ReplicaIdent {
-				noIdentity = append(noIdentity, t.Schema+"."+t.Name)
-			}
 		}
 	}
 	if len(closed) > 0 {
 		add(Blocker, "privilege", "GRANT USAGE on the schemas and SELECT on the tables, or GRANT pg_read_all_data (PostgreSQL 14+)", "the user cannot read %d table(s): %s", len(closed), list(closed))
 	}
 	if len(big) > 0 {
-		add(Warning, "table.big", "a long pause, or logical replication for these tables", "%d plain table(s) over 10 GB have changed since the statistics were reset and cannot be split into chunks: %s", len(big), list(big))
-		if src.WALLevel != "logical" {
-			add(Info, "wal_level", "", "logical replication would need wal_level = logical on the source (now %s) and a restart", src.WALLevel)
-		}
-	}
-	if len(noIdentity) > 0 {
-		add(Warning, "table.identity", "add a primary key, or set REPLICA IDENTITY", "logical replication cannot carry updates and deletes of: %s", list(noIdentity))
+		add(Warning, "table.big", "plan the pause of the switch for these tables", "%d plain table(s) over 10 GB get changes. A changed plain table is copied again as a whole during the switch: %s", len(big), list(big))
 	}
 	if src.LargeObjects > 0 {
-		add(Warning, "large_objects", "", "%d large objects need a separate copy", src.LargeObjects)
+		add(Warning, "large_objects", "", "%d large objects are not copied; move them by hand", src.LargeObjects)
 	}
 	if src.ForeignTables > 0 {
 		add(Info, "foreign_tables", "", "%d foreign tables: their definitions move, their servers' passwords do not", src.ForeignTables)
@@ -121,7 +112,7 @@ func Check(src *agent.MigrationFacts, dst *agent.MigrationTarget, database strin
 		add(Warning, "ssl", "set sslmode to require if the source supports TLS", "the connection to the source is not encrypted")
 	}
 	if slices.Contains(dst.Databases, database) && database != "postgres" {
-		add(Warning, "database.exists", "", "this cluster already has a database named %s", database)
+		add(Warning, "database.exists", "choose another name for the copy, or drop it if it is empty", "this cluster already has a database named %s", database)
 	}
 	// The data lands compressed, plus WAL and open chunks on the way.
 	if need := src.DBBytes >> 20; dst.FreeMB > 0 && need > dst.FreeMB {

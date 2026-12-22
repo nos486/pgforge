@@ -71,6 +71,8 @@ type Engine struct {
 	started  time.Time
 	copied   int64 // bytes copied by this process
 	slots    chan struct{}
+	// endPass ends the running pass, so that a switch does not wait for it.
+	endPass context.CancelFunc
 	// Looked up once: the target extension's schema, and the schemas of
 	// show_chunk on the source and create_chunk on the target.
 	dstTS, showChunk, createChunk string
@@ -165,7 +167,10 @@ func (e *Engine) SwitchOver(o SwitchOptions) error {
 	}
 	select {
 	case e.switches <- switchRequest{o}:
-		e.st.Switch = &Switch{Started: time.Now().UTC(), Step: "waiting for the running pass"}
+		e.st.Switch = &Switch{Started: time.Now().UTC(), Step: "ending the running pass"}
+		if e.endPass != nil {
+			e.endPass()
+		}
 		return nil
 	default:
 		return ErrNotFollowing
@@ -235,7 +240,13 @@ func (e *Engine) Run(ctx context.Context) (err error) {
 		return e.afterSwitch(ctx)
 	}
 	for failures := 0; ; {
-		complete, err := e.pass(ctx, false)
+		pctx, end := context.WithCancel(ctx)
+		e.mu.Lock()
+		e.endPass = end
+		e.mu.Unlock()
+		complete, err := e.pass(pctx, false)
+		ended := pctx.Err() != nil && ctx.Err() == nil // for a switch, which only comes while following
+		end()
 		if err == nil && complete && e.run.Phase != PhaseFollowing {
 			if err = e.finishCopy(ctx); err == nil {
 				e.run.Phase = PhaseFollowing
@@ -250,6 +261,7 @@ func (e *Engine) Run(ctx context.Context) (err error) {
 			return errors.New("stopped")
 		case errors.As(err, &stop):
 			return err
+		case ended:
 		case err != nil:
 			if failures++; failures >= maxFailures {
 				return fmt.Errorf("gave up after %d failed attempts: %w", failures, err)

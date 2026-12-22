@@ -1,6 +1,7 @@
 "use strict";
-// Migration from another PostgreSQL server: sources, the read-only check and
-// the trial copy. Uses the helpers of app.js and timescale.js.
+// Migration from another PostgreSQL server: sources, the read-only check, the
+// trial copy, the full copy and the switch. Uses the helpers of app.js and
+// timescale.js.
 
 function mgTime(s) {
   if (s < 90) return Math.max(1, Math.round(s)) + " s";
@@ -155,8 +156,192 @@ function mgSource(s) {
   }
   box.appendChild(tables);
   if (r.trial) box.appendChild(mgEstimate(s));
-  box.appendChild(mgTrialForm(s));
+  if (!s.run) box.appendChild(mgTrialForm(s));
+  if (s.run) {
+    const live = el("div");
+    live.id = "mgCopy-" + s.name;
+    live.appendChild(el("p", "Reading the copy's progress...", "muted"));
+    box.appendChild(live);
+    mgWatch(s);
+  } else if (!blockers) {
+    box.appendChild(mgStartForm(s));
+  }
   return box;
+}
+
+// mgCall changes the copy and shows the new state.
+async function mgCall(s, path, body, done) {
+  try {
+    await api("POST", base("/migration/" + s.name + path), body, { "X-PGForge-Reason": reason() });
+    await loadMigration();
+    mgSay(done, "ok");
+  } catch (e) { mgSay(e.message, "err"); }
+}
+
+function mgNumber(row, label, value, min, max) {
+  const l = row.appendChild(el("label", label + " "));
+  const i = l.appendChild(el("input"));
+  i.type = "number"; i.min = min; i.max = max; i.value = value; i.style.width = "6em";
+  return i;
+}
+
+function mgStartForm(s) {
+  const box = el("div");
+  box.dataset.need = "config.apply";
+  box.appendChild(el("h4", "Full copy"));
+  box.appendChild(pfHelp("Copies every table into a new database of this cluster while the application keeps working on the source, then keeps copying what changes until you switch over. The source is only read. The new database takes no writes from others before the switch."));
+  const row = box.appendChild(el("div", null, "row"));
+  const l = row.appendChild(el("label", "New database "));
+  const db = l.appendChild(el("input"));
+  db.value = s.database; db.autocomplete = "off";
+  const workers = mgNumber(row, "Workers", 4, 1, 16);
+  row.appendChild(actionButton("Start full copy", () =>
+    mgCall(s, "/copy", { database: db.value.trim(), workers: Number(workers.value) }, "The full copy of " + s.name + " started.")));
+  return box;
+}
+
+const mgPhases = {
+  preparing: "Creating the tables", copying: "First copy", following: "Everything is copied; changes are copied again until the switch",
+  switching: "Switching over", switched: "Switched: this cluster has the data now",
+};
+
+function mgSQL(sql) {
+  const pre = el("pre", sql);
+  pre.style.whiteSpace = "pre-wrap";
+  return pre;
+}
+
+function mgList(items) {
+  const ul = el("ul");
+  for (const i of items) ul.appendChild(el("li", i));
+  return ul;
+}
+
+// mgProgress describes a copy: r is the answer of GET .../copy.
+function mgProgress(r) {
+  const box = el("div");
+  const st = r.status;
+  if (r.error) box.appendChild(el("p", "The primary cannot be asked now: " + r.error, "err"));
+  if (!st) {
+    if (!r.error) box.appendChild(el("p", "Database " + r.run.database + " holds no copy.", "muted"));
+    return box;
+  }
+  const state = st.running ? "" : st.phase === "switched" ? "" : r.run.want === "run" ? " (starting again in a moment)" : " (stopped)";
+  box.appendChild(el("p", (mgPhases[st.phase] || st.phase) + state + ". Database " + r.run.database + (r.primary ? " on " + r.primary : "") + ".", st.phase === "switched" ? "ok" : null));
+  if (st.pieces) {
+    const bar = box.appendChild(el("progress"));
+    bar.max = st.bytes || st.pieces; bar.value = st.bytes ? st.bytes_done : st.pieces_done;
+    bar.style.width = "100%";
+    bar.setAttribute("aria-label", "Copied");
+    let line = bytes(st.bytes_done) + (st.running ? " of " + bytes(st.bytes) : "") + " on disk at the source, " + st.pieces_done + (st.running ? " of " + st.pieces : "") + " pieces, " +
+      st.pieces_verified + " compared row by row" + (st.rows ? ", " + st.rows.toLocaleString() + " rows." : ".");
+    if (st.bytes_per_second) line += " " + bytes(st.bytes_per_second) + "/s, about " + mgTime(Math.max(0, st.bytes - st.bytes_done) / st.bytes_per_second) + " left.";
+    box.appendChild(el("p", line));
+  }
+  if (st.phase === "following" && st.running) {
+    box.appendChild(el("p", st.pieces_behind ? st.pieces_behind + " pieces (" + bytes(st.bytes_behind) + ") changed on the source since they were copied. The switch copies them during the pause." : "No piece is behind the source.", "muted"));
+  }
+  if (st.waiting) box.appendChild(el("p", "Waiting: " + st.waiting + ".", "err"));
+  const err = st.error || r.run.error;
+  if (err && err !== "stopped") box.appendChild(el("p", (st.running ? "Last error, trying again: " : "Stopped: ") + err, "err"));
+  if (st.active && st.active.length) {
+    const d = box.appendChild(el("details"));
+    d.append(el("summary", st.active.length + " pieces are being copied"), mgList(st.active));
+  }
+  if (st.problems && st.problems.length) {
+    box.append(el("p", "To do by hand:", "err"), mgList(st.problems));
+  }
+  const sw = st.switch;
+  if (sw) {
+    box.appendChild(sw.finished
+      ? el("p", sw.ok ? "The switch took " + mgTime(sw.seconds) + " and copied " + sw.pieces + " pieces." : "The switch did not happen: " + sw.error + ". Nothing changed; give the source back to its application or try again.", sw.ok ? "ok" : "err")
+      : el("p", "Switch: " + (sw.step || "running") + "...", "ok"));
+  }
+  return box;
+}
+
+function mgActions(s, r) {
+  const st = r.status || {};
+  const box = el("div");
+  box.dataset.need = "config.apply";
+  const row = el("div", null, "row");
+  const act = (action, extra) => Object.assign({ action }, extra || {});
+  if (st.running) {
+    if (st.phase === "following") {
+      const d = box.appendChild(el("details"));
+      d.appendChild(el("summary", "Switch over"));
+      const ol = d.appendChild(el("ol"));
+      ol.appendChild(el("li", "Stop the application."));
+      const li = ol.appendChild(el("li", "In that database on the source, as a superuser, make the database read-only and end its sessions:"));
+      li.appendChild(mgSQL(r.stop_sql));
+      const go = ol.appendChild(el("li", "Copy the last changes. The attempt ends by itself after the pause you allow."));
+      const f = go.appendChild(el("div", null, "row"));
+      const min = mgNumber(f, "Longest pause, minutes", 15, 1, 1440);
+      f.appendChild(actionButton("Switch over", () => {
+        if (!window.confirm("Switch " + s.name + " over? The application must be stopped.")) return;
+        mgCall(s, "/copy/action", act("switch", { max_pause_seconds: Number(min.value) * 60 }), "The switch started.");
+      }));
+      ol.appendChild(el("li", "Point the application at this cluster."));
+      const back = d.appendChild(el("p", "To give the source back, before the application has written here:"));
+      back.after(mgSQL(r.resume_sql));
+    }
+    if (st.phase !== "switching") row.appendChild(actionButton("Stop the copy", () => mgCall(s, "/copy/action", act("stop"), "The copy stopped. Continue takes it up where it is.")));
+  } else if (st.phase === "switched") {
+    const d = box.appendChild(el("details"));
+    d.append(el("summary", "Go back to the source"),
+      el("p", "Possible until the application writes here: later writes are not copied back. Stop the application, run this on the source and point the application at it again."), mgSQL(r.resume_sql));
+    row.appendChild(actionButton("Finish", () => {
+      if (window.confirm("Remove the records of this copy? The database stays.")) mgCall(s, "/copy/action", act("forget"), "Finished. You can remove the source now.");
+    }));
+  } else {
+    const check = (label) => {
+      const l = row.appendChild(el("label"));
+      const i = l.appendChild(el("input"));
+      i.type = "checkbox";
+      l.append(" " + label);
+      return i;
+    };
+    const err = st.error || r.run.error || "";
+    const problems = err.includes("could not be created") ? check("Accept objects that could not be created") : null;
+    const schema = err.includes("tables changed since") || err.includes("still differ") ? check("The same schema change was made here") : null;
+    row.appendChild(actionButton("Continue the copy", () =>
+      mgCall(s, "/copy", { accept_problems: !!(problems && problems.checked), accept_schema: !!(schema && schema.checked) }, "The copy continues.")));
+    row.appendChild(actionButton("Forget the copy", () => {
+      if (window.confirm("Forget this copy? Database " + r.run.database + " stays; drop it under Databases and roles before you start over.")) mgCall(s, "/copy/action", act("forget"), "The copy is forgotten.");
+    }));
+  }
+  box.appendChild(row);
+  return box;
+}
+
+// mgWatch refreshes a copy's progress while its box is on the page. The
+// actions are only built again when the state changes, so that an open form
+// stays as it is.
+async function mgWatch(s) {
+  const name = cluster.name;
+  const progress = el("div");
+  let actions = null, state = "";
+  for (let first = true; ; first = false) {
+    if (!first) await new Promise((ok) => setTimeout(ok, 5000));
+    const box = $("mgCopy-" + s.name);
+    if (!cluster || cluster.name !== name || (!first && (!box || !box.contains(progress)))) return;
+    if (!first && (document.hidden || !box.offsetParent)) continue;
+    try {
+      const r = await api("GET", base("/migration/" + s.name + "/copy"));
+      const open = $("mgCopy-" + s.name);
+      if (!open || !cluster || cluster.name !== name) return;
+      progress.replaceChildren(mgProgress(r));
+      const now = JSON.stringify([r.status && r.status.phase, r.status && r.status.running, r.run, r.status && !r.status.running && r.status.error]);
+      if (!actions || now !== state) {
+        state = now;
+        actions = mgActions(s, r);
+        open.replaceChildren(el("h4", "Full copy"), progress, actions);
+      }
+    } catch (e) {
+      if (!actions) $("mgCopy-" + s.name).replaceChildren(progress);
+      progress.replaceChildren(el("p", e.message, "err"));
+    }
+  }
 }
 
 async function loadMigration() {

@@ -14,7 +14,7 @@ phase by phase, following its roadmap (§16). Progress per phase is tracked in
 | Version and host OS compatibility matrix | `compat.yaml`, `internal/compat` | 1b |
 | Cluster desired-state model and hard topology rules | `internal/spec`, `examples/` | 3.1, 8 |
 | RAM-based tuning, memory estimate, worker rules | `internal/tune` | 7.2, 8b.3, 10 |
-| Migration check and time estimate from another PostgreSQL server | `internal/migrate`, `internal/agent/migrate.go` | |
+| Migration from another PostgreSQL server: check, time estimate, resumable copy, switch ([guide](docs/migration.md)) | `internal/migrate`, `internal/pgmigrate`, `internal/pgcopy`, `internal/agent/migrate*.go` | |
 | Config renderer (patroni.yml, haproxy.cfg, keepalived, PgBouncer, etcd, pgBackRest, nftables or a firewalld policy, compose) | `internal/render` | 4, 5b.4, 6.4, 9 |
 | Internal CA for mTLS | `internal/ca` | 14 |
 | Parameter catalog from `pg_settings` with type/range/unit checks | `internal/catalog`, `catalog/` | 8b.2, 8b.3 |
@@ -140,6 +140,8 @@ Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer 
 | `GET /api/v1/clusters/{name}/effective` | `?name=&database=&role=`: the value a session gets on each DB server and the layer it comes from |
 | `GET /api/v1/clusters/{name}/migration`, `PUT`/`DELETE .../migration/{source}` | Sources to migrate from (other PostgreSQL servers, with or without TimescaleDB), each with its last check, trial and time estimate. Passwords are stored encrypted and never returned |
 | `POST /api/v1/clusters/{name}/migration/{source}/check`, `.../trial` | Read-only on the source, as jobs. Check compares versions, extensions, privileges, sizes and disk space and lists blockers. Trial copies a sample (`{schema, table, workers?, sample_mb?}`) into a scratch database on the primary, compresses it like the source and drops it, to measure the speed of a real copy |
+| `GET`/`POST /api/v1/clusters/{name}/migration/{source}/copy` | The full copy into a new database, run by the primary's agent. `POST` starts or continues it (`{database?, workers?, accept_problems?, accept_schema?}`), `GET` shows its progress and the SQL that stops the source's writers. It is not a job, so the cluster stays operable; the controller continues it after an agent restart or a failover |
+| `POST /api/v1/clusters/{name}/migration/{source}/copy/action` | `{action: stop\|switch\|forget, max_pause_seconds?}`. `switch` refuses while a session is connected to the source, copies the last changes and ends without effect when that takes longer than the pause |
 | `GET /api/v1/clusters/{name}/activity` | `pg_stat_activity` of one DB node (`?node=`, default the primary), the lock tree from `pg_blocking_pids` and the node's PgBouncer pools (`SHOW POOLS`) |
 | `POST /api/v1/clusters/{name}/activity/{pid}/{cancel\|terminate}?node=` | Cancel the query of, or terminate, one client session (reason required, audited with user, database and query; other backend types are refused) |
 | `GET /api/v1/clusters/{name}/wal` | Why `pg_wal` is big on one DB node: size, archive backlog and last archived WAL, archive failures, WAL kept by each replication slot, old prepared transactions, WAL disk usage, with findings and fixes |
