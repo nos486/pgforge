@@ -232,6 +232,7 @@ td .dbrole input:not([type]) { margin-left: .3rem; width: 7.5rem; display: inlin
 #ovSummary .badge { margin-right: .2rem; }
 #ovSync table { width: auto; min-width: 60%; }
 #overview .badge, #overview .small { white-space: nowrap; word-break: normal; }
+#ovClusters td:nth-child(2) .small { white-space: normal; overflow-wrap: anywhere; display: block; max-width: 340px; }
 #overview td.note div { white-space: normal; word-break: normal; }
 
 /* Server settings (tuning.js). */
@@ -248,3 +249,4 @@ td .dbrole input:not([type]) { margin-left: .3rem; width: 7.5rem; display: inlin
 #tunTable td small { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; }
 #tunTable td:first-child { max-width: 20rem; }
 #tunTable .tun-hint { background: none; border: 0; padding: 0; height: auto; margin: 3px 0 0; color: var(--accent); font-size: 12px; font-weight: 400; }
+.mon-name { white-space: nowrap; }

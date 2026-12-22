@@ -152,7 +152,7 @@ async function monServices() {
     const old = get(seen, n);
     const blind = !agent || agent.v !== 1 || !old || old.v > 120;
     const pg = get(role, n);
-    const name = el("span", n);
+    const name = el("span", n, "mon-name");
     if (pg && !blind) name.append(" ", el("span", pg.v === 1 ? "replica" : "primary", "badge" + (pg.v === 1 ? "" : " leader")));
     const cells = [name, !reachable ? pfStatus("down", "no answer") : blind ? pfStatus("degraded", "agent silent", "The server runs, but its agent does not report: the services cannot be seen") : pfStatus("up")];
     for (const c of names) {
