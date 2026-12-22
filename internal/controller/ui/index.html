@@ -794,6 +794,36 @@
       <div id="pitrSide"></div>
     </section>
 
+    <section data-page="c:hadr" data-tab="Replication" id="replBox">
+      <div class="row">
+        <h2>Replication and failover</h2>
+        <span class="spacer"></span>
+        <button id="replSave" class="primary" data-need="config.edit" title="Store the choices as a new version; Apply version rolls it out">Save as new version</button>
+      </div>
+      <p class="help">How safely changes are copied to the other database servers, and what protects the cluster when the leading server hangs. Choose, save as a new version, then press Apply version on the Overview page. Nothing changes on the servers before Apply.</p>
+      <div class="grid2">
+        <label for="replMode">Confirmed changes</label>
+        <select id="replMode">
+          <option value="off">Do not wait for another server (fastest, a crash can lose the last changes)</option>
+          <option value="quorum">Wait for one other server, whichever answers first (recommended)</option>
+          <option value="on">Wait for named standby servers in order</option>
+        </select>
+        <span></span><span id="replModeHelp" class="muted"></span>
+        <label for="replCount" data-detail>Servers to wait for</label>
+        <input id="replCount" data-detail type="number" min="1" max="8">
+        <label for="replStrict" data-detail>Strict</label>
+        <label data-detail><input id="replStrict" type="checkbox"> Stop accepting writes when no other server can confirm, instead of continuing alone</label>
+        <label for="replWatchdog">Watchdog</label>
+        <select id="replWatchdog">
+          <option value="off">Off</option>
+          <option value="automatic">Automatic: use it on servers that have one</option>
+          <option value="required">Required: a server without one cannot lead</option>
+        </select>
+        <span></span><span id="replWdHelp" class="muted"></span>
+      </div>
+      <ul id="replFindings" class="findings"></ul>
+    </section>
+
     <section data-page="c:hadr" data-tab="Failover drill" id="drills">
       <div class="row">
         <h2>Failover drill</h2>
@@ -994,6 +1024,7 @@
 <script src="readiness.js"></script>
 <script src="ctlstandby.js"></script>
 <script src="drills.js"></script>
+<script src="replication.js"></script>
 <script src="kit.js"></script>
 <script src="shell.js"></script>
 <script src="monitoring.js"></script>
