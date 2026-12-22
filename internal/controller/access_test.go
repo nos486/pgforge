@@ -82,7 +82,7 @@ func newAccessWorld(t *testing.T) *accessWorld {
 		MonitoringURLs: MonitoringURLs{Metrics: va.URL, Rules: va.URL}}
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
-	w := &accessWorld{s: s, ts: ts, secret: []string{"zebra", "10.99.0."}}
+	w := &accessWorld{s: s, ts: ts, secret: []string{"zebra", "10.99.0.", "10.50.0.199"}}
 	w.put(t, "t0ken", "alpha", w.spec(t, "alpha"), 0, 200)
 	w.put(t, "t0ken", "zebra", w.spec(t, "zebra"), 0, 200)
 
@@ -135,7 +135,7 @@ func (w *accessWorld) spec(t *testing.T, name string) string {
 	}
 	text = strings.Replace(text, "name: "+c.Name+"\n", "name: "+name+"\n", 1)
 	if name == "zebra" {
-		text = strings.ReplaceAll(text, "10.10.0.", "10.99.0.")
+		text = strings.NewReplacer("10.10.0.", "10.99.0.", "10.50.0.100", "10.50.0.199").Replace(text)
 	}
 	return text
 }
@@ -346,7 +346,21 @@ func TestSpecCannotReachOtherClusters(t *testing.T) {
 		t.Errorf("add node: %d %s", code, body)
 	}
 	w.put(t, dan, "alpha", strings.Replace(base, "ip: "+db+"\n", "ip: 10.10.0.77\n", 1), 1, 200)
-	w.put(t, "t0ken", "alpha", stolen, 2, 200) // an admin of all clusters may (validation decides)
+	// An admin of all clusters gets past the access check; the validation refuses, and names the owner.
+	if out := w.put(t, "t0ken", "alpha", stolen, 2, 422); !strings.Contains(fmt.Sprint(out["findings"]), `cluster "zebra"`) {
+		t.Errorf("%v", out["findings"])
+	}
+	// Any reader can validate a spec; the answer names no cluster they cannot read.
+	for _, text := range []string{stolen, strings.Replace(base, "10.50.0.100", "10.50.0.199", 1), strings.Replace(base, "10.50.0.100", strings.Replace(db, "10.10.", "10.99.", 1), 1),
+		strings.Replace(base, "ip: "+db+"\n", "ip: 10.50.0.199\n", 1)} {
+		_, body := w.raw(t, dan, "POST", "/api/v1/validate", text)
+		if !strings.Contains(body, "another cluster") || strings.Contains(body, "zebra") {
+			t.Errorf("validate for dan: %.600s", body)
+		}
+		if _, body = w.raw(t, "t0ken", "POST", "/api/v1/validate", text); !strings.Contains(body, `cluster \"zebra\"`) {
+			t.Errorf("validate for everyone: %.600s", body)
+		}
+	}
 
 	p := &Principal{Grants: map[string][]string{"alpha": Roles["admin"]}}
 	next, _, _ := parseSpec(strings.NewReader(base))
@@ -579,7 +593,7 @@ func TestPanelNeedsExist(t *testing.T) {
 func TestReadinessHidesOtherSite(t *testing.T) {
 	w := newAccessWorld(t)
 	ctx := context.Background()
-	w.put(t, "t0ken", "main", string(drMainSpec(t)), 0, 200)
+	w.put(t, "t0ken", "main", ownServers(string(drMainSpec(t)), "main", 2), 0, 200)
 	w.put(t, "t0ken", "faraway", strings.Replace(drSiteSpec, "name: dr\n", "name: faraway\n", 1), 0, 200)
 	if err := w.s.Store.SetClusterRole(ctx, "vera", "main", "viewer", "test"); err != nil {
 		t.Fatal(err)

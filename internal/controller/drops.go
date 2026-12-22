@@ -189,7 +189,7 @@ func (s *Server) startBackups(ctx context.Context, sc *siteCtx, ev func(string, 
 
 // storeSpec stores a new version written by a DR operation.
 func (s *Server) storeSpec(ctx context.Context, sc *siteCtx, c *spec.Cluster, who, reason string) error {
-	if rep := s.report(c); rep.Blocked {
+	if rep := s.report(ctx, c); rep.Blocked {
 		var b []string
 		for _, f := range rep.Findings {
 			if f.Severity == spec.Blocker {
@@ -694,7 +694,7 @@ func (s *Server) drFailback(w http.ResponseWriter, r *http.Request) {
 	}
 	next := asStandbySite(osc.c, np)
 	fs := drFindings(next, np)
-	for _, f := range append(s.report(next).Findings, fs...) {
+	for _, f := range append(s.report(r.Context(), next).Findings, fs...) {
 		if f.Severity == spec.Blocker {
 			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "the old site cannot follow " + np.Name + " yet: " + f.Message, "findings": fs})
 			return

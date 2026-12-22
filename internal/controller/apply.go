@@ -115,7 +115,7 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if rep := s.report(c); rep.Blocked {
+	if rep := s.report(r.Context(), c); rep.Blocked {
 		writeJSON(w, http.StatusUnprocessableEntity, rep)
 		return
 	}

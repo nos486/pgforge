@@ -164,7 +164,7 @@ func (s *Server) planClusterFile(ctx context.Context, f gitops.File) ClusterPlan
 	}
 	cp.Spec = text
 	cp.SpecDiff = lineDiff(splitLines(prevText), splitLines(text))
-	rep := s.report(cur)
+	rep := s.report(ctx, cur)
 	cp.Report = &rep
 	if prev != nil {
 		pp := pgconfig.Diff(prev, cur, s.Catalogs[cur.PGMajor])

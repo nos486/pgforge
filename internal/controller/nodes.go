@@ -185,7 +185,7 @@ func (s *Server) membership(w http.ResponseWriter, r *http.Request, kind string,
 		return
 	}
 	orchestrator.MarkEtcdJoin(after, ch)
-	plan := MembershipPlan{Change: ch, Steps: ch.Steps(before, after), Report: s.report(after)}
+	plan := MembershipPlan{Change: ch, Steps: ch.Steps(before, after), Report: s.report(r.Context(), after)}
 	if plan.Report.Blocked {
 		writeJSON(w, http.StatusUnprocessableEntity, plan)
 		return

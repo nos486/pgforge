@@ -202,7 +202,7 @@ func (s *Server) configPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	plan := pgconfig.Diff(old, cur, s.Catalogs[cur.PGMajor])
-	out := map[string]any{"base_version": version, "plan": plan, "report": s.report(cur)}
+	out := map[string]any{"base_version": version, "plan": plan, "report": s.report(r.Context(), cur)}
 	if r.URL.Query().Get("sandbox") == "1" && plan.PostgresChanges() > 0 && !plan.Blocked() {
 		if s.Connect == nil {
 			out["sandbox_error"] = "agent connections are not configured"
@@ -272,7 +272,7 @@ func (s *Server) runChangeSet(w http.ResponseWriter, r *http.Request, kind, name
 		writeErr(w, http.StatusBadRequest, errors.New("the change set changes nothing"))
 		return
 	}
-	rep := s.report(cur)
+	rep := s.report(r.Context(), cur)
 	if plan.Blocked() || rep.Blocked {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"plan": plan, "report": rep})
 		return

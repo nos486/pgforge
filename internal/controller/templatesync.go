@@ -63,7 +63,7 @@ func (s *Server) templateSync(ctx context.Context, t store.Template, cluster str
 		return res
 	}
 	res.Problems = append(res.Problems, plan.Problems...)
-	rep := s.report(cur)
+	rep := s.report(ctx, cur)
 	for _, f := range rep.Findings {
 		if f.Severity == spec.Blocker {
 			res.Problems = append(res.Problems, f.Message)
@@ -223,7 +223,7 @@ func (s *Server) templateBulkPlan(w http.ResponseWriter, r *http.Request) {
 				item["status"], item["error"] = SyncError, err.Error()
 			} else {
 				item["plan"] = pgconfig.Diff(old, cur, s.Catalogs[cur.PGMajor])
-				item["report"] = s.report(cur)
+				item["report"] = s.report(r.Context(), cur)
 			}
 		}
 		out = append(out, item)

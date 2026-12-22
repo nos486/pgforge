@@ -597,7 +597,7 @@ func (s *Server) drSync(w http.ResponseWriter, r *http.Request) {
 	if len(changed) > 0 {
 		sort.Strings(changed)
 		resolveStandbyOf(c, primary)
-		if rep := s.report(c); rep.Blocked {
+		if rep := s.report(r.Context(), c); rep.Blocked {
 			writeJSON(w, http.StatusUnprocessableEntity, rep)
 			return
 		}
