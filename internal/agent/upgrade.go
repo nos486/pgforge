@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -253,6 +254,19 @@ func (u *Upgrade) StartData(ctx context.Context, q UpgradeRequest, stopped func(
 	started := *run
 	go func() {
 		t0 := time.Now()
+		// revertFiles puts pgdata.pg<old> back after a failure: it must be
+		// this run's directory, never one left by a rolled back upgrade.
+		ver, err := os.ReadFile(filepath.Join(u.B.path(pgDataHost), "PG_VERSION"))
+		if err == nil && strings.TrimSpace(string(ver)) != strconv.Itoa(q.OldMajor) {
+			err = fmt.Errorf("pgdata is PostgreSQL %s, not %d", strings.TrimSpace(string(ver)), q.OldMajor)
+		}
+		if err == nil {
+			err = u.clearAside(q.OldMajor)
+		}
+		if err != nil {
+			u.finish(run, "", err)
+			return
+		}
 		// The script renames pgdata, so uid 999 has to own the directory above
 		// it (Standards creates it as root).
 		_ = os.Chown(u.B.path(pgDataParentHost), 999, 999)
@@ -363,8 +377,8 @@ func (u *Upgrade) SetAside(ctx context.Context, oldMajor int, stopped func(conte
 		return "already on PostgreSQL " + strings.TrimSpace(string(ver)), nil
 	}
 	old := u.B.path(filepath.Join(pgDataParentHost, "pgdata.pg"+strconv.Itoa(oldMajor)))
-	if _, err := os.Stat(old); err == nil {
-		return "", fmt.Errorf("%s already exists", old)
+	if err := u.clearAside(oldMajor); err != nil {
+		return "", err
 	}
 	if err := os.Rename(cur, old); err != nil {
 		return "", err
@@ -374,6 +388,19 @@ func (u *Upgrade) SetAside(ctx context.Context, oldMajor int, stopped func(conte
 	}
 	_ = os.Chown(cur, 999, 999)
 	return "moved the PostgreSQL " + strconv.Itoa(oldMajor) + " data to " + old, nil
+}
+
+// clearAside gives a pgdata.pg<major> left by an upgrade that was rolled back
+// a dated name, so the next upgrade can use the plain one. Finalize removes
+// the dated copies of the old major.
+func (u *Upgrade) clearAside(major int) error {
+	old := u.B.path(filepath.Join(pgDataParentHost, "pgdata.pg"+strconv.Itoa(major)))
+	if _, err := os.Stat(old); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return os.Rename(old, old+"."+time.Now().UTC().Format("20060102T150405.000"))
 }
 
 var oldWALRE = regexp.MustCompile(`^([0-9A-F]{24}(\.partial|\.[0-9A-F]{8}\.backup)?|[0-9A-F]{8}\.history)$`)
@@ -396,6 +423,17 @@ func (u *Upgrade) Finalize(ctx context.Context, oldMajor, newMajor int) (string,
 			return "", err
 		}
 		done = append(done, "removed "+old)
+	}
+	dated, _ := filepath.Glob(old + ".2*")
+	for _, d := range dated {
+		if err := os.RemoveAll(d); err != nil {
+			return "", err
+		}
+		done = append(done, "removed "+d)
+	}
+	// Data a rollback set aside may hold writes that exist nowhere else.
+	if rb, _ := filepath.Glob(u.B.path(filepath.Join(pgDataParentHost, "pgdata.pg"+strconv.Itoa(newMajor)+"*"))); len(rb) > 0 {
+		done = append(done, "kept "+strings.Join(rb, ", ")+" (set aside by a rollback; delete it by hand when it is not needed)")
 	}
 	walRoot := u.B.path(pgWALHost)
 	// The new cluster's WAL lives in wal/pg<new>; the old one's at the root.
