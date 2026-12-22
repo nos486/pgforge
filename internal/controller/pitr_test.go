@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http/httptest"
@@ -31,6 +32,8 @@ type pitrWorld struct {
 	restore map[string]*agent.PITRRun
 	backups map[string]*agent.BackupRun
 	check   agent.PITRCheck
+	fail    string // the call that fails
+	busy    int    // how many more status answers show a running full backup
 }
 
 func (w *pitrWorld) log(s string) {
@@ -51,7 +54,7 @@ func (w *pitrWorld) Cluster(context.Context, string) (*patroni.Cluster, error) {
 		if n == w.leader {
 			role = "leader"
 		}
-		cl.Members = append(cl.Members, patroni.Member{Name: n, Role: role, State: "running"})
+		cl.Members = append(cl.Members, patroni.Member{Name: n, Role: role, State: "running", Timeline: 2})
 	}
 	return cl, nil
 }
@@ -75,6 +78,9 @@ func (n pitrNode) ComposeUp(_ context.Context, project string, _ bool) error {
 	n.w.log("up " + n.name)
 	n.w.mu.Lock()
 	defer n.w.mu.Unlock()
+	if n.w.fail == "up "+n.name {
+		return errors.New("no disk space")
+	}
 	n.w.up[n.name] = true
 	if n.w.leader == "" {
 		n.w.leader = n.name
@@ -95,6 +101,11 @@ func (n pitrNode) BackupStatus(context.Context) (*agent.BackupState, error) {
 	n.w.mu.Lock()
 	defer n.w.mu.Unlock()
 	st := &agent.BackupState{Last: map[string]*agent.BackupRun{}}
+	if n.w.busy > 0 {
+		n.w.busy--
+		st.Running = agent.KindFull
+		return st, nil
+	}
 	for k, v := range n.w.backups {
 		st.Last[k] = v
 	}
@@ -172,7 +183,8 @@ func TestPITR(t *testing.T) {
 	cf, _ := compat.Load("../../compat.yaml")
 	w := &pitrWorld{up: map[string]bool{"pg-node1": true, "pg-node2": true, "pg-node3": true}, leader: "pg-node2",
 		restore: map[string]*agent.PITRRun{}, backups: map[string]*agent.BackupRun{},
-		check: agent.PITRCheck{OK: true, Problems: []string{}, Backup: &agent.PITRBackup{Label: "20261220-010000F"}}}
+		check: agent.PITRCheck{OK: true, Problems: []string{}, Backup: &agent.PITRBackup{Label: "20261220-010000F"},
+			Backups: []agent.PITRBackup{{Label: "20261220-010000F"}}, Timelines: []agent.PITRTimeline{{ID: 1}, {ID: 2}}}}
 	var dcs []string
 	saved := dcsDeletePrefix
 	dcsDeletePrefix = func(_ context.Context, _ *orchestrator.Conn, _ *spec.Cluster, prefix string) error {
@@ -278,9 +290,10 @@ func TestPITR(t *testing.T) {
 		"restore pg-node1 20261220-010000F registry.pgforge.local:5000/pgforge/postgres:18",
 		"dcs /pgforge/pgf-main/", "dcs-config 18",
 		"up pg-node1",
-		"backup full",
-		"up pg-node3", "reinit https://10.10.0.13:8008",
+		// The newest backup leads to the target, so no replica waits for a new one.
 		"up pg-node2", "reinit https://10.10.0.12:8008",
+		"up pg-node3", "reinit https://10.10.0.13:8008",
+		"backup full",
 	}
 	w.mu.Lock()
 	got := strings.Join(w.calls, "\n")
@@ -290,6 +303,100 @@ func TestPITR(t *testing.T) {
 	}
 	if resp, _ := req(t, "POST", u+"/pitr/in-place/"+id+"/approve", nil, map[string]string{"X-PGForge-Reason": "x", "X-PGForge-Actor": "carol"}); resp.StatusCode != 404 {
 		t.Fatalf("approved twice: %d", resp.StatusCode)
+	}
+
+	// The controller stopped while the agent restored: it goes on from there. The
+	// newest backup is from after the target, so a new one comes first.
+	calls := func() string {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		got := strings.Join(w.calls, ", ")
+		w.calls = nil
+		return got
+	}
+	last := func() map[string]any {
+		s.jobs.mu.Lock()
+		var j *Job
+		for _, x := range s.jobs.byID {
+			if x.Kind == "pitr-inplace" && (j == nil || x.Started.After(j.Started)) {
+				j = x
+			}
+		}
+		s.jobs.mu.Unlock()
+		return waitJob(t, ts.URL, j.ID)
+	}
+	ctx := context.Background()
+	w.mu.Lock()
+	w.check.Backups = append(w.check.Backups, agent.PITRBackup{Label: "20261221-010000F"})
+	w.up, w.leader = map[string]bool{}, ""
+	started := time.Now().UTC().Add(-3 * time.Hour)
+	fin := started.Add(time.Hour)
+	w.restore["pg-node1"] = &agent.PITRRun{Kind: "in-place", Set: "20261220-010000F", Status: agent.PITRDone, Started: started, Finished: &fin}
+	w.fail = "up pg-node2"
+	w.mu.Unlock()
+	run := &inPlaceRun{PITRRequest: PITRRequest{ID: "r1", Cluster: "main", Node: "pg-node1", Set: "20261220-010000F", Actor: "alice"}, By: "bob", Phase: inPlaceRestore, PhaseAt: started}
+	if err := s.putInPlace(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	s.resumeInPlace(ctx) // the agent has no answer stored, and hours went by
+	if st, _ := s.inPlaceState(ctx, "main"); st == nil || !strings.Contains(st.Error, "away for a long time") {
+		t.Fatalf("%+v", st)
+	}
+	run.RunAt = started
+	if err := s.putInPlace(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	calls()
+	s.resumeInPlace(ctx)
+	j = last()
+	if msg, _ := j["error"].(string); !strings.Contains(msg, "pg-node2: no disk space") {
+		t.Fatalf("%v", j)
+	}
+	if got := calls(); got != "dcs /pgforge/pgf-main/, dcs-config 18, up pg-node1, backup incr, up pg-node2, up pg-node3, reinit https://10.10.0.13:8008" {
+		t.Fatalf("one server that fails does not keep the other away: %s", got)
+	}
+	// It waits for a person, who continues it: only what is left is done.
+	s.resumeInPlace(ctx)
+	if got := calls(); got != "" {
+		t.Fatal(got)
+	}
+	_, out = req(t, "GET", u+"/pitr", nil, nil)
+	if x, _ := out["in_place"].(map[string]any); x == nil || x["phase"] != "rejoin" || x["error"] == "" {
+		t.Fatalf("%v", out)
+	}
+	w.mu.Lock()
+	w.fail = ""
+	w.mu.Unlock()
+	resp, out = req(t, "POST", u+"/pitr/in-place/r1/continue", nil, map[string]string{"X-PGForge-Reason": "disk was full"})
+	if resp.StatusCode != 202 {
+		t.Fatalf("%d %v", resp.StatusCode, out)
+	}
+	if j := waitJob(t, ts.URL, out["job"].(string)); j["error"] != nil {
+		t.Fatalf("%v", j)
+	}
+	if got := calls(); got != "up pg-node2, reinit https://10.10.0.12:8008, backup full" {
+		t.Fatal(got)
+	}
+	if st, err := s.inPlaceState(ctx, "main"); st != nil || err != nil {
+		t.Fatalf("%+v %v", st, err)
+	}
+
+	// The controller stopped during the last backup, which the agent finished.
+	w.mu.Lock()
+	w.busy = 2
+	at := time.Now().UTC()
+	w.backups["full"] = &agent.BackupRun{Kind: "full", Started: at, Finished: &at, OK: true}
+	w.mu.Unlock()
+	run.Phase, run.PhaseAt, run.Joined = inPlaceBackup, at, nil
+	if err := s.putInPlace(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	s.resumeInPlace(ctx)
+	if j := last(); j["error"] != nil {
+		t.Fatalf("%v", j)
+	}
+	if got := calls(); got != "" {
+		t.Fatalf("the finished backup was taken again: %s", got)
 	}
 
 	// pg_wal goes to its disk on a replica; the primary and a server where it

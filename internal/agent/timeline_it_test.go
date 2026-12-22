@@ -80,17 +80,34 @@ unix_socket_directories='/tmp'
 archive_mode=on
 archive_command='pgbackrest --stanza=it archive-push %p'
 C
-up; pgbackrest --stanza=it stanza-create; q "create table t(v text)"
+up; pgbackrest --stanza=it stanza-create; q "create table t(v text)"; q "create table big as select g id, 0 n from generate_series(1,200000) g"
 pgbackrest --stanza=it --type=full backup; sleep 2
 q "insert into t values ('a')"; q "select pg_create_restore_point('user_point')"; sw; sleep 1
-q "insert into t values ('b')"; sleep 2`)
+q "insert into t values ('b')"; q "update big set n = 1"; pgbackrest --stanza=it --type=incr backup; sleep 2`)
 	afterB := time.Now().UTC()
 	time.Sleep(2 * time.Second)
 	in(`q "insert into t values ('c')"; sleep 1`)
 	undo += time.Now().UTC().Format("20060102_150405")
 	in(`q "select pg_create_restore_point('` + undo + `')"; sw; pg_ctl -D $D -w stop >/dev/null; sleep 1
-pgbackrest --stanza=it --delta --type=name --target=user_point --target-action=promote restore
-up; q "insert into t values ('d')"; sw; pgbackrest --stanza=it --type=full backup; q "insert into t values ('e')"; sw`)
+pgbackrest --stanza=it --delta --type=name --target=user_point --target-action=promote --set=$(pgbackrest --stanza=it --output=json info | grep -o '"label":"[0-9]*-[0-9]*F"' | head -1 | cut -d'"' -f4) restore
+up; q "insert into t values ('d')"; q "update big set n = 2 where id % 2 = 0"; sw`)
+	// The first backup of the new timeline is an incremental one, on top of a
+	// backup that was left behind: this is what the replicas are restored from
+	// after an in-place restore.
+	in(`pgbackrest --stanza=it --type=incr backup`)
+	var info []infoStanza
+	raw, err := b.InfoRepo(context.Background(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &info); err != nil {
+		t.Fatal(err)
+	}
+	incr := info[0].Backup[len(info[0].Backup)-1].Label
+	if !strings.HasSuffix(incr, "I") {
+		t.Fatalf("the backup after the restore is %s, want an incremental one", incr)
+	}
+	in(`pgbackrest --stanza=it --type=full backup; q "insert into t values ('e')"; sw`)
 	if got := in(`q "select string_agg(v, '' order by v) from t"`); got != "ade" {
 		t.Fatalf("after the first restore: %s", got)
 	}
@@ -99,6 +116,7 @@ up; q "insert into t values ('d')"; sw; pgbackrest --stanza=it --type=full backu
 		timeline int
 		rows     string
 	}{
+		{PITRTarget{Type: TargetLatest, Set: incr}, 0, "ade"},
 		{PITRTarget{Type: TargetName, Name: undo}, 1, "abc"},
 		{PITRTarget{Type: TargetTime, Time: afterB.Format(time.RFC3339)}, 1, "ab"},
 		{PITRTarget{Type: TargetLatest}, 0, "ade"},
@@ -121,6 +139,13 @@ up; q "insert into t values ('d')"; sw; pgbackrest --stanza=it --type=full backu
 		got := sh("docker exec " + run.Container + " /usr/lib/postgresql/18/bin/psql -h /restore -U postgres -p " + "5499" + ` -Atc "select string_agg(v, '' order by v) from t"`)
 		if got != c.rows {
 			t.Fatalf("%s: rows %s, want %s", c.target, got, c.rows)
+		}
+		if c.target.Type == TargetLatest {
+			const q = "select count(*), sum(n), sum(id::bigint * n) from big"
+			got := sh("docker exec " + run.Container + " /usr/lib/postgresql/18/bin/psql -h /restore -U postgres -p 5499 -Atc '" + q + "'")
+			if want := in(`q "` + q + `"`); got != want {
+				t.Fatalf("%s from %s: %s, want %s", c.target, chk.Backup.Label, got, want)
+			}
 		}
 		t.Logf("%s from %s: rows %s", chk.Target, chk.Backup.Label, got)
 		if err := p.DropSide(context.Background()); err != nil {

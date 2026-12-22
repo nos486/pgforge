@@ -265,7 +265,7 @@ Commands:
     replication show|set
     activity list|cancel|terminate   wal   diskguard   metrics
     queries list|reset        correlation list|show
-    backup list|run           pitr status|check|side|side-drop|in-place|approve|cancel
+    backup list|run           pitr status|check|side|side-drop|in-place|approve|continue|cancel
     logical list|catalog|backup|test|restore|delete|cancel   (tables and databases)
     restore-point             objects list|sync|drop   extension deps|update
     dbuser password           timescale show|job|op    template show
@@ -433,6 +433,7 @@ func cmdServe(args []string) error {
 		go srv.CertRenewLoop(wctx, *certRenewEvery)
 		go srv.MigrationLoop(wctx, 30*time.Second)
 		go srv.MoveLoop(wctx, 30*time.Second)
+		go srv.InPlaceLoop(wctx, 30*time.Second)
 		go srv.ReadinessLoop(wctx, *driftEvery+time.Minute, 15*time.Minute)
 		go srv.ProbeLoop(wctx, 15*time.Second)
 		go srv.VaultSyncLoop(wctx, cbf.stateSync)

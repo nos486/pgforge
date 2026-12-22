@@ -97,6 +97,7 @@ var restCmds = []restCmd{
 	{Use: "pitr side-drop", Route: "DELETE /api/v1/clusters/{name}/pitr/side"},
 	{Use: "pitr in-place", Route: "POST /api/v1/clusters/{name}/pitr/in-place"},
 	{Use: "pitr approve", Route: "POST /api/v1/clusters/{name}/pitr/in-place/{id}/approve"},
+	{Use: "pitr continue", Route: "POST /api/v1/clusters/{name}/pitr/in-place/{id}/continue"},
 	{Use: "pitr cancel", Route: "DELETE /api/v1/clusters/{name}/pitr/in-place/{id}"},
 	{Use: "restore-point", Route: "POST /api/v1/clusters/{name}/restore-points"},
 	{Use: "objects list", Route: "GET /api/v1/clusters/{name}/objects"},

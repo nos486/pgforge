@@ -172,6 +172,7 @@ async function loadPITRState() {
       tr.appendChild(td);
       return tr;
     }));
+    if (st.in_place) showInPlace(side, st.in_place);
     const s = st.side;
     if (s && s.status !== "dropped") {
       const cls = s.status === "failed" ? "err" : (s.status === "ready" ? "ok" : "muted");
@@ -278,6 +279,37 @@ async function startPITR() {
   } catch (e) {
     pitrMsg(e.message, "err");
   }
+}
+
+const IN_PLACE = {
+  stop: "stopping the servers", restore: "restoring the data", dcs: "clearing the cluster state", start: "starting the primary",
+  rejoin: "rebuilding the replicas", backup: "taking a full backup of the restored data",
+};
+
+// An in-place restore that is not finished: running, or stopped with an error.
+function showInPlace(box, r) {
+  const what = "In-place restore to " + describe(r.target) + " on " + r.node + ", " + (IN_PLACE[r.phase] || r.phase);
+  box.appendChild(el("p", r.error ? what + " failed: " + r.error : what + "; progress is under Job", r.error ? "err" : "muted"));
+  if (!r.error) return;
+  const row = box.appendChild(el("p"));
+  const act = (label, title, text, method, path) => {
+    const b = row.appendChild(actionButton(label, async () => {
+      try {
+        const h = pitrHeaders();
+        if (!window.confirm(text)) return;
+        const res = await api(method, base("/pitr/in-place/" + encodeURIComponent(r.id) + path), undefined, h);
+        if (res.job) followJob(res.job);
+        loadPITRState();
+      } catch (e) { pitrMsg(e.message, "err"); }
+    }));
+    b.title = title;
+    b.dataset.need = "config.apply";
+    row.append(" ");
+  };
+  act("Continue", "Goes on from the step that failed; finished steps are not repeated",
+    "Continue the IN-PLACE restore of " + cluster.name + " from the step \"" + (IN_PLACE[r.phase] || r.phase) + "\"?", "POST", "/continue");
+  act("Dismiss", "Forgets this restore. The servers stay as they are",
+    "Forget this restore? The servers stay as they are now, and it can not be continued after this.", "DELETE", "");
 }
 
 async function approve(r) {
