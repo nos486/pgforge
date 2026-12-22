@@ -297,7 +297,7 @@ func collectTuning(ctx context.Context, r *readinessRun) {
 
 func collectControllerBackup(_ context.Context, r *readinessRun) {
 	b := r.s.CtlBackup
-	if b == nil || b.Recipient == nil {
+	if b == nil || b.Key() == nil {
 		r.ev.ControllerBackup = readiness.Got(readiness.ControllerBackup{})
 		return
 	}

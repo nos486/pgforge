@@ -51,9 +51,9 @@ bin/pgforge serve -listen :8443 -data ./data -compat compat.yaml -catalog catalo
 # Later starts need -unseal-passphrase-file, PGFORGE_UNSEAL_PASSPHRASE, or the unseal page.
 read -rs P && printf '%s\n' "$P" | bin/pgforge keys seal -data ./data
 
-# Everything for servers without internet, in one folder (needs only Docker), see docs/offline.md
-make offline
-sudo sh install.sh                           # in that folder, on the offline controller server
+# The controller and everything for servers without internet, in one file, see docs/offline.md
+KIT=docker make offline                      # needs only Docker
+docker load -i pgforge-VERSION.tar.gz && docker compose up -d     # on the controller server
 
 # Controller backup (nightly once data/recovery.pub exists) and recovery, see docs/controller-recovery.md
 bin/pgforge backup-controller keygen -out recovery        # keep recovery.key offline

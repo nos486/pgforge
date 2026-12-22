@@ -768,7 +768,11 @@ func (s *Server) setupInstall(w http.ResponseWriter, r *http.Request) {
 			sort.Strings(failed)
 			return "", fmt.Errorf("preparing the servers failed on %s; fix what the step reports and run the setup again", strings.Join(failed, ", "))
 		}
-		return rollout(ctx, emit)
+		out, err := rollout(ctx, emit)
+		if err == nil {
+			s.backupSoon("system", "after the setup of cluster "+c.Name)
+		}
+		return out, err
 	})
 }
 

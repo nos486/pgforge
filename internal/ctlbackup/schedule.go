@@ -50,8 +50,12 @@ type Scheduler struct {
 	RegistryDir string
 	// Dir receives the archives (keep it outside DataDir).
 	Dir string
-	// Recipient is the public recovery key; the controller never holds the private half.
+	// Recipient is the public recovery key; the controller never holds the
+	// private half. Nil until there is one: nothing is written, and Loop waits.
+	// After the start use Key and CreateKey.
 	Recipient *RecoveryKey
+	// KeyFile is where ConfirmKey puts the public half.
+	KeyFile string
 	// At is the daily time "HH:MM" in Location.
 	At       string
 	Location *time.Location
@@ -64,6 +68,7 @@ type Scheduler struct {
 	mu      sync.Mutex
 	running bool
 	last    *RunResult
+	pending *RecoveryKey // created, not confirmed yet
 }
 
 func (s *Scheduler) now() time.Time {
@@ -91,13 +96,67 @@ func (s *Scheduler) Last() *RunResult {
 	return &r
 }
 
+// Key returns the recovery key the archives are encrypted to; nil without one.
+func (s *Scheduler) Key() *RecoveryKey {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.Recipient
+}
+
+// ErrHasKey is returned by CreateKey when there is a recovery key already.
+var ErrHasKey = errors.New("this controller has a recovery key already")
+
+// CreateKey makes a recovery key pair and returns it: the caller hands the
+// private half out once and forgets it. The key counts only after ConfirmKey,
+// so a download that failed leaves no backups that nobody can open. An
+// existing key is never replaced here, so whoever signs in to the panel later
+// cannot have the backups encrypted to a key of their own.
+func (s *Scheduler) CreateKey() (*RecoveryKey, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.Recipient != nil {
+		return nil, ErrHasKey
+	}
+	k, err := GenerateRecoveryKey()
+	if err != nil {
+		return nil, err
+	}
+	s.pending = k.Public()
+	return k, nil
+}
+
+// ConfirmKey starts to use the created key with this fingerprint and keeps
+// its public half in KeyFile.
+func (s *Scheduler) ConfirmKey(fingerprint string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.Recipient != nil {
+		return ErrHasKey
+	}
+	if s.pending == nil || s.pending.Fingerprint() != fingerprint {
+		return errors.New("this recovery key is not the last one created here; create a new one and delete the old file")
+	}
+	if s.KeyFile == "" {
+		return errors.New("ctlbackup: no file for the public recovery key")
+	}
+	if err := writeFile(s.KeyFile, s.pending.MarshalPublic(), 0o644); err != nil {
+		return err
+	}
+	s.Recipient, s.pending = s.pending, nil
+	return nil
+}
+
 // ErrRunning is returned when a backup is already in progress.
 var ErrRunning = errors.New("a controller backup is already running")
 
+// ErrNoKey is returned when there is no recovery key yet.
+var ErrNoKey = errors.New("controller backups are off: there is no recovery key yet (create it in the panel, or with pgforge backup-controller keygen)")
+
 // RunOnce writes one archive now.
 func (s *Scheduler) RunOnce(ctx context.Context, actor, reason string) (*RunResult, error) {
-	if s.Recipient == nil {
-		return nil, errors.New("ctlbackup: no recovery public key configured (pgforge backup-controller keygen)")
+	key := s.Key()
+	if key == nil {
+		return nil, ErrNoKey
 	}
 	s.mu.Lock()
 	if s.running {
@@ -114,8 +173,8 @@ func (s *Scheduler) RunOnce(ctx context.Context, actor, reason string) (*RunResu
 
 	start := s.now().UTC()
 	res := &RunResult{Name: "pgforge-controller-" + start.Format("20060102T150405Z") + Ext, Actor: actor,
-		StartedAt: start.Format(time.RFC3339), Recipient: s.Recipient.Fingerprint()}
-	err := s.run(ctx, res)
+		StartedAt: start.Format(time.RFC3339), Recipient: key.Fingerprint()}
+	err := s.run(ctx, res, key)
 	res.FinishedAt = s.now().UTC().Format(time.RFC3339)
 	if err != nil {
 		res.Error = err.Error()
@@ -150,12 +209,12 @@ func (s *Scheduler) RunOnce(ctx context.Context, actor, reason string) (*RunResu
 	return res, err
 }
 
-func (s *Scheduler) run(ctx context.Context, res *RunResult) error {
+func (s *Scheduler) run(ctx context.Context, res *RunResult, key *RecoveryKey) error {
 	plain, m, err := Create(ctx, Options{Store: s.Store, DataDir: s.DataDir, ConfigDir: s.ConfigDir, RegistryDir: s.RegistryDir, Version: s.Version, Now: s.Now})
 	if err != nil {
 		return err
 	}
-	sealed, err := Seal(plain, Key{Recovery: s.Recipient})
+	sealed, err := Seal(plain, Key{Recovery: key})
 	if err != nil {
 		return err
 	}
@@ -254,6 +313,13 @@ func ValidateAt(at string) error {
 // older than a day (the controller was down at the scheduled time), one runs
 // a minute after start.
 func (s *Scheduler) Loop(ctx context.Context) {
+	for s.Key() == nil {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(30 * time.Second):
+		}
+	}
 	if files, err := List(s.Dir); err == nil {
 		stale := len(files) == 0
 		if !stale {

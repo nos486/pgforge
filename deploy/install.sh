@@ -98,8 +98,10 @@ install -m 0644 "$BUNDLE_DIR/compat.yaml" "$APP/pgforge/config/compat.yaml"
 # The first setup from the panel installs Docker and the base tools on new
 # servers from here.
 if [ -d "$BUNDLE_DIR/packages" ]; then
-  rm -rf "$APP/pgforge/packages"
-  cp -r "$BUNDLE_DIR/packages" "$APP/pgforge/packages"
+  # Inside the folder: the running controller has it mounted.
+  install -d -m 0755 "$APP/pgforge/packages"
+  find "$APP/pgforge/packages" -mindepth 1 -delete
+  cp -r "$BUNDLE_DIR/packages/." "$APP/pgforge/packages/"
   chmod -R a+rX "$APP/pgforge/packages"
 fi
 cp "$BUNDLE_DIR"/catalog/*.json "$APP/pgforge/config/catalog/" 2>/dev/null || true
@@ -113,6 +115,8 @@ UPDATE=
 OLD_VERSION=$(sed -n 's/^PGFORGE_VERSION=//p' "$ENV_FILE" 2>/dev/null || true)
 if [ -s "$APP/pgforge/data/pgforge.db" ] && [ "$OLD_VERSION" != "$VERSION" ]; then UPDATE=1; fi
 OLD_IP=$(sed -n 's/^MGMT_IP=//p' "$ENV_FILE" 2>/dev/null || true)
+# An installation from one file (deploy/docker) keeps it here.
+[ -n "$OLD_IP" ] || OLD_IP=$(cut -d, -f1 "$APP/pgforge/host/address" 2>/dev/null || true)
 MGMT_IP=${MGMT_IP:-${OLD_IP:-$(hostname -I 2>/dev/null | awk '{print $1}')}}
 [ -n "$MGMT_IP" ] || die "cannot find this server's address; run again with MGMT_IP=<cluster network address>"
 OTHER=$(grep -v -e '^PGFORGE_VERSION=' -e '^MGMT_IP=' "$ENV_FILE" 2>/dev/null || true)

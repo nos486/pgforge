@@ -28,9 +28,14 @@ var featureDocs = map[string]routeDoc{
 		Query: []string{"refresh: 1 checks again instead of reusing a report of the last minutes"}},
 
 	// Controller backup and standby.
-	"GET /api/v1/controller/backups":  {Tag: "controller", Summary: "Controller backups: schedule, last result, archives and their copies"},
-	"POST /api/v1/controller/backups": {Tag: "controller", Summary: "Write an encrypted controller backup now", Reason: true},
-	"GET /api/v1/controller/ha":       {Tag: "controller", Summary: "This controller's role and epoch, its registered standbys and their last pull"},
+	"GET /api/v1/controller/backups":        {Tag: "controller", Summary: "Controller backups: schedule, last result, archives and their copies"},
+	"POST /api/v1/controller/backups":       {Tag: "controller", Summary: "Write an encrypted controller backup now", Reason: true},
+	"GET /api/v1/controller/backups/{file}": {Tag: "controller", Summary: "Download an encrypted controller backup (only the recovery key opens it)"},
+	"POST /api/v1/controller/recovery-key": {Tag: "controller", Summary: "Create the recovery key: the answer holds the private key, which is not stored and cannot be read again. It counts after a second call with its fingerprint in confirm. Refused when there is a key",
+		Body: "`{confirm: fingerprint}` after the key is stored", Reason: true},
+	"POST /api/v1/controller/restore": {Tag: "controller", Summary: "Replace the state of a controller without clusters by a controller backup, and restart",
+		Body: "multipart form: `archive` (the .pgfbak file) and `key` (the recovery key's text) or `passphrase`", Reason: true},
+	"GET /api/v1/controller/ha": {Tag: "controller", Summary: "This controller's role and epoch, its registered standbys and their last pull"},
 	"POST /api/v1/controller/standbys": {Tag: "controller", Summary: "Register a standby controller (four-eyes; it receives every secret and the CA)",
 		Body: "the standby's `standby-registration.json`", Reason: true},
 	"DELETE /api/v1/controller/standbys/{sname}": {Tag: "controller", Summary: "Remove a standby controller and revoke its replication token", Reason: true},

@@ -247,10 +247,10 @@ func (s *Server) getControllerBackups(w http.ResponseWriter, r *http.Request) {
 	if files == nil {
 		files = []ctlbackup.BackupFile{}
 	}
-	out := map[string]any{"configured": b.Recipient != nil, "dir": b.Dir, "at": b.At, "keep": b.Keep,
+	out := map[string]any{"configured": b.Key() != nil, "dir": b.Dir, "at": b.At, "keep": b.Keep,
 		"last": b.Last(), "files": files, "state_sync": s.vault.all()}
-	if b.Recipient != nil {
-		out["recipient"] = b.Recipient.Fingerprint()
+	if k := b.Key(); k != nil {
+		out["recipient"] = k.Fingerprint()
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -269,7 +269,7 @@ func (s *Server) runControllerBackup(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Minute)
 	defer cancel()
 	res, err := s.CtlBackup.RunOnce(ctx, actor(r), reason)
-	if errors.Is(err, ctlbackup.ErrRunning) {
+	if errors.Is(err, ctlbackup.ErrRunning) || errors.Is(err, ctlbackup.ErrNoKey) {
 		writeErr(w, http.StatusConflict, err)
 		return
 	}
