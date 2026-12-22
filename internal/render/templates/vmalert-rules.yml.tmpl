@@ -520,7 +520,7 @@ groups:
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "{{ "{{ $value }}" }} WAL files of {{ $c }} are missing in backup repo{{ "{{ $labels.repo }}" }} since the newest backup: a restore to a later moment fails until the next backup. PGForge takes one by itself when WAL arrives again", runbook: "11.9", runbook_url: "{{ $rb }}/WalArchiveGap" }
       - alert: WalArchiveStalled
-        expr: (time() - max by (repo) (pgforge_archive_newest_timestamp_seconds{cluster="{{ $c }}"}) > 1800 and on () max(increase(pg_stat_archiver_archived_count{cluster="{{ $c }}"}[30m])) > 0) {{ $primarySite }}
+        expr: (time() - max by (repo) (last_over_time(pgforge_archive_newest_timestamp_seconds{cluster="{{ $c }}"}[6h])) > 1800 and on () max(increase(pg_stat_archiver_archived_count{cluster="{{ $c }}"}[30m])) > 0) {{ $primarySite }}
         for: 35m
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "No WAL of {{ $c }} reached backup repo{{ "{{ $labels.repo }}" }} for {{ "{{ $value | humanizeDuration }}" }}, although the primary reports it as archived: pgBackRest drops it", runbook: "11.9", runbook_url: "{{ $rb }}/WalArchiveStalled" }

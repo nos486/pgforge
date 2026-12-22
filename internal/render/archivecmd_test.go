@@ -8,26 +8,38 @@ import (
 	"testing"
 )
 
-// PostgreSQL archives with a relative path, through the asynchronous push.
-// Patroni pushes what an old primary left behind with an absolute path, and
-// that push must not need the lock of the new primary.
+// PostgreSQL archives with a relative path, and retries by itself. Patroni
+// pushes what an old primary left behind once, with an absolute path: that
+// push waits for the lock of the new primary, and for nothing else.
 func TestArchiveCommandBeforeRewind(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "pgbackrest"), []byte("#!/bin/sh\necho \"$@\"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	c := example(t)
 	c.Backup.Stanza = "pgf-x"
 	cmd := archiveCommand(c)
-	for path, want := range map[string]string{
-		"pg_wal/00000003000000000000008D":       "--stanza=pgf-x archive-push pg_wal/00000003000000000000008D",
-		"/data/pg_wal/00000003000000000000008D": "--stanza=pgf-x --no-archive-async archive-push /data/pg_wal/00000003000000000000008D",
+	for _, tc := range []struct {
+		name, path, err string
+		fails, calls    int
+		ok              bool
+	}{
+		{"server", "pg_wal/8D", "LockAcquireError", 1, 1, false},
+		{"server ok", "pg_wal/8D", "", 0, 1, true},
+		{"rewind waits for the lock", "/data/pg_wal/8D", "[LockAcquireError] raised", 2, 3, true},
+		{"rewind, repository away", "/data/pg_wal/8D", "HostConnectError", 9, 1, false},
 	} {
-		sh := exec.Command("sh", "-c", strings.ReplaceAll(cmd, "%p", path))
-		sh.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH")}
+		dir := t.TempDir()
+		fake := "#!/bin/sh\necho \"$@\" >> " + dir + "/calls\n[ $(wc -l < " + dir + "/calls) -gt $FAILS ] || { echo \"$ERR\" >&2; exit 1; }\n"
+		if err := os.WriteFile(filepath.Join(dir, "pgbackrest"), []byte(fake), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		sh := exec.Command("sh", "-c", strings.ReplaceAll(cmd, "%p", tc.path))
+		sh.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "ERR=" + tc.err, "FAILS=" + string(rune('0'+tc.fails))}
 		out, err := sh.CombinedOutput()
-		if got := strings.TrimSpace(string(out)); err != nil || got != want {
-			t.Errorf("%s: got %q, %v", path, got, err)
+		calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
+		want := strings.Repeat("--stanza=pgf-x archive-push "+tc.path+"\n", tc.calls)
+		if (err == nil) != tc.ok || string(calls) != want {
+			t.Errorf("%s: %v %s\ncalls %q", tc.name, err, out, calls)
+		}
+		if !tc.ok && !strings.Contains(string(out), tc.err) {
+			t.Errorf("%s: the error is not shown: %q", tc.name, out)
 		}
 	}
 }
