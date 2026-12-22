@@ -210,5 +210,5 @@ func Server(root *ca.CA, c *spec.Cluster, s spec.Server) ([]render.File, error) 
 // Controller issues the controller's client certificate, used for the agent
 // API, Patroni's unsafe REST endpoints and etcd.
 func Controller(root *ca.CA) (*ca.Leaf, error) {
-	return root.Issue(ca.Request{CommonName: CNController, Usage: ca.Client})
+	return root.Issue(ca.Request{CommonName: CNController, Usage: ca.Client, Validity: ca.LeafValidity})
 }

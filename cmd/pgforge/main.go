@@ -289,7 +289,7 @@ func cmdServe(args []string) error {
 	catalogDir := fs.String("catalog", "/app/pgforge/config/catalog", "directory of pg<major>.json catalogs")
 	tlsCert := fs.String("tls-cert", "", "TLS certificate (default: issued from the internal CA)")
 	tlsKey := fs.String("tls-key", "", "TLS key")
-	certRenewEvery := fs.Duration("cert-renew-interval", 6*time.Hour, "how often certificates are checked and renewed past two thirds of their life (0 disables)")
+	certRenewEvery := fs.Duration("cert-renew-interval", 6*time.Hour, "how often certificates are checked; due ones (past two thirds of their life) are renewed in the maintenance window (0 disables)")
 	driftEvery := fs.Duration("drift-interval", 5*time.Minute, "how often every cluster is checked for configuration drift (0 disables)")
 	cbf := ctlBackupFlags(fs)
 	unsealFile := fs.String("unseal-passphrase-file", "", "passphrase of sealed keys (default $PGFORGE_UNSEAL_PASSPHRASE; without either, a sealed controller waits for an unseal in the panel)")
@@ -425,6 +425,9 @@ func cmdServe(args []string) error {
 		}
 		go srv.DriftLoop(wctx, *driftEvery)
 		go srv.SchedulerLoop(wctx, 30*time.Second)
+		if v := os.Getenv(ca.LabLeafValidityEnv); v != "" {
+			log.Warn("lab setting: new leaf certificates are short-lived", ca.LabLeafValidityEnv, v, "validity", ca.DefaultLeafValidity().String())
+		}
 		go srv.CertRenewLoop(wctx, *certRenewEvery)
 		go srv.MigrationLoop(wctx, 30*time.Second)
 		go srv.MoveLoop(wctx, 30*time.Second)
@@ -527,6 +530,9 @@ func issuedCert(dir, name string, req ca.Request) (string, string, error) {
 		if soon, _, _ := ca.ExpiresWithin(b, 30*24*time.Hour); !soon && covers(b, req) {
 			return cert, key, nil
 		}
+	}
+	if req.Validity == 0 {
+		req.Validity = ca.LeafValidity // not shortened by the lab setting
 	}
 	leaf, err := root.Issue(req)
 	if err != nil {

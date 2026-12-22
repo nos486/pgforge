@@ -42,6 +42,21 @@ const (
 	LeafValidity = 2 * 365 * 24 * time.Hour
 )
 
+// LabLeafValidityEnv, when set to a Go duration such as "2h", shortens the
+// default leaf validity. It exists to test certificate renewal and expiry
+// in a lab; never set it in production.
+const LabLeafValidityEnv = "PGFORGE_LEAF_VALIDITY"
+
+// DefaultLeafValidity is LeafValidity, or the lab override.
+func DefaultLeafValidity() time.Duration {
+	if v := os.Getenv(LabLeafValidityEnv); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			return d
+		}
+	}
+	return LeafValidity
+}
+
 // New creates a new self-signed root CA.
 func New(commonName string) (*CA, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -145,7 +160,7 @@ func (c *CA) Issue(r Request) (*Leaf, error) {
 		r.Usage = ServerClient
 	}
 	if r.Validity == 0 {
-		r.Validity = LeafValidity
+		r.Validity = DefaultLeafValidity()
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {

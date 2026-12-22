@@ -39,19 +39,17 @@ func (e *ErrPaused) Error() string {
 
 func (e *ErrPaused) Unwrap() error { return e.Cause }
 
-// RenewMinDays: a certificate is renewed at the latest this many days before
-// it expires, even when its lifetime is short.
-const RenewMinDays = 30
-
 // RenewDue reports whether a leaf certificate should be renewed now: two
-// thirds of its life have passed, or fewer than RenewMinDays remain.
+// thirds of its life have passed (for the default two-year leaf, about eight
+// months before it expires).
 func RenewDue(notBefore, notAfter, now time.Time) bool {
-	left := notAfter.Sub(now)
-	if left < RenewMinDays*24*time.Hour {
-		return true
-	}
 	life := notAfter.Sub(notBefore)
-	return life > 0 && left < life/3
+	return life <= 0 || notAfter.Sub(now) < life/3
+}
+
+// RenewAt is when RenewDue starts to report true.
+func RenewAt(notBefore, notAfter time.Time) time.Time {
+	return notAfter.Add(-notAfter.Sub(notBefore) / 3)
 }
 
 // clusterHealthy checks what a certificate change could make worse: every

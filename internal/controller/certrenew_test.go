@@ -50,8 +50,14 @@ func TestAutomaticRenewalAndRescue(t *testing.T) {
 	var mu sync.Mutex
 	var log []string
 	down := ""
-	now := time.Now()
+	// Sunday 03:00 in Asia/Tehran: inside the example's "sun 02:00-04:00".
+	tehran, err := time.LoadLocation("Asia/Tehran")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2027, 1, 3, 3, 0, 0, 0, tehran)
 	day := 24 * time.Hour
+	clock := now.Add(-2 * day) // Friday: no window open
 	certs := map[string][]agent.CertInfo{}
 	reset := func(node string, from, to time.Time) {
 		mu.Lock()
@@ -67,7 +73,7 @@ func TestAutomaticRenewalAndRescue(t *testing.T) {
 	}
 	s := &Server{Store: st, Compat: cf, Token: "t0ken", Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)), CA: root,
 		ApplyOptions: orchestrator.Options{PollInterval: time.Millisecond, EtcdTimeout: time.Second},
-		Connect:      conn, ConnectRescue: conn}
+		Connect:      conn, ConnectRescue: conn, Clock: func() time.Time { return clock }}
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	body, _ := os.ReadFile("../../examples/standard.yaml")
@@ -80,6 +86,20 @@ func TestAutomaticRenewalAndRescue(t *testing.T) {
 		reset(sv.Name, now.Add(-day), now.Add(729*day))
 	}
 	reset("pg-node2", now.Add(-600*day), now.Add(130*day))
+
+	// Outside the maintenance window: waiting, nothing written, and the loop
+	// does not check again before the interval passes.
+	if r := s.RenewCerts(ctx, "main"); r.State != "waiting" || !strings.Contains(r.Detail, "2027-01-02T22:30:00Z") {
+		t.Fatalf("%+v", r)
+	}
+	row, _ := st.GetCluster(ctx, "main")
+	if s.renewCheckNow("main", row.Spec, 6*time.Hour) {
+		t.Fatal("checked again outside the window")
+	}
+	clock = now
+	if !s.renewCheckNow("main", row.Spec, 6*time.Hour) {
+		t.Fatal("not checked when the window opened")
+	}
 
 	// Not healthy: postponed, nothing written.
 	down = "pg-node3"

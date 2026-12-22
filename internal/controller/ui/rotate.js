@@ -99,7 +99,7 @@ function renderCerts(data) {
 }
 
 // Automatic renewal: certificates are renewed past two thirds of their life,
-// one server at a time, while the cluster is healthy.
+// in the maintenance window, one server at a time, while the cluster is healthy.
 function renderRenew(a) {
   $("certRescue").hidden = !a.rescue_needed;
   const bits = [];
@@ -109,15 +109,16 @@ function renderRenew(a) {
   }
   if (a.last) {
     const when = new Date(a.last.checked).toLocaleString();
-    const what = { ok: "nothing due", started: "renewal started", renewed: "renewed " + (a.last.servers || []).join(", "),
+    const what = { ok: "nothing due", waiting: "due, waiting for the maintenance window", started: "renewal started", renewed: "renewed " + (a.last.servers || []).join(", "),
       postponed: "postponed", failed: "failed", expired: "expired certificates found" }[a.last.state] || a.last.state;
     bits.push("Automatic renewal, last check " + when + ": " + what + (a.last.detail ? " (" + a.last.detail + ")" : "") + ".");
   } else {
-    bits.push("Automatic renewal checks every few hours; certificates are renewed past two thirds of their life.");
+    bits.push("Automatic renewal checks every few hours; certificates past two thirds of their life are renewed in the maintenance window.");
   }
   if (a.due && a.due.length) bits.push("Due now: " + a.due.join(", ") + ".");
   else if (a.next_due) bits.push("Next renewal from " + rotDate(a.next_due) + ".");
-  const bad = a.last && (a.last.state === "failed" || a.last.state === "postponed");
+  const bad = a.last && (a.last.state === "failed" || a.last.state === "postponed" ||
+    (a.last.state === "waiting" && /no maintenance window/.test(a.last.detail || "")));
   rotMsg("certRenew", bits.join(" "), bad ? "warn" : "muted");
 }
 

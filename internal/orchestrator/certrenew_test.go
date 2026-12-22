@@ -32,7 +32,8 @@ func TestRenewDue(t *testing.T) {
 		{"fresh two-year leaf", now.Add(-day), now.Add(729 * day), false},
 		{"two-year leaf, 300 days left", now.Add(-430 * day), now.Add(300 * day), false},
 		{"two-year leaf, 200 days left", now.Add(-530 * day), now.Add(200 * day), true},
-		{"short leaf, 20 days left", now.Add(-10 * day), now.Add(20 * day), true},
+		{"two-hour lab leaf, 30 minutes left", now.Add(-90 * time.Minute), now.Add(30 * time.Minute), true},
+		{"two-hour lab leaf, 50 minutes left", now.Add(-70 * time.Minute), now.Add(50 * time.Minute), false},
 		{"expired", now.Add(-800 * day), now.Add(-day), true},
 	}
 	for _, c := range cases {

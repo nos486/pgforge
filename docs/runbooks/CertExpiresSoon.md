@@ -7,10 +7,17 @@
 ## What it means
 
 PGForge issues two-year leaf certificates from its internal CA when a node is bootstrapped. The
-controller renews them automatically once two thirds of their life have passed (every 6 hours it
-checks; `-cert-renew-interval`), one server at a time and only while etcd and every Patroni member
-are healthy. A certificate this close to expiry means the renewal did not run: the controller was
-down, the cluster stayed unhealthy, or a node was unreachable.
+controller renews them automatically once two thirds of their life have passed (about eight months
+before they expire). It checks every 6 hours (`-cert-renew-interval`) and renews only inside the
+cluster's maintenance window (`maintenance.windows`), one server at a time and only while etcd and
+every Patroni member are healthy. A certificate this close to expiry means the renewal did not run:
+the cluster has no maintenance window, the controller was down, the cluster stayed unhealthy, or a
+node was unreachable.
+
+What a renewal touches: PostgreSQL and Patroni only reload (no restart, no switchover), PgBouncer
+and HAProxy reload without dropping connections, each etcd member restarts in turn (quorum stays).
+The entry PgBouncer and pgBackRest restart briefly: clients of the entry server reconnect, and a
+backup running at that moment fails. That is why it waits for the maintenance window.
 
 ## Impact
 
@@ -49,6 +56,8 @@ exporters (monitoring) or the agent (the controller cannot manage the node).
 
 ## Prevent
 
+- Give every cluster a maintenance window (`maintenance.windows`); without one, automatic renewal
+  only reports that certificates are due.
 - Keep the controller running: renewal happens there. After a long controller outage, check the
   Certificates section first.
 - Act on [CertExpiresSoonWarning](CertExpiresSoonWarning.md) at 30 days instead of waiting for this one.
