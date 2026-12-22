@@ -13,7 +13,7 @@
       labels: { cluster: "{{ $c.Name }}", node: "{{ .Name }}", job: "node" }
 {{- end }}
 - job_name: {{ .C.Name }}-agent
-  scrape_interval: 60s
+  scrape_interval: {{ .C.Monitoring.ScrapeInterval }}
   scheme: https
 {{ $tls }}
   static_configs:

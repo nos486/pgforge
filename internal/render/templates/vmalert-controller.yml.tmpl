@@ -1,0 +1,53 @@
+# Rendered by PGForge: the alerts of the controller itself. One file for all
+# clusters, so that each of these fires once; without a cluster label they go
+# to every receiver.
+{{- $rb := printf "https://%s/runbooks" .Ctrl.IP }}
+groups:
+  - name: pgforge-controller
+    interval: 15s
+    rules:
+      - alert: RegistryDiskFilling
+        expr: max(pgforge_registry_disk_used_ratio) > 0.75
+        for: 30m
+        labels: { severity: warning }
+        annotations: { summary: "The internal registry's disk is {{ "{{ $value | humanizePercentage }}" }} full: run retention and garbage collection", runbook: "13b.4", runbook_url: "{{ $rb }}/RegistryDiskFilling" }
+      - alert: RegistryDiskFull
+        expr: max(pgforge_registry_disk_used_ratio) > 0.9
+        for: 10m
+        labels: { severity: critical }
+        annotations: { summary: "The internal registry's disk is {{ "{{ $value | humanizePercentage }}" }} full: pushes and image updates will fail", runbook: "13b.4", runbook_url: "{{ $rb }}/RegistryDiskFull" }
+      - alert: ControllerStandbyStale
+        expr: time() - max by (standby) (pgforge_controller_standby_last_sync_timestamp_seconds) > 1200 or max by (standby) (pgforge_controller_standby_registry_errors) > 0
+        for: 30m
+        labels: { severity: warning }
+        annotations: { summary: "Standby controller {{ "{{ $labels.standby }}" }} has not pulled the controller state for 20 minutes, or cannot mirror the registry", runbook: "11.15", runbook_url: "{{ $rb }}/ControllerStandbyStale" }
+      - alert: ControllerFenced
+        expr: max(pgforge_controller_role{role="fenced"}) == 1
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "This controller is fenced (a standby was promoted): it is read-only and runs no jobs", runbook: "11.15", runbook_url: "{{ $rb }}/ControllerFenced" }
+      - alert: ControllerDown
+        expr: up{job="pgforge-controller"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations: { summary: "The PGForge controller does not answer", runbook: "11.15", runbook_url: "{{ $rb }}/ControllerDown" }
+      - alert: AlertDeliveryFailing
+        expr: sum by (integration) (increase(alertmanager_notifications_failed_total[10m])) > 0
+        for: 5m
+        labels: { severity: critical }
+        annotations: { summary: "Alerts cannot be delivered by {{ "{{ $labels.integration }}" }}", runbook: "11.15", runbook_url: "{{ $rb }}/AlertDeliveryFailing" }
+      - alert: AlertRulesFailing
+        expr: sum(increase(vmalert_alerting_rules_errors_total[5m])) > 0
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "Some alert rules cannot be evaluated", runbook: "11.15", runbook_url: "{{ $rb }}/AlertRulesFailing" }
+      - alert: MonitoringServiceDown
+        expr: up{job=~"victoriametrics|vmalert|alertmanager|loki"} == 0
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "{{ "{{ $labels.job }}" }} on the controller does not answer", runbook: "11.15", runbook_url: "{{ $rb }}/MonitoringServiceDown" }
+      - alert: AuditExportFailing
+        expr: pgforge_audit_export_failures > 0
+        for: 15m
+        labels: { severity: warning }
+        annotations: { summary: "Audit entries do not reach {{ "{{ $labels.sink }}" }}", runbook: "14", runbook_url: "{{ $rb }}/AuditExportFailing" }
