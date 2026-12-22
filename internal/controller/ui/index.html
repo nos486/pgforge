@@ -759,7 +759,7 @@
         <span class="spacer"></span>
         <button id="mgRefresh">Refresh</button>
       </div>
-      <p class="help">Prepare moving a database from another PostgreSQL server, with or without TimescaleDB, into this cluster. Check reads the source and lists what stands in the way; Run trial copies a sample into a scratch database here, measures it and drops it, to tell how long the real copy takes. Neither writes to the source, and the copy itself is not available yet.</p>
+      <p class="help">Move a database from another PostgreSQL server, with or without TimescaleDB, into this cluster. Check lists what stands in the way, Run trial measures the speed with a sample, and the full copy brings everything over while the application keeps working on the source. At the end you stop the application for a short time and switch over. PGForge only reads the source.</p>
       <p id="mgMsg" class="muted"></p>
       <div id="mgOut"></div>
       <details id="mgEdit" data-need="config.apply">

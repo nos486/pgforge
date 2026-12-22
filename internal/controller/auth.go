@@ -143,6 +143,9 @@ var routePerms = map[string]string{
 	"POST /api/v1/clusters/{name}/migration/{source}/check":   PermConfigApply,
 	"POST /api/v1/clusters/{name}/migration/{source}/trial":   PermConfigApply,
 
+	"POST /api/v1/clusters/{name}/migration/{source}/copy":        PermConfigApply,
+	"POST /api/v1/clusters/{name}/migration/{source}/copy/action": PermConfigApply,
+
 	"GET /api/v1/me":                      permSelf,
 	"POST /api/v1/logout":                 permSelf,
 	"POST /api/v1/me/password":            permSelf,

@@ -1,0 +1,34 @@
+# Migrating a database from another PostgreSQL server
+
+The Migration page (or `pgforge migration ...`) moves one database at a time from another PostgreSQL server, with or without TimescaleDB, into a cluster. The application keeps working on the source until the switch. PGForge only reads the source.
+
+## Steps
+
+1. **Add a source.** A user that can read everything is enough: `CREATE ROLE pgforge_migration LOGIN PASSWORD '...'; GRANT pg_read_all_data TO pgforge_migration;` (PostgreSQL 14 or newer). Every database node must reach the server itself, not a PgBouncer.
+2. **Check**, and solve the blockers. **Run trial** measures the speed.
+3. **Create the roles** that own or use the source's objects in the cluster, under Databases and roles. The copy names the ones that are missing.
+4. **Start full copy.** It creates a new database with the source's schema and copies the rows in parallel. It can be stopped and continued, and goes on by itself after a restart of the agent or a failover.
+5. When the page says that everything is copied, choose a quiet moment for the **switch**: stop the application, run the SQL the page shows on the source, press Switch over, and point the application at the cluster.
+6. **Finish** removes the copy's records (schema `pgforge_migration`). Take a full backup.
+
+## How it works
+
+- A hypertable is copied by the time ranges of its chunks, read through the hypertable. That works for compressed chunks and between different PostgreSQL and TimescaleDB versions. Each range is compressed again right after its copy when the source has it compressed.
+- A plain table is copied as a whole; a large one by several workers in one snapshot. Its indexes are built after the rows.
+- The rows of a continuous aggregate are copied too, not computed again, so history whose raw rows were dropped is kept.
+- Before a range or table is copied, the source's counters of inserted, updated and deleted rows are noted. When they differ later, it is copied again. After a crash of the source the counters prove nothing, and every range is read and compared.
+- The rows sent and the rows found on the target are compared with a digest. A piece only counts as copied when they are equal.
+- Until the switch the new database is read-only for everybody else (`default_transaction_read_only`), and its triggers, foreign keys and TimescaleDB policies are missing. The switch adds them. Foreign keys are validated right after it, while the application already works.
+- The copy waits while less than 10 GB are free under /app, or while WAL piles up because the archive or a replica is behind.
+
+## The pause
+
+During the switch everything that changed since its last copy is copied again. For time series that is the newest chunk or two. A plain table that changed is copied again completely, so large busy plain tables decide how long the pause is. When the pause exceeds the limit, the attempt ends, nothing has changed, and the source can be opened again with the SQL on the page.
+
+## What to know
+
+- **Schema changes on the source stop the copy**, also a new partition or index. Make the same change in the new database (`SET default_transaction_read_only = off` first), then continue with "The same schema change was made here".
+- **Going back** is possible until the application has written to the cluster. Later writes are not copied back.
+- Not copied: large objects, roles and their passwords, settings of the database (`ALTER DATABASE ... SET`), publications and subscriptions, tablespaces, your own TimescaleDB jobs. A refresh policy without a start offset is not added, because its first run would delete aggregate history whose raw rows are gone; the page lists it.
+- Continuous aggregates in the format before TimescaleDB 2.7 must be converted on the source first (`cagg_migrate`).
+- The copy writes a lot of WAL, which also goes to the backup repository. Check its space first.
