@@ -1181,19 +1181,20 @@
         <label><input type="radio" name="pitrType" value="time" checked> Time</label>
         <input id="pitrTime" type="datetime-local" step="1">
         <label><input type="radio" name="pitrType" value="name"> Restore point</label>
-        <input id="pitrName" placeholder="name" size="18">
+        <input id="pitrName" placeholder="name" size="18" list="pitrPoints"><datalist id="pitrPoints"></datalist>
         <label><input type="radio" name="pitrType" value="lsn"> LSN</label>
         <input id="pitrLSN" placeholder="0/3000100" size="12">
         <label><input type="radio" name="pitrType" value="latest"> Latest</label>
         <label id="pitrRepoLabel" hidden>Repository <select id="pitrRepo"><option value="1">repo1</option><option value="2">repo2</option></select></label>
         <label>Backup set <select id="pitrSet"><option value="">newest before the target</option></select></label>
+        <label id="pitrTLBox" hidden title="Every failover and every restore starts a new timeline. Automatic follows the one of the chosen time.">Timeline <select id="pitrTL"></select></label>
         <button id="pitrCheck">Pre-check</button>
       </div>
       <div id="pitrCheckOut"></div>
       <div id="pitrWhere" hidden>
         <div class="row">
           <label><input type="radio" name="pitrMode" value="side" checked> Side instance on the repository host (safe)</label>
-          <label>port on 127.0.0.1 <input id="pitrPort" type="number" value="5499" min="1024" max="65535"></label>
+          <label>port on 127.0.0.1 <input id="pitrPort" type="number" placeholder="automatic" min="1024" max="65535"></label>
         </div>
         <div class="row">
           <label><input type="radio" name="pitrMode" value="in-place"> In place: the whole cluster goes back (destructive)</label>

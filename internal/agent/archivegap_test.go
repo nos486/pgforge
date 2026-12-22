@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -11,8 +12,9 @@ import (
 )
 
 func TestArchiveGap(t *testing.T) {
-	p := &PITR{B: newBackup(t, &fakeExec{})}
-	repo := fakeRepo{t, p.B.Root}
+	x := &fakeExec{out: map[string]string{}}
+	p := &PITR{B: newBackup(t, x)}
+	repo := fakeRepo{t, p.B.Root, x}
 	diff := t0.Add(20 * time.Hour) // the newest backup, it starts in segment 0xF3
 	for i := uint64(3); i <= 0x110; i++ {
 		if i == 0x50 || i == 0xF8 || i == 0xF9 { // 0x50 is before the newest backup
@@ -22,20 +24,25 @@ func TestArchiveGap(t *testing.T) {
 	}
 	now := diff.Add(time.Hour)
 	repo.seg("00000001", 0x112, now.Add(-time.Minute)) // 0x111 may still arrive
-	gap, ok, err := archiveGap("pgf-main", pitrInfo(), now, p.listWAL)
+	gap, ok, err := archiveGap("pgf-main", pitrInfo(), now, p.listWAL, p.history(context.Background(), 1, "pgf-main"))
 	if err != nil || !ok || gap.Missing != 2 || gap.First != segName("", 0xF8) ||
 		!gap.Until.Equal(diff.Add(0xF7*time.Second)) || !gap.Newest.Equal(now.Add(-time.Minute)) {
 		t.Fatalf("%+v %v %v", gap, ok, err)
 	}
-	if gap, _, _ = archiveGap("pgf-main", pitrInfo(), now.Add(time.Hour), p.listWAL); gap.Missing != 3 {
+	if gap, _, _ = archiveGap("pgf-main", pitrInfo(), now.Add(time.Hour), p.listWAL, p.history(context.Background(), 1, "pgf-main")); gap.Missing != 3 {
 		t.Fatalf("0x111 never came: %+v", gap)
 	}
+	// A failover in segment 0xF8: from there on only the new timeline counts.
+	repo.history("00000002", "1\t0/F8001000\tno recovery target specified\n", diff.Add(0xF8*time.Second))
 	repo.seg("00000002", 0xF8, now) // the new primary archived it on its timeline
 	repo.seg("00000002", 0xF9, now)
-	if gap, _, _ = archiveGap("pgf-main", pitrInfo(), now, p.listWAL); gap.Missing != 0 {
+	if gap, _, _ = archiveGap("pgf-main", pitrInfo(), now.Add(time.Hour), p.listWAL, p.history(context.Background(), 1, "pgf-main")); gap.Missing != 0 {
+		t.Fatalf("the old timeline's later segments do not count: %+v", gap)
+	}
+	if gap, _, _ = archiveGap("pgf-main", pitrInfo(), now, p.listWAL, p.history(context.Background(), 1, "pgf-main")); gap.Missing != 0 {
 		t.Fatalf("%+v", gap)
 	}
-	if _, ok, err := archiveGap("pgf-main", nil, now, p.listWAL); ok || err != nil {
+	if _, ok, err := archiveGap("pgf-main", nil, now, p.listWAL, p.history(context.Background(), 1, "pgf-main")); ok || err != nil {
 		t.Fatal("no backup, nothing to compare")
 	}
 	var b strings.Builder
@@ -72,7 +79,7 @@ func gapHost(t *testing.T) (*Backup, *fakeExec, time.Time) {
 	at := time.Now().Add(-2 * time.Hour)
 	for i := uint64(0xF3); i <= 0xF9; i++ {
 		if i != 0xF5 {
-			fakeRepo{t, b.Root}.seg("00000001", i, at)
+			fakeRepo{t, b.Root, nil}.seg("00000001", i, at)
 		}
 	}
 	return b, x, time.Now()
@@ -153,7 +160,7 @@ func TestGapBackupWaits(t *testing.T) {
 // A gap that is only in the second repository is found there and closed there.
 func TestGapInRepo2(t *testing.T) {
 	b, x, now := gapHost(t)
-	fakeRepo{t, b.Root}.seg("00000001", 0xF5, now.Add(-2*time.Hour)) // repo1 has it
+	fakeRepo{t, b.Root, nil}.seg("00000001", 0xF5, now.Add(-2*time.Hour)) // repo1 has it
 	raw, _ := json.Marshal(pitrInfo())
 	ls := map[string]repoLsEntry{}
 	for i := uint64(0xF3); i <= 0xF9; i++ {

@@ -85,10 +85,39 @@ func (b *Backup) restoreRoom(need int64) error {
 	}
 	room := int64(u.AvailBytes) - int64(float64(u.SizeBytes)*restoreTestKeepFree)
 	if room < need {
-		return fmt.Errorf("not enough disk space on the backup server: the test needs %s, and %s can be used (%s is free, and 15%% of the disk stays free for backups and WAL)",
+		return fmt.Errorf("not enough disk space on the backup server: it needs %s, and %s can be used (%s is free, and 15%% of the disk stays free for backups and WAL)",
 			sizeText(need), sizeText(max(room, 0)), sizeText(int64(u.AvailBytes)))
 	}
 	return nil
+}
+
+// roomForCopy checks that a full copy of a backup fits next to the repository;
+// copies is how often the data is there at the end. set is empty for the newest.
+func (b *Backup) roomForCopy(ctx context.Context, stanza string, repo int, set string, copies int64) error {
+	raw, err := b.InfoRepo(ctx, repo)
+	if err != nil {
+		return err
+	}
+	var info []infoStanza
+	if err := json.Unmarshal(raw, &info); err != nil {
+		return fmt.Errorf("pgbackrest info: %w", err)
+	}
+	for _, st := range info {
+		if st.Name != stanza || len(st.Backup) == 0 {
+			continue
+		}
+		x := st.newest()
+		for _, y := range st.Backup {
+			if y.Label == set {
+				x = y
+			}
+		}
+		if set != "" && x.Label != set {
+			break
+		}
+		return b.restoreRoom(fullRestoreNeed(x.Info.Size) + (copies-1)*x.Info.Size)
+	}
+	return errors.New("the backup to restore is not in the repository")
 }
 
 // fullRestoreNeed leaves room for what WAL replay adds.

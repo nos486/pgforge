@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,6 +42,19 @@ func TestPITRTargetValidate(t *testing.T) {
 type fakeRepo struct {
 	t    *testing.T
 	root string
+	x    *fakeExec
+}
+
+// history puts <tl>.history into the archive.
+func (f fakeRepo) history(tl, text string, mtime time.Time) {
+	p := filepath.Join(f.root, "/app/pgbackrest/data/repo/archive/pgf-main/18-1", tl+".history")
+	if err := os.WriteFile(p, nil, 0o644); err != nil { // encrypted: the content is not used
+		f.t.Fatal(err)
+	}
+	if err := os.Chtimes(p, mtime, mtime); err != nil {
+		f.t.Fatal(err)
+	}
+	f.x.out["docker exec pgbackrest pgbackrest --stanza=pgf-main --repo=1 repo-get archive/pgf-main/18-1/"+tl+".history"] = text
 }
 
 func (f fakeRepo) seg(tl string, idx uint64, mtime time.Time) {
@@ -77,7 +91,7 @@ func pitrInfo() []infoStanza {
 func TestPITRCheck(t *testing.T) {
 	x := &fakeExec{}
 	p := &PITR{B: newBackup(t, x)}
-	repo := fakeRepo{t, p.B.Root}
+	repo := fakeRepo{t, p.B.Root, x}
 	// Segments 3..0x110, one every 5 minutes after the full backup.
 	for i := uint64(3); i <= 0x110; i++ {
 		repo.seg("00000001", i, t0.Add(time.Duration(i-3)*5*time.Minute))
@@ -145,7 +159,10 @@ func TestPITRCheck(t *testing.T) {
 }
 
 func TestPITRSide(t *testing.T) {
+	raw, _ := json.Marshal(pitrInfo())
+	const infoCmd = "docker exec pgbackrest pgbackrest --stanza=pgf-main --output=json info"
 	x := &fakeExec{out: map[string]string{
+		infoCmd: string(raw),
 		"docker exec pgforge-pitr /usr/lib/postgresql/18/bin/psql -h /restore -p 5499 -U postgres -d postgres -X -A -t -c SELECT pg_is_in_recovery()": "f\n",
 		"docker exec pgforge-pitr /usr/lib/postgresql/18/bin/psql -h /restore -p 5499 -U postgres -d postgres -X -A -t -c SELECT count(*)":            "3 databases, 80 MB\n",
 	}}
@@ -153,6 +170,23 @@ func TestPITRSide(t *testing.T) {
 	tg := PITRTarget{Type: TargetName, Name: "before_migration"}
 	if _, err := p.StartSide(PITRSideRequest{Target: tg, Set: "20261220-010000F", Port: 80}); err == nil {
 		t.Fatal("privileged port accepted")
+	}
+	// A set that is gone, a disk that is too small, a port that is taken.
+	p.B.Statfs = func(string) (FSUsage, error) { return FSUsage{SizeBytes: 10000, AvailBytes: 2000}, nil }
+	for set, want := range map[string]string{"20261220-020000F": "not in the repository", "20261220-010000F": "not enough disk space"} {
+		if _, err := p.StartSide(PITRSideRequest{Target: tg, Set: set}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%s: %v", set, err)
+		}
+	}
+	p.B.Statfs = func(string) (FSUsage, error) { return FSUsage{SizeBytes: 10000, AvailBytes: 9000}, nil }
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	taken := l.Addr().(*net.TCPAddr).Port
+	if _, err := p.StartSide(PITRSideRequest{Target: tg, Set: "20261220-010000F", Port: taken}); err == nil || !strings.Contains(err.Error(), "in use") {
+		t.Fatalf("%v", err)
 	}
 	run, err := p.StartSide(PITRSideRequest{Target: tg, Set: "20261220-010000F"})
 	if err != nil || run.Status != PITRRunning {
@@ -191,9 +225,10 @@ func TestPITRSide(t *testing.T) {
 	// Recovery stops (restore point not found): failed, cleaned up.
 	x2 := &fakeExec{
 		fail: map[string]error{"docker exec pgforge-pitr": errors.New("no connection")},
-		out:  map[string]string{"docker inspect -f {{.State.Running}} pgforge-pitr": "false\n"},
+		out:  map[string]string{infoCmd: string(raw), "docker inspect -f {{.State.Running}} pgforge-pitr": "false\n"},
 	}
 	p2 := &PITR{B: newBackup(t, x2)}
+	p2.B.Statfs = p.B.Statfs
 	if _, err := p2.StartSide(PITRSideRequest{Target: tg, Set: "20261220-010000F"}); err != nil {
 		t.Fatal(err)
 	}

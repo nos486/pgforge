@@ -115,6 +115,8 @@ func (x *CertReissue) backupIdle(ctx context.Context) error {
 		case st == nil:
 		case st.Running != "":
 			return fmt.Errorf("a %s backup runs on %s", st.Running, s.Name)
+		case st.RunningRepo2 != "":
+			return fmt.Errorf("a %s backup on repo2 runs on %s", st.RunningRepo2, s.Name)
 		case st.Testing:
 			return fmt.Errorf("a restore test runs on %s", s.Name)
 		}

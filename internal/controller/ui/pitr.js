@@ -30,11 +30,12 @@ function pitrTarget() {
   }
   if ($("pitrSet").value) t.set = $("pitrSet").value;
   if (!$("pitrRepoLabel").hidden) t.repo = Number($("pitrRepo").value);
+  if ($("pitrTL").value) t.timeline = Number($("pitrTL").value);
   return t;
 }
 
 function describe(t) {
-  const from = t.repo === 2 ? " from repo2" : "";
+  const from = (t.timeline ? " on timeline " + t.timeline : "") + (t.repo === 2 ? " from repo2" : "");
   if (t.type === "lsn") return "LSN " + t.lsn + from;
   if (t.type === "time") return "time " + new Date(t.time).toLocaleString() + from;
   if (t.type === "name") return "restore point " + t.name + from;
@@ -83,6 +84,21 @@ function markTarget() {
   tl.appendChild(m);
 }
 
+// Only an earlier restore leaves data behind on another timeline, so without
+// one there is nothing to choose.
+function drawTimelines(l) {
+  const sel = $("pitrTL");
+  const auto = el("option", "automatic");
+  auto.value = "";
+  sel.replaceChildren(auto, ...l.slice().reverse().map((t) => {
+    const o = el("option", t.id + (t.current ? " (current)" : "") + (t.started ? ", since " + new Date(t.started).toLocaleString() : "") +
+      (t.restore ? ", a restore of timeline " + t.parent : ""));
+    o.value = t.id;
+    return o;
+  }));
+  $("pitrTLBox").hidden = !l.some((t) => t.restore);
+}
+
 async function loadPITR() {
   $("pitrNode").replaceChildren(...dbNodes().map((n) => { const o = el("option", n); o.value = n; return o; }));
   // auth.js loads the session after the first cluster; PITR needs it now.
@@ -111,6 +127,7 @@ async function loadPITR() {
       o.value = b.label;
       sel.appendChild(o);
     }
+    drawTimelines(chk.timelines || []);
     $("pitrWindow").textContent = chk.earliest && chk.latest ?
       "Restorable from " + new Date(chk.earliest).toLocaleString() + " to " + new Date(chk.latest).toLocaleString() +
       " (" + chk.backups.length + " backup set(s), WAL " + (chk.wal.first || "?") + " to " + (chk.wal.last || "?") + ")." :
@@ -132,6 +149,11 @@ async function loadPITRState() {
   try {
     const st = await api("GET", base("/pitr"));
     const reqs = st.requests || [];
+    $("pitrPoints").replaceChildren(...Object.entries(st.restore_points || {}).sort((a, b) => b[1].localeCompare(a[1])).map(([n, at]) => {
+      const o = el("option", new Date(at).toLocaleString());
+      o.value = n;
+      return o;
+    }));
     $("pitrRequests").hidden = reqs.length === 0;
     $("pitrRequests").querySelector("tbody").replaceChildren(...reqs.map((r) => {
       const tr = el("tr");
@@ -222,6 +244,7 @@ async function doCheck() {
     showCheck(chk);
     pitrMsg("");
     pitrChecked = chk.ok ? t : null;
+    if (chk.ok && chk.target.timeline) t.timeline = chk.target.timeline;
     $("pitrWhere").hidden = !chk.ok;
     pitrStep(chk.ok ? 3 : 2);
   } catch (e) {
@@ -282,7 +305,7 @@ $("pitrTimeline").addEventListener("click", (ev) => {
   pitrStep(1);
 });
 $("pitrTime").addEventListener("input", markTarget);
-for (const i of document.querySelectorAll("#pitr input[name=pitrType], #pitrTime, #pitrName, #pitrLSN, #pitrSet")) {
+for (const i of document.querySelectorAll("#pitr input[name=pitrType], #pitrTime, #pitrName, #pitrLSN, #pitrSet, #pitrTL")) {
   i.addEventListener("change", () => { pitrChecked = null; $("pitrWhere").hidden = true; pitrStep(1); });
 }
 $("pitrCheck").addEventListener("click", doCheck);
@@ -294,6 +317,7 @@ $("rpCreate").addEventListener("click", async () => {
     const r = await api("POST", base("/restore-points"), { name }, pitrHeaders());
     pitrMsg("Restore point " + r.name + " created on " + r.node + " at " + r.lsn + ".", "ok");
     $("rpName").value = "";
+    loadPITRState();
   } catch (e) {
     pitrMsg(e.message, "err");
   }

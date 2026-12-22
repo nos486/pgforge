@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -49,6 +50,12 @@ type PITRTarget struct {
 	// Repo is the repository to restore from: 1, or 2 for backup.repo2. 0
 	// means repo1.
 	Repo int `json:"repo,omitempty"`
+	// Timeline to recover along; 0 lets the pre-check find it. The check answers
+	// with a number only when it is not the newest timeline.
+	Timeline int `json:"timeline,omitempty"`
+	// NamedAt is when the restore point was made (RFC 3339), if known. The
+	// repository does not know it, and it decides backup and timeline.
+	NamedAt string `json:"named_at,omitempty"`
 }
 
 var (
@@ -86,7 +93,37 @@ func (t PITRTarget) Validate() (time.Time, error) {
 	if t.Repo < 0 || t.Repo > 2 {
 		return at, fmt.Errorf("repo must be 1 or 2, not %d", t.Repo)
 	}
+	if t.Timeline < 0 || t.Timeline > 1<<30 {
+		return at, fmt.Errorf("invalid timeline %d", t.Timeline)
+	}
+	if t.NamedAt != "" {
+		if _, err := time.Parse(time.RFC3339, t.NamedAt); err != nil {
+			return at, fmt.Errorf("named_at must be RFC 3339: %w", err)
+		}
+	}
 	return at, nil
+}
+
+// ownPointRE matches the restore points PGForge makes itself; they end in
+// their time in UTC.
+var ownPointRE = regexp.MustCompile(`^(?:pgforge[A-Za-z0-9_.-]*|before_delete)[_-]([0-9]{8})[_-]([0-9]{6})$`)
+
+// moment is when the target was, if that is known.
+func (t PITRTarget) moment() (time.Time, bool) {
+	switch t.Type {
+	case TargetTime:
+		at, err := time.Parse(time.RFC3339, t.Time)
+		return at.UTC(), err == nil
+	case TargetName:
+		if at, err := time.Parse(time.RFC3339, t.NamedAt); err == nil {
+			return at.UTC(), true
+		}
+		if m := ownPointRE.FindStringSubmatch(t.Name); m != nil {
+			at, err := time.Parse("20060102150405", m[1]+m[2])
+			return at, err == nil
+		}
+	}
+	return time.Time{}, false
 }
 
 // String describes the target for logs and the audit trail.
@@ -94,6 +131,10 @@ func (t PITRTarget) String() string {
 	if t.Repo == 2 {
 		t.Repo = 0
 		return t.String() + " from repo2"
+	}
+	if tl := t.Timeline; tl > 0 {
+		t.Timeline = 0
+		return t.String() + " on timeline " + strconv.Itoa(tl)
 	}
 	switch t.Type {
 	case TargetTime:
@@ -116,6 +157,9 @@ func (t PITRTarget) restoreArgs(set string) []string {
 	}
 	if set != "" {
 		a = append(a, "--set="+set)
+	}
+	if t.Timeline > 0 {
+		a = append(a, "--target-timeline="+strconv.Itoa(t.Timeline))
 	}
 	switch t.Type {
 	case TargetTime:
@@ -173,6 +217,8 @@ type PITRCheck struct {
 	// Latest is when the newest WAL segment reached the repository.
 	Latest *time.Time `json:"latest,omitempty"`
 	WAL    PITRWAL    `json:"wal"`
+	// Timelines of the archive, the newest last.
+	Timelines []PITRTimeline `json:"timelines,omitempty"`
 }
 
 // walSegSize is PostgreSQL's default WAL segment size; PGForge never
@@ -299,18 +345,22 @@ func (p *PITR) archiveDir(stanza, archiveID string) string {
 }
 
 // listWAL reads the archived segment files of one archive id.
-func (p *PITR) listWAL(stanza, archiveID string) ([]walSeg, []string, error) {
+func (p *PITR) listWAL(stanza, archiveID string) ([]walSeg, []historyFile, error) {
 	dir := p.archiveDir(stanza, archiveID)
 	ents, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, nil, err
 	}
 	var segs []walSeg
-	var timelines []string
+	var timelines []historyFile
 	for _, e := range ents {
 		if !e.IsDir() {
 			if strings.HasSuffix(e.Name(), ".history") {
-				timelines = append(timelines, strings.TrimSuffix(e.Name(), ".history"))
+				h := historyFile{tl: strings.TrimSuffix(e.Name(), ".history")}
+				if fi, err := e.Info(); err == nil {
+					h.mtime = fi.ModTime().UTC()
+				}
+				timelines = append(timelines, h)
 			}
 			continue
 		}
@@ -335,7 +385,6 @@ func (p *PITR) listWAL(stanza, archiveID string) ([]walSeg, []string, error) {
 		}
 	}
 	sort.Slice(segs, func(i, j int) bool { return segs[i].index < segs[j].index })
-	sort.Strings(timelines)
 	return segs, timelines, nil
 }
 
@@ -366,19 +415,19 @@ func (p *PITR) Check(ctx context.Context, t PITRTarget, now time.Time) (*PITRChe
 	}
 	list := p.listWAL
 	if repo == 2 {
-		list = func(stanza, archiveID string) ([]walSeg, []string, error) {
+		list = func(stanza, archiveID string) ([]walSeg, []historyFile, error) {
 			return p.listWALRemote(ctx, 2, stanza, archiveID)
 		}
 	}
-	return p.checkWith(t, at, j.Stanza, info, now, list), nil
+	return p.checkWith(t, at, j.Stanza, info, now, list, p.history(ctx, repo, j.Stanza)), nil
 }
 
 func (p *PITR) check(t PITRTarget, at time.Time, stanza string, info []infoStanza, now time.Time) *PITRCheck {
-	return p.checkWith(t, at, stanza, info, now, p.listWAL)
+	return p.checkWith(t, at, stanza, info, now, p.listWAL, p.history(context.Background(), 1, stanza))
 }
 
 func (p *PITR) checkWith(t PITRTarget, at time.Time, stanza string, info []infoStanza, now time.Time,
-	listWAL func(stanza, archiveID string) ([]walSeg, []string, error)) *PITRCheck {
+	listWAL func(stanza, archiveID string) ([]walSeg, []historyFile, error), history historyReader) *PITRCheck {
 	res := &PITRCheck{Target: t, Problems: []string{}, Warnings: []string{}, Backups: []PITRBackup{}}
 	problem := func(f string, a ...any) { res.Problems = append(res.Problems, fmt.Sprintf(f, a...)) }
 	warn := func(f string, a ...any) { res.Warnings = append(res.Warnings, fmt.Sprintf(f, a...)) }
@@ -414,6 +463,59 @@ func (p *PITR) checkWith(t PITRTarget, at time.Time, stanza string, info []infoS
 		problem("the target time %s is in the future", at.Format(time.RFC3339))
 	}
 
+	// The archive the target is in: of the pinned set, or the newest.
+	archive := newest
+	for _, b := range res.Backups {
+		if b.Label == t.Set {
+			archive = b.ArchiveID
+		}
+	}
+	moment, timed := t.moment()
+	if t.Set == "" && timed {
+		for _, b := range res.Backups { // the last one before the target
+			if !b.Stopped.After(moment) {
+				archive = b.ArchiveID
+			}
+		}
+	}
+	segs, files, listErr := listWAL(stanza, archive)
+	// Which timeline: the one asked for, the one of that moment, or the newest.
+	var tl *PITRTimeline
+	if listErr == nil {
+		all, err := readTimelines(archive, segs, files, history)
+		switch {
+		case err != nil && t.Timeline > 0:
+			problem("the timelines of the archive cannot be read: %v", err)
+			return res
+		case err != nil:
+			warn("the timelines of the archive cannot be read, so the newest one is used: %v", err)
+		case t.Timeline > 0:
+			if tl = findTimeline(all, t.Timeline); tl == nil {
+				problem("timeline %d is not in the archive", t.Timeline)
+				return res
+			}
+		case timed:
+			tl = timelineAt(all, moment)
+		default:
+			tl = &all[len(all)-1]
+		}
+		res.Timelines = all
+		if tl != nil {
+			res.Target.Timeline = tl.ID
+			if tl.Current {
+				res.Target.Timeline = 0 // follow a failover that happens before the restore runs
+			} else {
+				warn("the target is on timeline %d, which an earlier restore left behind; WAL and backups after that restore are not used", tl.ID)
+			}
+			for _, x := range all {
+				if t.Type == TargetLSN && t.Timeline == 0 && x.ID != tl.ID && x.Restore && lsnLess(x.SwitchLSN, t.LSN) {
+					warn("LSN %s is on more than one timeline, because timeline %d began with a restore to an earlier point; timeline %d is used unless you choose another", t.LSN, x.ID, tl.ID)
+					break
+				}
+			}
+		}
+	}
+
 	// Pick the backup set.
 	var pick *PITRBackup
 	for i := range res.Backups {
@@ -424,12 +526,15 @@ func (p *PITR) checkWith(t PITRTarget, at time.Time, stanza string, info []infoS
 			}
 			continue
 		}
-		switch t.Type {
-		case TargetTime:
-			if !b.Stopped.After(at) {
+		if tl != nil && b.ArchiveID == archive && !tl.holdsBackup(b.WALStart, b.LSNStop) {
+			continue
+		}
+		switch {
+		case timed:
+			if !b.Stopped.After(moment) {
 				pick = b
 			}
-		case TargetLSN:
+		case t.Type == TargetLSN:
 			if !lsnLess(t.LSN, b.LSNStop) {
 				pick = b
 			}
@@ -441,15 +546,21 @@ func (p *PITR) checkWith(t PITRTarget, at time.Time, stanza string, info []infoS
 	case t.Set != "" && pick == nil:
 		problem("backup set %s is not in the repository", t.Set)
 		return res
-	case pick == nil && t.Type == TargetTime:
-		problem("no backup finished before %s; the earliest restorable time is %s", at.Format(time.RFC3339), earliest.Format(time.RFC3339))
+	case pick == nil && timed:
+		problem("no backup finished before %s; the earliest restorable time is %s", moment.Format(time.RFC3339), earliest.Format(time.RFC3339))
+		return res
+	case pick == nil && t.Type != TargetLSN:
+		problem("no backup belongs to timeline %d", tl.ID)
 		return res
 	case pick == nil:
 		problem("no backup ends before LSN %s", t.LSN)
 		return res
 	}
-	if t.Set != "" && t.Type == TargetTime && pick.Stopped.After(at) {
-		problem("backup set %s ended at %s, after the target time", pick.Label, pick.Stopped.Format(time.RFC3339))
+	if t.Set != "" && tl != nil && !tl.holdsBackup(pick.WALStart, pick.LSNStop) {
+		problem("backup set %s is not on timeline %d; choose another set or timeline", pick.Label, tl.ID)
+	}
+	if t.Set != "" && timed && pick.Stopped.After(moment) {
+		problem("backup set %s ended at %s, after the target", pick.Label, pick.Stopped.Format(time.RFC3339))
 	}
 	if t.Set != "" && t.Type == TargetLSN && lsnLess(t.LSN, pick.LSNStop) {
 		problem("backup set %s ends at LSN %s, after the target", pick.Label, pick.LSNStop)
@@ -458,16 +569,21 @@ func (p *PITR) checkWith(t PITRTarget, at time.Time, stanza string, info []infoS
 	if pick.ArchiveID != newest {
 		warn("backup set %s belongs to an older database system (%s); WAL is checked in that archive", pick.Label, pick.ArchiveID)
 	}
-	if t.Type == TargetName {
-		warn("PostgreSQL finds a named restore point only while replaying; if %q does not exist after this backup, recovery stops with an error and nothing is promoted", t.Name)
+	if t.Type == TargetName && !timed {
+		warn("PostgreSQL finds a restore point only while it replays: %q has to be newer than this backup, or the restore fails. Choose a backup set from before the restore point if you are not sure", t.Name)
 	}
-
-	segs, timelines, err := listWAL(stanza, pick.ArchiveID)
-	if err != nil {
-		problem("cannot read the WAL archive %s: %v", pick.ArchiveID, err)
+	if listErr != nil {
+		problem("cannot read the WAL archive %s: %v", pick.ArchiveID, listErr)
 		return res
 	}
-	res.WAL.ArchiveID, res.WAL.Timelines = pick.ArchiveID, timelines
+	res.WAL.ArchiveID = pick.ArchiveID
+	for _, f := range files {
+		res.WAL.Timelines = append(res.WAL.Timelines, f.tl)
+	}
+	sort.Strings(res.WAL.Timelines)
+	if tl != nil {
+		segs = tl.only(segs)
+	}
 	if len(segs) == 0 {
 		problem("the WAL archive %s is empty", pick.ArchiveID)
 		return res
@@ -488,21 +604,21 @@ func (p *PITR) checkWith(t PITRTarget, at time.Time, stanza string, info []infoS
 		return res
 	}
 	to := last.index
-	switch t.Type {
-	case TargetTime:
+	switch {
+	case timed:
 		// The segment that contains the target is the first one that
 		// reached the repository at or after it.
 		found := false
 		for _, s := range segs {
-			if s.index >= from && !s.mtime.Before(at) {
+			if s.index >= from && !s.mtime.Before(moment) {
 				to, found = s.index, true
 				break
 			}
 		}
 		if !found {
-			problem("the target %s is after the newest archived WAL (%s); wait for archiving or pick an earlier time", at.Format(time.RFC3339), latest.Format(time.RFC3339))
+			problem("the target %s is after the newest archived WAL (%s); wait for archiving or pick an earlier time", moment.Format(time.RFC3339), latest.Format(time.RFC3339))
 		}
-	case TargetLSN:
+	case t.Type == TargetLSN:
 		idx, _ := lsnSegIndex(t.LSN)
 		if idx > last.index {
 			problem("LSN %s is beyond the newest archived WAL %s", t.LSN, res.WAL.Last)
@@ -580,7 +696,7 @@ type PITRRun struct {
 type PITRSideRequest struct {
 	Target PITRTarget `json:"target"`
 	Set    string     `json:"set"`
-	// Port on 127.0.0.1 of the repository host (default 5499).
+	// Port on 127.0.0.1 of the repository host; 0 is the first free one from 5499.
 	Port int `json:"port,omitempty"`
 }
 
@@ -720,10 +836,7 @@ func (p *PITR) StartSide(req PITRSideRequest) (*PITRRun, error) {
 	if req.Set != "" && !backupLabelRE.MatchString(req.Set) {
 		return nil, fmt.Errorf("invalid backup set label %q", req.Set)
 	}
-	if req.Port == 0 {
-		req.Port = defaultPITRPort
-	}
-	if req.Port < 1024 || req.Port > 65535 {
+	if req.Port != 0 && (req.Port < 1024 || req.Port > 65535) {
 		return nil, errors.New("port must be between 1024 and 65535")
 	}
 	j, err := p.B.job()
@@ -736,19 +849,55 @@ func (p *PITR) StartSide(req PITRSideRequest) (*PITRRun, error) {
 	if req.Target.Repo == 0 && j.Repo2 != "" {
 		req.Target.Repo = 1
 	}
+	if st := p.SideStatus(); st == nil || st.Status != PITRReady { // begin refuses the others
+		if req.Port, err = sidePort(req.Port); err != nil {
+			return nil, err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if err := p.B.roomForCopy(ctx, j.Stanza, req.Target.Repo, req.Set, 1); err != nil {
+			return nil, err
+		}
+	}
 	run := &PITRRun{Kind: "side", Target: req.Target, Set: req.Set, Status: PITRRunning, Started: time.Now().UTC(), Port: req.Port, Container: p.B.own(pitrContainer)}
 	if err := p.begin(&p.side, run); err != nil {
 		return nil, err
 	}
 	started := copyRun(run) // before the goroutine can change run
 	go func() {
-		log, summary, err := p.runSide(context.Background(), req, j.Stanza, j.Image, j.PGBin, j.RepoPath)
+		ctx, cancel := context.WithCancelCause(context.Background())
+		defer cancel(nil)
+		go p.B.watchRestoreDisk(ctx, cancel)
+		log, summary, err := p.runSide(ctx, req, j.Stanza, j.Image, j.PGBin, j.RepoPath)
+		if cause := context.Cause(ctx); err != nil && cause != nil {
+			err = cause
+		}
 		p.mu.Lock()
 		run.Summary = summary
 		p.mu.Unlock()
 		p.finish(run, PITRReady, log, err)
 	}()
 	return started, nil
+}
+
+// sidePort is the port asked for, or the first free one: other clusters can
+// have their side instances on the same server.
+func sidePort(want int) (int, error) {
+	from, to := want, want
+	if want == 0 {
+		from, to = defaultPITRPort, defaultPITRPort+100
+	}
+	for port := from; port <= to; port++ {
+		l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		if err == nil {
+			_ = l.Close()
+			return port, nil
+		}
+	}
+	if want != 0 {
+		return 0, fmt.Errorf("port %d is in use on the backup server; choose another one, or leave it empty", want)
+	}
+	return 0, fmt.Errorf("no port from %d to %d is free on the backup server", from, to)
 }
 
 func (p *PITR) runSide(ctx context.Context, req PITRSideRequest, stanza, image, pgBin, repoPath string) (string, string, error) {

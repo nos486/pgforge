@@ -342,7 +342,7 @@ async function loadBackups() {
     const b = await api("GET", base("/backups"));
     $("repoName").textContent = "repository: " + b.repository;
     const st = b.status;
-    $("backupMsg").textContent = st.running || st.testing ? "Running now: " + [st.running, st.testing && "restore-test"].filter(Boolean).join(" and ") : (b.info_error ? "pgbackrest info: " + b.info_error : "");
+    $("backupMsg").textContent = st.running || st.running_repo2 || st.testing ? "Running now: " + [st.running, st.running_repo2 && st.running_repo2 + " on repo2", st.testing && "restore-test"].filter(Boolean).join(" and ") : (b.info_error ? "pgbackrest info: " + b.info_error : "");
     $("backupMsg").className = b.info_error ? "warn" : "muted";
     if (typeof showRepo2 === "function") showRepo2(b);
     showArchiveGap(b);
@@ -384,7 +384,7 @@ function showArchiveGap(b) {
     const where = b.repo2 ? (repo === "2" ? "the second location" : "the first location, " + b.repository) : b.repository;
     return el("p", a.missing + " change log (WAL) files are missing on " + where + ", because it could not be reached for too long. " +
       (a.until ? "You can restore up to " + new Date(a.until).toLocaleString() + ", but not to a later moment. " : "Restoring to a later moment is not possible. ") +
-      (st.running ? "A backup is running; when it finishes, this is solved from that moment on."
+      ((repo === "2" ? st.running_repo2 : st.running) ? "A backup is running; when it finishes, this is solved from that moment on."
         : "The next backup solves this from that moment on. PGForge takes one by itself, or press Incr to do it now."), "err");
   }));
 }
