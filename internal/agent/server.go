@@ -385,7 +385,7 @@ type Client struct {
 
 // NewClient builds an mTLS client with the controller certificate.
 func NewClient(baseURL string, cert tls.Certificate, ca *x509.CertPool) *Client {
-	tr := &http.Transport{TLSClientConfig: &tls.Config{Certificates: []tls.Certificate{cert}, RootCAs: ca, MinVersion: tls.VersionTLS13}}
+	tr := &http.Transport{TLSClientConfig: &tls.Config{Certificates: []tls.Certificate{cert}, RootCAs: ca, MinVersion: tls.VersionTLS13}, IdleConnTimeout: 30 * time.Second}
 	return &Client{BaseURL: baseURL, HTTP: &http.Client{Transport: tr, Timeout: 15 * time.Minute}}
 }
 
@@ -473,9 +473,13 @@ func (c *Client) ApplyFirewall(ctx context.Context, confirmSeconds int) error {
 
 // ConfirmFirewall cancels the rollback; a new connection proves the controller still gets in.
 func (c *Client) ConfirmFirewall(ctx context.Context) error {
-	// Drop kept-alive connections: an established flow survives a bad
-	// ruleset, so only a fresh connection proves the controller still gets in.
-	if t, ok := c.HTTP.Transport.(interface{ CloseIdleConnections() }); ok {
+	// An established flow survives a bad ruleset, so only a new connection
+	// proves the controller still gets in.
+	if t, ok := c.HTTP.Transport.(interface{ Fresh() http.RoundTripper }); ok {
+		h := *c.HTTP
+		h.Transport = t.Fresh()
+		c = &Client{BaseURL: c.BaseURL, Instance: c.Instance, HTTP: &h}
+	} else if t, ok := c.HTTP.Transport.(interface{ CloseIdleConnections() }); ok {
 		t.CloseIdleConnections()
 	}
 	var out map[string]bool

@@ -211,11 +211,13 @@ function renderOverview(res) {
   }
 }
 
-// loadOverview shows the stored state at once, then the live read.
+// loadOverview shows the stored state at once, then the live read. With false
+// it shows only the stored state; with true, for a list that is on the screen
+// already, only the live one.
 async function loadOverview(live) {
   const seq = ++ovSeq;
   try {
-    if (live !== false) {
+    if (live === undefined) {
       const quick = await api("GET", "/api/v1/overview?live=0");
       if (seq !== ovSeq) return;
       renderOverview(quick);

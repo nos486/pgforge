@@ -370,9 +370,7 @@ func cmdServe(args []string) error {
 	defer stop()
 	build := func(st *store.Store) (http.Handler, error) {
 		srv := &controller.Server{Store: st, Compat: cf, Catalogs: cats, Token: token, Version: version.Version, Log: log, CA: root,
-			Connect: func(c *spec.Cluster) (*orchestrator.Conn, error) {
-				return orchestrator.Connect(c, root)
-			},
+			Connect: (&orchestrator.Connector{CA: root}).Connect,
 			ConnectRescue: func(c *spec.Cluster) (*orchestrator.Conn, error) {
 				return orchestrator.ConnectRescue(c, root)
 			},
@@ -461,7 +459,7 @@ func cmdServe(args []string) error {
 	default:
 		return err
 	}
-	hs := &http.Server{Addr: *listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	hs := &http.Server{Addr: *listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

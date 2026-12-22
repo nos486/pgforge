@@ -103,7 +103,7 @@ func run() error {
 	srv.Monitor = &agent.Monitor{O: srv.Ops, Root: *filesRoot, Log: log}
 	tlsCfg := agent.TLSConfig(*cert, pool)
 	tlsCfg.Certificates, tlsCfg.GetCertificate = nil, certs.GetCertificate
-	hs := &http.Server{Addr: *listen, Handler: srv.Handler(), TLSConfig: tlsCfg, ReadHeaderTimeout: 10 * time.Second}
+	hs := &http.Server{Addr: *listen, Handler: srv.Handler(), TLSConfig: tlsCfg, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

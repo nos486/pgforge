@@ -992,7 +992,7 @@ async function brLive() {
 // ---- start -------------------------------------------------------------------
 
 const brSelect = selectCluster;
-selectCluster = async function (name) { try { return await brSelect(name); } finally { brSafe(brShow)(); } };
+selectCluster = async function (name, ...more) { try { return await brSelect(name, ...more); } finally { brSafe(brShow)(); } };
 window.addEventListener("hashchange", brSafe(brShow));
 // The page can be opened by its address: wait until the app shows and the
 // permissions of the user are known.

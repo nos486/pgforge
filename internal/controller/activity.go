@@ -30,7 +30,7 @@ type diskGuardNode interface {
 }
 
 // activityTarget resolves the cluster, its connections and the database
-// node to read: ?node=<name>, or the current primary, or the first DB server.
+// node to read: ?node=<name>, or the current primary, or a server that runs.
 func (s *Server) activityTarget(r *http.Request) (*spec.Cluster, *orchestrator.Conn, string, error) {
 	if s.Connect == nil {
 		return nil, nil, "", errors.New("agent connections are not configured")
@@ -65,6 +65,11 @@ func (s *Server) activityTarget(r *http.Request) (*spec.Cluster, *orchestrator.C
 	if st, err := s.executor(c, c, pgconfig.Plan{}, conn, secrets, nil).State(ctx); err == nil {
 		if m, ok := st.Leader(); ok {
 			return c, conn, m.Name, nil
+		}
+		for _, sv := range dbs { // no primary now: a member that runs
+			if m, ok := st.Member(sv.Name); ok && m.Healthy() {
+				return c, conn, m.Name, nil
+			}
 		}
 	}
 	return c, conn, dbs[0].Name, nil

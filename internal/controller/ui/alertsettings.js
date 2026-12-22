@@ -250,6 +250,4 @@ $("alRulesSave").addEventListener("click", async () => {
 });
 
 $("alHistRange").appendChild(pfRange((s) => { alHistSecs = s; loadMonitoring(); }, alHistSecs));
-window.addEventListener("hashchange", () => setTimeout(alLoad, 0));
-for (const id of ["viewSimple", "viewDetailed"]) $(id).addEventListener("click", () => setTimeout(alLoad, 0));
 setInterval(alLoad, MON_EVERY);
