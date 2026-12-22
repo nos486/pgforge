@@ -39,8 +39,6 @@ let tsData = [];
 const twHints = {
   create_hypertable: "Existing rows are moved into chunks (migrate_data), which locks the table while it runs: do it in a quiet hour.",
   enable_compression: "Segment by the columns your queries filter on with =; order by the time column, newest first.",
-  add_compression_policy: "Chunks older than this are compressed by a background job on the primary.",
-  add_retention_policy: "Chunks older than this are DROPPED by a background job. Check the backups first.",
   add_refresh_policy: "The window between start offset and end offset is refreshed on every run.",
 };
 
@@ -67,7 +65,6 @@ function runWizard() {
   const v = (id) => $(id).value.trim();
   if (op.op === "create_hypertable") { op.time_column = $("twTime").value; if (v("twChunk")) op.chunk_interval = v("twChunk"); }
   if (op.op === "enable_compression") { op.segment_by = v("twSeg").split(",").map((x) => x.trim()).filter(Boolean); if (v("twOrder")) op.order_by = v("twOrder"); }
-  if (op.op === "add_compression_policy" || op.op === "add_retention_policy") op.after = v("twAfter");
   if (op.op === "add_refresh_policy") { op.start_offset = v("twStart"); op.end_offset = v("twEnd"); op.schedule = v("twEvery"); }
   const label = $("twStep").selectedOptions[0].textContent;
   run("POST", base("/timescale/ops"), label + ": " + schema + "." + table + " in " + op.database + "?", op);
@@ -119,6 +116,7 @@ async function loadTimescale() {
   } catch (e) { $("tsMsg").textContent = e.message; $("tsMsg").className = "err"; }
 }
 
+$("twLifetime").addEventListener("click", (e) => { e.preventDefault(); go("c:storage"); });
 $("tsRefresh").addEventListener("click", loadTimescale);
 for (const id of ["twDB", "twStep", "twTarget"]) $(id).addEventListener("change", fillWizard);
 $("twRun").addEventListener("click", () => { try { runWizard(); } catch (e) { $("tsMsg").textContent = e.message; $("tsMsg").className = "err"; } });
