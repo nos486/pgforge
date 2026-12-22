@@ -346,3 +346,7 @@ body[data-lacks-all~="data.write"] [data-need-all="data.write"] { display: none 
 
 /* Short number fields inside a sentence. Sizes live here: the panel's CSP blocks style attributes. */
 input.short { width: 7rem; }
+
+/* How to connect: one line of text to copy per purpose. */
+#connTable code { font-family: var(--mono); font-size: .85rem; overflow-wrap: anywhere; user-select: all; }
+#connTable td:first-child { white-space: nowrap; }
