@@ -134,6 +134,8 @@ func (okNode) Sandbox(context.Context, agent.SandboxRequest) (*agent.SandboxResu
 	return &agent.SandboxResult{OK: true, Stage: "ok", Errors: []string{}}, nil
 }
 
-func (okNode) Facts(context.Context) (agent.Facts, error)     { return agent.Facts{Addresses: []string{"10.50.0.100"}}, nil }
+func (okNode) Facts(context.Context) (agent.Facts, error) {
+	return agent.Facts{Addresses: []string{"10.50.0.100"}}, nil
+}
 func (okNode) RestartContainer(context.Context, string) error { return nil }
 func (okNode) ReloadPgBouncer(context.Context) error          { return nil }

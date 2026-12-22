@@ -2,7 +2,7 @@
 
 > Synchronous replication is enabled but no member is a synchronous standby.
 
-**Severity:** critical · **Fires when:** no member reports `patroni_sync_standby == 1` for 1m (only rendered when `synchronous_mode` is not off) · **Plan:** §11.2
+**Severity:** critical · **Fires when:** no member reports `patroni_sync_standby == 1` or `patroni_quorum_standby == 1` for 1m (only rendered when `synchronous_mode` is not off) · **Plan:** §11.2
 
 ## What it means
 

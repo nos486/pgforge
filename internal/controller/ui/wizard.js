@@ -31,7 +31,7 @@ const example = () => ({
     { name: "repo", ip: "10.10.0.6", roles: ["repo"], ram_mb: 8192, cpus: 4 },
   ],
   network: { vip: "10.50.0.100", vip_prefix: 24, vrid: 57, cluster_cidr: "10.10.0.0/24", client_nets: ["10.50.0.0/16"], admin_nets: ["10.20.0.0/24"] },
-  replication: { synchronous_mode: "on", synchronous_node_count: 1, watchdog: "required" },
+  replication: { synchronous_mode: "quorum", synchronous_node_count: 1, watchdog: "required" },
   backup: { retention_full: 2, retention_diff: 7, cipher: true },
   monitoring: {},
   parameters: {},
@@ -263,7 +263,7 @@ function stepParams() {
 function stepReplication() {
   const s = section(STEPS[5].title);
   const g = grid(s);
-  field(g, "Synchronous mode", ["replication", "synchronous_mode"], { options: ["off", "on", "quorum"] });
+  field(g, "Synchronous mode", ["replication", "synchronous_mode"], { options: ["off", "on", "quorum"], hint: "on: one chosen replica confirms commits; quorum: any replica may, so losing one does not stop writes" });
   field(g, "Synchronous standbys", ["replication", "synchronous_node_count"], { number: true });
   field(g, "Strict (stop writes without a sync standby)", ["replication", "synchronous_strict"], { bool: true });
   field(g, "Max lag on failover (bytes)", ["replication", "maximum_lag_on_failover"], { number: true, placeholder: "1048576" });

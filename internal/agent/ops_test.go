@@ -127,7 +127,7 @@ func TestHAProxyReloadRefusesBadConfig(t *testing.T) {
 	if err := o.ReloadHAProxy(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if l := x.lines(); l[len(l)-1] != "docker kill -s USR2 haproxy" {
+	if l := x.lines(); l[len(l)-1] != "docker exec haproxy sh -c kill -USR2 1" {
 		t.Fatalf("got %v", l)
 	}
 }

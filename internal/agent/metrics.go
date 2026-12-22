@@ -126,7 +126,7 @@ func (o *Ops) ReloadMonitoring(ctx context.Context) ([]string, error) {
 		if err != nil || strings.TrimSpace(out) != "true" {
 			continue
 		}
-		if _, err := o.X.Exec(ctx, "docker", "kill", "-s", "HUP", c); err != nil {
+		if err := o.signal(ctx, c, "HUP"); err != nil {
 			return done, err
 		}
 		done = append(done, c)

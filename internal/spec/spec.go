@@ -410,7 +410,12 @@ func (c *Cluster) ApplyDefaults() {
 	}
 	r := &c.Replication
 	if r.SynchronousMode == "" {
+		// With two or more replicas any one of them may confirm a commit, so
+		// losing a replica does not stop writes.
 		r.SynchronousMode = "on"
+		if len(c.With(RoleDB)) >= 3 {
+			r.SynchronousMode = "quorum"
+		}
 	}
 	if r.SynchronousNodes == 0 {
 		r.SynchronousNodes = 1

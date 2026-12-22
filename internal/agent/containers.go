@@ -37,8 +37,7 @@ func (o *Ops) RestartContainer(ctx context.Context, name string) error {
 // ReloadPgBouncer makes PgBouncer re-read pgbouncer.ini and userlist.txt
 // (SIGHUP, the same as the RELOAD admin command).
 func (o *Ops) ReloadPgBouncer(ctx context.Context) error {
-	_, err := o.X.Exec(ctx, "docker", "kill", "-s", "HUP", "pgbouncer")
-	return err
+	return o.signal(ctx, "pgbouncer", "HUP")
 }
 
 // RegistryGC runs the internal registry's garbage collection on the

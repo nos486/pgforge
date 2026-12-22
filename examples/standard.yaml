@@ -21,7 +21,7 @@ network:
   admin_nets: [10.20.0.0/24]
   # firewall: firewalld   # default nftables; firewalld adds a pgforge policy next to the organization's zones (RHEL)
 replication:
-  synchronous_mode: "on"
+  synchronous_mode: quorum # any one replica confirms a commit
   synchronous_node_count: 1
   watchdog: required
 backup:

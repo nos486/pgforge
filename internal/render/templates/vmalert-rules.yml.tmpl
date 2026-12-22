@@ -42,7 +42,7 @@ groups:
         annotations: { summary: "{{ "{{ $labels.node }}" }} has waited over a day for a restart", runbook_url: "{{ $rb }}/PatroniPendingRestart" }
 {{- if ne .C.Replication.SynchronousMode "off" }}
       - alert: PgSyncDegraded
-        expr: sum(patroni_sync_standby{cluster="{{ $c }}"}) < 1 or absent(patroni_sync_standby{cluster="{{ $c }}"})
+        expr: sum({__name__=~"patroni_(sync|quorum)_standby",cluster="{{ $c }}"}) < 1 or absent(patroni_sync_standby{cluster="{{ $c }}"})
         for: 1m
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "No synchronous standby in {{ $c }}", runbook: "11.2", runbook_url: "{{ $rb }}/PgSyncDegraded" }

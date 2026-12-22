@@ -121,6 +121,7 @@ func (o *Ops) settled(ctx context.Context, project string) error {
 	}
 	args := append([]string{"inspect", "--format", "{{.Name}} {{.State.Status}} {{.State.StartedAt}}"}, list...)
 	deadline := time.Now().Add(settleWait)
+	kicked := map[string]bool{}
 	for {
 		out, err := o.X.Exec(ctx, "docker", args...)
 		if err != nil {
@@ -129,6 +130,15 @@ func (o *Ops) settled(ctx context.Context, project string) error {
 		name, state := unsettled(out, time.Now())
 		if name == "" {
 			return nil
+		}
+		if state == "restarting" && !kicked[name] {
+			// It may have failed on files this rollout has just replaced; do
+			// not sit out Docker's back-off of up to a minute.
+			kicked[name] = true
+			if _, err := o.X.Exec(ctx, "docker", "restart", name); err != nil {
+				return err
+			}
+			continue
 		}
 		if time.Now().After(deadline) {
 			logs, _ := o.X.Exec(ctx, "sh", "-c", `docker logs --tail 5 "$1" 2>&1`, "sh", name)
@@ -190,7 +200,15 @@ func (o *Ops) ReloadHAProxy(ctx context.Context) error {
 	if _, err := o.X.Exec(ctx, "docker", "exec", "haproxy", "haproxy", "-c", "-f", "/usr/local/etc/haproxy/haproxy.cfg"); err != nil {
 		return fmt.Errorf("haproxy config check failed, not reloading: %w", err)
 	}
-	_, err := o.X.Exec(ctx, "docker", "kill", "-s", "USR2", "haproxy")
+	return o.signal(ctx, "haproxy", "USR2")
+}
+
+// signal sends a reload signal to a container's main process from inside the
+// container. "docker kill -s" would mark the container as stopped by hand,
+// and Docker then leaves it down after the next reboot (restart:
+// unless-stopped).
+func (o *Ops) signal(ctx context.Context, container, sig string) error {
+	_, err := o.X.Exec(ctx, "docker", "exec", container, "sh", "-c", "kill -"+sig+" 1")
 	return err
 }
 

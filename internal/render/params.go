@@ -82,7 +82,7 @@ func baseParameters(c *spec.Cluster) map[string]string {
 		"max_standby_streaming_delay":         "30s",
 		"max_standby_archive_delay":           "60s",
 		"wal_receiver_timeout":                "60s",
-		"wal_sender_timeout":                  "60s",
+		"wal_sender_timeout":                  "20s", // a dead sync standby blocks commits for this long
 		"synchronous_commit":                  "on",
 		"archive_mode":                        "on",
 		"archive_timeout":                     "300s",

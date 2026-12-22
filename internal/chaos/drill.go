@@ -201,13 +201,28 @@ func (d *Drill) Run(ctx context.Context) *Report {
 	injectErr := d.Env.Inject(ctx, target, req)
 	rep.FaultAt = ptr(d.now())
 	needsUndo := d.Request.Scenario != KillPostgres
+	// A killed Patroni leaves the watchdog armed: it resets the host within
+	// the TTL.
+	resetExpected := d.Request.Scenario == KillContainer && d.Cluster.Replication.Watchdog != "off"
 	undo := func() {
 		if !needsUndo || rep.UndoneAt != nil {
 			return
 		}
-		uctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		limit := time.Minute
+		if resetExpected {
+			limit = 5 * time.Minute
+		}
+		uctx, cancel := context.WithTimeout(context.Background(), limit)
 		defer cancel()
-		if err := d.Env.Undo(uctx, target); err != nil {
+		err := d.Env.Undo(uctx, target)
+		for err != nil && resetExpected && uctx.Err() == nil {
+			// The host may still be booting.
+			if d.Sleep(uctx, 5*time.Second) != nil {
+				break
+			}
+			err = d.Env.Undo(uctx, target)
+		}
+		if err != nil {
 			d.event("undo", target, "FAILED: %v (the agent retries and undoes by itself at its deadline)", err)
 			d.finding("The undo failed: %v. The agent retries every 30 s and undoes the fault by itself at its deadline.", err)
 			return
@@ -224,6 +239,14 @@ func (d *Drill) Run(ctx context.Context) *Report {
 	d.update()
 
 	stopped := d.observe(ctx, target, before)
+	if resetExpected {
+		// Starting the container before that reset would let it hit pg_rewind
+		// half way, which leaves a data directory only a reinit can repair.
+		if wait := rep.FaultAt.Add(time.Duration(d.Cluster.Patroni.TTL+5) * time.Second).Sub(d.now()); wait > 0 {
+			d.event("watchdog", target, "waiting until the watchdog had time to reset the host")
+			_ = d.Sleep(context.Background(), wait)
+		}
+	}
 	undo()
 	d.update()
 	if stopped {
@@ -293,8 +316,10 @@ func (d *Drill) observe(ctx context.Context, target string, before WALStatus) bo
 				recovered = true
 			case d.Request.Scenario == DiskFill:
 				recovered = true // nothing should fail: the leader serving is the goal
-			case d.Request.Scenario == KillPostgres:
-				// Same leader: recovered once a new postmaster runs.
+			case d.Request.Scenario == KillPostgres || d.Request.Scenario == KillContainer:
+				// Same leader: recovered once a new postmaster runs. After a
+				// watchdog reset the host can be back before the leader key
+				// expires (etcd renews leases when its own leader changes).
 				if w, err := d.Env.WAL(ctx, target); err == nil && w.Primary() && w.State == "running" {
 					recovered = w.PostmasterStart != before.PostmasterStart
 				}
@@ -306,7 +331,7 @@ func (d *Drill) observe(ctx context.Context, target string, before WALStatus) bo
 			if leaderName != target {
 				d.event("leader", leaderName, "new leader after %.1f s (timeline %d)", *rep.LeaderSeconds, rep.NewTimeline)
 			} else {
-				d.event("leader", leaderName, "PostgreSQL restarted by Patroni after %.1f s", *rep.LeaderSeconds)
+				d.event("leader", leaderName, "PostgreSQL runs again on the same leader after %.1f s", *rep.LeaderSeconds)
 			}
 			d.update()
 		}

@@ -9,7 +9,7 @@
 listen_addr = {{ .S.IP }}
 listen_port = {{ .P.PgBouncer }}
 unix_socket_dir = /var/run/pgbouncer
-pidfile = /var/run/pgbouncer/pgbouncer.pid
+; no pidfile: after a power loss PgBouncer refuses to start while an old one exists
 logfile = /var/log/pgbouncer/pgbouncer.log
 auth_type = scram-sha-256
 auth_user = pgbouncer_auth
