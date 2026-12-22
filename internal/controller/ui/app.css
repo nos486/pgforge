@@ -307,6 +307,15 @@ body[data-lacks-all~="data.write"] [data-need-all="data.write"] { display: none 
 #tunTable td:first-child { max-width: 20rem; }
 #tunTable .tun-hint { background: none; border: 0; padding: 0; height: auto; margin: 3px 0 0; color: var(--accent); font-size: 12px; font-weight: 400; }
 .mon-name { white-space: nowrap; }
+/* Write distribution (writes.js). */
+.wr-advice { list-style: none; padding: 0; margin: .4rem 0 1rem; }
+.wr-advice li { border-left: 4px solid var(--line); padding: 8px 14px; margin: 8px 0; }
+.wr-advice li.ok { border-color: var(--ok); background: var(--ok-bg); color: inherit; }
+.wr-advice li.consider { border-color: var(--warn); }
+.wr-cluster { border: 1px solid var(--line); border-radius: 8px; padding: 10px 16px 14px; margin: 14px 0; }
+.wr-cluster h3 { margin: 0; }
+.wr-bar { display: inline-block; vertical-align: middle; width: 90px; height: 8px; border-radius: 4px; background: var(--unk-bg); overflow: hidden; }
+.wr-bar i { display: block; height: 100%; background: var(--accent); }
 .mon-table td { vertical-align: middle; }
 .mon-table input[type="checkbox"] { margin: 0; }
 #lgLines { font: 12.5px/1.5 ui-monospace, monospace; border-top: 1px solid var(--line); overflow-x: auto; }

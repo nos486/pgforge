@@ -65,6 +65,7 @@ var routeScopes = map[string]routeScope{
 	"GET /api/v1/openapi.json":           scopeAny,
 
 	"GET /api/v1/clusters":                scopeFiltered,
+	"GET /api/v1/write-load":              scopeFiltered,
 	"GET /api/v1/overview":                scopeFiltered,
 	"GET /api/v1/alerts":                  scopeFiltered,
 	"GET /api/v1/jobs/{id}":               scopeFiltered,
