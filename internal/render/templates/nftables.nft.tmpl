@@ -66,6 +66,10 @@ table inet pgforge {
     ip daddr {{ .S.IP }} tcp dport {{ .P.Postgres }} ip saddr @repo_nodes accept
 {{- end }}
     ip daddr {{ .S.IP }} tcp dport {{ .P.Postgres }} ip saddr @controller accept
+{{- if and .LB .C.Network.EnableRWDirect }}
+    # HAProxy's rw_direct listener connects to PostgreSQL without PgBouncer
+    ip daddr {{ .S.IP }} tcp dport {{ .P.Postgres }} ip saddr @lb_nodes accept
+{{- end }}
 {{- if .LB }}
     tcp dport {{ .P.PgBouncer }} ip saddr @lb_nodes accept
     tcp dport {{ .P.PatroniAPI }} ip saddr @lb_nodes accept

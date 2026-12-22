@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -382,3 +383,32 @@ func (s *Server) reissueCerts(w http.ResponseWriter, r *http.Request) {
 		return "", err
 	})
 }
+
+// vipCerts re-issues the database servers' certificates that do not carry
+// the VIP although another site connects to it with sslmode=verify-full:
+// servers bootstrapped before dr.site_nets was set.
+func (s *Server) vipCerts(ctx context.Context, c *spec.Cluster, conn *orchestrator.Conn, api orchestrator.PatroniAPI, emit func(orchestrator.Event)) error {
+	if len(c.DR.SiteNets) == 0 || c.Network.VIP == "" || s.CA == nil {
+		return nil
+	}
+	var targets []string
+	for _, nc := range s.collectCerts(ctx, c, conn) {
+		if sv, ok := c.Server(nc.Node); !ok || !sv.Has(spec.RoleDB) {
+			continue
+		}
+		for _, ci := range nc.Certs {
+			if ci.Path == postgresCertPath && !slices.Contains(ci.IPs, c.Network.VIP) {
+				targets = append(targets, nc.Node)
+			}
+		}
+	}
+	if len(targets) == 0 {
+		return nil
+	}
+	emit(orchestrator.Event{Stage: "certificates", Status: orchestrator.Started, Detail: "add the VIP for the other site: " + strings.Join(targets, ", ")})
+	x := &orchestrator.CertReissue{Cluster: c, Nodes: conn.Nodes, Probe: conn.Probe, CA: s.CA, Targets: targets,
+		Patroni: api, Options: s.ApplyOptions, OnEvent: emit}
+	return x.Run(ctx)
+}
+
+const postgresCertPath = "/app/postgres/config/certs/server.crt"

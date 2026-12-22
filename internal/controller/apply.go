@@ -139,6 +139,9 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 		if rep.Error != "" {
 			return rep.Primary, errors.New(rep.Error)
 		}
+		if err := s.vipCerts(ctx, c, conn, ro.Patroni, emit); err != nil {
+			return rep.Primary, err
+		}
 		return rep.Primary, s.syncObjects(ctx, c, emit)
 	})
 }

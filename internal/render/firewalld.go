@@ -141,6 +141,9 @@ func firewallServices(d data) []fwService {
 	}
 	if d.S.Has(spec.RoleDB) {
 		add("tcp", p.Postgres, d.S.IP, ips(d.DB), repo, ctrl)
+		if net.EnableRWDirect {
+			add("tcp", p.Postgres, d.S.IP, ips(d.LB)) // HAProxy's rw_direct listener
+		}
 		add("tcp", p.PgBouncer, "", ips(d.LB))
 		add("tcp", p.PatroniAPI, "", ips(d.LB), ips(d.DB), ctrl)
 		add("tcp", p.PgBackRest, "", repo)
