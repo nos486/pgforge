@@ -40,6 +40,24 @@ func (m Member) Healthy() bool { return m.State == "running" || m.State == "stre
 // catches up, but does not stream from the primary yet.
 func (m Member) Up() bool { return m.Healthy() || m.State == "in archive recovery" }
 
+// SyncPending reports whether a third server streams but does not confirm
+// commits yet. Patroni adds a replica to the synchronous ones on its next
+// round (loop_wait) after it came back. After a switchover to candidate before
+// that, only the stopping old primary may confirm, and writes hang.
+func (c *Cluster) SyncPending(candidate string, weak func(name string) bool) bool {
+	pending := false
+	for _, m := range c.Members {
+		if m.IsLeader() || m.Name == candidate || !m.Healthy() || weak(m.Name) {
+			continue
+		}
+		if m.Role == "sync_standby" || m.Role == "quorum_standby" {
+			return false
+		}
+		pending = true
+	}
+	return pending
+}
+
 // LagBytes returns the replication lag in bytes, or -1 when unknown.
 func (m Member) LagBytes() int64 {
 	var n int64

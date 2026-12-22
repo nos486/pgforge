@@ -107,3 +107,24 @@ func TestUnknown(t *testing.T) {
 		}
 	}
 }
+
+func TestSyncPending(t *testing.T) {
+	weak := func(n string) bool { return n == "w" }
+	m := func(name, role, state string) Member { return Member{Name: name, Role: role, State: state} }
+	lead, cand := m("a", "leader", "running"), m("b", "quorum_standby", "streaming")
+	for name, c := range map[string]struct {
+		third []Member
+		want  bool
+	}{
+		"just back":        {[]Member{m("c", "replica", "streaming")}, true},
+		"confirms":         {[]Member{m("c", "quorum_standby", "streaming")}, false},
+		"stopped":          {[]Member{m("c", "replica", "stopped")}, false},
+		"two servers":      {nil, false},
+		"weak network":     {[]Member{m("w", "replica", "streaming")}, false},
+		"one of two is in": {[]Member{m("c", "replica", "streaming"), m("d", "sync_standby", "streaming")}, false},
+	} {
+		if got := (&Cluster{Members: append([]Member{lead, cand}, c.third...)}).SyncPending("b", weak); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}

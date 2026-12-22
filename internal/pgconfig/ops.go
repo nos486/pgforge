@@ -45,6 +45,7 @@ func (e *Executor) Switchover(ctx context.Context, candidate string) (string, er
 		}
 	}
 	ls, _ := e.server(leader.Name)
+	e.waitQuorum(ctx, candidate)
 	e.emit("switchover", candidate, orchestrator.Started, "from "+leader.Name)
 	if err := e.switchover(ctx, ls, candidate); err != nil {
 		e.emit("switchover", candidate, orchestrator.Failed, err.Error())

@@ -1029,6 +1029,7 @@ func (m *Membership) switchAway(ctx context.Context, cl *patroni.Cluster, base, 
 		m.emit("switchover", name, Failed, "no healthy replica may become primary")
 		return fmt.Errorf("%s is the primary and no healthy replica may take over", name)
 	}
+	m.waitQuorum(ctx, cand)
 	m.emit("switchover", name, Started, "to "+cand)
 	sctx, cancel := context.WithTimeout(ctx, m.Options.PrimaryTimeout)
 	defer cancel()
@@ -1044,6 +1045,29 @@ func (m *Membership) switchAway(ctx context.Context, cl *patroni.Cluster, base, 
 	m.emit("switchover", name, OK, cand+" is the primary")
 	m.waitSync(ctx, name)
 	return nil
+}
+
+// waitQuorum waits until a server other than the primary and cand confirms
+// commits (see patroni.SyncPending).
+func (m *Membership) waitQuorum(ctx context.Context, cand string) {
+	if mode := m.Cluster.Replication.SynchronousMode; mode == "" || mode == "off" {
+		return
+	}
+	wait := m.Options.SyncTimeout
+	if wait <= 0 {
+		wait = time.Minute
+	}
+	weak := func(name string) bool { s, ok := m.Cluster.Server(name); return !ok || s.WeakNetwork }
+	for deadline := time.Now().Add(wait); time.Now().Before(deadline); {
+		if cl, _, err := m.patroniCluster(ctx, m.cur, ""); err == nil && !cl.SyncPending(cand, weak) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(m.Options.PollInterval):
+		}
+	}
 }
 
 // waitSync gives the new primary time to accept a synchronous standby other

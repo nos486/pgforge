@@ -168,6 +168,7 @@ func (e *Executor) rollingRestart(ctx context.Context, r RestartRequest) error {
 		return err
 	}
 	ls, _ := e.server(leader.Name)
+	e.waitQuorum(ctx, cand)
 	e.emit("switchover", cand, orchestrator.Started, "from "+leader.Name)
 	if err := e.switchover(ctx, ls, cand); err != nil {
 		e.emit("switchover", cand, orchestrator.Failed, err.Error())
@@ -238,6 +239,25 @@ func (e *Executor) settled(ctx context.Context, name string, leader bool, failed
 		return fmt.Errorf("%w; %v", failed, err)
 	}
 	return nil
+}
+
+// waitQuorum waits until a server other than the primary and cand confirms
+// commits (see patroni.SyncPending).
+func (e *Executor) waitQuorum(ctx context.Context, cand string) {
+	if m := e.Cluster.Replication.SynchronousMode; m == "" || m == "off" {
+		return
+	}
+	weak := func(name string) bool { s, ok := e.server(name); return !ok || s.WeakNetwork }
+	for deadline := time.Now().Add(e.Options.ConvergeTimeout); time.Now().Before(deadline); {
+		if cl, err := e.state(ctx); err == nil && !cl.SyncPending(cand, weak) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(e.Options.PollInterval):
+		}
+	}
 }
 
 // waitSync gives the new primary time to accept a synchronous standby other
