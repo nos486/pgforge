@@ -17,9 +17,11 @@ type lokiData struct {
 	// Clusters are the clusters of this controller that ship logs, by name.
 	Clusters []*spec.Cluster
 	// Label is the cluster label of this server's logs.
-	Label          string
-	ConfigSHA      string
-	LogDirs        []string
+	Label     string
+	ConfigSHA string
+	LogDirs   []string
+	// Repos are the clusters with a backup repository of their own here.
+	Repos          []*spec.Cluster
 	RetentionHours int
 	RateMB         int
 	BurstMB        int
@@ -38,13 +40,16 @@ func (d data) LokiClusters() []*spec.Cluster {
 
 // LogDirs are the log directories of a server's roles that Alloy reads
 // (plan §4.1, §11.10), plus the containers' json-file logs.
-func LogDirs(s spec.Server) []string {
+func LogDirs(c *spec.Cluster, s spec.Server) []string {
 	d := []string{"/app/pgforge-agent/logs"}
 	if s.Has(spec.RoleDB) {
 		d = append(d, "/app/postgres/logs", "/app/pgbouncer/logs")
 	}
-	if s.Has(spec.RoleDB) || s.Has(spec.RoleRepo) {
+	if s.Has(spec.RoleDB) || s.Has(spec.RoleRepo) && c.RepoInstance() == "" {
 		d = append(d, "/app/pgbackrest/logs")
+	}
+	if s.Has(spec.RoleRepo) && c.RepoInstance() != "" {
+		d = append(d, c.RepoDir()+"/logs")
 	}
 	if s.Has(spec.RoleEtcd) {
 		d = append(d, "/app/etcd/logs")
@@ -56,6 +61,13 @@ func LogDirs(s spec.Server) []string {
 		d = append(d, "/app/pgforge/logs")
 	}
 	return append(d, "/app/docker/data/containers")
+}
+
+// SharedLogDirs are the log directories without those of Repos.
+func (d lokiData) SharedLogDirs() []string {
+	return slices.DeleteFunc(slices.Clone(d.LogDirs), func(dir string) bool {
+		return slices.ContainsFunc(d.Repos, func(c *spec.Cluster) bool { return dir == c.RepoDir()+"/logs" })
+	})
 }
 
 // LokiPort is Loki's port on the controller.
@@ -95,7 +107,10 @@ func lokiFiles(d data) ([]File, error) {
 			if s.IP != d.S.IP {
 				continue
 			}
-			for _, dir := range LogDirs(s) {
+			if s.Has(spec.RoleRepo) && c.RepoInstance() != "" {
+				ld.Repos = append(ld.Repos, c)
+			}
+			for _, dir := range LogDirs(c, s) {
 				if !slices.Contains(ld.LogDirs, dir) {
 					ld.LogDirs = append(ld.LogDirs, dir)
 				}

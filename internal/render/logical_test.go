@@ -48,3 +48,19 @@ func TestLogicalJobs(t *testing.T) {
 		}
 	}
 }
+
+// On a server that several clusters use, each has its own schedule file.
+func TestLogicalJobsOwnInstance(t *testing.T) {
+	c := example(t)
+	c.Backup.OwnInstance = true
+	all, err := Cluster(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sv := range c.Servers {
+		own, plain := find(all[sv.Name], LogicalJobsFile(c.Name)) != nil, find(all[sv.Name], LogicalJobsPath) != nil
+		if own != sv.Has(spec.RoleRepo) || plain != (sv.Has(spec.RoleDB) && !sv.Has(spec.RoleRepo)) {
+			t.Errorf("%s: own %v, plain %v", sv.Name, own, plain)
+		}
+	}
+}

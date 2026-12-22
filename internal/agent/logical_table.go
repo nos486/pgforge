@@ -104,7 +104,7 @@ func (o *op) backupTables(ctx context.Context, src pgcopy.DB, r LogicalBackupReq
 	err = parallel(ctx, r.Workers, len(jobs), func(ctx context.Context, i int) error {
 		tb, p := m.Tables[jobs[i].t], jobs[i].p
 		dw := pgcopy.NewDigestWriter()
-		size, err := writeStored(filepath.Join(o.l.B.path(logicalWork), fmt.Sprintf("piece-%d", i)), o.conn.Cipher, true, func(w io.Writer) error {
+		size, err := writeStored(filepath.Join(o.l.B.path(o.l.work()), fmt.Sprintf("piece-%d", i)), o.conn.Cipher, true, func(w io.Writer) error {
 			return src.CopyOut(ctx, snap, tb.Table, tb.Pieces[p], io.MultiWriter(dw, w))
 		}, func() string {
 			dst := o.l.piecePath(dw.SHA256(), m.Encrypted)
@@ -509,8 +509,8 @@ func (o *op) testTables(ctx context.Context, m *LogicalManifest, t *LogicalTest,
 }
 
 func (o *op) stopScratch() {
-	_ = o.l.docker(context.Background(), "rm", "-f", logicalScratch).Run()
-	_ = os.RemoveAll(o.l.B.path(logicalWork + "/scratch"))
+	_ = o.l.docker(context.Background(), "rm", "-f", o.l.B.own(logicalScratch)).Run()
+	_ = os.RemoveAll(o.l.B.path(o.l.work() + "/scratch"))
 }
 
 // samplePieces picks one random piece of every table, then random others

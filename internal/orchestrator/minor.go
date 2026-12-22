@@ -40,7 +40,7 @@ type ImageChange struct {
 }
 
 // composeProjects lists the projects the update restarts, in order.
-var composeProjects = []string{"etcd", "pgbackrest", "postgres", "pgbouncer", "haproxy", "keepalived", "exporters"}
+var composeProjects = []string{"etcd", "postgres", "pgbouncer", "haproxy", "keepalived", "exporters"}
 
 func composePath(project string) string { return "/app/" + project + "/docker-compose.yml" }
 
@@ -101,7 +101,7 @@ func DiffImages(before, after *spec.Cluster) ([]ImageChange, error) {
 			return m
 		}
 		o, n := byPath(old), byPath(cur)
-		for _, p := range composeProjects {
+		for _, p := range append([]string{after.RepoProject()}, composeProjects...) {
 			path := composePath(p)
 			if n[path] == nil || bytes.Equal(o[path], n[path]) {
 				continue
@@ -125,7 +125,7 @@ func UpdateSteps(after *spec.Cluster, changes []ImageChange) []string {
 		}
 	}
 	for _, s := range after.With(spec.RoleRepo) {
-		if by[s.Name]["pgbackrest"] {
+		if by[s.Name][after.RepoProject()] {
 			add("%s: backup repository with the new image", s.Name)
 		}
 	}
@@ -459,15 +459,15 @@ func (u *MinorUpdate) etcd(ctx context.Context) error {
 
 func (u *MinorUpdate) repository(ctx context.Context) error {
 	for _, s := range u.Cluster.With(spec.RoleRepo) {
-		if len(u.pending(ctx, s, "repository", "pgbackrest")) == 0 {
+		if len(u.pending(ctx, s, "repository", u.Cluster.RepoProject())) == 0 {
 			continue
 		}
 		u.emit("repository", s.Name, Started, "")
-		if err := u.up(ctx, s, "pgbackrest"); err != nil {
+		if err := u.up(ctx, s, u.Cluster.RepoProject()); err != nil {
 			u.emit("repository", s.Name, Failed, err.Error())
 			return err
 		}
-		d, err := u.verify(ctx, s, "pgbackrest")
+		d, err := u.verify(ctx, s, u.Cluster.RepoProject())
 		if err != nil {
 			u.emit("repository", s.Name, Failed, err.Error())
 			return err

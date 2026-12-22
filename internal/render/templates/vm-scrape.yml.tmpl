@@ -12,14 +12,19 @@
     - targets: ["{{ .IP }}:9100"]
       labels: { cluster: "{{ $c.Name }}", node: "{{ .Name }}", job: "node" }
 {{- end }}
-- job_name: {{ .C.Name }}-agent
-  scrape_interval: {{ .C.Monitoring.ScrapeInterval }}
+{{- range .AgentJobs }}
+- job_name: {{ $c.Name }}-{{ .Name }}
+  scrape_interval: {{ $c.Monitoring.ScrapeInterval }}
   scheme: https
+{{- if .Instance }}
+  params: { backup_instance: ["{{ .Instance }}"] }
+{{- end }}
 {{ $tls }}
   static_configs:
-{{- range .C.Servers }}
+{{- range .Servers }}
     - targets: ["{{ .IP }}:{{ $c.Network.Ports.Agent }}"]
       labels: { cluster: "{{ $c.Name }}", node: "{{ .Name }}", job: "agent" }
+{{- end }}
 {{- end }}
 - job_name: {{ .C.Name }}-postgres
   scrape_interval: {{ .C.Monitoring.ScrapeInterval }}

@@ -23,7 +23,23 @@ The Migration page (or `pgforge migration ...`) moves one database at a time fro
 
 ## The pause
 
+The page shows the expected write stop per table: before the copy from the trial's speed, and later from the measured time of each table's last copy.
+
 During the switch everything that changed since its last copy is copied again. For time series that is the newest chunk or two. A plain table that changed is copied again completely, so large busy plain tables decide how long the pause is. When the pause exceeds the limit, the attempt ends, nothing has changed, and the source can be opened again with the SQL on the page.
+
+### Plain tables with logical replication
+
+Large plain tables that change can stay in sync instead. Choose "Keep plain tables in sync with logical replication" when you start or continue the copy. The switch then waits for the last changes, usually seconds, and compares the number of rows. Tables that are not in the publication, and hypertables, are copied as described above.
+
+The source needs:
+
+- `wal_level = logical`, which takes a restart if it is not set yet,
+- a user with the `REPLICATION` attribute and a `pg_hba.conf` that lets it in,
+- the publication `pgforge_migration` with the tables, each with a primary key or a replica identity. The page shows the SQL for the tables from 1 GB; change the list as you like.
+
+PGForge creates a replication slot on the source. While the cluster cannot be reached the source keeps WAL for it, so watch the source's disk, or set `max_slot_wal_keep_size` there. Stop the copy does not stop the replication; Forget and the switch remove the slot. If the source does not answer then, the page shows the SQL that removes it. The subscription holds the source's password in the cluster's catalog, readable by superusers and part of its backups, until then. Drop the publication when you are done.
+
+After a failover of the cluster these tables start again from nothing, because a replica that was behind would silently miss changes the source believes delivered.
 
 ## What to know
 

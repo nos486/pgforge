@@ -131,7 +131,7 @@ func TestRestoreTest(t *testing.T) {
 			t.Errorf("missing %q in\n%s", want, all)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(b.Root, restoreDir)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(b.Root, b.dir(), "data/restore-test")); !os.IsNotExist(err) {
 		t.Fatal("restore directory left behind")
 	}
 

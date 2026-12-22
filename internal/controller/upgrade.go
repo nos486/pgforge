@@ -552,7 +552,7 @@ func (s *Server) upgradeJob(uc *upgradeCtx, next *spec.Cluster, text string, b u
 
 		// 6. backups on the new major
 		repoNode := uc.conn.Nodes[uc.repo.Name]
-		if err := repoNode.ComposeUp(ctx, "pgbackrest", false); err != nil {
+		if err := repoNode.ComposeUp(ctx, uc.c.RepoProject(), false); err != nil {
 			return fail("backup", uc.repo.Name, err, upgraded)
 		}
 		ev("stanza-upgrade", uc.repo.Name, orchestrator.Started, "%s", c.Backup.Stanza)
@@ -719,7 +719,7 @@ func (s *Server) upgradeRollback(w http.ResponseWriter, r *http.Request) {
 		if _, err := orchestrator.WriteServerFiles(ctx, old, repoNode, uc.repo.Name, uc.secrets); err != nil {
 			return fail("files", uc.repo.Name, err)
 		}
-		if err := repoNode.ComposeUp(ctx, "pgbackrest", false); err != nil {
+		if err := repoNode.ComposeUp(ctx, uc.c.RepoProject(), false); err != nil {
 			return fail("backup", uc.repo.Name, err)
 		}
 		if _, err := repoNode.BackupRun(ctx, agent.BackupRequest{Kind: agent.KindStanzaUpgrade, Wait: true}); err != nil {

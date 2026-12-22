@@ -276,7 +276,7 @@ type infoStanza struct {
 
 // archiveDir is where the repository host keeps the stanza's WAL.
 func (p *PITR) archiveDir(stanza, archiveID string) string {
-	return filepath.Join(p.B.Root, "/app/pgbackrest/data/repo/archive", stanza, archiveID)
+	return filepath.Join(p.B.Root, p.B.dir(), "data/repo/archive", stanza, archiveID)
 }
 
 // listWAL reads the archived segment files of one archive id.
@@ -587,7 +587,6 @@ type PITR struct {
 }
 
 const (
-	pitrDir          = "/app/pgbackrest/data/pitr"
 	pitrContainer    = "pgforge-pitr"
 	pitrRecoverName  = "pgforge-pitr-recover"
 	pitrStatePath    = "/app/pgforge-agent/data/pitr-state.json"
@@ -610,7 +609,7 @@ func (p *PITR) load() {
 		return
 	}
 	p.loaded = true
-	raw, err := os.ReadFile(p.B.path(pitrStatePath))
+	raw, err := os.ReadFile(p.B.path(p.B.own(pitrStatePath)))
 	if err != nil {
 		return
 	}
@@ -629,7 +628,7 @@ func (p *PITR) load() {
 
 func (p *PITR) save() {
 	raw, _ := json.MarshalIndent(pitrState{Side: p.side, Restore: p.restore}, "", "  ")
-	path := p.B.path(pitrStatePath)
+	path := p.B.path(p.B.own(pitrStatePath))
 	_ = os.MkdirAll(filepath.Dir(path), 0o750)
 	tmp := path + ".tmp"
 	if os.WriteFile(tmp, raw, 0o640) == nil {
@@ -718,7 +717,7 @@ func (p *PITR) StartSide(req PITRSideRequest) (*PITRRun, error) {
 	if req.Target.Repo == 0 && j.Repo2 != "" {
 		req.Target.Repo = 1
 	}
-	run := &PITRRun{Kind: "side", Target: req.Target, Set: req.Set, Status: PITRRunning, Started: time.Now().UTC(), Port: req.Port, Container: pitrContainer}
+	run := &PITRRun{Kind: "side", Target: req.Target, Set: req.Set, Status: PITRRunning, Started: time.Now().UTC(), Port: req.Port, Container: p.B.own(pitrContainer)}
 	if err := p.begin(&p.side, run); err != nil {
 		return nil, err
 	}
@@ -737,6 +736,7 @@ func (p *PITR) runSide(ctx context.Context, req PITRSideRequest, stanza, image, 
 	var log strings.Builder
 	step := func(format string, a ...any) { fmt.Fprintf(&log, format+"\n", a...) }
 	x := p.B.X
+	pitrDir, pitrContainer := p.B.dir()+"/data/pitr", p.B.own(pitrContainer)
 	dir := p.B.path(pitrDir)
 	drop := func() {
 		_, _ = x.Exec(context.Background(), "docker", "rm", "-f", pitrContainer)
@@ -764,10 +764,10 @@ func (p *PITR) runSide(ctx context.Context, req PITRSideRequest, stanza, image, 
 		_ = os.Chown(path, 999, 999)
 	}
 	mounts := []string{
-		"-v", "/app/pgbackrest/config/restore-test.conf:/etc/pgbackrest/pgbackrest.conf:ro",
-		"-v", "/app/pgbackrest/data/repo:" + repoPath + ":ro",
+		"-v", p.B.dir() + "/config/restore-test.conf:/etc/pgbackrest/pgbackrest.conf:ro",
+		"-v", p.B.dir() + "/data/repo:" + repoPath + ":ro",
 		"-v", pitrDir + ":/restore",
-		"-v", "/app/pgbackrest/config/certs:/etc/pgbackrest/certs:ro",
+		"-v", p.B.dir() + "/config/certs:/etc/pgbackrest/certs:ro",
 	}
 	// The local repo1 needs no network; repo2 is reached over S3.
 	network := "none"
@@ -845,10 +845,10 @@ func (p *PITR) DropSide(ctx context.Context) error {
 		return ErrPITRBusy
 	}
 	p.mu.Unlock()
-	if _, err := p.B.X.Exec(ctx, "docker", "rm", "-f", pitrContainer); err != nil && !strings.Contains(err.Error(), "No such container") {
+	if _, err := p.B.X.Exec(ctx, "docker", "rm", "-f", p.B.own(pitrContainer)); err != nil && !strings.Contains(err.Error(), "No such container") {
 		return err
 	}
-	if err := os.RemoveAll(p.B.path(pitrDir)); err != nil {
+	if err := os.RemoveAll(p.B.path(p.B.dir() + "/data/pitr")); err != nil {
 		return err
 	}
 	p.mu.Lock()

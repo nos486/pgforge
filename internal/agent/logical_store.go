@@ -30,10 +30,17 @@ import (
 //
 // Pieces are shared: a chunk that did not change since the last backup gives
 // the same hash and takes no more disk.
-const (
-	logicalDir  = "/app/pgforge-backups"
-	logicalWork = logicalDir + "/work"
-)
+const logicalDir = "/app/pgforge-backups"
+
+// root is where this instance keeps its backups.
+func (l *Logical) root() string {
+	if l.B.Instance == "" {
+		return logicalDir
+	}
+	return logicalDir + "-" + l.B.Instance
+}
+
+func (l *Logical) work() string { return l.root() + "/work" }
 
 var logicalIDRE = regexp.MustCompile(`^[0-9]{8}-[0-9]{6}-[a-z0-9]{6}$`)
 
@@ -261,7 +268,7 @@ type closeFunc func() error
 
 func (c closeFunc) Close() error { return c() }
 
-func (l *Logical) dir(id string) string { return l.B.path(filepath.Join(logicalDir, "store", id)) }
+func (l *Logical) dir(id string) string { return l.B.path(filepath.Join(l.root(), "store", id)) }
 
 // pieceName is a piece's file name; encrypted and plain copies are different files.
 func pieceName(sha string, encrypted bool) string {
@@ -272,7 +279,7 @@ func pieceName(sha string, encrypted bool) string {
 }
 
 func (l *Logical) piecePath(sha string, encrypted bool) string {
-	return l.B.path(filepath.Join(logicalDir, "pieces", sha[:2], pieceName(sha, encrypted)))
+	return l.B.path(filepath.Join(l.root(), "pieces", sha[:2], pieceName(sha, encrypted)))
 }
 
 func (l *Logical) writeManifest(m *LogicalManifest) error {
@@ -304,7 +311,7 @@ func (l *Logical) readManifest(id string) (*LogicalManifest, error) {
 
 // manifests returns the complete backups, newest first.
 func (l *Logical) manifests() ([]*LogicalManifest, error) {
-	ents, err := os.ReadDir(l.B.path(filepath.Join(logicalDir, "store")))
+	ents, err := os.ReadDir(l.B.path(filepath.Join(l.root(), "store")))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
@@ -324,7 +331,7 @@ func (l *Logical) manifests() ([]*LogicalManifest, error) {
 // sweep removes incomplete backups and pieces that no backup uses. It runs
 // only while the operation slot is held.
 func (l *Logical) sweep() error {
-	root := l.B.path(logicalDir)
+	root := l.B.path(l.root())
 	ents, err := os.ReadDir(filepath.Join(root, "store"))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

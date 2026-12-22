@@ -511,7 +511,7 @@ func (s *Server) serviceImages(ctx context.Context, c *spec.Cluster) ([]ServiceI
 		}
 		for _, f := range files[sv.Name] {
 			project, ok := strings.CutSuffix(strings.TrimPrefix(f.Path, "/app/"), "/docker-compose.yml")
-			if !ok || project == "pgforge-agent" || !agent.Projects[project] {
+			if !ok || project == "pgforge-agent" || !agent.ManagedProject(project) {
 				continue
 			}
 			si := ServiceImage{Server: sv.Name, Project: project, Want: composeImageRefs(f.Content), State: "unknown"}

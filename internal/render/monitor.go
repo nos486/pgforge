@@ -58,6 +58,9 @@ func monitorJob(d data, files []File) ([]byte, error) {
 	for _, d := range append([]data{d}, d.Guests...) {
 		for _, r := range d.S.Roles {
 			for _, p := range roleProjects[r] {
+				if r == spec.RoleRepo {
+					p = d.C.RepoProject()
+				}
 				if r == spec.RoleMinIO && d.C.Backup.Repo2.Type != spec.Repo2MinIO {
 					continue
 				}

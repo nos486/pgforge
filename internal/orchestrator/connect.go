@@ -56,7 +56,11 @@ func Connect(c *spec.Cluster, root *ca.CA) (*Conn, error) {
 	nodes := map[string]Node{}
 	for _, s := range c.Servers {
 		url := fmt.Sprintf("https://%s:%d", s.IP, c.Network.Ports.Agent)
-		nodes[s.Name] = agent.NewClient(url, cert, pool)
+		cl := agent.NewClient(url, cert, pool)
+		if s.Has(spec.RoleRepo) {
+			cl.Instance = c.RepoInstance()
+		}
+		nodes[s.Name] = cl
 	}
 	tr := &http.Transport{TLSClientConfig: &tls.Config{Certificates: []tls.Certificate{cert}, RootCAs: pool, MinVersion: tls.VersionTLS12}}
 	hc := &http.Client{Transport: tr, Timeout: 30 * time.Second}

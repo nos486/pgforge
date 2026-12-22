@@ -53,7 +53,7 @@ func TestClustersDoNotShareServers(t *testing.T) {
 		t.Fatalf("an edit moved onto another cluster: %d", code)
 	}
 
-	// One cluster may keep its backups on the shared controller, not two.
+	// Two repositories on the shared controller need separate instances.
 	onController := func(text, repo string) string {
 		return strings.Replace(strings.Replace(text, "roles: [controller]", "roles: [controller, repo]", 1),
 			"  - {name: repo, ip: "+repo+", roles: [repo], ram_mb: 8192, cpus: 4}\n", "", 1)
@@ -65,8 +65,19 @@ func TestClustersDoNotShareServers(t *testing.T) {
 	if code, out := put("second", good, "1"); code != 200 {
 		t.Fatalf("second next to it: %d %s", code, out)
 	}
-	if code, out := put("second", secondRepo, "2"); code != 422 || !strings.Contains(out, "only one of them can use it") {
+	if code, out := put("second", secondRepo, "2"); code != 422 || !strings.Contains(out, "both use it for repo") {
 		t.Fatalf("two repositories on one server: %d %s", code, out)
+	}
+	own := strings.Replace(secondRepo, "backup:\n", "backup:\n  own_instance: true\n", 1)
+	if !strings.Contains(own, "own_instance") {
+		t.Fatal("the example has no backup section")
+	}
+	if code, _ := put("second", own, "2"); code != 422 {
+		t.Fatalf("two repositories on one port: %d", code)
+	}
+	if code, out := put("fourth", strings.NewReplacer("name: second", "name: fourth", "network:\n", "network:\n  ports: {pgbackrest: 8433}\n",
+		"10.10.0.1", "10.10.9.1", "10.50.0.101", "10.50.0.109").Replace(own), "0"); code != 200 {
+		t.Fatalf("a repository of its own: %d %s", code, out)
 	}
 	// Two that an older version stored can both still be changed and applied.
 	if _, err := s.Store.PutCluster(context.Background(), "second", secondRepo, 2, "t", "old version"); err != nil {
@@ -77,7 +88,7 @@ func TestClustersDoNotShareServers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if rep := s.report(context.Background(), c); rep.Blocked || !strings.Contains(fmt.Sprint(rep.Findings), "only one of them can use it") {
+		if rep := s.report(context.Background(), c); rep.Blocked || !strings.Contains(fmt.Sprint(rep.Findings), "both use it for repo") {
 			t.Errorf("%s: want a warning only: %+v", c.Name, rep.Findings)
 		}
 	}

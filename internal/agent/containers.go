@@ -14,7 +14,7 @@ var Restartable = map[string]bool{"etcd": true, "pgbouncer": true, "keepalived":
 
 // RestartContainer restarts one allow-listed container and waits until it runs.
 func (o *Ops) RestartContainer(ctx context.Context, name string) error {
-	if !Restartable[name] {
+	if !Restartable[name] && !repoInstanceRE.MatchString(name) {
 		return fmt.Errorf("container %q may not be restarted by the controller", name)
 	}
 	if _, err := o.X.Exec(ctx, "docker", "restart", "--time", "30", name); err != nil {

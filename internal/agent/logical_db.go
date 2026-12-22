@@ -88,7 +88,7 @@ func (o *op) backupDatabase(ctx context.Context, src pgcopy.DB, r LogicalBackupR
 		return fmt.Errorf("pg_dump: %w", err)
 	}
 
-	dump := o.l.B.path(logicalWork + "/dump")
+	dump := o.l.B.path(o.l.work() + "/dump")
 	toc, err := o.toc(ctx)
 	if err != nil {
 		return err
@@ -177,10 +177,10 @@ func (o *op) toc(ctx context.Context) ([]tocLine, error) {
 
 // anyContainer is a running container with the client programs.
 func (o *op) anyContainer(ctx context.Context) string {
-	if out, err := o.l.dockerRun(ctx, "inspect", "-f", "{{.State.Running}}", logicalScratch); err == nil && strings.TrimSpace(out) == "true" {
-		return logicalScratch
+	if out, err := o.l.dockerRun(ctx, "inspect", "-f", "{{.State.Running}}", o.l.B.own(logicalScratch)); err == nil && strings.TrimSpace(out) == "true" {
+		return o.l.B.own(logicalScratch)
 	}
-	return logicalContainer
+	return o.l.B.own(logicalContainer)
 }
 
 // dataNames maps "schema name owner", as pg_restore lists it, to tables.
@@ -282,7 +282,7 @@ func copyDigest(ctx context.Context, r io.Reader) (pgcopy.Digest, error) {
 // openDump puts the dump's files into /work/dump: decrypted, or for a plain
 // backup as links to the stored files. want limits the data files (nil: all).
 func (o *op) openDump(ctx context.Context, m *LogicalManifest, want map[int]bool, workers int) error {
-	dir := o.l.B.path(logicalWork + "/dump")
+	dir := o.l.B.path(o.l.work() + "/dump")
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}

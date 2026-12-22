@@ -139,7 +139,7 @@ func itEngine(t *testing.T, db string) *Engine {
 	e := &Engine{
 		Src: pgcopy.DB{Tool: dockerPG("postgres", "PGHOST=src", "PGPASSWORD=pw", "PGOPTIONS=-c default_transaction_read_only=on"), Name: db},
 		Dst: pgcopy.DB{Tool: target, Name: db}, Admin: pgcopy.DB{Tool: target, Name: "postgres"},
-		SourceID: "src/" + db, Opt: Options{Workers: 4}, Every: time.Second, PieceSize: 2 << 20,
+		SourceID: "src/" + db, SubConn: "host=src user=mig_rep password=rep application_name=pgforge-migration dbname=" + db, Opt: Options{Workers: 4}, Every: time.Second, PieceSize: 2 << 20,
 		Log: slog.New(slog.NewTextHandler(testWriter{t}, nil)),
 	}
 	e.Init()
@@ -388,6 +388,104 @@ func TestMigrateSchemaChangeLive(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+// TestMigrateLogicalLive keeps plain tables in sync with logical replication.
+// It needs a source with wal_level = logical.
+func TestMigrateLogicalLive(t *testing.T) {
+	if os.Getenv("PGFORGE_IT_DOCKER") != "1" {
+		t.Skip("set PGFORGE_IT_DOCKER=1")
+	}
+	const db = "logical"
+	drop := func() {
+		if query(t, "postgres", "postgres", `SELECT count(*) FROM pg_database WHERE datname = 'logical';`) == "1" {
+			if err := Forget(context.Background(), itEngine(t, db).Dst); err != nil {
+				t.Error(err)
+			}
+		}
+		query(t, "postgres", "postgres", `DROP DATABASE IF EXISTS logical WITH (FORCE);`)
+		query(t, "src", "postgres", `DROP DATABASE IF EXISTS logical WITH (FORCE); DROP ROLE IF EXISTS mig_rep;`)
+	}
+	drop()
+	t.Cleanup(drop)
+	query(t, "src", "postgres", `CREATE DATABASE logical; CREATE ROLE mig_rep LOGIN REPLICATION PASSWORD 'rep'; GRANT pg_read_all_data TO mig_rep;`)
+	query(t, "src", db, `CREATE SCHEMA "S x"; CREATE TABLE "S x"."Big t" (id bigserial PRIMARY KEY, v text, twice int GENERATED ALWAYS AS (length(v) * 2) STORED);
+CREATE INDEX big_v ON "S x"."Big t" (v);
+INSERT INTO "S x"."Big t" (v) SELECT 'v' || g FROM generate_series(1, 100000) g;
+CREATE TABLE a (id int PRIMARY KEY, big bigint REFERENCES "S x"."Big t"); INSERT INTO a SELECT g, g FROM generate_series(1, 1000) g;
+CREATE TABLE small (x int); INSERT INTO small VALUES (1);
+CREATE PROCEDURE load() LANGUAGE plpgsql AS $$ BEGIN LOOP
+  INSERT INTO "S x"."Big t" (v) VALUES ('new'); UPDATE "S x"."Big t" SET v = v || 'u' WHERE id = 1 + (random() * 90000)::int; DELETE FROM "S x"."Big t" WHERE id = 95000 + (random() * 5000)::int; COMMIT; PERFORM pg_sleep(0.005); END LOOP; END $$;`)
+	logical := func() *Engine {
+		e := itEngine(t, db)
+		e.Opt.Logical = true
+		return e
+	}
+	if err := logical().Run(context.Background()); err == nil || !strings.Contains(err.Error(), "no publication") {
+		t.Fatalf("without a publication: %v", err)
+	}
+	query(t, "src", db, `CREATE PUBLICATION pgforge_migration FOR TABLE small;`)
+	if err := logical().Run(context.Background()); err == nil || !strings.Contains(err.Error(), "public.small") {
+		t.Fatalf("a table without a key: %v", err)
+	}
+	query(t, "src", db, `DROP PUBLICATION pgforge_migration; `+PublicationSQL([]pgcopy.Rel{{Schema: "S x", Name: "Big t"}, {Schema: "public", Name: "a"}}))
+	w := exec.Command("docker", "exec", "src", "psql", "-U", "postgres", "-d", db, "-c", "CALL load()")
+	if err := w.Start(); err != nil {
+		t.Fatal(err)
+	}
+	inSync := func(s Status) bool {
+		return s.Phase == PhaseFollowing && s.LastPass != nil && s.LogicalReady == 2 && s.PiecesDone == s.Pieces
+	}
+	e := logical()
+	cancel, done := itStart(e)
+	waitFor(t, e, "in sync", 2*time.Minute, inSync)
+	slot := e.run.Slot
+
+	// Going on keeps the subscription.
+	cancel()
+	<-done
+	e = logical()
+	cancel, done = itStart(e)
+	waitFor(t, e, "in sync again", time.Minute, inSync)
+	if e.run.Slot != slot {
+		t.Fatal("the tables were synced again without a reason")
+	}
+	// A failover of the target makes the tables start again. Here the old
+	// timeline is only in the record, with rows missing as after a failover to
+	// a replica that was behind.
+	cancel()
+	<-done
+	query(t, "postgres", db, `SET default_transaction_read_only = off; DELETE FROM "S x"."Big t" WHERE id < 500; UPDATE `+StateSchema+`.run SET data = jsonb_set(data, '{timeline}', '"00000000"');`)
+	e = logical()
+	cancel, done = itStart(e)
+	defer cancel()
+	waitFor(t, e, "in sync after a failover", 2*time.Minute, inSync)
+	if e.run.Slot == slot {
+		t.Fatal("a new timeline did not start the tables again")
+	}
+	if n := query(t, "src", "postgres", `SELECT count(*) FROM pg_replication_slots WHERE slot_name = '`+slot+`';`); n != "0" {
+		t.Fatal("the old slot is still on the source")
+	}
+
+	query(t, "src", "postgres", StopSQL(db, ""))
+	_ = w.Wait()
+	if err := e.SwitchOver(SwitchOptions{MaxPause: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	s := waitFor(t, e, "switch", time.Minute, func(s Status) bool { return s.Switch.Finished != nil })
+	t.Logf("switch: %+v", *s.Switch)
+	if err := <-done; err != nil || !s.Switch.OK || len(s.Switch.Notes) > 0 {
+		t.Fatalf("switch: %v %+v", err, s.Switch)
+	}
+	const cmp = `SELECT count(*), sum(hashtextextended(t::text, 0)) FROM "S x"."Big t" t; SELECT count(*), sum(hashtextextended(t::text, 0)) FROM a t; SELECT last_value FROM "S x"."Big t_id_seq"; SELECT count(*) FROM pg_indexes WHERE schemaname IN ('public', 'S x'); SELECT conname, convalidated FROM pg_constraint WHERE contype = 'f' AND connamespace::regnamespace::text !~ '^_timescaledb';`
+	if src, dst := query(t, "src", db, cmp), query(t, "postgres", db, cmp); src != dst {
+		t.Fatalf("source:\n%s\ntarget:\n%s", src, dst)
+	} else {
+		t.Log(dst)
+	}
+	if n := query(t, "src", "postgres", `SELECT count(*) FROM pg_replication_slots;`); n != "0" {
+		t.Fatalf("%s slots are left on the source", n)
+	}
 }
 
 type testWriter struct{ t *testing.T }

@@ -10,6 +10,15 @@ import (
 // backup schedules (backup.logical).
 const LogicalJobsPath = "/app/pgforge-agent/config/logical-backup.json"
 
+// LogicalJobsFile is the schedule file of one backup instance; see
+// BackupJobFile.
+func LogicalJobsFile(instance string) string {
+	if instance == "" {
+		return LogicalJobsPath
+	}
+	return "/app/pgforge-agent/config/logical-backup-" + instance + ".json"
+}
+
 // SecretLogicalCipher encrypts the stored table and database backups when
 // backup.cipher is on.
 const SecretLogicalCipher = "logical_cipher"
@@ -38,7 +47,7 @@ type LogicalJob struct {
 	TestLimitGB int      `json:"test_limit_gb,omitempty"`
 }
 
-// logicalJobs renders LogicalJobsPath for every server that can store backups.
+// logicalJobs renders the schedule file for every server that can store backups.
 // The list is there when it is empty too: files that are no longer rendered
 // stay on the server, and a removed schedule would go on.
 func logicalJobs(c *spec.Cluster, s spec.Server) ([]File, error) {
@@ -66,5 +75,9 @@ func logicalJobs(c *spec.Cluster, s spec.Server) ([]File, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []File{{Path: LogicalJobsPath, Mode: 0o600, Content: append(b, '\n')}}, nil
+	instance := ""
+	if s.Has(spec.RoleRepo) { // the only server several clusters may share
+		instance = c.RepoInstance()
+	}
+	return []File{{Path: LogicalJobsFile(instance), Mode: 0o600, Content: append(b, '\n')}}, nil
 }

@@ -184,7 +184,7 @@ func TestPITRSide(t *testing.T) {
 	if err := p.DropSide(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(p.B.Root, pitrDir)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(p.B.Root, "/app/pgbackrest/data/pitr")); !os.IsNotExist(err) {
 		t.Fatal("side data left behind")
 	}
 
