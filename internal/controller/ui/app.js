@@ -43,13 +43,12 @@ async function api(method, path, body, headers) {
   return data;
 }
 
+// reason returns the reason for the change being made. The shell (shell.js)
+// asks for it in a dialog when the action starts and repeats the click.
 function reason() {
-  const v = $("reason").value.trim();
-  if (!v) {
-    $("reason").focus();
-    throw new Error("Enter a reason for the change first.");
-  }
-  return v;
+  if (typeof reasonOnce === "string" && reasonOnce) return reasonOnce;
+  if (typeof askReason === "function") askReason();
+  throw new Error("Enter a reason for the change to continue.");
 }
 
 function report(msg, cls) {
