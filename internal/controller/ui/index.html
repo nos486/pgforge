@@ -66,6 +66,7 @@
       <a data-nav="c:databases">Databases and users</a>
       <a data-nav="c:nodes" data-detail>Nodes and components</a>
       <a data-nav="c:security" data-detail>Credentials and certificates</a>
+      <a data-nav="c:migration">Migration</a>
       <div class="cap">Protect</div>
       <a data-nav="c:backups">Backups and restore</a>
       <a data-nav="c:hadr" data-detail>Failover and DR</a>
@@ -531,6 +532,32 @@
       </details>
     </section>
 
+    <section data-page="c:migration" id="migration">
+      <div class="row">
+        <h2>Migrate from another PostgreSQL server</h2>
+        <span class="spacer"></span>
+        <button id="mgRefresh">Refresh</button>
+      </div>
+      <p class="help">Prepare moving a database from another PostgreSQL server, with or without TimescaleDB, into this cluster. Check reads the source and lists what stands in the way; Run trial copies a sample into a scratch database here, measures it and drops it, to tell how long the real copy takes. Neither writes to the source, and the copy itself is not available yet.</p>
+      <p id="mgMsg" class="muted"></p>
+      <div id="mgOut"></div>
+      <details id="mgEdit" data-need="config.apply">
+        <summary>Add or change a source</summary>
+        <div class="grid">
+          <label for="mgName">Name</label><input id="mgName" placeholder="history" autocomplete="off">
+          <label for="mgHost">Host</label><input id="mgHost" placeholder="10.0.0.5" autocomplete="off">
+          <label for="mgPort">Port</label><input id="mgPort" type="number" min="1" max="65535" value="5432">
+          <label for="mgDB">Database</label><input id="mgDB" autocomplete="off">
+          <label for="mgUser">User</label><input id="mgUser" autocomplete="off">
+          <label for="mgPass">Password</label><input id="mgPass" type="password" autocomplete="new-password">
+          <label for="mgSSL">TLS</label>
+          <select id="mgSSL"><option value="require">require</option><option value="prefer" selected>prefer</option><option value="disable">disable</option></select>
+        </div>
+        <p class="muted">A user with SELECT on the tables is enough. Every database node must reach the host, and the host must be PostgreSQL itself, not PgBouncer. The password is stored encrypted; leave it empty to keep the stored one.</p>
+        <button id="mgSave">Save source</button>
+      </details>
+    </section>
+
     <section data-page="c:nodes" data-tab="Components">
       <div class="row">
         <h2>Components</h2>
@@ -875,6 +902,7 @@
 <script src="templates.js"></script>
 <script src="objects.js"></script>
 <script src="timescale.js"></script>
+<script src="migrate.js"></script>
 <script src="advisor.js"></script>
 <script src="runbooks.js"></script>
 <script src="activity.js"></script>

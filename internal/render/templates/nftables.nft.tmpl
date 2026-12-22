@@ -48,6 +48,8 @@ table inet pgforge {
 
     # ---- the only client entry: HAProxy on the VIP ----
     ip daddr {{ .C.Network.VIP }} tcp dport { {{ .P.RW }}, {{ .P.RO }} } ip saddr @client_nets accept
+    # the controller's probe connects like a client
+    ip daddr {{ .C.Network.VIP }} tcp dport { {{ .P.RW }}, {{ .P.RO }} } ip saddr @controller accept
 {{- if and .C.Network.EnableRWDirect .C.Network.AdminNets }}
     ip daddr {{ .C.Network.VIP }} tcp dport {{ .P.RWDirect }} ip saddr @admin_nets accept
 {{- end }}
