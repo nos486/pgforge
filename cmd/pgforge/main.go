@@ -430,6 +430,7 @@ func cmdServe(args []string) error {
 		}
 		go srv.DriftLoop(wctx, *driftEvery)
 		go srv.SchedulerLoop(wctx, 30*time.Second)
+		go srv.LateLoop(wctx, 30*time.Second)
 		if v := os.Getenv(ca.LabLeafValidityEnv); v != "" {
 			log.Warn("lab setting: new leaf certificates are short-lived", ca.LabLeafValidityEnv, v, "validity", ca.DefaultLeafValidity().String())
 		}
