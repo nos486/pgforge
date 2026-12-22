@@ -71,13 +71,14 @@ type StorageHypertable struct {
 const tsCompressProcs = `('policy_compression', 'policy_columnstore')`
 
 // tsChunks lists the chunks of the hypertable r (a regclass expression)
-// named by s and n, with sizes. total_bytes includes the compressed data.
+// named by s and n, with sizes. total_bytes includes the compressed data. {ts}
+// is the schema of the extension (superuser.go).
 func tsChunks(r, s, n string) string {
 	return `(SELECT c.chunk_schema, c.chunk_name, c.range_start, c.range_end, c.is_compressed, z.total_bytes,
       coalesce(k.before_compression_total_bytes, 0) AS before_bytes, coalesce(k.after_compression_total_bytes, 0) AS after_bytes
     FROM timescaledb_information.chunks c
-    JOIN chunks_detailed_size(` + r + `) z ON z.chunk_schema = c.chunk_schema AND z.chunk_name = c.chunk_name
-    LEFT JOIN chunk_compression_stats(` + r + `) k ON k.chunk_schema = c.chunk_schema AND k.chunk_name = c.chunk_name AND k.compression_status = 'Compressed'
+    JOIN {ts}.chunks_detailed_size(` + r + `) z ON z.chunk_schema = c.chunk_schema AND z.chunk_name = c.chunk_name
+    LEFT JOIN {ts}.chunk_compression_stats(` + r + `) k ON k.chunk_schema = c.chunk_schema AND k.chunk_name = c.chunk_name AND k.compression_status = 'Compressed'
     WHERE c.hypertable_schema = ` + s + ` AND c.hypertable_name = ` + n + `)`
 }
 
@@ -133,8 +134,8 @@ func (o *Ops) Storage(ctx context.Context) (*StorageReport, error) {
 		return nil, fmt.Errorf("unexpected psql output: %w", err)
 	}
 	// One unreadable database must not hide the others.
-	read := func(db, q string, v any) bool {
-		out, err := o.psql(ctx, db, q)
+	read := func(run func(context.Context, string, string) (string, error), db, q string, v any) bool {
+		out, err := run(ctx, db, q)
 		if err == nil {
 			err = json.Unmarshal([]byte(strings.TrimSpace(out)), v)
 		}
@@ -145,14 +146,14 @@ func (o *Ops) Storage(ctx context.Context) (*StorageReport, error) {
 	}
 	for _, d := range res.Databases {
 		var ts bool
-		if !safeDB(d.Name) || !read(d.Name, `SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'timescaledb')::text`, &ts) {
+		if !read(o.psql, d.Name, `SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'timescaledb')::text`, &ts) {
 			continue
 		}
 		not := ""
 		if ts {
 			not = `AND NOT EXISTS (SELECT 1 FROM timescaledb_information.hypertables h WHERE h.hypertable_schema = n.nspname AND h.hypertable_name = c.relname)`
 			var hs []StorageHypertable
-			if read(d.Name, storageTSSQL, &hs) {
+			if read(o.timescale, d.Name, storageTSSQL, &hs) {
 				for _, h := range hs {
 					h.Database = d.Name
 					res.Hypertables = append(res.Hypertables, h)
@@ -160,7 +161,7 @@ func (o *Ops) Storage(ctx context.Context) (*StorageReport, error) {
 			}
 		}
 		var tabs []StorageTable
-		if read(d.Name, fmt.Sprintf(storageTablesSQL, not), &tabs) {
+		if read(o.psql, d.Name, fmt.Sprintf(storageTablesSQL, not), &tabs) {
 			for _, t := range tabs {
 				t.Database = d.Name
 				res.Tables = append(res.Tables, t)

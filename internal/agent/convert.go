@@ -320,8 +320,7 @@ func (o *Ops) convertFacts(ctx context.Context, r ConvertRequest) (*ConvertFacts
 	if err := r.check(); err != nil {
 		return nil, err
 	}
-	out, err := o.psqlInput(ctx, r.Database, `SET search_path = pg_catalog;
-SELECT json_build_object('ext', coalesce((SELECT quote_ident(n.nspname) FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'timescaledb'), ''));`)
+	ext, err := o.timescaleIn(ctx, r.Database)
 	if err != nil {
 		return nil, errors.New(psqlErr(err))
 	}
@@ -329,13 +328,8 @@ SELECT json_build_object('ext', coalesce((SELECT quote_ident(n.nspname) FROM pg_
 	if err != nil {
 		return nil, err
 	}
-	var has struct {
-		Ext string `json:"ext"`
-	}
-	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &has); err != nil {
-		return nil, err
-	}
-	if out, err = o.psqlInput(ctx, r.Database, convertFactsSQL(r, has.Ext, jobs)); err != nil {
+	out, err := o.psqlInput(ctx, r.Database, convertFactsSQL(r, ext, jobs))
+	if err != nil {
 		return nil, errors.New(psqlErr(err))
 	}
 	if strings.TrimSpace(out) == "" {

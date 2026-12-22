@@ -70,11 +70,11 @@ func TestObjectsLive(t *testing.T) {
 	if role == nil || !role.Login || role.ConnLimit != 20 || len(role.MemberOf) != 1 || role.MemberOf[0] != "it_readers" {
 		t.Fatalf("role: %+v", role)
 	}
-	if _, err := o.psql(ctx, "it_app", "CREATE TABLE kv (id int, attrs hstore)"); err != nil {
+	if _, err := o.psql(ctx, "it_app", inPublic+"CREATE TABLE kv (id int, attrs hstore)"); err != nil {
 		t.Fatal(err)
 	}
 	deps, err := o.ExtensionDependents(ctx, "it_app", "hstore")
-	if err != nil || len(deps.Objects) != 1 || deps.Objects[0] != "table kv" {
+	if err != nil || len(deps.Objects) != 1 || deps.Objects[0] != "table public.kv" {
 		t.Fatalf("hstore deps: %+v %v", deps, err)
 	}
 	deps, err = o.ExtensionDependents(ctx, "it_app", "cube")
@@ -149,7 +149,7 @@ func TestTimescaleWizardLive(t *testing.T) {
 	}
 	ctx := context.Background()
 	o := &Ops{X: OSExec{}}
-	if _, err := o.psql(ctx, "ts", "DROP TABLE IF EXISTS wiz CASCADE; CREATE TABLE wiz (ts timestamptz NOT NULL, device int, v float8); INSERT INTO wiz SELECT now() - g * interval '1 hour', g % 5, g FROM generate_series(1, 500) g"); err != nil {
+	if _, err := o.psql(ctx, "ts", inPublic+"DROP TABLE IF EXISTS wiz CASCADE; CREATE TABLE wiz (ts timestamptz NOT NULL, device int, v float8); INSERT INTO wiz SELECT now() - g * interval '1 hour', g % 5, g FROM generate_series(1, 500) g"); err != nil {
 		t.Skip(err)
 	}
 	dbs, err := o.Timescale(ctx)
@@ -171,7 +171,7 @@ func TestTimescaleWizardLive(t *testing.T) {
 	if err := o.TimescaleOp(ctx, hyper); err == nil || !strings.Contains(err.Error(), "has rows") {
 		t.Fatalf("a table with rows was converted under a lock: %v", err)
 	}
-	if _, err := o.psql(ctx, "ts", "TRUNCATE wiz"); err != nil {
+	if _, err := o.psql(ctx, "ts", inPublic+"TRUNCATE wiz"); err != nil {
 		t.Fatal(err)
 	}
 	for _, op := range []TSOp{

@@ -501,6 +501,9 @@ IFS= read -r PW
 PGPASSWORD="$PW" PGOPTIONS="$1" psql -X -q -w -v ON_ERROR_STOP=1 -d "$2" -c "COPY ($3) TO STDOUT" </dev/null |
   psql -X -v ON_ERROR_STOP=1 -h /var/run/postgresql -d "$4" -c "COPY $5 FROM STDIN"`
 
+// trialPath finds the scratch tables and TimescaleDB in the scratch database.
+const trialPath = "SET search_path = public;\n"
+
 var errTrialBusy = errors.New("a migration trial is already running on this node")
 
 var trialMu sync.Mutex
@@ -568,7 +571,8 @@ func (o *Ops) MigrationTrial(ctx context.Context, r MigrationTrialRequest) (res 
 	if _, err := o.psql(ctx, "postgres", "CREATE DATABASE "+migrationTrialDB+" TEMPLATE template0 ENCODING 'UTF8'"); err != nil {
 		return nil, err
 	}
-	setup := ""
+	// Only the superuser can create something in this new database.
+	setup := trialPath
 	if res.Hypertable {
 		setup = "CREATE EXTENSION IF NOT EXISTS timescaledb;\n"
 	}
@@ -613,7 +617,7 @@ func (o *Ops) MigrationTrial(ctx context.Context, r MigrationTrialRequest) (res 
 			if p.bytes, p.err = o.trialInt(ctx, "SELECT "+size); p.err != nil || len(sh.Compression) == 0 {
 				return
 			}
-			if _, p.err = o.psql(ctx, migrationTrialDB, "SELECT count(compress_chunk(c)) FROM show_chunks('"+t+"') c"); p.err != nil {
+			if _, p.err = o.psql(ctx, migrationTrialDB, trialPath+"SELECT count(compress_chunk(c)) FROM show_chunks('"+t+"') c"); p.err != nil {
 				return
 			}
 			p.compressed, p.err = o.trialInt(ctx, "SELECT "+size)
@@ -638,7 +642,7 @@ func (o *Ops) MigrationTrial(ctx context.Context, r MigrationTrialRequest) (res 
 }
 
 func (o *Ops) trialInt(ctx context.Context, q string) (int64, error) {
-	out, err := o.psql(ctx, migrationTrialDB, q)
+	out, err := o.psql(ctx, migrationTrialDB, trialPath+q)
 	if err != nil {
 		return 0, err
 	}

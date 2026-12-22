@@ -306,7 +306,7 @@ func TestPITRInPlace(t *testing.T) {
 }
 
 func TestRestorePoint(t *testing.T) {
-	x := &fakeExec{out: map[string]string{"docker exec -u postgres postgres psql -X -q -A -t -v ON_ERROR_STOP=1 -h /var/run/postgresql -d postgres -c SELECT pg_create_restore_point": "1/2000090\n"}}
+	x := &fakeExec{out: map[string]string{"docker exec -e " + trustedPath + " -u postgres postgres psql -X -q -A -t -v ON_ERROR_STOP=1 -h /var/run/postgresql -d postgres -c SELECT pg_create_restore_point": "1/2000090\n"}}
 	o := newOps(t, x)
 	if _, err := o.RestorePoint(context.Background(), "it's"); err == nil {
 		t.Fatal("quote accepted")

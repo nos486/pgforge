@@ -97,7 +97,7 @@ exec docker-entrypoint.sh postgres -c shared_preload_libraries=timescaledb -c po
 	if err := o.BrowseRoles(ctx, BrowseRoles{Read: v, Write: v}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := o.psqlInput(ctx, "shop", `CREATE EXTENSION IF NOT EXISTS timescaledb;
+	if _, err := o.psqlInput(ctx, "shop", inPublic+`CREATE EXTENSION IF NOT EXISTS timescaledb;
 SET ROLE app;
 CREATE TABLE customers (id serial PRIMARY KEY, name text NOT NULL, meta json, "Odd ""Col" int);
 INSERT INTO customers (name, meta) SELECT 'c' || g, '{"a": 1}' FROM generate_series(1, 1000) g;
@@ -373,7 +373,7 @@ func TestBrowserIT(t *testing.T) {
 			}
 		}
 		// A table made later, by the owner, is included.
-		out, err := o.psqlInput(ctx, "shop", "SET ROLE app; CREATE TABLE later (a int); SELECT has_table_privilege('clerk', 'later', 'SELECT'), has_table_privilege('clerk', 'later', 'INSERT'); DROP TABLE later;")
+		out, err := o.psqlInput(ctx, "shop", inPublic+"SET ROLE app; CREATE TABLE later (a int); SELECT has_table_privilege('clerk', 'later', 'SELECT'), has_table_privilege('clerk', 'later', 'INSERT'); DROP TABLE later;")
 		if err != nil || strings.TrimSpace(out) != "t|f" {
 			t.Errorf("a later table: %q %v", out, err)
 		}
@@ -392,7 +392,7 @@ func TestBrowserIT(t *testing.T) {
 		if err := set("pgforge_browse_read", "write"); err == nil {
 			t.Error("a role of PGForge was changed")
 		}
-		if _, err := o.psqlInput(ctx, "shop", "CREATE TABLE dup (a int PRIMARY KEY, b int); INSERT INTO dup SELECT i, i FROM generate_series(1, 100000) i; CREATE INDEX dup_b ON dup (b); CREATE INDEX dup_b2 ON dup (b); CREATE INDEX dup_bd ON dup (b DESC); CREATE TABLE nokey (a int);"); err != nil {
+		if _, err := o.psqlInput(ctx, "shop", inPublic+"CREATE TABLE dup (a int PRIMARY KEY, b int); INSERT INTO dup SELECT i, i FROM generate_series(1, 100000) i; CREATE INDEX dup_b ON dup (b); CREATE INDEX dup_b2 ON dup (b); CREATE INDEX dup_bd ON dup (b DESC); CREATE TABLE nokey (a int);"); err != nil {
 			t.Fatal(err)
 		}
 		var rep struct {
@@ -404,7 +404,7 @@ func TestBrowserIT(t *testing.T) {
 		if len(rep.Duplicate) != 1 || rep.Duplicate[0].Name != "dup_b2" || len(rep.Unused) != 3 || !slices.ContainsFunc(rep.NoKey, func(x struct{ Table string }) bool { return x.Table == "public.nokey" }) {
 			t.Errorf("%+v", rep)
 		}
-		if _, err := o.psqlInput(ctx, "shop", "DROP TABLE dup, nokey; DROP OWNED BY clerk; DROP ROLE clerk, boss;"); err != nil {
+		if _, err := o.psqlInput(ctx, "shop", inPublic+"DROP TABLE dup, nokey; DROP OWNED BY clerk; DROP ROLE clerk, boss;"); err != nil {
 			t.Fatal(err)
 		}
 	})

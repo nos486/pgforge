@@ -280,13 +280,6 @@ func ObjectSQL(op ObjectOp) (db, sql string, err error) {
 	return "", "", fmt.Errorf("unknown operation %q", op.Op)
 }
 
-// psqlInput runs SQL from stdin, so password verifiers never appear in a
-// process list.
-func (o *Ops) psqlInput(ctx context.Context, db, q string) (string, error) {
-	return o.X.ExecInput(ctx, []byte(q), "docker", "exec", "-i", "-u", "postgres", "postgres",
-		"psql", "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-h", "/var/run/postgresql", "-d", db, "-f", "-")
-}
-
 const objectsQuery = `SELECT json_build_object(
  'databases', (SELECT coalesce(json_agg(json_build_object('name', d.datname, 'owner', pg_get_userbyid(d.datdba),
     'size_bytes', CASE WHEN d.datallowconn THEN pg_database_size(d.oid) ELSE 0 END, 'conn_limit', d.datconnlimit,
@@ -335,7 +328,11 @@ func (o *Ops) ApplyObjects(ctx context.Context, req ObjectsRequest) ([]ObjectRes
 	for _, op := range req.Ops {
 		db, q, err := ObjectSQL(op)
 		if err == nil {
-			_, err = o.psqlInput(ctx, db, q)
+			run := o.psqlInput
+			if op.Op == "create_extension" {
+				run = o.psqlOwnPath
+			}
+			_, err = run(ctx, db, q)
 		}
 		res := ObjectResult{Op: op, OK: err == nil}
 		res.Op.Password = ""

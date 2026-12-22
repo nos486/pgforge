@@ -32,6 +32,7 @@ func guardSQL() *sqlExec {
 		{match: "UPDATE cron.job SET active = false", out: `[{"id":7,"name":"nonessential:refresh-report"}]`},
 		{match: "FROM pg_database", out: "postgres\nmetrics\nodd=db\n"},
 		{match: "metrics|SELECT count(*) FROM pg_extension", out: "1\n"},
+		{match: "metrics|" + timescaleSQL, out: `{"schema":"public","foreign":null}`},
 		{match: "postgres|SELECT count(*) FROM pg_extension", out: "0\n"},
 		{match: "alter_job(j.job_id, scheduled => false)", out: `[{"id":1001,"name":"policy_compression public.cpu"}]`},
 	}}
@@ -57,10 +58,13 @@ func TestDiskGuardPausesAndResumes(t *testing.T) {
 	if !g.Engaged() {
 		t.Fatal("Engaged() false")
 	}
-	if len(x.ran("odd=db|")) != 0 {
-		t.Fatal("a database name with '=' reached psql")
+	if len(x.ran("odd=db|")) != 0 || len(x.ran("dbname='odd=db'|")) == 0 {
+		t.Fatal("a database name with '=' reached psql as a connection string")
 	}
 	for _, c := range x.calls {
+		if strings.HasSuffix(c, "|"+timescaleSQL) {
+			continue // reads the catalog; names functions like drop_chunks
+		}
 		if strings.Contains(strings.ToLower(c), "delete") || strings.Contains(strings.ToLower(c), "drop") {
 			t.Fatalf("destructive statement: %s", c)
 		}

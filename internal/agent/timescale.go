@@ -79,13 +79,14 @@ type TSJobRequest struct {
 	Action   string `json:"action"` // run | pause | resume
 }
 
-// tsQuery maps TimescaleDB's -infinity ("never") timestamps to null.
+// tsQuery reads the state of one database; {ts} is the schema of the
+// extension (superuser.go). It maps TimescaleDB's -infinity ("never") timestamps to null.
 const tsQuery = `SELECT json_build_object(
  'version', (SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'),
  'hypertables', (SELECT coalesce(json_agg(json_build_object(
     'schema', h.hypertable_schema, 'name', h.hypertable_name, 'chunks', h.num_chunks,
     'compression_enabled', h.compression_enabled,
-    'total_bytes', hypertable_size(format('%I.%I', h.hypertable_schema, h.hypertable_name)::regclass),
+    'total_bytes', {ts}.hypertable_size(format('%I.%I', h.hypertable_schema, h.hypertable_name)::regclass),
     'chunk_interval', (SELECT coalesce(d.time_interval::text, d.integer_interval::text) FROM timescaledb_information.dimensions d
        WHERE d.hypertable_schema = h.hypertable_schema AND d.hypertable_name = h.hypertable_name AND d.dimension_number = 1),
     'compressed_chunks', coalesce(s.number_compressed_chunks, 0),
@@ -94,7 +95,7 @@ const tsQuery = `SELECT json_build_object(
   FROM timescaledb_information.hypertables h
   LEFT JOIN LATERAL (SELECT sum(x.number_compressed_chunks) AS number_compressed_chunks, sum(x.before_compression_total_bytes) AS before_compression_total_bytes,
       sum(x.after_compression_total_bytes) AS after_compression_total_bytes
-    FROM hypertable_compression_stats(format('%I.%I', h.hypertable_schema, h.hypertable_name)::regclass) x) s ON true),
+    FROM {ts}.hypertable_compression_stats(format('%I.%I', h.hypertable_schema, h.hypertable_name)::regclass) x) s ON true),
  'jobs', (SELECT coalesce(json_agg(json_build_object(
     'id', j.job_id, 'name', j.application_name, 'proc', j.proc_schema || '.' || j.proc_name,
     'hypertable', CASE WHEN j.hypertable_name IS NULL THEN '' ELSE j.hypertable_schema || '.' || j.hypertable_name END,
@@ -131,14 +132,10 @@ func (o *Ops) Timescale(ctx context.Context) ([]TSDatabase, error) {
 	}
 	res := []TSDatabase{}
 	for _, db := range dbs {
-		has, err := o.psql(ctx, db, `SELECT count(*) FROM pg_extension WHERE extname = 'timescaledb'`)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", db, err)
-		}
-		if strings.TrimSpace(has) != "1" {
+		out, err := o.timescale(ctx, db, tsQuery)
+		if errors.Is(err, errNoTimescale) {
 			continue
 		}
-		out, err := o.psql(ctx, db, tsQuery)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", db, err)
 		}
@@ -151,7 +148,8 @@ func (o *Ops) Timescale(ctx context.Context) ([]TSDatabase, error) {
 	return res, nil
 }
 
-// TimescaleJobSQL builds the alter_job call of a request.
+// TimescaleJobSQL builds the alter_job call of a request, with {ts} for the
+// schema of the extension.
 func TimescaleJobSQL(req TSJobRequest) (string, error) {
 	if req.JobID <= 0 || req.Database == "" || !validName(req.Database) {
 		return "", errors.New("a database and a job id are required")
@@ -160,11 +158,11 @@ func TimescaleJobSQL(req TSJobRequest) (string, error) {
 	switch req.Action {
 	case "run":
 		// A paused job stays paused: resuming it is a decision of its own.
-		return "SELECT alter_job(" + id + ", next_start => now()) FROM timescaledb_information.jobs WHERE job_id = " + id + " AND scheduled", nil
+		return "SELECT {ts}.alter_job(" + id + ", next_start => now()) FROM timescaledb_information.jobs WHERE job_id = " + id + " AND scheduled", nil
 	case "pause":
-		return "SELECT alter_job(" + id + ", scheduled => false)", nil
+		return "SELECT {ts}.alter_job(" + id + ", scheduled => false)", nil
 	case "resume":
-		return "SELECT alter_job(" + id + ", scheduled => true)", nil
+		return "SELECT {ts}.alter_job(" + id + ", scheduled => true)", nil
 	}
 	return "", fmt.Errorf("unknown action %q", req.Action)
 }
@@ -180,7 +178,7 @@ func (o *Ops) TimescaleJob(ctx context.Context, req TSJobRequest) error {
 			return err
 		}
 	}
-	out, err := o.psql(ctx, req.Database, q)
+	out, err := o.timescale(ctx, req.Database, q)
 	if err == nil && strings.TrimSpace(out) == "" {
 		return fmt.Errorf("job %d is paused or does not exist: resume it first", req.JobID)
 	}
@@ -215,7 +213,8 @@ func intervalLit(v, what string) (string, error) {
 	return "INTERVAL " + quoteLiteral(v), nil
 }
 
-// TimescaleOpSQL builds the statement of a wizard step.
+// TimescaleOpSQL builds the statement of a wizard step, with {ts} for the
+// schema of the extension.
 func TimescaleOpSQL(op TSOp) (string, error) {
 	if op.Database == "" || !validName(op.Database) || op.Schema == "" || !validName(op.Schema) || op.Table == "" || !validName(op.Table) {
 		return "", errors.New("a database, schema and table are required")
@@ -228,7 +227,7 @@ func TimescaleOpSQL(op TSOp) (string, error) {
 		if op.TimeColumn == "" || !validName(op.TimeColumn) {
 			return "", errors.New("a time column is required")
 		}
-		q := "SELECT create_hypertable(" + rel + ", by_range(" + quoteLiteral(op.TimeColumn)
+		q := "SELECT {ts}.create_hypertable(" + rel + ", {ts}.by_range(" + quoteLiteral(op.TimeColumn)
 		if op.ChunkInterval != "" {
 			iv, err := intervalLit(op.ChunkInterval, "chunk interval")
 			if err != nil {
@@ -266,9 +265,9 @@ func TimescaleOpSQL(op TSOp) (string, error) {
 			return "", err
 		}
 		if op.Op == "add_compression_policy" {
-			return "SELECT add_compression_policy(" + rel + ", compress_after => " + iv + ", if_not_exists => true)", nil
+			return "SELECT {ts}.add_compression_policy(" + rel + ", compress_after => " + iv + ", if_not_exists => true)", nil
 		}
-		return "SELECT add_retention_policy(" + rel + ", drop_after => " + iv + ", if_not_exists => true)", nil
+		return "SELECT {ts}.add_retention_policy(" + rel + ", drop_after => " + iv + ", if_not_exists => true)", nil
 	case "add_refresh_policy":
 		var parts []string
 		for _, x := range [][2]string{{op.StartOffset, "start_offset"}, {op.EndOffset, "end_offset"}, {op.Schedule, "schedule_interval"}} {
@@ -278,13 +277,13 @@ func TimescaleOpSQL(op TSOp) (string, error) {
 			}
 			parts = append(parts, x[1]+" => "+iv)
 		}
-		return "SELECT add_continuous_aggregate_policy(" + rel + ", " + strings.Join(parts, ", ") + ", if_not_exists => true)", nil
+		return "SELECT {ts}.add_continuous_aggregate_policy(" + rel + ", " + strings.Join(parts, ", ") + ", if_not_exists => true)", nil
 	case "remove_compression_policy":
-		return "SELECT remove_compression_policy(" + rel + ", if_exists => true)", nil
+		return "SELECT {ts}.remove_compression_policy(" + rel + ", if_exists => true)", nil
 	case "remove_retention_policy":
-		return "SELECT remove_retention_policy(" + rel + ", if_exists => true)", nil
+		return "SELECT {ts}.remove_retention_policy(" + rel + ", if_exists => true)", nil
 	case "remove_refresh_policy":
-		return "SELECT remove_continuous_aggregate_policy(" + rel + ", if_exists => true)", nil
+		return "SELECT {ts}.remove_continuous_aggregate_policy(" + rel + ", if_exists => true)", nil
 	}
 	return "", fmt.Errorf("unknown operation %q", op.Op)
 }
@@ -299,7 +298,7 @@ func (o *Ops) TimescaleOp(ctx context.Context, op TSOp) error {
 		return err
 	}
 	// Without a limit a wait behind one long query stops every insert.
-	_, err = o.psqlInput(ctx, op.Database, "SET lock_timeout = '5s';\n"+q+";\n")
+	_, err = o.timescale(ctx, op.Database, "SET lock_timeout = '5s';\n"+q+";\n")
 	if err != nil && op.Op == "create_hypertable" && strings.Contains(err.Error(), "is not empty") {
 		return fmt.Errorf("%s.%s has rows, and turning it into a hypertable here would lock it for the whole copy. Convert it in the database browser: the table stays in use", op.Schema, op.Table)
 	}

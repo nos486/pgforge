@@ -16,7 +16,7 @@ func TestBrowserITConvert(t *testing.T) {
 	ctx := context.Background()
 	sql := func(q string) string {
 		t.Helper()
-		out, err := o.psqlInput(ctx, "conv", q)
+		out, err := o.psqlInput(ctx, "conv", inPublic+q)
 		if err != nil {
 			t.Fatalf("%s: %v", q, err)
 		}
@@ -72,7 +72,7 @@ func TestBrowserITConvert(t *testing.T) {
 						return
 					default:
 					}
-					if _, err := o.psqlInput(ctx, "conv", "SET ROLE conv_owner; SELECT setseed(random());"+w); err != nil {
+					if _, err := o.psqlInput(ctx, "conv", inPublic+"SET ROLE conv_owner; SELECT setseed(random());"+w); err != nil {
 						failed = err
 						return
 					}
@@ -241,7 +241,7 @@ ALTER TABLE ev OWNER TO conv_owner; ALTER TABLE site OWNER TO conv_owner; ALTER 
 		must(r, "copy")
 		must(r, "copy")
 		sql(`SET session_replication_role = replica; INSERT INTO ev (lo, hi, "t@", site, kind) SELECT 7, 7, now() - i * interval '1 hour', 5, 5 FROM generate_series(1, 600) i; UPDATE ev SET lo = 8 WHERE lo = 7;`)
-		if _, err := o.psqlInput(ctx, "conv", "SET session_replication_role = replica; TRUNCATE ev;"); err == nil {
+		if _, err := o.psqlInput(ctx, "conv", inPublic+"SET session_replication_role = replica; TRUNCATE ev;"); err == nil {
 			t.Error("TRUNCATE in replica mode went through")
 		}
 		// The parents go while the copy still has the rows.
@@ -265,7 +265,7 @@ ALTER TABLE ev OWNER TO conv_owner; ALTER TABLE site OWNER TO conv_owner; ALTER 
 						return
 					default:
 					}
-					if _, err := o.psqlInput(ctx, "conv", "SET ROLE conv_owner; "+q); err != nil {
+					if _, err := o.psqlInput(ctx, "conv", inPublic+"SET ROLE conv_owner; "+q); err != nil {
 						errs.Store(err.Error(), true)
 					}
 				}
@@ -340,7 +340,7 @@ ALTER TABLE ev OWNER TO conv_owner; ALTER TABLE site OWNER TO conv_owner; ALTER 
 		if _, err := o.psqlInput(ctx, "postgres", "CREATE DATABASE trap OWNER conv_owner;"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := o.psqlInput(ctx, "trap", "SET ROLE conv_owner; CREATE SCHEMA pgforge_convert; CREATE VIEW pgforge_convert.jobs AS SELECT 1 AS src; CREATE TABLE x (at timestamptz);"); err != nil {
+		if _, err := o.psqlInput(ctx, "trap", inPublic+"SET ROLE conv_owner; CREATE SCHEMA pgforge_convert; CREATE VIEW pgforge_convert.jobs AS SELECT 1 AS src; CREATE TABLE x (at timestamptz);"); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := o.ConvertPlan(ctx, ConvertRequest{Database: "trap", Schema: "public", Table: "x", TimeColumn: "at", Interval: "1 day"}); err == nil || !strings.Contains(err.Error(), "not made by PGForge") {
@@ -361,7 +361,7 @@ CREATE TABLE bad (at timestamptz NOT NULL, v int CHECK (evil(v))); INSERT INTO b
 		sql("SET ROLE conv_owner; INSERT INTO bad VALUES (now(), 5);")
 		// The inserts above ran the function in this superuser session.
 		sql("ALTER ROLE conv_owner NOSUPERUSER;")
-		if _, err := o.psqlInput(ctx, "conv", "SET ROLE conv_owner; TRUNCATE bad;"); err == nil {
+		if _, err := o.psqlInput(ctx, "conv", inPublic+"SET ROLE conv_owner; TRUNCATE bad;"); err == nil {
 			t.Error("TRUNCATE went through during a conversion")
 		}
 		must(r, "copy")
