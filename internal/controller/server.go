@@ -5,6 +5,7 @@
 package controller
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -297,6 +298,7 @@ type ValidationReport struct {
 
 func (s *Server) report(c *spec.Cluster) ValidationReport {
 	rep := ValidationReport{Findings: append([]spec.Finding{}, c.Validate()...), Params: []tune.Issue{}}
+	rep.Findings = append(rep.Findings, s.overlap(context.Background(), c)...)
 	if _, ok := s.Compat.Find(c.PGMajor); !ok {
 		rep.Findings = append(rep.Findings, spec.Finding{Severity: spec.Blocker, Rule: "compat", Message: fmt.Sprintf("PostgreSQL %d is not in compat.yaml", c.PGMajor)})
 	}

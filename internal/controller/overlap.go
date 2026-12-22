@@ -1,0 +1,153 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/netip"
+	"strings"
+
+	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgforge/internal/store"
+)
+
+// overlap checks c against the other stored clusters. A server has one
+// /app/postgres, one /app/haproxy, one pgBackRest repository and one firewall,
+// so a second cluster on it would overwrite the files of the first. Only a
+// server that is nothing but the controller in both clusters can be shared
+// (SameController).
+//
+// An overlap that is already stored must not lock the cluster that was there
+// first out of its own changes: it gets a warning, and so does a stored
+// overlap on the controller server, where both clusters can be running.
+func (s *Server) overlap(ctx context.Context, c *spec.Cluster) []spec.Finding {
+	if s.Store == nil {
+		return nil
+	}
+	fail := func(err error) []spec.Finding {
+		return []spec.Finding{{Severity: spec.Blocker, Rule: "server.shared", Message: "cannot compare with the other clusters: " + err.Error()}}
+	}
+	rows, err := s.Store.ListClusters(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	var stored *spec.Cluster
+	created := ""
+	switch row, err := s.Store.GetCluster(ctx, c.Name); {
+	case errors.Is(err, store.ErrNotFound):
+	case err != nil:
+		return fail(err)
+	default:
+		if stored, _, err = parseSpec(strings.NewReader(row.Spec)); err != nil {
+			return fail(err)
+		}
+		v, err := s.Store.GetVersion(ctx, c.Name, 1)
+		if err != nil {
+			return fail(err)
+		}
+		created = v.CreatedAt
+	}
+
+	var fs []spec.Finding
+	for _, row := range rows {
+		if row.Name == c.Name {
+			continue
+		}
+		full, err := s.Store.GetCluster(ctx, row.Name)
+		if err != nil {
+			return fail(err)
+		}
+		o, _, err := parseSpec(strings.NewReader(full.Spec))
+		if err != nil {
+			return fail(fmt.Errorf("cluster %s: %w", row.Name, err))
+		}
+		known := map[string]bool{}
+		first := false
+		if stored != nil {
+			for _, x := range clashes(stored, o) {
+				known[x.key] = true
+			}
+			v, err := s.Store.GetVersion(ctx, row.Name, 1)
+			if err != nil {
+				return fail(err)
+			}
+			first = created < v.CreatedAt
+		}
+		for _, x := range clashes(c, o) {
+			sev := spec.Blocker
+			if known[x.key] && (first || x.controller) {
+				sev = spec.Warning
+			}
+			fs = append(fs, spec.Finding{Severity: sev, Rule: x.rule, Message: x.msg})
+		}
+	}
+	return fs
+}
+
+type clash struct {
+	key, rule, msg string
+	controller     bool // the server is the controller of both clusters
+}
+
+// clashes lists the addresses that c and o cannot both use.
+func clashes(c, o *spec.Cluster) []clash {
+	var out []clash
+	theirs := map[string]spec.Server{}
+	for _, s := range o.Servers {
+		theirs[addr(s.IP)] = s
+	}
+	for _, s := range c.Servers {
+		t, ok := theirs[addr(s.IP)]
+		if !ok || onlyController(s) && onlyController(t) {
+			continue
+		}
+		x := clash{key: "server " + addr(s.IP), rule: "server.shared", controller: s.Has(spec.RoleController) && t.Has(spec.RoleController)}
+		if x.controller {
+			x.msg = fmt.Sprintf("server %q (%s) is the controller of cluster %q too, but it also runs %s; clusters can share a controller only when it has no other role", s.Name, s.IP, o.Name, extraRoles(s, t))
+		} else {
+			x.msg = fmt.Sprintf("server %q (%s) already belongs to cluster %q; installing a second cluster there would overwrite it", s.Name, s.IP, o.Name)
+		}
+		out = append(out, x)
+	}
+	vip, their := addr(c.Network.VIP), addr(o.Network.VIP)
+	if vip != "" {
+		if vip == their {
+			out = append(out, clash{key: "vip " + vip, rule: "network.vip", msg: fmt.Sprintf("VIP %s is already the VIP of cluster %q", c.Network.VIP, o.Name)})
+		} else if t, ok := theirs[vip]; ok {
+			out = append(out, clash{key: "vip " + vip, rule: "network.vip", msg: fmt.Sprintf("VIP %s is the address of server %q of cluster %q", c.Network.VIP, t.Name, o.Name)})
+		}
+	}
+	if their != "" {
+		for _, s := range c.Servers {
+			if addr(s.IP) == their {
+				out = append(out, clash{key: "their vip " + their, rule: "server.ip", msg: fmt.Sprintf("the address of server %q (%s) is the VIP of cluster %q", s.Name, s.IP, o.Name)})
+			}
+		}
+	}
+	return out
+}
+
+func onlyController(s spec.Server) bool {
+	return len(s.Roles) == 1 && s.Roles[0] == spec.RoleController
+}
+
+// extraRoles names the roles besides controller on the two entries of a server.
+func extraRoles(a, b spec.Server) string {
+	var out []string
+	seen := map[spec.Role]bool{spec.RoleController: true}
+	for _, r := range append(append([]spec.Role{}, a.Roles...), b.Roles...) {
+		if !seen[r] {
+			seen[r] = true
+			out = append(out, string(r))
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// addr is the canonical text of an IP address.
+func addr(ip string) string {
+	if a, err := netip.ParseAddr(ip); err == nil {
+		return a.Unmap().String()
+	}
+	return ip
+}
