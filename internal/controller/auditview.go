@@ -72,6 +72,7 @@ func (s *Server) audit(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	f.Clusters = principalOf(r).clustersWith(PermAudit)
 	entries, err := s.Store.SearchAudit(r.Context(), f)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -95,7 +96,7 @@ func (s *Server) audit(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	actors, actions, err := s.Store.AuditFacets(r.Context())
+	actors, actions, err := s.Store.AuditFacets(r.Context(), f.Clusters)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -106,7 +107,11 @@ func (s *Server) audit(w http.ResponseWriter, r *http.Request) {
 		"verification": ver,
 		"actors":       nonNil(actors),
 		"actions":      nonNil(actions),
-		"export":       s.auditExportStatus(r),
+	}
+	if f.Clusters == nil {
+		out["export"] = s.auditExportStatus(r)
+	} else { // where the log is shipped to is not a cluster's business
+		out["export"] = auditExport{Sinks: []siem.SinkStatus{}}
 	}
 	if len(entries) == f.Limit {
 		out["next_before"] = entries[len(entries)-1].ID

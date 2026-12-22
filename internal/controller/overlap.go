@@ -20,6 +20,9 @@ import (
 // An overlap that is already stored must not lock the cluster that was there
 // first out of its own changes: it gets a warning, and so does a stored
 // overlap on the controller server, where both clusters can be running.
+//
+// The other cluster is named only to a caller (in ctx) who may read it. Work
+// without a caller names none, because everyone sees its results.
 func (s *Server) overlap(ctx context.Context, c *spec.Cluster) []spec.Finding {
 	if s.Store == nil {
 		return nil
@@ -59,12 +62,15 @@ func (s *Server) overlap(ctx context.Context, c *spec.Cluster) []spec.Finding {
 		}
 		o, _, err := parseSpec(strings.NewReader(full.Spec))
 		if err != nil {
+			if !namesCluster(ctx, row.Name) {
+				return fail(errors.New("the stored spec of one cannot be read"))
+			}
 			return fail(fmt.Errorf("cluster %s: %w", row.Name, err))
 		}
 		known := map[string]bool{}
 		first := false
 		if stored != nil {
-			for _, x := range clashes(stored, o) {
+			for _, x := range clashes(stored, o, false) {
 				known[x.key] = true
 			}
 			v, err := s.Store.GetVersion(ctx, row.Name, 1)
@@ -73,7 +79,7 @@ func (s *Server) overlap(ctx context.Context, c *spec.Cluster) []spec.Finding {
 			}
 			first = created < v.CreatedAt
 		}
-		for _, x := range clashes(c, o) {
+		for _, x := range clashes(c, o, namesCluster(ctx, o.Name)) {
 			sev := spec.Blocker
 			if known[x.key] && (first || x.controller) {
 				sev = spec.Warning
@@ -84,14 +90,24 @@ func (s *Server) overlap(ctx context.Context, c *spec.Cluster) []spec.Finding {
 	return fs
 }
 
+func namesCluster(ctx context.Context, name string) bool {
+	p, _ := ctx.Value(principalKey{}).(*Principal)
+	return p != nil && p.CanOn(PermRead, name)
+}
+
 type clash struct {
 	key, rule, msg string
 	controller     bool // the server is the controller of both clusters
 }
 
-// clashes lists the addresses that c and o cannot both use.
-func clashes(c, o *spec.Cluster) []clash {
+// clashes lists the addresses that c and o cannot both use; named puts the
+// names of o and its servers in the messages.
+func clashes(c, o *spec.Cluster, named bool) []clash {
 	var out []clash
+	other := "another cluster"
+	if named {
+		other = fmt.Sprintf("cluster %q", o.Name)
+	}
 	theirs := map[string]spec.Server{}
 	for _, s := range o.Servers {
 		theirs[addr(s.IP)] = s
@@ -103,24 +119,28 @@ func clashes(c, o *spec.Cluster) []clash {
 		}
 		x := clash{key: "server " + addr(s.IP), rule: "server.shared", controller: s.Has(spec.RoleController) && t.Has(spec.RoleController)}
 		if x.controller {
-			x.msg = fmt.Sprintf("server %q (%s) is the controller of cluster %q too, and only one of them can use it for more than that (%s); move that role to another server", s.Name, s.IP, o.Name, extraRoles(s, t))
+			x.msg = fmt.Sprintf("server %q (%s) is the controller of %s too, and only one of them can use it for more than that (%s); move that role to another server", s.Name, s.IP, other, extraRoles(s, t))
 		} else {
-			x.msg = fmt.Sprintf("server %q (%s) already belongs to cluster %q; installing a second cluster there would overwrite it", s.Name, s.IP, o.Name)
+			x.msg = fmt.Sprintf("server %q (%s) already belongs to %s; installing a second cluster there would overwrite it", s.Name, s.IP, other)
 		}
 		out = append(out, x)
 	}
 	vip, their := addr(c.Network.VIP), addr(o.Network.VIP)
 	if vip != "" {
 		if vip == their {
-			out = append(out, clash{key: "vip " + vip, rule: "network.vip", msg: fmt.Sprintf("VIP %s is already the VIP of cluster %q", c.Network.VIP, o.Name)})
+			out = append(out, clash{key: "vip " + vip, rule: "network.vip", msg: fmt.Sprintf("VIP %s is already the VIP of %s", c.Network.VIP, other)})
 		} else if t, ok := theirs[vip]; ok {
-			out = append(out, clash{key: "vip " + vip, rule: "network.vip", msg: fmt.Sprintf("VIP %s is the address of server %q of cluster %q", c.Network.VIP, t.Name, o.Name)})
+			server := "a server"
+			if named {
+				server = fmt.Sprintf("server %q", t.Name)
+			}
+			out = append(out, clash{key: "vip " + vip, rule: "network.vip", msg: fmt.Sprintf("VIP %s is the address of %s of %s", c.Network.VIP, server, other)})
 		}
 	}
 	if their != "" {
 		for _, s := range c.Servers {
 			if addr(s.IP) == their {
-				out = append(out, clash{key: "their vip " + their, rule: "server.ip", msg: fmt.Sprintf("the address of server %q (%s) is the VIP of cluster %q", s.Name, s.IP, o.Name)})
+				out = append(out, clash{key: "their vip " + their, rule: "server.ip", msg: fmt.Sprintf("the address of server %q (%s) is the VIP of %s", s.Name, s.IP, other)})
 			}
 		}
 	}

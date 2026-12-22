@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -260,7 +261,17 @@ func (s *Server) registryImages(w http.ResponseWriter, r *http.Request) {
 	use := s.inUse(r.Context())
 	out := make([]RegistryImage, 0, len(l))
 	for _, im := range l {
-		out = append(out, RegistryImage{Image: im, UsedBy: use[im.Ref()]})
+		var by []string // "main" or "main v7"; an unseen cluster still counts as a use
+		for _, who := range use[im.Ref()] {
+			name, _, _ := strings.Cut(who, " ")
+			if !sees(r, name) {
+				who = "another cluster"
+			}
+			if !slices.Contains(by, who) {
+				by = append(by, who)
+			}
+		}
+		out = append(out, RegistryImage{Image: im, UsedBy: by})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"images": out, "read_only": s.RegistryReadOnly(), "disk": registryDisk(s.RegistryDataDir)})
 }

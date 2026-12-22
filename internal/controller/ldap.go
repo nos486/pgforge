@@ -18,7 +18,7 @@ import (
 )
 
 // LDAP / Active Directory sign-in (plan §14). The directory checks the
-// password; group membership decides the role on every login, so removing
+// password; group membership decides the role and the cluster roles on every login, so removing
 // someone from a group takes effect at their next sign-in (and an admin
 // can revoke their sessions at once).
 
@@ -37,8 +37,25 @@ type LDAPConfig struct {
 	UserFilter         string            `json:"user_filter"`     // %s is the escaped user name
 	GroupAttribute     string            `json:"group_attribute"` // default memberOf
 	RoleGroups         map[string]string `json:"role_groups"`     // role -> group DN
-	DefaultRole        string            `json:"default_role,omitempty"`
-	TimeoutSeconds     int               `json:"timeout_seconds,omitempty"`
+	// ClusterGroups give a role on one cluster to the members of a group.
+	ClusterGroups  []LDAPClusterGroup `json:"cluster_groups,omitempty"`
+	DefaultRole    string             `json:"default_role,omitempty"`
+	TimeoutSeconds int                `json:"timeout_seconds,omitempty"`
+}
+
+// LDAPClusterGroup maps a directory group to a role on one cluster.
+type LDAPClusterGroup struct {
+	Group   string `json:"group"`
+	Cluster string `json:"cluster"`
+	Role    string `json:"role"`
+}
+
+// ldapAccess is what a user's groups give: the role on every cluster
+// (RoleNone without one) and the roles on single clusters.
+type ldapAccess struct {
+	Role     string
+	Clusters map[string]string
+	DN       string
 }
 
 // errLDAPOff means LDAP sign-in is not configured.
@@ -92,14 +109,19 @@ func (c *LDAPConfig) validate() error {
 		return errors.New("ca_pem holds no certificate")
 	}
 	for role := range c.RoleGroups {
-		if _, ok := Roles[role]; !ok {
+		if _, ok := Roles[role]; !ok || role == RoleNone {
 			return fmt.Errorf("role_groups: unknown role %q", role)
 		}
 	}
 	if _, ok := Roles[c.DefaultRole]; c.DefaultRole != "" && !ok {
 		return fmt.Errorf("unknown default_role %q", c.DefaultRole)
 	}
-	if len(c.RoleGroups) == 0 && c.DefaultRole == "" {
+	for _, g := range c.ClusterGroups {
+		if _, ok := Roles[g.Role]; !ok || g.Role == RoleNone || g.Group == "" || g.Cluster == "" {
+			return fmt.Errorf("cluster_groups: %q on cluster %q for group %q: a group, a cluster and a role are required", g.Role, g.Cluster, g.Group)
+		}
+	}
+	if len(c.RoleGroups) == 0 && len(c.ClusterGroups) == 0 && c.DefaultRole == "" {
 		return errors.New("map at least one group to a role (or set default_role)")
 	}
 	return nil
@@ -131,46 +153,65 @@ func (c *LDAPConfig) dial() (*ldap.Conn, error) {
 }
 
 // ldapAuth checks a user's password against the directory and returns the
-// role from the user's groups.
-func (c *LDAPConfig) ldapAuth(user, password string) (role, dn string, err error) {
+// access from the user's groups.
+func (c *LDAPConfig) ldapAuth(user, password string) (ldapAccess, error) {
+	var none ldapAccess
 	if password == "" {
-		return "", "", store.ErrBadLogin // an empty password is an anonymous bind
+		return none, store.ErrBadLogin // an empty password is an anonymous bind
 	}
 	conn, err := c.dial()
 	if err != nil {
-		return "", "", fmt.Errorf("connect: %w", err)
+		return none, fmt.Errorf("connect: %w", err)
 	}
 	defer conn.Close()
 	if c.BindDN != "" {
 		if err := conn.Bind(c.BindDN, c.BindPassword); err != nil {
-			return "", "", fmt.Errorf("service bind: %w", err)
+			return none, fmt.Errorf("service bind: %w", err)
 		}
 	}
 	res, err := conn.Search(ldap.NewSearchRequest(c.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2, c.TimeoutSeconds, false,
 		fmt.Sprintf(c.UserFilter, ldap.EscapeFilter(user)), []string{"dn", c.GroupAttribute}, nil))
 	if err != nil {
-		return "", "", fmt.Errorf("search: %w", err)
+		return none, fmt.Errorf("search: %w", err)
 	}
 	if len(res.Entries) != 1 {
-		return "", "", store.ErrBadLogin
+		return none, store.ErrBadLogin
 	}
 	e := res.Entries[0]
 	if err := conn.Bind(e.DN, password); err != nil {
-		return "", "", store.ErrBadLogin
+		return none, store.ErrBadLogin
 	}
 	groups := map[string]bool{}
 	for _, g := range e.GetAttributeValues(c.GroupAttribute) {
 		groups[strings.ToLower(g)] = true
 	}
+	return c.accessOf(e.DN, groups)
+}
+
+// accessOf maps group DNs (lower case) to access. The highest role wins, in
+// general and on each cluster.
+func (c *LDAPConfig) accessOf(dn string, groups map[string]bool) (ldapAccess, error) {
+	a := ldapAccess{DN: dn, Role: c.DefaultRole, Clusters: map[string]string{}}
 	for _, r := range roleOrder {
 		if g, ok := c.RoleGroups[r]; ok && groups[strings.ToLower(g)] {
-			return r, e.DN, nil
+			a.Role = r
+			break
 		}
 	}
-	if c.DefaultRole != "" {
-		return c.DefaultRole, e.DN, nil
+	for _, r := range roleOrder {
+		for _, g := range c.ClusterGroups {
+			if g.Role == r && a.Clusters[g.Cluster] == "" && groups[strings.ToLower(g.Group)] {
+				a.Clusters[g.Cluster] = r
+			}
+		}
 	}
-	return "", e.DN, errors.New("the user is in no group mapped to a role")
+	if a.Role == "" {
+		if len(a.Clusters) == 0 {
+			return a, errors.New("the user is in no group mapped to a role")
+		}
+		a.Role = RoleNone
+	}
+	return a, nil
 }
 
 // ldapLogin signs a user in through the directory and keeps a panel user
@@ -199,17 +240,20 @@ func (s *Server) ldapLogin(ctx context.Context, user, password string) (*store.U
 	case err != nil && !errors.Is(err, store.ErrNotFound):
 		return nil, err
 	}
-	role, _, err := c.ldapAuth(user, password)
+	a, err := c.ldapAuth(user, password)
 	if err != nil {
 		if old != nil {
 			s.Store.LoginFailed(ctx, user)
 		}
 		return nil, err
 	}
-	if old == nil || old.Role != role {
-		if err := s.Store.PutUser(ctx, store.User{Name: user, Role: role, Source: "ldap"}, "", "ldap"); err != nil {
+	if old == nil || old.Role != a.Role {
+		if err := s.Store.PutUser(ctx, store.User{Name: user, Role: a.Role, Source: "ldap"}, "", "ldap"); err != nil {
 			return nil, err
 		}
+	}
+	if err := s.Store.SetLDAPAccess(ctx, user, a.Clusters, "ldap"); err != nil {
+		return nil, err
 	}
 	return s.Store.GetUser(ctx, user)
 }
@@ -358,8 +402,8 @@ func (s *Server) testLDAP(w http.ResponseWriter, r *http.Request) {
 			out = map[string]any{"ok": false, "error": err.Error()}
 		}
 	} else {
-		role, dn, err := c.ldapAuth(req.User, req.Password)
-		out["dn"], out["role"] = dn, role
+		a, err := c.ldapAuth(req.User, req.Password)
+		out["dn"], out["role"], out["clusters"] = a.DN, a.Role, a.Clusters
 		if err != nil {
 			out["ok"], out["error"] = false, err.Error()
 		}

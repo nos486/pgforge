@@ -579,7 +579,7 @@ func (s *Server) setupPropose(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	out := map[string]any{"spec": p.Spec, "yaml": string(text), "notes": p.Notes, "needs": p.Needs, "report": s.report(p.Spec)}
+	out := map[string]any{"spec": p.Spec, "yaml": string(text), "notes": p.Notes, "needs": p.Needs, "report": s.report(r.Context(), p.Spec)}
 	if _, err := s.Store.GetCluster(r.Context(), in.Name); err == nil {
 		out["exists"] = true
 	}
@@ -619,7 +619,7 @@ func (s *Server) setupInstall(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	if rep := s.report(c); rep.Blocked {
+	if rep := s.report(r.Context(), c); rep.Blocked {
 		writeJSON(w, http.StatusUnprocessableEntity, rep)
 		return
 	}

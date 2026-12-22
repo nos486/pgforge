@@ -269,7 +269,7 @@ func (s *Server) clusterOverview(ctx context.Context, row store.ClusterRow, appl
 // alert reads (fast; health shows unknown).
 func (s *Server) getOverview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	rows, err := s.Store.ListClusters(ctx)
+	rows, err := s.visibleClusters(r)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return

@@ -91,7 +91,7 @@ func (s *Server) putAlertSettings(w http.ResponseWriter, r *http.Request) {
 	m := &c.Monitoring
 	m.WebhookURL, m.SMTPSmarthost, m.SMTPFrom, m.SMTPUsername, m.SMTPTLS = in.WebhookURL, in.SMTPSmarthost, in.SMTPFrom, in.SMTPUsername, in.SMTPTLS
 	m.EmailTo, m.Telegram, m.Alerts = in.EmailTo, in.Telegram, in.Alerts
-	if rep := s.report(c); rep.Blocked {
+	if rep := s.report(r.Context(), c); rep.Blocked {
 		writeJSON(w, http.StatusUnprocessableEntity, rep)
 		return
 	}
