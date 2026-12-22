@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -92,7 +93,7 @@ func startLogicalIT(t *testing.T) *logicalIT {
 	_ = exec.Command("docker", "rm", "-f", primary).Run()
 	script := `set -e; B=$(pg_config --bindir); echo secret:pw >/tmp/pw
 $B/initdb -D /tmp/d -U postgres --pwfile=/tmp/pw --auth-host=scram-sha-256 --encoding=UTF8 --locale=C.UTF-8 >/dev/null
-echo "hostssl all all 127.0.0.1/32 scram-sha-256" > /tmp/d/pg_hba.conf
+printf "local all all trust\nhostssl all all 127.0.0.1/32 scram-sha-256\n" > /tmp/d/pg_hba.conf
 P=pg_stat_statements; [ -e $($B/pg_config --pkglibdir)/timescaledb.so ] && P=timescaledb,pg_stat_statements
 exec $B/postgres -D /tmp/d -c listen_addresses=127.0.0.1 -c port=` + itLogicalPort + ` -c unix_socket_directories=/tmp -c shared_preload_libraries=$P \
  -c ssl=on -c ssl_cert_file=/certs/server.crt -c ssl_key_file=/certs/server.key -c fsync=off -c TimeZone=Asia/Tehran -c max_locks_per_transaction=512`
@@ -171,6 +172,17 @@ SELECT public.add_retention_policy('public.plainm', interval '20 years');`)
 	}
 
 	l := &Logical{B: &Backup{X: OSExec{}, Root: root}}
+	// Catalog talks to the cluster's container on this server.
+	l.Docker = func(ctx context.Context, args ...string) *exec.Cmd {
+		a := slices.Clone(args)
+		if i := slices.Index(a, "PGHOST=/var/run/postgresql"); i > 0 {
+			a[i] = "PGHOST=/tmp"
+			a[slices.Index(a, "-u")+1] = "999"
+			a[slices.Index(a[i:], "postgres")+i] = primary
+			a = slices.Insert(a, 1, "-e", "PGUSER=postgres", "-e", "PGPORT="+itLogicalPort)
+		}
+		return exec.CommandContext(ctx, "docker", a...)
+	}
 	conn := LogicalConn{Hosts: []string{"127.0.0.1"}, Port: port, Password: "secret:pw", Image: image, Cipher: "stored key"}
 	wait := func(run *LogicalRun, err error) *LogicalRun {
 		t.Helper()
@@ -207,6 +219,20 @@ func TestLogicalLiveTables(t *testing.T) {
 	x := startLogicalIT(t)
 	l, conn, timescale, q, sum, wait, ok := x.l, x.conn, x.timescale, x.q, x.sum, x.wait, x.ok
 	all, root := x.all, x.root
+	cat, err := l.Catalog(t.Context(), "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]CatalogTable{}
+	for _, x := range cat.Tables {
+		found[x.Schema+"."+x.Name] = x
+	}
+	if len(cat.Databases) != 2 || len(found) != len(all) || found["public.orders"].Bytes == 0 || (timescale && (!found["public.metrics"].Hypertable || found["public.metrics"].Bytes == 0)) {
+		t.Fatalf("%+v", cat)
+	}
+	if _, err := l.Catalog(t.Context(), "nope"); err == nil {
+		t.Fatal("catalog of an unknown database")
+	}
 	tb := ok(l.StartBackup(LogicalBackupRequest{Conn: conn, Level: LevelTable, Database: "shop", Tables: all}, "test"))
 	m, err := l.readManifest(tb.ID)
 	if err != nil {

@@ -216,8 +216,8 @@ var handRoutes = map[string]string{
 	"POST /api/v1/controller/demote":                    "controller promote (on the standby)",
 }
 
-// pathFlag names the flag of a path parameter.
-var pathFlag = map[string]string{"name": "cluster", "tname": "template"}
+// pathFlag names the flag of a path parameter (-server is the controller).
+var pathFlag = map[string]string{"name": "cluster", "tname": "template", "server": "store"}
 
 var pathVar = regexp.MustCompile(`\{([^}]+)\}`)
 
