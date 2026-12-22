@@ -110,7 +110,7 @@ const tsQuery = `SELECT json_build_object(
     WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
       AND a.atttypid IN ('timestamptz'::regtype, 'timestamp'::regtype, 'date'::regtype)) tc
   WHERE c.relkind = 'r' AND tc.cols IS NOT NULL
-    AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE '\_timescaledb%' AND n.nspname NOT LIKE 'timescaledb\_%'
+    AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE '\_timescaledb%' AND n.nspname NOT LIKE 'timescaledb\_%' AND n.nspname <> 'pgforge_convert' AND c.relname !~ '^pgforge_new_[0-9]+$'
     AND NOT EXISTS (SELECT 1 FROM timescaledb_information.hypertables h WHERE h.hypertable_schema = n.nspname AND h.hypertable_name = c.relname)),
  'caggs', (SELECT coalesce(json_agg(json_build_object(
     'schema', c.view_schema, 'name', c.view_name, 'hypertable', c.hypertable_schema || '.' || c.hypertable_name,
