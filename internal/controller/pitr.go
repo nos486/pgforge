@@ -123,7 +123,11 @@ type pitrCtx struct {
 }
 
 func (s *Server) pitrContext(r *http.Request) (*pitrCtx, int, error) {
-	row, err := s.Store.GetCluster(r.Context(), r.PathValue("name"))
+	return s.pitrContextOf(r.Context(), r.PathValue("name"))
+}
+
+func (s *Server) pitrContextOf(ctx context.Context, name string) (*pitrCtx, int, error) {
+	row, err := s.Store.GetCluster(ctx, name)
 	if err != nil {
 		return nil, http.StatusNotFound, err
 	}
@@ -138,7 +142,7 @@ func (s *Server) pitrContext(r *http.Request) (*pitrCtx, int, error) {
 	if s.Connect == nil {
 		return nil, http.StatusServiceUnavailable, errors.New("agent connections are not configured")
 	}
-	conn, secrets, err := s.connect(r.Context(), c)
+	conn, secrets, err := s.connect(ctx, c)
 	if err != nil {
 		return nil, http.StatusInternalServerError, err
 	}
@@ -171,6 +175,9 @@ func (s *Server) pitrStatus(w http.ResponseWriter, r *http.Request) {
 		out["side"] = side
 	} else {
 		out["side_error"] = err.Error()
+	}
+	if run, err := s.inPlaceState(r.Context(), pc.c.Name); err == nil && run != nil {
+		out["in_place"] = run
 	}
 	if points, err := s.restorePoints(r.Context(), pc.c.Name); err == nil {
 		out["restore_points"] = points
@@ -457,6 +464,10 @@ func (s *Server) pitrInPlaceCancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("name")
+	if run, err := s.inPlaceState(r.Context(), name); err == nil && run != nil && run.ID == r.PathValue("id") {
+		s.dismissInPlace(w, r, run, reason)
+		return
+	}
 	req, ok := s.pitr.take(name, r.PathValue("id"), s.now())
 	if !ok {
 		writeErr(w, http.StatusNotFound, errors.New("no such request (or it expired)"))
@@ -495,160 +506,16 @@ func (s *Server) pitrInPlaceApprove(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.Store.Audit(r.Context(), who, "pitr-inplace.approve", pc.c.Name, "request "+req.ID+" by "+req.Actor+": "+reason)
 	why := fmt.Sprintf("%s (requested by %s, approved by %s: %s)", req.Reason, req.Actor, who, reason)
-	s.startJob(w, r, "pitr-inplace", pc.c.Name, pc.version, why, s.inPlaceJob(pc, req))
+	run := &inPlaceRun{PITRRequest: *req, Why: why, By: who}
+	s.startJob(w, r, "pitr-inplace", pc.c.Name, pc.version, why, s.inPlaceJob(pc, run))
 }
 
 // pitrTimeouts are variables so tests can shorten them.
 var (
-	pitrStartTimeout  = 30 * time.Minute
-	pitrRejoinTimeout = 12 * time.Hour
+	pitrStartTimeout   = 30 * time.Minute
+	pitrRejoinTimeout  = 48 * time.Hour // terabytes
+	pitrHistoryTimeout = 2 * time.Minute
 )
-
-// inPlaceJob runs the destructive restore:
-//
-//  1. pre-check again with the backup set the request pinned;
-//  2. restore point on the current primary (a way back) when it is up;
-//  3. stop Patroni and PostgreSQL on every database node, replicas first, so
-//     nothing fails over and every node shuts down cleanly;
-//  4. restore the chosen node, replay to the target and promote it;
-//  5. remove the cluster's keys from the DCS (what `patronictl remove` does);
-//  6. start the chosen node: Patroni takes the leader key on the new timeline;
-//  7. take a full backup, so replicas clone from the new timeline;
-//  8. start the other nodes and reinitialise them from that backup.
-//
-// The Patroni pause of plan §11.17 is not used: with Patroni paused,
-// stopping its container leaves PostgreSQL to be killed instead of shut
-// down, and a restore needs a clean shutdown. Stopping the replicas before
-// the primary gives the same protection against failover.
-func (s *Server) inPlaceJob(pc *pitrCtx, req *PITRRequest) jobFunc {
-	return func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
-		ev := func(stage, node string, st orchestrator.Status, f string, a ...any) {
-			emit(orchestrator.Event{Stage: stage, Node: node, Status: st, Detail: fmt.Sprintf(f, a...)})
-		}
-		fail := func(stage, node string, err error, state string) (string, error) {
-			ev(stage, node, orchestrator.Failed, "%v", err)
-			if state != "" {
-				ev("state", "", orchestrator.Failed, "%s", state)
-			}
-			return "", err
-		}
-		ex := s.executor(pc.c, pc.c, pgconfig.Plan{}, pc.conn, pc.secrets, emit)
-		target := req.Target
-		target.Set = req.Set
-		poll := s.pitrPoll()
-
-		// 1. pre-check
-		chk, err := pc.repoAg.PITRCheck(ctx, target)
-		if err != nil {
-			return fail("pre-check", pc.repo.Name, err, "")
-		}
-		if !chk.OK {
-			return fail("pre-check", pc.repo.Name, errors.New(strings.Join(chk.Problems, "; ")), "")
-		}
-		ev("pre-check", pc.repo.Name, orchestrator.OK, "backup %s, %d WAL segment(s) to replay", req.Set, chk.WAL.Segments)
-
-		var dbs []spec.Server
-		agents := map[string]pitrAgent{}
-		for _, sv := range pc.c.With(spec.RoleDB) {
-			ag, ok := pc.conn.Nodes[sv.Name].(pitrAgent)
-			if !ok {
-				return fail("pre-check", sv.Name, errors.New("the agent does not support point-in-time restore; upgrade it"), "")
-			}
-			dbs = append(dbs, sv)
-			agents[sv.Name] = ag
-		}
-
-		// 2. restore point
-		leader := ""
-		if cl, err := ex.State(ctx); err == nil {
-			if m, ok := cl.Leader(); ok {
-				leader = m.Name
-			}
-		}
-		if leader != "" {
-			rp := "pgforge_before_pitr_" + time.Now().UTC().Format("20060102_150405")
-			if lsn, err := s.makeRestorePoint(ctx, agents[leader], pc.c.Name, rp, req.Actor); err == nil {
-				ev("restore-point", leader, orchestrator.OK, "%s at %s: restore to it to undo this operation", rp, lsn)
-			} else {
-				ev("restore-point", leader, orchestrator.Skipped, "%v", err)
-			}
-		} else {
-			ev("restore-point", "", orchestrator.Skipped, "no running primary")
-		}
-
-		// 3. stop, replicas first and the primary last
-		sort.SliceStable(dbs, func(i, j int) bool { return dbs[j].Name == leader && dbs[i].Name != leader })
-		for i, sv := range dbs {
-			ev("stop", sv.Name, orchestrator.Started, "Patroni and PostgreSQL")
-			if err := agents[sv.Name].PITRStopPostgres(ctx); err != nil {
-				state := "nothing was restored; start the stopped nodes again with Apply"
-				if i == 0 {
-					state = "nothing was stopped or restored"
-				}
-				return fail("stop", sv.Name, err, state)
-			}
-			ev("stop", sv.Name, orchestrator.OK, "stopped cleanly")
-		}
-		stoppedState := "every database node is stopped; " + otherNodes(dbs, req.Node) + " still hold the data from before"
-
-		// 4. restore
-		ev("restore", req.Node, orchestrator.Started, "%s from backup %s", target.String(), req.Set)
-		run, err := agents[req.Node].PITRRestoreStart(ctx, agent.PITRRestoreRequest{
-			Target: req.Target, Set: req.Set, Stanza: pc.c.Backup.Stanza,
-			Image: pc.c.Images.Registry + "/" + pc.c.Images.Postgres, PGMajor: pc.c.PGMajor,
-		})
-		if err != nil {
-			return fail("restore", req.Node, err, stoppedState)
-		}
-		if _, err := waitPITR(ctx, poll, run.Started, agents[req.Node].PITRRestoreStatus); err != nil {
-			return fail("restore", req.Node, err, stoppedState)
-		}
-		ev("restore", req.Node, orchestrator.OK, "recovered to the target and promoted on a new timeline")
-
-		// 5. DCS
-		prefix := "/pgforge/" + pc.c.Scope() + "/"
-		if err := dcsReset(ctx, pc.conn, pc.c); err != nil {
-			return fail("dcs", "", err, stoppedState+"; "+req.Node+" holds the restored data")
-		}
-		ev("dcs", "", orchestrator.OK, "removed %s (cluster state, leader and members)", prefix)
-
-		// 6. start the restored node as the new primary
-		ev("start", req.Node, orchestrator.Started, "Patroni takes the leader key")
-		if err := pc.conn.Nodes[req.Node].ComposeUp(ctx, "postgres", false); err != nil {
-			return fail("start", req.Node, err, stoppedState+"; "+req.Node+" holds the restored data")
-		}
-		if err := waitLeader(ctx, ex, req.Node, poll, pitrStartTimeout); err != nil {
-			return fail("start", req.Node, err, "only "+req.Node+" was started; the other nodes are stopped")
-		}
-		ev("start", req.Node, orchestrator.OK, "primary on the new timeline")
-
-		// 7. full backup on the new timeline
-		if repoNode, ok := pc.conn.Nodes[pc.repo.Name]; ok {
-			if err := runBackupAndWait(ctx, repoNode, pc.repo.Name, agent.BackupRequest{Kind: agent.KindFull}, poll, emit); err != nil {
-				return fail("backup", pc.repo.Name, err, req.Node+" runs as the primary; the other nodes are stopped until a full backup exists")
-			}
-		}
-
-		// 8. the other nodes rejoin as replicas from the new backup
-		for _, sv := range dbs {
-			if sv.Name == req.Node {
-				continue
-			}
-			ev("rejoin", sv.Name, orchestrator.Started, "start, then reinitialise from the new backup")
-			if err := pc.conn.Nodes[sv.Name].ComposeUp(ctx, "postgres", false); err != nil {
-				return fail("rejoin", sv.Name, err, req.Node+" runs as the primary")
-			}
-			if err := waitMember(ctx, ex, sv.Name, poll, pitrStartTimeout); err != nil {
-				return fail("rejoin", sv.Name, err, req.Node+" runs as the primary")
-			}
-			if err := ex.Reinit(ctx, sv.Name, pitrRejoinTimeout); err != nil {
-				return fail("rejoin", sv.Name, err, req.Node+" runs as the primary")
-			}
-			ev("rejoin", sv.Name, orchestrator.OK, "streaming from %s", req.Node)
-		}
-		return req.Node, nil
-	}
-}
 
 func otherNodes(dbs []spec.Server, except string) string {
 	var n []string

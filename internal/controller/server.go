@@ -157,6 +157,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/v1/clusters/{name}/pitr/in-place", s.pitrInPlaceRequest)
 	api.HandleFunc("POST /api/v1/clusters/{name}/pitr/in-place/{id}/approve", s.pitrInPlaceApprove)
 	api.HandleFunc("DELETE /api/v1/clusters/{name}/pitr/in-place/{id}", s.pitrInPlaceCancel)
+	api.HandleFunc("POST /api/v1/clusters/{name}/pitr/in-place/{id}/continue", s.pitrInPlaceContinue)
 	api.HandleFunc("POST /api/v1/clusters/{name}/restore-points", s.restorePoint)
 	api.HandleFunc("POST /api/v1/clusters/{name}/members/{member}/restart", s.restartMember)
 	api.HandleFunc("POST /api/v1/clusters/{name}/members/{member}/reinit", s.reinitMember)

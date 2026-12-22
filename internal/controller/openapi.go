@@ -184,9 +184,10 @@ var routeDocs = map[string]routeDoc{
 	"DELETE /api/v1/clusters/{name}/pitr/side": {Tag: "backups", Summary: "Drop the side instance", Reason: true},
 	"POST /api/v1/clusters/{name}/pitr/in-place": {Tag: "backups", Summary: "Request an in-place restore (needs a second person's approval within one hour)",
 		Body: "`{target, node, confirm}` (`confirm` repeats the cluster name)", Reason: true},
-	"POST /api/v1/clusters/{name}/pitr/in-place/{id}/approve": {Tag: "backups", Summary: "Approve and start an in-place restore (another person)", Reason: true, Job: true},
-	"DELETE /api/v1/clusters/{name}/pitr/in-place/{id}":       {Tag: "backups", Summary: "Cancel an in-place restore request", Reason: true},
-	"POST /api/v1/clusters/{name}/restore-points":             {Tag: "backups", Summary: "pg_create_restore_point on the primary and a WAL switch", Body: "`{name}`", Reason: true},
+	"POST /api/v1/clusters/{name}/pitr/in-place/{id}/approve":  {Tag: "backups", Summary: "Approve and start an in-place restore (another person)", Reason: true, Job: true},
+	"POST /api/v1/clusters/{name}/pitr/in-place/{id}/continue": {Tag: "backups", Summary: "Continue an approved in-place restore that stopped with an error", Reason: true, Job: true},
+	"DELETE /api/v1/clusters/{name}/pitr/in-place/{id}":        {Tag: "backups", Summary: "Cancel an in-place restore request, or dismiss one that stopped with an error", Reason: true},
+	"POST /api/v1/clusters/{name}/restore-points":              {Tag: "backups", Summary: "pg_create_restore_point on the primary and a WAL switch", Body: "`{name}`", Reason: true},
 
 	// Membership.
 	"GET /api/v1/clusters/{name}/nodes": {Tag: "membership", Summary: "Every server with its agent, Patroni member and etcd member"},
