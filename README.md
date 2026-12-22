@@ -27,6 +27,7 @@ phase by phase, following its roadmap (§16). Progress per phase is tracked in
 | Agent: typed mTLS API, atomic file writes under `/app` with history | `internal/agent`, `cmd/pgforge-agent` | 1b.3, 14 |
 | Credential rotation (safe order, check, rollback), certificate expiry and re-issue with rolling reloads, master key unseal by passphrase | `internal/orchestrator/rotate.go`, `internal/controller/rotate.go`, `internal/store/seal.go` | 11.16, 11.26, 14 |
 | Controller installer | `deploy/install.sh`, `deploy/controller/` | 1b.3 |
+| Adding extensions: signed APT packages or uploads as image layers, trial, rollout | `internal/extpkg`, `internal/registry/compose.go`, `internal/controller/extensions.go` | 7.3 |
 | Bundle upload, registry push without Docker, rolling image update, extension step | `internal/registry`, `internal/orchestrator/minor.go`, `internal/controller/{bundles,update}.go` | 11.22, 13, 13b |
 | Registry gateway (TLS, identities, audit), unsigned uploads under `unverified/` with admin trust, consumers, retention, garbage collection, disk alerts | `internal/registry/{gateway,catalog}.go`, `internal/controller/registry.go`, `cmd/pgforge/serve_registry.go` | 13b |
 
@@ -122,6 +123,10 @@ Every `/api/` route except `POST /api/v1/login` requires `Authorization: Bearer 
 | `GET /api/v1/clusters/{name}/objects` | Declared users, databases and extensions compared with the primary: missing, differs, unmanaged, update available, and the pending operations |
 | `POST /api/v1/clusters/{name}/objects/sync` | Create and align the declared objects on the primary (Apply does this after the rollout); new login users get a generated password |
 | `POST /api/v1/clusters/{name}/objects/drop` | `{kind: user\|database\|extension, name, database?, cascade?, confirm}`: drop an object that is not in the spec; `confirm` repeats the name |
+| `GET`/`POST /api/v1/clusters/{name}/extensions` | Extensions the cluster has and can have; POST (`{name, databases, package?, preload?, upgrade?}`, `?dry_run=1` for the plan) adds one: package, image, trial, rollout, preload and `CREATE EXTENSION` as needed ([docs/extensions.md](docs/extensions.md)) |
+| `POST /api/v1/clusters/{name}/extensions/remove` | `{name, databases, cascade?, purge?, confirm}`: drop it; `purge` also takes an added package out of the image |
+| `GET /api/v1/clusters/{name}/extensions/search`, `GET .../extensions/profile` | What the signed repositories offer (`?q=`); what the image has, for `pgforge extension fetch` |
+| `POST /api/v1/extensions/images`, `GET`/`PUT /api/v1/extensions/sources` | Add packages to an image without rolling it out; downloads on or off, proxy and mirrors |
 | `GET /api/v1/clusters/{name}/extensions/deps`, `POST .../extensions/update` | DROP EXTENSION dry run (`?database=&name=`); `ALTER EXTENSION ... UPDATE` once every node runs the new image |
 | `POST /api/v1/clusters/{name}/users/{user}/password` | Set a new generated password for a declared login user and return it once |
 | `GET /api/v1/clusters/{name}/timescale`, `POST .../timescale/jobs/{id}` | TimescaleDB on the primary: hypertables, compression, jobs with their last error, continuous aggregates; `{database, action: run\|pause\|resume}` for a job (reason required); `POST .../timescale/ops` runs a wizard step (`create_hypertable`, `enable_compression`, `add_compression_policy`, `add_retention_policy`, `add_refresh_policy`, `remove_*_policy`) as a job |
@@ -250,6 +255,11 @@ scheduled backups run on both with their own retention, PITR can restore from ei
 backup:
   repo2: { type: minio, retention_full: 4 }   # plus a server with roles: [minio]
 ```
+
+### Extensions
+
+`pgforge extension add -cluster main -db app -reason TEXT http` (or **Add** on the panel's Extensions page)
+turns on any PostgreSQL extension, also one the image does not ship. See [docs/extensions.md](docs/extensions.md).
 
 ### DR site (optional)
 
