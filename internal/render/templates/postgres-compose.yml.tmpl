@@ -5,7 +5,6 @@ services:
     image: {{ .Image .C.Images.Postgres }}
     container_name: postgres
     network_mode: host
-    init: true
     user: "999:999"
     command: ["patroni", "/etc/patroni/patroni.yml"]
     restart: unless-stopped
@@ -36,7 +35,7 @@ services:
       - /app/pgbackrest/config:/etc/pgbackrest:ro
       - /app/pgbackrest/data/spool:/var/spool/pgbackrest
       - /app/pgbackrest/logs:/var/log/pgbackrest
-      - pg_run:/var/run/postgresql
+      - pg_run:/var/run/postgresql:z
     tmpfs:
       - /run/patroni:uid=999,gid=999,mode=0700
     healthcheck:
@@ -55,7 +54,6 @@ services:
     image: {{ .Image .C.Images.Postgres }}
     container_name: pgbackrest-server
     network_mode: host
-    init: true
     user: "999:999"
     command: ["pgbackrest", "server"]
     restart: unless-stopped
@@ -69,12 +67,13 @@ services:
       - /app/pgbackrest/config:/etc/pgbackrest:ro
       - /app/pgbackrest/data/spool:/var/spool/pgbackrest
       - /app/pgbackrest/logs:/var/log/pgbackrest
-      - pg_run:/var/run/postgresql
+      - pg_run:/var/run/postgresql:z
     logging:
       driver: json-file
       options: { max-size: "20m", max-file: "3", compress: "true" }
 
 volumes:
+  # Mounted with :z above: on SELinux hosts the tmpfs is relabeled for containers.
   pg_run:
     name: pg_run
     driver: local

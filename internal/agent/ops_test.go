@@ -83,6 +83,7 @@ func TestComposeAllowList(t *testing.T) {
 	want := []string{
 		"docker compose --project-directory /app/etcd -f /app/etcd/docker-compose.yml pull --quiet",
 		"docker compose --project-directory /app/etcd -f /app/etcd/docker-compose.yml up -d --remove-orphans",
+		"docker compose --project-directory /app/etcd -f /app/etcd/docker-compose.yml ps --all --quiet",
 	}
 	if strings.Join(l, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("got %q", l)
@@ -248,5 +249,19 @@ func TestRunningImages(t *testing.T) {
 	}
 	if len(l) != 2 || l[0].Container != "etcd" || l[1].Ref != "reg/pgforge/postgres:18.7@sha256:x" || l[0].State != "exited" {
 		t.Fatalf("%+v", l)
+	}
+}
+
+func TestUnsettled(t *testing.T) {
+	now := time.Date(2026, 12, 22, 10, 0, 10, 0, time.UTC)
+	for in, want := range map[string]string{
+		"/etcd running 2026-12-22T10:00:00.5Z\n":                                                     "",
+		"/postgres running 2026-12-22T09:00:00Z\n/pgbackrest-server restarting 2026-12-22T10:00:01Z": "pgbackrest-server",
+		"/keepalived running 2026-12-22T10:00:09Z":                                                   "keepalived", // up for one second
+		"": "",
+	} {
+		if got, _ := unsettled(in, now); got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
 	}
 }

@@ -79,6 +79,11 @@ func TestDBNodeCerts(t *testing.T) {
 	if get(files, "/app/postgres/config/certs/server.crt").UID != 999 || get(files, "/app/etcd/config/certs/server.key").UID != 1001 {
 		t.Error("wrong owners")
 	}
+	// etcd's JSON gateway is a client of its own listener.
+	if _, err := cert(t, get(files, "/app/etcd/config/certs/server.crt").Content).Verify(x509.VerifyOptions{
+		Roots: root.Pool(), KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
+		t.Errorf("etcd server certificate as a client: %v", err)
+	}
 	if cert(t, get(files, "/app/pgbackrest/config/certs/client.crt").Content).Subject.CommonName != CNPgBackRestClient {
 		t.Error("pgbackrest client CN")
 	}

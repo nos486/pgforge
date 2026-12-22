@@ -5,7 +5,6 @@ services:
     image: {{ .Image .C.Images.Postgres }}
     container_name: pgbackrest
     network_mode: host
-    init: true
     user: "999:999"
     command: ["pgbackrest", "server"]
     restart: unless-stopped

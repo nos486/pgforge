@@ -201,6 +201,10 @@ func Patroni(c *spec.Cluster, s spec.Server) ([]byte, error) {
 			{"data_dir", "/var/lib/postgresql/data/pgdata"},
 			{"bin_dir", fmt.Sprintf("/usr/lib/postgresql/%d/bin", c.PGMajor)},
 			{"pgpass", "/run/patroni/pgpass"},
+			// Patroni's own connections: over TCP it would use "localhost", which
+			// is not a name in the server certificate (sslmode verify-full).
+			{"use_unix_socket", true},
+			{"use_unix_socket_repl", true},
 			{"authentication", omap{
 				{"superuser", omap{{"username", "postgres"}, {"password", Secret("pg_superuser")}}},
 				{"replication", omap{{"username", "replicator"}, {"password", Secret("pg_replication")}, {"sslmode", "verify-full"}, {"sslrootcert", certs + "/ca.crt"}}},

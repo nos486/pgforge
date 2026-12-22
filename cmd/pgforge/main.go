@@ -279,7 +279,7 @@ func cmdServe(args []string) error {
 	var ae auditExportFlags
 	ae.register(fs)
 	bundleKeys := fs.String("bundle-keys", "", "comma-separated trusted bundle signing keys (default DATA/bundle-keys/*.pub)")
-	registryURL := fs.String("registry-url", "http://registry:5000", "the internal registry behind the gateway, on the controller host's compose network (empty disables pushing)")
+	registryURL := fs.String("registry-url", "http://registry:5000", "the internal registry behind the gateway, on the controller host (empty disables pushing)")
 	registryUser := fs.String("registry-user", "", "registry user for pushes")
 	registryPass := fs.String("registry-password-file", "", "file with the registry password")
 	var rg registryGatewayFlags

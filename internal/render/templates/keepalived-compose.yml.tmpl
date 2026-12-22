@@ -8,10 +8,10 @@ services:
     restart: unless-stopped
     cap_drop: [ALL]
     cap_add: [NET_ADMIN, NET_BROADCAST, NET_RAW]
-    command: ["keepalived", "--dont-fork", "--log-console", "--use-file", "/etc/keepalived/keepalived.conf"]
+    command: ["keepalived", "--dont-fork", "--log-console", "--use-file", "/etc/pgforge/keepalived.conf"]
     volumes:
-      - ./config:/etc/keepalived:ro
-      - /app/haproxy/data:/var/lib/haproxy:ro
+      # Not /etc/keepalived: the package keeps a file there that keepalived needs.
+      - ./config:/etc/pgforge:ro
     logging:
       driver: json-file
       options: { max-size: "20m", max-file: "3", compress: "true" }

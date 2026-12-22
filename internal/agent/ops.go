@@ -92,7 +92,70 @@ func (o *Ops) ComposeUp(ctx context.Context, r ComposeRequest) (string, error) {
 			return "", err
 		}
 	}
-	return o.X.Exec(ctx, "docker", composeArgs(r.Project, "up", "-d", "--remove-orphans")...)
+	out, err := o.X.Exec(ctx, "docker", composeArgs(r.Project, "up", "-d", "--remove-orphans")...)
+	if err != nil {
+		return out, err
+	}
+	return out, o.settled(ctx, r.Project)
+}
+
+// How long a container must have been up to count as started, and how long
+// to wait for that ("up -d" also succeeds for a container that then exits
+// and restarts forever).
+const (
+	settleUptime = 3 * time.Second
+	settleWait   = 15 * time.Second
+)
+
+// settled waits until every container of the project has stayed up for
+// settleUptime. A container that keeps exiting is an error with its last
+// log lines.
+func (o *Ops) settled(ctx context.Context, project string) error {
+	ids, err := o.X.Exec(ctx, "docker", composeArgs(project, "ps", "--all", "--quiet")...)
+	if err != nil {
+		return err
+	}
+	list := strings.Fields(ids)
+	if len(list) == 0 {
+		return nil
+	}
+	args := append([]string{"inspect", "--format", "{{.Name}} {{.State.Status}} {{.State.StartedAt}}"}, list...)
+	deadline := time.Now().Add(settleWait)
+	for {
+		out, err := o.X.Exec(ctx, "docker", args...)
+		if err != nil {
+			return err
+		}
+		name, state := unsettled(out, time.Now())
+		if name == "" {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			logs, _ := o.X.Exec(ctx, "sh", "-c", `docker logs --tail 5 "$1" 2>&1`, "sh", name)
+			return fmt.Errorf("container %s does not stay up (%s): %s", name, state, strings.TrimSpace(logs))
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
+// unsettled returns the first container that is not running for at least
+// settleUptime, from "name status startedAt" lines.
+func unsettled(inspect string, now time.Time) (name, state string) {
+	for _, l := range strings.Split(inspect, "\n") {
+		f := strings.Fields(l)
+		if len(f) != 3 {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339Nano, f[2])
+		if f[1] != "running" || err != nil || now.Sub(at) < settleUptime {
+			return strings.TrimPrefix(f[0], "/"), f[1]
+		}
+	}
+	return "", ""
 }
 
 // ComposePS returns the JSON state of the project's containers.

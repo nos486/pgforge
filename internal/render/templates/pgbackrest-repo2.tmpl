@@ -1,6 +1,6 @@
 {{- define "pgbackrest-repo2" }}
 {{- with .C.Backup.Repo2 }}{{ if .Enabled }}
-; Second repository (backup.repo2, {{ .Type }}): WAL is archived to both.
+# Second repository (backup.repo2, {{ .Type }}): WAL is archived to both.
 repo2-type=s3
 repo2-s3-endpoint={{ $.Repo2Host }}
 repo2-storage-port={{ $.Repo2Port }}

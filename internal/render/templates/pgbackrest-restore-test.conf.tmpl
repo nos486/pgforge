@@ -1,6 +1,6 @@
-; Rendered by PGForge: local-only configuration for the automatic restore
-; test on the repository host. The restore runs in a throwaway container
-; into /restore and never touches the cluster.
+# Rendered by PGForge: local-only configuration for the automatic restore
+# test on the repository host. The restore runs in a throwaway container
+# into /restore and never touches the cluster.
 [global]
 repo1-path={{ .C.Backup.RepoPath }}
 {{- if .C.Backup.CipherRequired }}

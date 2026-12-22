@@ -189,6 +189,7 @@ func TestHAProxyRevertsWithoutRWServer(t *testing.T) {
 	prev := clone(t, w.c)
 	w.c.HAProxy.TimeoutServer = "2h"
 	w.rwDown = true
+	w.vipOn = other.Name // the VIP holder comes last
 	w.log = nil
 	rep := componentRollout(t, w, prev).Run(context.Background())
 	if !strings.Contains(rep.Error, "reverted") {

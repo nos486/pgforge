@@ -109,6 +109,9 @@ if [ -n "${BUNDLE_PUB:-}" ]; then
 fi
 
 # ---- 5. start ----
+# The controller runs as uid 1010 on the host network and serves the panel on 443.
+echo 'net.ipv4.ip_unprivileged_port_start = 443' > /etc/sysctl.d/91-pgforge-controller.conf
+sysctl -q -p /etc/sysctl.d/91-pgforge-controller.conf
 say "starting the controller"
 (cd "$APP/pgforge" && docker compose up -d)
 

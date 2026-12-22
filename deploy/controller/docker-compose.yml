@@ -1,6 +1,6 @@
 # PGForge controller (plan §1b.3, §4.2). Installed to /app/pgforge by install.sh.
 # Every service binds to the controller's management IP or localhost; the
-# panel (443 → 8443) is the only port meant for admin networks.
+# panel (443) is the only port meant for admin networks.
 name: pgforge
 services:
   pgforge:
@@ -8,16 +8,18 @@ services:
     container_name: pgforge
     restart: unless-stopped
     user: "1010:1010"
-    command: ["serve", "-listen", ":8443", "-data", "/app/pgforge/data",
+    command: ["serve", "-listen", "${PANEL_BIND:-0.0.0.0}:443", "-data", "/app/pgforge/data",
               "-compat", "/app/pgforge/config/compat.yaml", "-catalog", "/app/pgforge/config/catalog",
-              "-registry-url", "http://registry:5000", "-registry-listen", ":5000",
+              # The registry gateway (plan §13b.1): TLS, identities, audit. Nodes are
+              # recognised by source IP; the firewall opens it to the cluster
+              # servers and to registered consumers only.
+              "-registry-url", "http://127.0.0.1:5001", "-registry-listen", "${MGMT_IP:-127.0.0.1}:5000",
               "-registry-data", "/app/registry/data"]
-    ports:
-      - "${PANEL_BIND:-0.0.0.0}:443:8443"
-      # The registry gateway (plan §13b.1): TLS, identities, audit. Nodes are
-      # recognised by source IP, so the firewall opens it to the cluster
-      # servers and to registered consumers only.
-      - "${MGMT_IP:-127.0.0.1}:5000:5000"
+    # Host network: Docker sends the traffic of published ports past the host's
+    # input rules, so PGForge's firewall could not limit the panel and the
+    # registry to the networks of the cluster file. install.sh lets a non-root
+    # process listen on 443 (net.ipv4.ip_unprivileged_port_start).
+    network_mode: host
     environment:
       # Addresses in the panel's certificate (comma-separated IPs or names).
       PGFORGE_PANEL_HOSTS: ${PANEL_HOSTS:-${MGMT_IP:-}}
@@ -38,9 +40,10 @@ services:
     container_name: registry
     restart: unless-stopped
     user: "1003:1003"
-    # No published port: only the gateway in the pgforge container reaches it.
-    expose: ["5000"]
+    # Localhost only: clients go through the gateway in the pgforge container.
+    network_mode: host
     environment:
+      REGISTRY_HTTP_ADDR: "127.0.0.1:5001"
       REGISTRY_HTTP_RELATIVEURLS: "true"
       REGISTRY_STORAGE_DELETE_ENABLED: "true"
     volumes:

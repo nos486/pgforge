@@ -5,13 +5,14 @@ global_defs {
     router_id {{ .S.Name }}
 }
 
+# No weight: a failed check must release the VIP. With nopreempt the other
+# node never takes it from a master that only lowered its priority.
 vrrp_script chk_haproxy {
-    script "/etc/keepalived/check_haproxy.sh"
+    script "/etc/pgforge/check_haproxy.sh"
     interval 2
     timeout 2
     fall 3
     rise 2
-    weight -30
 }
 
 vrrp_instance PGF_VIP {

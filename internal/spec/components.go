@@ -202,12 +202,16 @@ func (c *Cluster) validateHBA(add func(Severity, string, string, ...any)) {
 	}
 }
 
+// hbaExtraAt is the number of PGForge rules before extra_hba.
+const hbaExtraAt = 6
+
 // HBA returns the effective pg_hba lines: PGForge's rules first, the
 // operator's extra rules, then the cluster network catch-all.
 func (c *Cluster) HBA() []string {
 	hba := []string{
 		"local   all             postgres                          peer",
 		"local   all             all                               scram-sha-256",
+		"local   replication     replicator                        scram-sha-256", // Patroni on its own server
 		fmt.Sprintf("hostssl replication     replicator   %-20s scram-sha-256", c.Network.ClusterCIDR),
 		fmt.Sprintf("hostssl all             rewind_user  %-20s scram-sha-256", c.Network.ClusterCIDR),
 		"hostssl all             all          127.0.0.1/32         scram-sha-256",
@@ -233,7 +237,7 @@ func (c *Cluster) HBARules() []HBARule {
 			continue
 		}
 		r.Line = i + 1
-		r.Extra = i >= 5 && i < 5+n
+		r.Extra = i >= hbaExtraAt && i < hbaExtraAt+n
 		out = append(out, r)
 	}
 	return out

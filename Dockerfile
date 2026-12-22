@@ -28,7 +28,7 @@ FROM docker:29-cli AS dockercli
 
 FROM debian:trixie-slim AS agent
 # nftables loads the default firewall backend; dbus-send reloads firewalld on RHEL (plan §5b.4).
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates nftables dbus-bin \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates netbase nftables dbus-bin \
  && rm -rf /var/lib/apt/lists/*
 # The agent drives the host's Docker through the mounted socket (compose projects under /app).
 COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker

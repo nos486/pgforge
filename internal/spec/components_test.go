@@ -63,7 +63,7 @@ func TestMatchHBA(t *testing.T) {
 		"hostssl all all 10.20.0.0/24 reject",
 	}
 	rules := c.HBARules()
-	if !rules[5].Extra || rules[4].Extra || rules[len(rules)-1].Extra {
+	if !rules[hbaExtraAt].Extra || rules[hbaExtraAt-1].Extra || rules[len(rules)-1].Extra {
 		t.Fatalf("extra flags wrong: %+v", rules)
 	}
 	check := func(conn HBAConnection, method string, ok bool) {

@@ -15,7 +15,6 @@ import (
 	"os"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -69,9 +68,6 @@ func tokenSHA(tok string) string {
 	return hex.EncodeToString(h[:])
 }
 
-// controllerNode is the key of the controller's own server in the node cache.
-const controllerNode = "controller"
-
 // nodeOf maps a source IP to a server of a stored cluster.
 func (s *Server) nodeOf(ctx context.Context, ip string) (string, bool) {
 	rs := &s.registry
@@ -91,9 +87,6 @@ func (s *Server) nodeOf(ctx context.Context, ip string) (string, bool) {
 			}
 			for _, sv := range c.Servers {
 				rs.nodes[sv.IP] = c.Name + "/" + sv.Name
-				if sv.Has(spec.RoleController) {
-					rs.nodes[controllerNode] = c.Name + "/" + sv.Name
-				}
 			}
 		}
 		rs.nodesAt = time.Now()
@@ -150,33 +143,7 @@ func (s *Server) RegistryAuthorize(r *http.Request) (string, registry.Access) {
 	if n, ok := s.nodeOf(ctx, ip); ok {
 		return "node:" + n, registry.PullAccess
 	}
-	if gw := defaultGateway("/proc/net/route"); gw != "" && gw == ip {
-		// The controller host itself: Docker rewrites the source of its
-		// connections to the published port to the bridge's own address.
-		// Everyone else keeps their address, so nothing outside looks like this.
-		if n, ok := s.nodeOf(ctx, controllerNode); ok {
-			return "node:" + n, registry.PullAccess
-		}
-	}
 	return "", registry.NoAccess
-}
-
-// defaultGateway reads the IPv4 default gateway from a /proc/net/route table.
-func defaultGateway(path string) string {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	for _, l := range strings.Split(string(b), "\n") {
-		f := strings.Fields(l)
-		if len(f) < 8 || f[1] != "00000000" || f[7] != "00000000" {
-			continue
-		}
-		if v, err := strconv.ParseUint(f[2], 16, 32); err == nil && v != 0 {
-			return fmt.Sprintf("%d.%d.%d.%d", byte(v), byte(v>>8), byte(v>>16), byte(v>>24))
-		}
-	}
-	return ""
 }
 
 func parseRFC3339(v string) time.Time {

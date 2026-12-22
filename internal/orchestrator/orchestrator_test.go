@@ -94,6 +94,9 @@ func (n fakeNode) ComposeUp(_ context.Context, project string, _ bool) error {
 	if project == "postgres" && n.w.primary == "" {
 		n.w.primary = n.name
 	}
+	if project == "keepalived" && n.w.vipOn == "" {
+		n.w.vipOn = n.name
+	}
 	n.w.mu.Unlock()
 	n.w.record("up " + n.name + " " + project)
 	return nil

@@ -16,7 +16,7 @@ services:
       - ./config:/etc/pgbouncer:ro
       - ./data:/var/run/pgbouncer
       - ./logs:/var/log/pgbouncer
-      - pg_run:/var/run/postgresql
+      - pg_run:/var/run/postgresql:z
     logging:
       driver: json-file
       options: { max-size: "50m", max-file: "5", compress: "true" }

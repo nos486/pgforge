@@ -49,7 +49,8 @@ frontend pg_ro
 backend pg_ro_replicas
     balance leastconn
     option httpchk
-    http-check send meth GET uri /replica?lag={{ .C.Replication.ROMaxLag }}&tag_noloadbalance=false
+    # /replica already refuses members tagged noloadbalance.
+    http-check send meth GET uri /replica?lag={{ .C.Replication.ROMaxLag }}
     http-check expect status 200
     default-server inter {{ .C.HAProxy.CheckInterval }} fall 3 rise 3 on-marked-down shutdown-sessions {{ $chk }}
 {{- range .DB }}
@@ -79,6 +80,13 @@ listen pg_rw_direct
     server {{ .Name }} {{ .IP }}:{{ $.P.Postgres }}
 {{- end }}
 {{- end }}
+
+# ---------- keepalived's check (this server only) ----------
+frontend health
+    mode http
+    bind 127.0.0.1:8405
+    option dontlog-normal
+    http-request return status 200 content-type text/plain string ok
 
 # ---------- stats + metrics ----------
 frontend stats

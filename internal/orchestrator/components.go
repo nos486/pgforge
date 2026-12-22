@@ -473,7 +473,30 @@ func (r *Rollout) loadBalancers(ctx context.Context, changed map[string]map[stri
 		}
 		r.emit("load-balancers", s.Name, OK, detail)
 	}
-	return nil
+	return r.waitVIP(ctx, lbs)
+}
+
+// waitVIP waits until a load balancer has the VIP: clients have no other way in.
+func (r *Rollout) waitVIP(ctx context.Context, lbs []spec.Server) error {
+	deadline := time.Now().Add(r.Options.LBCheckTimeout)
+	for {
+		for _, s := range lbs {
+			if r.holdsVIP(ctx, s) {
+				r.emit("vip", s.Name, OK, r.Cluster.Network.VIP+" is on this server")
+				return nil
+			}
+		}
+		if time.Now().After(deadline) {
+			err := fmt.Errorf("no load balancer took the VIP %s within %s; see the keepalived logs", r.Cluster.Network.VIP, r.Options.LBCheckTimeout)
+			r.emit("vip", "", Failed, err.Error())
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(r.Options.PollInterval):
+		}
+	}
 }
 
 func (r *Rollout) waitRW(ctx context.Context, s spec.Server) error {

@@ -128,7 +128,9 @@ func Server(root *ca.CA, c *spec.Cluster, s spec.Server) ([]render.File, error) 
 		d := "/app/etcd/config/certs"
 		steps = append(steps,
 			func() error { i.put(d+"/ca.crt", etcd, 0o644, root.PEM); return nil },
-			func() error { return i.pair(d, "server", etcd, host(s, ca.Server)) },
+			// etcd's JSON gateway (the API Patroni uses) connects to its own
+			// listener with this certificate, so it must be valid as a client too.
+			func() error { return i.pair(d, "server", etcd, host(s, ca.ServerClient)) },
 			func() error { return i.pair(d, "peer", etcd, host(s, ca.ServerClient)) },
 		)
 	}

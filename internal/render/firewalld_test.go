@@ -136,6 +136,9 @@ func TestFirewalldMatchesNftables(t *testing.T) {
 			dest, proto, ports, ipproto, set := m[1], m[2], m[3], m[4], m[5]
 			var ps []string
 			if ipproto != "" {
+				if ipproto == "112" { // by number in nftables, see the template
+					ipproto = "vrrp"
+				}
 				proto, ps = ipproto, []string{"0"}
 			} else {
 				ps = strings.Split(strings.Trim(ports, "{} "), ",")

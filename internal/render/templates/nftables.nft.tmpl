@@ -33,7 +33,7 @@ table inet pgforge {
     ct state established,related accept
     ct state invalid drop
     iif lo accept
-    meta l4proto { icmp, ipv6-icmp } accept
+    meta l4proto { 1, 58 } accept # icmp, ipv6-icmp by number: the agent image has no /etc/protocols
     tcp dport 22 ip saddr @controller accept
 {{- if .C.Network.AdminNets }}
     tcp dport 22 ip saddr @admin_nets accept
@@ -52,7 +52,7 @@ table inet pgforge {
     ip daddr {{ .C.Network.VIP }} tcp dport {{ .P.RWDirect }} ip saddr @dr_site_nets accept
 {{- end }}
     tcp dport {{ .P.HAStats }} ip saddr @controller accept
-    ip protocol vrrp ip saddr @lb_nodes accept
+    ip protocol 112 ip saddr @lb_nodes accept
 {{- end }}
 {{- if .S.Has "db" }}
 
