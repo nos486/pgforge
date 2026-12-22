@@ -40,3 +40,19 @@ func (o *Ops) ReloadPgBouncer(ctx context.Context) error {
 	_, err := o.X.Exec(ctx, "docker", "kill", "-s", "HUP", "pgbouncer")
 	return err
 }
+
+// RegistryGC runs the internal registry's garbage collection on the
+// controller host (plan §13b.4) and restarts the registry, whose blob
+// descriptor cache would otherwise still list the removed blobs. The
+// controller's gateway refuses writes meanwhile.
+func (o *Ops) RegistryGC(ctx context.Context) (string, error) {
+	out, err := o.X.Exec(ctx, "docker", "exec", "registry", "registry", "garbage-collect",
+		"--delete-untagged", "/etc/docker/registry/config.yml")
+	if err != nil {
+		return out, err
+	}
+	if _, err := o.X.Exec(ctx, "docker", "restart", "--time", "30", "registry"); err != nil {
+		return out, fmt.Errorf("garbage collection ran, but the registry did not restart: %w", err)
+	}
+	return out, nil
+}

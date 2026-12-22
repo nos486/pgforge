@@ -92,6 +92,7 @@ async function selectCluster(name) {
   if (typeof loadCorrelation === "function") loadCorrelation();
   if (typeof loadRotation === "function") loadRotation();
   if (typeof loadQueries === "function") loadQueries();
+  if (typeof loadUpdates === "function") loadUpdates();
   await Promise.all([loadStatus(), loadHistory(), loadBackups(), loadDrift(false), loadScheduled()]);
 }
 

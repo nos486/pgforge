@@ -43,10 +43,35 @@ var fourEyesRules = map[string]fourEyesRule{
 		return true, "replace node " + r.PathValue("node") + " of " + r.PathValue("name")
 	},
 	"PUT /api/v1/clusters/{name}/etcd": always("change the etcd members of"),
+	"POST /api/v1/clusters/{name}/update": func(s *Server, r *http.Request, body []byte) (bool, string) {
+		var req UpdateRequest
+		_ = json.Unmarshal(body, &req)
+		switch {
+		case req.Bundle != "":
+			return true, "rolling image update of " + r.PathValue("name") + " from bundle " + req.Bundle
+		case req.ToVersion > 0:
+			return true, fmt.Sprintf("roll %s back to the images of version %d", r.PathValue("name"), req.ToVersion)
+		}
+		return true, "resume the image update of " + r.PathValue("name")
+	},
+	"POST /api/v1/clusters/{name}/update/extensions": always("ALTER EXTENSION ... UPDATE (no way back to the previous images) on"),
 	"POST /api/v1/clusters/{name}/upgrade": func(s *Server, r *http.Request, body []byte) (bool, string) {
 		var b upgradeBody
 		_ = json.Unmarshal(body, &b)
 		return true, fmt.Sprintf("upgrade %s to PostgreSQL %d", r.PathValue("name"), b.To)
+	},
+	"POST /api/v1/registry/images/trust": func(s *Server, r *http.Request, body []byte) (bool, string) {
+		var b imageRefBody
+		_ = json.Unmarshal(body, &b)
+		return true, "trust the unsigned image " + b.Repo + ":" + b.Tag
+	},
+	"POST /api/v1/registry/retention": func(s *Server, r *http.Request, body []byte) (bool, string) {
+		var b struct {
+			Keep   int  `json:"keep"`
+			DryRun bool `json:"dry_run"`
+		}
+		_ = json.Unmarshal(body, &b)
+		return !b.DryRun, fmt.Sprintf("delete registry images beyond the newest %d per repository", b.Keep)
 	},
 	"POST /api/v1/clusters/{name}/upgrade/rollback": always("roll back the major upgrade of (writes since the upgrade are lost)"),
 	"POST /api/v1/clusters/{name}/secrets/{secret}/rotate": func(s *Server, r *http.Request, _ []byte) (bool, string) {

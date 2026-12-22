@@ -15,6 +15,9 @@ table inet pgforge {
 {{- if .C.Network.AdminNets }}
   set admin_nets    { type ipv4_addr; flags interval; elements = { {{ join .C.Network.AdminNets }} } }
 {{- end }}
+{{- if and (.S.Has "controller") .C.Network.RegistryConsumerNets }}
+  set registry_consumers { type ipv4_addr; flags interval; elements = { {{ join .C.Network.RegistryConsumerNets }} } }
+{{- end }}
 {{- if .C.Network.ClientNets }}
   set client_nets   { type ipv4_addr; flags interval; elements = { {{ join .C.Network.ClientNets }} } }
 {{- end }}
@@ -84,6 +87,10 @@ table inet pgforge {
 {{- range $set := .NodeSets }}
     tcp dport {{ $.P.Registry }} ip saddr @{{ $set }} accept
     udp dport 123 ip saddr @{{ $set }} accept
+{{- end }}
+{{- if .C.Network.RegistryConsumerNets }}
+    # Registry consumers outside the clusters (pull with a consumer token).
+    tcp dport {{ .P.Registry }} ip saddr @registry_consumers accept
 {{- end }}
 {{- if .C.Monitoring.Loki.Enabled }}
     # Optional central logs: Alloy on every node pushes to Loki (TLS, client certificate).

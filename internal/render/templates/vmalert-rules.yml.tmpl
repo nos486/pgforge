@@ -182,6 +182,16 @@ groups:
         for: 30m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "The drift check of {{ $c }} cannot read every node, or has not run for 30 minutes", runbook_url: "{{ $rb }}/DriftCheckFailing" }
+      - alert: RegistryDiskFilling
+        expr: pgforge_registry_disk_used_ratio{cluster="{{ $c }}"} > 0.75
+        for: 30m
+        labels: { severity: warning, cluster: "{{ $c }}" }
+        annotations: { summary: "The internal registry's disk is {{ "{{ $value | humanizePercentage }}" }} full: run retention and garbage collection", runbook: "13b.4", runbook_url: "{{ $rb }}/RegistryDiskFilling" }
+      - alert: RegistryDiskFull
+        expr: pgforge_registry_disk_used_ratio{cluster="{{ $c }}"} > 0.9
+        for: 10m
+        labels: { severity: critical, cluster: "{{ $c }}" }
+        annotations: { summary: "The internal registry's disk is {{ "{{ $value | humanizePercentage }}" }} full: pushes and image updates will fail", runbook: "13b.4", runbook_url: "{{ $rb }}/RegistryDiskFull" }
 {{- if .Repo.IP }}
 
   - name: {{ $c }}-backup

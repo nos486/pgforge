@@ -414,6 +414,74 @@
       <div id="nodePlan"></div>
     </section>
 
+    <section id="updates">
+      <div class="row">
+        <h2>Updates</h2>
+        <span class="spacer"></span>
+        <button id="updRefresh">Refresh</button>
+      </div>
+      <p class="muted">Upload a signed bundle; the controller checks its signature and every checksum, then pushes its images to the internal registry. A rolling update pre-pulls them on every node, then updates etcd, the replicas one at a time, switches over and updates the old primary, then the load balancers. The previous images stay on the nodes for a rollback.</p>
+      <div class="row">
+        <input id="updFile" type="file" accept=".zst,.tar,.gz">
+        <select id="updKind" title="A plain docker save archive is not signed; its images land under unverified/ until an admin trusts them">
+          <option value="bundle">Signed bundle</option>
+          <option value="image">Unsigned image (docker save)</option>
+        </select>
+        <button id="updUpload">Upload and verify</button>
+        <progress id="updProgress" hidden></progress>
+        <span id="updProgressText" class="muted"></span>
+        <label><input id="updAck" type="checkbox"> I planned the reindex for a new base image (glibc/ICU)</label>
+      </div>
+      <p id="updMsg" class="muted"></p>
+      <table id="updBundles"><thead><tr><th>Bundle</th><th>Status</th><th>Version</th><th>PostgreSQL</th><th>Images</th><th>Uploaded</th><th></th></tr></thead><tbody></tbody></table>
+      <div class="row">
+        <button id="updResume" title="Finish an image update that stopped">Plan resume</button>
+        <input id="updRollback" type="number" min="1" placeholder="version">
+        <button id="updRollbackPlan" title="Roll the images of an earlier version out the same way">Plan rollback to version</button>
+      </div>
+      <div id="updPlan"></div>
+      <h3>Running images</h3>
+      <table id="updServices"><thead><tr><th>Server</th><th>Service</th><th>State</th><th>Running</th><th>Wanted</th></tr></thead><tbody></tbody></table>
+      <h3>Extension updates</h3>
+      <p class="muted">A separate step once every database server runs the new image. It is the point of no return: a restore point is created first, and afterwards the previous images can no longer be rolled back.</p>
+      <p id="updExtMsg" class="muted"></p>
+      <table id="updExt"><thead><tr><th>Database</th><th>Extension</th><th>Installed</th><th>Available</th></tr></thead><tbody></tbody></table>
+      <div class="row">
+        <input id="updRP" placeholder="restore point name (optional)" size="32">
+        <button id="updExtRun">Create restore point and update extensions</button>
+      </div>
+    </section>
+
+    <section id="registryBox">
+      <div class="row">
+        <h2>Internal registry</h2>
+        <span class="spacer"></span>
+        <span id="regDisk" class="muted"></span>
+        <button id="regRefresh">Refresh</button>
+      </div>
+      <p class="muted">Every image the nodes pull. Images from signed bundles are trusted; unsigned uploads stay under <code>unverified/</code>, where no cluster spec may use them, until an admin trusts them. Tags a cluster uses cannot be deleted. Deleting only drops the tag; garbage collection frees the disk (pushes wait meanwhile).</p>
+      <table id="regImages"><thead><tr><th>Image</th><th>Platform</th><th>Size</th><th>Created</th><th>Trust</th><th>Used by</th><th></th></tr></thead><tbody></tbody></table>
+      <div class="row regAdmin">
+        <label for="regKeep">Keep per repository</label><input id="regKeep" type="number" min="1" value="3" size="4">
+        <button id="regRetDry">Retention dry run</button>
+        <button id="regRetRun">Apply retention</button>
+        <button id="regGC">Garbage collection</button>
+      </div>
+      <p id="regMsg" class="muted"></p>
+      <div id="regOut"></div>
+      <div class="regAdmin">
+        <h3>Consumers</h3>
+        <p class="muted">Servers outside the clusters that may pull (never push), with a token limited to their networks. Also list the networks under <code>network.registry_consumer_nets</code> so the controller's firewall opens the registry port to them.</p>
+        <table id="regConsumers"><thead><tr><th>Name</th><th>Networks</th><th>Created</th><th>Last used</th><th></th></tr></thead><tbody></tbody></table>
+        <div class="row">
+          <input id="regConsName" placeholder="name" size="16">
+          <input id="regConsNets" placeholder="networks, e.g. 10.20.0.0/24, 10.30.1.5/32" size="40">
+          <button id="regConsAdd">Add or renew token</button>
+        </div>
+        <p id="regConsOut"></p>
+      </div>
+    </section>
+
     <section>
       <h2>Job</h2>
       <p id="jobHead" class="muted">No job started from this page yet.</p>
@@ -593,5 +661,7 @@
 <script src="rotate.js"></script>
 <script src="audit.js"></script>
 <script src="queries.js"></script>
+<script src="update.js"></script>
+<script src="registry.js"></script>
 </body>
 </html>

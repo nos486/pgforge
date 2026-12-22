@@ -12,6 +12,7 @@
 //	pgforge node|etcd         node and etcd membership changes (plan §11.25)
 //	pgforge backup-controller|restore   controller backup and restore (plan §11.15)
 //	pgforge adopt            rebuild a cluster's desired state from its nodes
+//	pgforge update            rolling image update from a bundle (plan §11.22)
 package main
 
 import (
@@ -79,6 +80,8 @@ func main() {
 		err = cmdUpgrade(args)
 	case "admin":
 		err = cmdAdmin(args)
+	case "update":
+		err = cmdUpdate(args)
 	case "template":
 		err = cmdTemplate(args)
 	case "export":
@@ -181,6 +184,14 @@ Commands:
                             rebuild the controller state from an archive (controller stopped)
   adopt -hosts IP[,IP] -ssh-key KEY -reason TEXT [-dry-run] [-cluster C] [-from NODE]
                             rebuild a cluster's desired state and secrets from its nodes
+  bundle upload -reason TEXT [-push] [-id ID] BUNDLE
+                            upload to the controller in chunks (resumable), verify, push the images
+  bundle list               bundles stored on the controller
+  update plan|run -cluster NAME -bundle ID | -to-version N | -resume [-ack-collation] [-reason TEXT]
+                            rolling image update: replicas, switchover, old primary (plan §11.22)
+  update status -cluster NAME        which service on which node runs an older image
+  update extensions -cluster NAME [-run -reason TEXT] [-restore-point NAME]
+                            ALTER EXTENSION ... UPDATE after every node runs the new image
   version
 `)
 }
@@ -198,6 +209,12 @@ func cmdServe(args []string) error {
 	unsealFile := fs.String("unseal-passphrase-file", "", "passphrase of sealed keys (default $PGFORGE_UNSEAL_PASSPHRASE; without either, a sealed controller waits for an unseal in the panel)")
 	var ae auditExportFlags
 	ae.register(fs)
+	bundleKeys := fs.String("bundle-keys", "", "comma-separated trusted bundle signing keys (default DATA/bundle-keys/*.pub)")
+	registryURL := fs.String("registry-url", "http://registry:5000", "the internal registry behind the gateway, on the controller host's compose network (empty disables pushing)")
+	registryUser := fs.String("registry-user", "", "registry user for pushes")
+	registryPass := fs.String("registry-password-file", "", "file with the registry password")
+	var rg registryGatewayFlags
+	rg.register(fs)
 	fs.Parse(args)
 
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -244,6 +261,29 @@ func cmdServe(args []string) error {
 		}
 		if srv.AuditExport, err = ae.shipper(st, log); err != nil {
 			return nil, err
+		}
+		if srv.Bundles, err = bundleStore(*dataDir, *bundleKeys, *registryURL, *registryUser, *registryPass, root); err != nil {
+			return nil, err
+		}
+		srv.RegistryDataDir = rg.dataDir
+		gw, err := rg.server(*dataDir, *registryURL, srv, log)
+		if err != nil {
+			return nil, err
+		}
+		if gw != nil {
+			go func() {
+				<-ctx.Done()
+				sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				_ = gw.Shutdown(sctx)
+			}()
+			go func() {
+				log.Info("registry gateway listening", "addr", gw.Addr, "backend", *registryURL)
+				if err := gw.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+					log.Error("registry gateway stopped", "err", err)
+					stop()
+				}
+			}()
 		}
 		go srv.DriftLoop(ctx, *driftEvery)
 		go srv.SchedulerLoop(ctx, 30*time.Second)
@@ -309,6 +349,13 @@ func serverCert(dir, cert, key string) (string, string, error) {
 	if cert != "" && key != "" {
 		return cert, key, nil
 	}
+	host, _ := os.Hostname()
+	return issuedCert(dir, "panel", ca.Request{CommonName: "pgforge-panel", DNSNames: []string{host, "localhost"}, IPs: []string{"127.0.0.1"}, Usage: ca.Server})
+}
+
+// issuedCert keeps dir/ca/NAME.crt and NAME.key issued from the internal CA
+// (created on first start) and renews them 30 days before they expire.
+func issuedCert(dir, name string, req ca.Request) (string, string, error) {
 	caDir := filepath.Join(dir, "ca")
 	root, err := ca.Load(caDir)
 	if err != nil {
@@ -319,14 +366,13 @@ func serverCert(dir, cert, key string) (string, string, error) {
 			return "", "", err
 		}
 	}
-	cert, key = filepath.Join(caDir, "panel.crt"), filepath.Join(caDir, "panel.key")
+	cert, key := filepath.Join(caDir, name+".crt"), filepath.Join(caDir, name+".key")
 	if b, err := os.ReadFile(cert); err == nil {
 		if soon, _, _ := ca.ExpiresWithin(b, 30*24*time.Hour); !soon {
 			return cert, key, nil
 		}
 	}
-	host, _ := os.Hostname()
-	leaf, err := root.Issue(ca.Request{CommonName: "pgforge-panel", DNSNames: []string{host, "localhost"}, IPs: []string{"127.0.0.1"}, Usage: ca.Server})
+	leaf, err := root.Issue(req)
 	if err != nil {
 		return "", "", err
 	}

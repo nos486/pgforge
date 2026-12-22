@@ -59,6 +59,7 @@ async function loadSession() {
   loadApprovals();
   if (me.kind !== "bootstrap") loadAccount();
   if (can("admin")) loadAdmin();
+  if (typeof loadRegistry === "function") loadRegistry();
 }
 
 // ---- approvals ---------------------------------------------------------------

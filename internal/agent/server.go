@@ -106,6 +106,7 @@ func (s *Server) Handler() http.Handler {
 		out, err := s.Ops.ComposePS(r.Context(), r.URL.Query().Get("project"))
 		s.reply(w, r, "", map[string]string{"output": out}, err)
 	})
+	mux.HandleFunc("GET /v1/images/running", s.runningImages)
 	mux.HandleFunc("POST /v1/images/pull", func(w http.ResponseWriter, r *http.Request) {
 		var req PullRequest
 		if err := decode(r, &req); err != nil {
@@ -183,6 +184,10 @@ func (s *Server) Handler() http.Handler {
 			return
 		}
 		s.reply(w, r, fmt.Sprintf("%d database/role settings applied", len(req.Changes)), map[string]int{"applied": len(req.Changes)}, s.Ops.ApplyDBRole(r.Context(), req))
+	})
+	mux.HandleFunc("POST /v1/registry/gc", func(w http.ResponseWriter, r *http.Request) {
+		out, err := s.Ops.RegistryGC(r.Context())
+		s.reply(w, r, "registry garbage collection", map[string]string{"output": out}, err)
 	})
 	mux.HandleFunc("POST /v1/containers/{name}/restart", func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
@@ -471,6 +476,13 @@ func (c *Client) Sandbox(ctx context.Context, req SandboxRequest) (*SandboxResul
 func (c *Client) RestartContainer(ctx context.Context, name string) error {
 	var out map[string]bool
 	return c.do(ctx, http.MethodPost, "/v1/containers/"+name+"/restart", struct{}{}, &out)
+}
+
+// RegistryGC runs the registry's garbage collection on the controller host.
+func (c *Client) RegistryGC(ctx context.Context) (string, error) {
+	var out map[string]string
+	err := c.do(ctx, http.MethodPost, "/v1/registry/gc", struct{}{}, &out)
+	return out["output"], err
 }
 
 // ReloadPgBouncer sends SIGHUP to PgBouncer on the node.

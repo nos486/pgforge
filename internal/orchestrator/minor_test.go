@@ -1,0 +1,248 @@
+package orchestrator
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/nos486/pgforge/internal/agent"
+	"github.com/nos486/pgforge/internal/spec"
+)
+
+// imageNode remembers which images each project was started with, read
+// from the compose file on the simulated disk at ComposeUp.
+type imageNode struct {
+	memberNode
+	imgs *sync.Map // node/project -> []string
+	fail map[string]bool
+}
+
+func (n imageNode) Pull(ctx context.Context, images []string) error {
+	if n.fail[n.name+"/pull"] {
+		n.w.record("pull-failed " + n.name)
+		return errors.New("manifest unknown")
+	}
+	return n.memberNode.Pull(ctx, images)
+}
+
+func (n imageNode) ComposeUp(ctx context.Context, project string, pull bool) error {
+	if err := n.memberNode.ComposeUp(ctx, project, pull); err != nil {
+		return err
+	}
+	n.w.mu.Lock()
+	b := n.w.disk[n.name+composePath(project)]
+	n.w.mu.Unlock()
+	n.imgs.Store(n.name+"/"+project, composeImages([]byte(b)))
+	return nil
+}
+
+func (n imageNode) RunningImages(context.Context) ([]agent.RunningImage, error) {
+	var out []agent.RunningImage
+	n.imgs.Range(func(k, v any) bool {
+		node, project, _ := strings.Cut(k.(string), "/")
+		if node == n.name {
+			for _, ref := range v.([]string) {
+				out = append(out, agent.RunningImage{Container: project, Project: project, Ref: ref, State: "running"})
+			}
+		}
+		return true
+	})
+	return out, nil
+}
+
+func newUpdate(t *testing.T, w *world, before, after *spec.Cluster, fail map[string]bool) (*MinorUpdate, *sync.Map) {
+	t.Helper()
+	m := newMembership(t, w, before, after, nil)
+	imgs := &sync.Map{}
+	for name, n := range m.Nodes {
+		mn := n.(memberNode)
+		m.Nodes[name] = imageNode{memberNode: mn, imgs: imgs, fail: fail}
+	}
+	// Containers started by the first rollout run the old images.
+	for _, s := range before.Servers {
+		for _, p := range composeProjects {
+			w.mu.Lock()
+			b, ok := w.disk[s.Name+composePath(p)]
+			w.mu.Unlock()
+			if ok {
+				imgs.Store(s.Name+"/"+p, composeImages([]byte(b)))
+			}
+		}
+	}
+	m.Previous = before
+	return &MinorUpdate{Rollout: m.Rollout}, imgs
+}
+
+func TestMinorUpdateOrder(t *testing.T) {
+	w, before := upWorld(t)
+	w.vipOn = "lb-a"
+	after := clone(t, before)
+	after.Images.Postgres = "pgforge/postgres:18.9@sha256:" + strings.Repeat("b", 64)
+	after.Images.Etcd = "pgforge/etcd:3.6.9"
+	after.Images.HAProxy = "pgforge/haproxy:3.2.9"
+	w.c = after
+
+	changes, err := DiffImages(before, after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := byServer(changes)
+	if !by["pg-node1"]["postgres"] || !by["pg-node1"]["etcd"] || !by["repo"]["pgbackrest"] || !by["lb-b"]["haproxy"] || by["lb-b"]["keepalived"] || by["pg-node1"]["pgbouncer"] {
+		t.Fatalf("changes %+v", changes)
+	}
+	if steps := UpdateSteps(after, changes); len(steps) < 8 {
+		t.Fatalf("steps %q", steps)
+	}
+
+	u, imgs := newUpdate(t, w, before, after, nil)
+	primary := w.primary
+	rep := u.Run(context.Background())
+	if rep.Error != "" {
+		t.Fatalf("%s\n%s", rep.Error, strings.Join(w.log, "\n"))
+	}
+	if rep.Primary == primary || rep.Primary == "" {
+		t.Fatalf("primary %q, want a switchover away from %s", rep.Primary, primary)
+	}
+	var replicas []string
+	for _, s := range after.With(spec.RoleDB) {
+		if s.Name != primary {
+			replicas = append(replicas, s.Name)
+		}
+	}
+	// Pre-pull on every server before anything restarts.
+	firstUp, pulls := -1, 0
+	for i, l := range w.log {
+		if strings.HasPrefix(l, "up ") && firstUp < 0 {
+			firstUp = i
+		}
+		if strings.HasPrefix(l, "pull ") {
+			pulls++
+			if firstUp >= 0 {
+				t.Fatalf("%q after the first restart", l)
+			}
+		}
+	}
+	if pulls != 6 {
+		t.Fatalf("%d servers pulled, want 6 (all but the controller)", pulls)
+	}
+	for _, s := range after.With(spec.RoleEtcd) {
+		mustBefore(t, w, "up "+s.Name+" etcd", "up "+replicas[0]+" postgres")
+	}
+	// The etcd leader (the first etcd server in the fake) goes last.
+	mustBefore(t, w, "up pg-node2 etcd", "up pg-node1 etcd")
+	mustBefore(t, w, "up repo pgbackrest", "up "+replicas[0]+" postgres")
+	mustBefore(t, w, "up "+replicas[0]+" postgres", "up "+replicas[1]+" postgres")
+	mustBefore(t, w, "up "+replicas[1]+" postgres", "switchover "+primary+" "+rep.Primary)
+	mustBefore(t, w, "switchover "+primary+" "+rep.Primary, "up "+primary+" postgres")
+	mustBefore(t, w, "up "+primary+" postgres", "up lb-b haproxy")
+	mustBefore(t, w, "up lb-b haproxy", "up lb-a haproxy") // VIP holder last
+	if w.index("up lb-a keepalived") >= 0 || w.index("up pg-node1 pgbouncer") >= 0 {
+		t.Fatalf("unchanged projects restarted:\n%s", strings.Join(w.log, "\n"))
+	}
+	v, _ := imgs.Load("pg-node1/postgres")
+	if got := strings.Join(v.([]string), ","); !strings.Contains(got, "18.9@sha256:") {
+		t.Fatalf("pg-node1 runs %s", got)
+	}
+
+	// Rolling back is the same update in the other direction.
+	w.log = nil
+	w.c = before
+	back, _ := newUpdate(t, w, after, before, nil)
+	back.Nodes = u.Nodes
+	if rep := back.Run(context.Background()); rep.Error != "" {
+		t.Fatalf("rollback: %s", rep.Error)
+	}
+	v, _ = imgs.Load("pg-node1/postgres")
+	if got := strings.Join(v.([]string), ","); strings.Contains(got, "18.9") {
+		t.Fatalf("pg-node1 still runs %s after the rollback", got)
+	}
+}
+
+func TestMinorUpdateStopsWhenAPullFails(t *testing.T) {
+	w, before := upWorld(t)
+	after := clone(t, before)
+	after.Images.Postgres = "pgforge/postgres:18.9"
+	w.c = after
+	u, _ := newUpdate(t, w, before, after, map[string]bool{"pg-node3/pull": true})
+	rep := u.Run(context.Background())
+	if rep.Error == "" || !strings.Contains(rep.Error, "pg-node3") {
+		t.Fatalf("error %q", rep.Error)
+	}
+	for _, l := range w.log {
+		if strings.HasPrefix(l, "up ") {
+			t.Fatalf("restarted %q after a failed pull", l)
+		}
+	}
+}
+
+func TestMinorUpdateRefusesConfigChanges(t *testing.T) {
+	w, before := upWorld(t)
+	after := clone(t, before)
+	after.Images.Postgres = "pgforge/postgres:18.9"
+	after.Parameters = map[string]string{"work_mem": "64MB"}
+	if _, err := DiffImages(before, after); err == nil {
+		t.Fatal("a parameter change was accepted as an image update")
+	}
+	same := clone(t, before)
+	w.c = same
+	u, _ := newUpdate(t, w, before, same, nil)
+	if rep := u.Run(context.Background()); !strings.Contains(rep.Error, "no image changes") {
+		t.Fatalf("error %q", rep.Error)
+	}
+}
+
+func TestMinorUpdateVerifiesRunningImage(t *testing.T) {
+	w, before := upWorld(t)
+	after := clone(t, before)
+	after.Images.PgBouncer = "pgforge/pgbouncer:1.25.9"
+	w.c = after
+	u, imgs := newUpdate(t, w, before, after, nil)
+	// pg-node2's compose up "succeeds" but the container keeps the old image.
+	for name, n := range u.Nodes {
+		if name == "pg-node2" {
+			u.Nodes[name] = staleNode{n.(imageNode)}
+		}
+	}
+	_ = imgs
+	rep := u.Run(context.Background())
+	if rep.Error == "" || !strings.Contains(rep.Error, "expected") {
+		t.Fatalf("error %q", rep.Error)
+	}
+}
+
+type staleNode struct{ imageNode }
+
+func (n staleNode) ComposeUp(ctx context.Context, project string, pull bool) error {
+	return n.memberNode.ComposeUp(ctx, project, pull)
+}
+
+func TestMinorUpdateResumeSkipsUpdatedServices(t *testing.T) {
+	w, before := upWorld(t)
+	after := clone(t, before)
+	after.Images.Postgres = "pgforge/postgres:18.9"
+	w.c = after
+	u, imgs := newUpdate(t, w, before, after, nil)
+	// pg-node2 was updated by an earlier, interrupted run.
+	w.mu.Lock()
+	imgs.Store("pg-node2/postgres", composeImages([]byte(strings.ReplaceAll(w.disk["pg-node2"+composePath("postgres")], before.Images.Postgres, after.Images.Postgres))))
+	w.mu.Unlock()
+	if rep := u.Run(context.Background()); rep.Error != "" {
+		t.Fatal(rep.Error)
+	}
+	if w.index("up pg-node2 postgres") >= 0 || w.index("up pg-node3 postgres") < 0 {
+		t.Fatalf("resume:\n%s", strings.Join(w.log, "\n"))
+	}
+	w.log = nil
+	again, _ := newUpdate(t, w, before, after, nil)
+	again.Nodes = u.Nodes
+	if rep := again.Run(context.Background()); rep.Error != "" {
+		t.Fatal(rep.Error)
+	}
+	for _, l := range w.log {
+		if strings.HasPrefix(l, "up ") || strings.HasPrefix(l, "switchover") {
+			t.Fatalf("a finished update restarted %q", l)
+		}
+	}
+}

@@ -141,3 +141,15 @@ func TestLokiSettings(t *testing.T) {
 		t.Fatal("Loki without a controller accepted")
 	}
 }
+
+func TestUnverifiedImageBlocks(t *testing.T) {
+	c := load(t)
+	c.Images.Postgres = "unverified/pgforge/postgres:18-custom"
+	found := false
+	for _, f := range c.Validate() {
+		found = found || (f.Rule == "images.unverified" && f.Severity == Blocker)
+	}
+	if !found {
+		t.Fatal("an image under unverified/ must block the spec")
+	}
+}
