@@ -221,7 +221,7 @@ func TestClusterAdminSweep(t *testing.T) {
 	}
 	// The same routes do show zebra to its own admin, so the sweep sees what it looks for.
 	zoe := login(t, w.ts.URL, "zoe", "")
-	for _, p := range []string{"/clusters", "/overview?live=0", "/alerts", "/jobs/" + w.zJob, "/approvals", "/approvals/" + w.zebra, "/audit", "/gitops", "/templates/oltp/sync"} {
+	for _, p := range []string{"/clusters", "/overview?live=0", "/write-load", "/alerts", "/jobs/" + w.zJob, "/approvals", "/approvals/" + w.zebra, "/audit", "/gitops", "/templates/oltp/sync"} {
 		if code, body := w.raw(t, zoe, "GET", "/api/v1"+p, ""); code != 200 || !strings.Contains(body, "zebra") {
 			t.Errorf("zoe GET %s: %d %.200s", p, code, body)
 		} else if strings.Contains(body, "alpha") {

@@ -41,6 +41,7 @@
       <div class="cap">Fleet</div>
       <a href="#/clusters" data-nav="f:clusters">Clusters</a>
       <a href="#/alerts" data-nav="f:alerts">Alerts</a>
+      <a href="#/writes" data-nav="f:writes" id="navWrites" hidden>Write distribution</a>
       <a href="#/approvals" data-nav="f:approvals">Approvals <span id="apprCount" class="badge pending" hidden></span></a>
       <div class="cap">Shared</div>
       <a href="#/registry" data-nav="f:registry" data-detail>Registry</a>
@@ -145,6 +146,14 @@
       <p class="help">Every alert the system can raise and what it means. Open an alert to read its runbook: the steps to check and fix the cause.</p>
       <p id="runbookMsg" class="muted"></p>
       <table id="runbookList"><thead><tr><th>Alert</th><th>Severity</th><th>What it means</th></tr></thead><tbody></tbody></table>
+    </section>
+
+    <section data-page="f:writes" id="writesBox">
+      <div class="row"><h2>Who writes where</h2><span class="spacer"></span><span id="wrRange"></span></div>
+      <p class="help">PostgreSQL has one write server per cluster, the primary. This page shows how much each database writes and whether each primary keeps up. One write server is enough for most systems; a very busy database can get its own by living in another cluster. The page only measures, it changes nothing.</p>
+      <p id="wrMsg" class="muted"></p>
+      <ul id="wrAdvice" class="wr-advice"></ul>
+      <div id="wrClusters"></div>
     </section>
 
     <section data-page="f:approvals" id="approvalsBox">
@@ -750,7 +759,7 @@
         <span class="spacer"></span>
         <button id="mgRefresh">Refresh</button>
       </div>
-      <p class="help">Prepare moving a database from another PostgreSQL server, with or without TimescaleDB, into this cluster. Check reads the source and lists what stands in the way; Run trial copies a sample into a scratch database here, measures it and drops it, to tell how long the real copy takes. Neither writes to the source, and the copy itself is not available yet.</p>
+      <p class="help">Move a database from another PostgreSQL server, with or without TimescaleDB, into this cluster. Check lists what stands in the way, Run trial measures the speed with a sample, and the full copy brings everything over while the application keeps working on the source. At the end you stop the application for a short time and switch over. PGForge only reads the source.</p>
       <p id="mgMsg" class="muted"></p>
       <div id="mgOut"></div>
       <details id="mgEdit" data-need="config.apply">
@@ -1275,5 +1284,6 @@
 <script src="monitoring.js"></script>
 <script src="alertsettings.js"></script>
 <script src="alerts.js"></script>
+<script src="writes.js"></script>
 </body>
 </html>

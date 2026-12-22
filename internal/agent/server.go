@@ -279,6 +279,7 @@ func (s *Server) Handler() http.Handler {
 	s.drRoutes(mux)
 	s.chaosRoutes(mux)
 	s.migrateRoutes(mux)
+	s.migrateCopyRoutes(mux)
 	if s.Epoch != nil {
 		s.epochRoutes(mux)
 		return requireController(s.Epoch.wrap(mux, s.Log))

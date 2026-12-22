@@ -10,6 +10,8 @@ var featureDocs = map[string]routeDoc{
 	// Overview and shared templates.
 	"GET /api/v1/overview": {Tag: "clusters", Summary: "Every cluster on one page: health, leader, lag, backups, drift, alerts, versions",
 		Query: []string{"live: 0 skips the live Patroni and agent reads and answers from the stored state only"}},
+	"GET /api/v1/write-load": {Tag: "clusters", Summary: "Write distribution: how much each database of each cluster writes, how busy each primary is, and what that suggests",
+		Query: []string{"range: 1h, 24h (default), 7d or 30d"}},
 	"GET /api/v1/templates/{tname}/sync": {Tag: "templates", Summary: "Which clusters follow a shared template and how far each one differs from it"},
 	"PUT /api/v1/templates/{tname}/shared": {Tag: "templates", Summary: "Mark a template shared (clusters may follow it) or private",
 		Body: "`{shared: true|false}`", Reason: true},
@@ -108,6 +110,11 @@ var featureDocs = map[string]routeDoc{
 		Reason: true, Job: true},
 	"POST /api/v1/clusters/{name}/migration/{source}/trial": {Tag: "migration", Summary: "Copy a sample of one table into a scratch database on the primary, compress it, measure and drop it",
 		Body: "`{schema, table, workers?, sample_mb?}` (4 workers, 512 MB each)", Reason: true, Job: true},
+	"GET /api/v1/clusters/{name}/migration/{source}/copy": {Tag: "migration", Summary: "Progress of the full copy, live from the primary, and the SQL that stops the writers of the source or gives it back to them"},
+	"POST /api/v1/clusters/{name}/migration/{source}/copy": {Tag: "migration", Summary: "Start the full copy into a new database, or continue it; the source is only read",
+		Body: "`{database?, workers?, accept_problems?, accept_schema?}`", Reason: true},
+	"POST /api/v1/clusters/{name}/migration/{source}/copy/action": {Tag: "migration", Summary: "Stop the copy, switch over (after the writers of the source were stopped) or forget it (the copied database stays)",
+		Body: "`{action: stop|switch|forget, max_pause_seconds?}`", Reason: true},
 
 	// Failover drills.
 	"GET /api/v1/clusters/{name}/drills": {Tag: "drills", Summary: "Failover drill reports, newest first"},

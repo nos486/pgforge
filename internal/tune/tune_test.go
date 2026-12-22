@@ -84,3 +84,14 @@ func TestFsyncBlocked(t *testing.T) {
 		t.Fatalf("fsync=off must be blocked: %+v", is)
 	}
 }
+
+// The first setup proposes these values, and a layout over the memory limit
+// cannot be installed.
+func TestRecommendFitsEverySize(t *testing.T) {
+	for _, mb := range []int{1900, 2706, 3915, 5900, 7900, 15900, 31900, 64000, 128000, 257000} {
+		e, err := EstimateMemory(Recommend(mb), mb)
+		if err != nil || e.Level == Blocker {
+			t.Errorf("%d MB: %v %+v", mb, err, e)
+		}
+	}
+}

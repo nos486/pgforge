@@ -112,6 +112,9 @@ var restCmds = []restCmd{
 	{Use: "migration delete", Route: "DELETE /api/v1/clusters/{name}/migration/{source}"},
 	{Use: "migration check", Route: "POST /api/v1/clusters/{name}/migration/{source}/check"},
 	{Use: "migration trial", Route: "POST /api/v1/clusters/{name}/migration/{source}/trial"},
+	{Use: "migration status", Route: "GET /api/v1/clusters/{name}/migration/{source}/copy"},
+	{Use: "migration copy", Route: "POST /api/v1/clusters/{name}/migration/{source}/copy"},
+	{Use: "migration action", Route: "POST /api/v1/clusters/{name}/migration/{source}/copy/action"},
 	{Use: "template show", Route: "GET /api/v1/templates/{tname}"},
 	{Use: "catalog show", Route: "GET /api/v1/catalog/{major}"},
 	{Use: "catalog check", Route: "POST /api/v1/catalog/{major}/check"},
@@ -146,6 +149,7 @@ var restCmds = []restCmd{
 	{Use: "gitops poll", Route: "POST /api/v1/gitops/poll"},
 	// Phase 3-4 features.
 	{Use: "overview", Route: "GET /api/v1/overview"},
+	{Use: "write-load", Route: "GET /api/v1/write-load"},
 	{Use: "readiness", Route: "GET /api/v1/clusters/{name}/readiness"},
 	{Use: "template sync", Route: "GET /api/v1/templates/{tname}/sync"},
 	{Use: "template share", Route: "PUT /api/v1/templates/{tname}/shared"},
