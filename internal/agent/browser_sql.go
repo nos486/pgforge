@@ -11,7 +11,7 @@ const browseDatabasesSQL = `SELECT coalesce(json_agg(json_build_object('name', d
   'size_bytes', pg_database_size(d.oid), 'connections', (SELECT count(*) FROM pg_stat_activity a WHERE a.datid = d.oid AND a.backend_type = 'client backend'))
   ORDER BY d.datname), '[]') FROM pg_database d WHERE d.datallowconn AND NOT d.datistemplate`
 
-const browseHidden = `n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast') AND n.nspname !~ '^(pg_temp_|pg_toast_temp_|_timescaledb_|timescaledb_)'`
+const browseHidden = `n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast', 'pgforge_convert') AND n.nspname !~ '^(pg_temp_|pg_toast_temp_|_timescaledb_|timescaledb_)'`
 
 func browseTreeSQL(ts string) string {
 	hyper, size, rows := "false", "NULL::bigint", "NULL::bigint"
@@ -24,11 +24,13 @@ func browseTreeSQL(ts string) string {
  'schemas', (SELECT coalesce(json_agg(n.nspname ORDER BY n.nspname), '[]') FROM pg_namespace n WHERE `+browseHidden+`),
  'relations', (SELECT coalesce(json_agg(r ORDER BY r.schema, r.name), '[]') FROM (
    SELECT n.nspname AS schema, c.relname AS name, c.relkind AS kind, `+hyper+` AS hypertable,
+     coalesce(obj_description(c.oid, 'pg_class') LIKE '`+convertMark+`%', false) AS old_copy,
+     EXISTS (SELECT 1 FROM pg_trigger g WHERE g.tgrelid = c.oid AND g.tgname = '`+convertCapture+`') AS converting,
      coalesce(`+rows+`, nullif(c.reltuples, -1)::bigint) AS rows,
      coalesce(`+size+`, (c.relpages + coalesce(t.relpages, 0) + coalesce((SELECT sum(ic.relpages) FROM pg_index i JOIN pg_class ic ON ic.oid = i.indexrelid
        WHERE i.indrelid = c.oid), 0)) * current_setting('block_size')::bigint) AS size_bytes
    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace LEFT JOIN pg_class t ON t.oid = c.reltoastrelid
-   WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND NOT c.relispartition AND `+browseHidden+`
+   WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND NOT c.relispartition AND c.relname !~ '^pgforge_new_[0-9]+$' AND `+browseHidden+`
    ORDER BY n.nspname, c.relname LIMIT 5000) r))`, "{ts}", ts)
 }
 

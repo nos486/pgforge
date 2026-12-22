@@ -171,6 +171,8 @@ var routePerms = map[string]string{
 	"POST /api/v1/clusters/{name}/browser/edit":                   PermDataWrite,
 	"POST /api/v1/clusters/{name}/browser/table":                  PermConfigApply,
 	"POST /api/v1/clusters/{name}/browser/compression":            PermConfigApply,
+	"POST /api/v1/clusters/{name}/browser/convert/plan":           PermConfigApply,
+	"POST /api/v1/clusters/{name}/browser/convert":                PermConfigApply,
 	"POST /api/v1/clusters/{name}/browser/jobs/{job}/stop":        PermConfigApply,
 	"POST /api/v1/clusters/{name}/migration/{source}/copy":        PermConfigApply,
 	"POST /api/v1/clusters/{name}/migration/{source}/copy/action": PermConfigApply,

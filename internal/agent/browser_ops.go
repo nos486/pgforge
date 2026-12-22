@@ -102,6 +102,7 @@ type TableOp struct {
 	Columns    []IndexColumn      `json:"columns,omitempty"`
 	Method     string             `json:"method,omitempty"`
 	Unique     bool               `json:"unique,omitempty"`
+	Confirm    string             `json:"confirm,omitempty"` // drop_old: the table's name
 }
 
 // TableOpRun is the state of a started operation.
@@ -109,6 +110,7 @@ type TableOpRun struct {
 	ID      string    `json:"id"`
 	Running bool      `json:"running"`
 	Error   string    `json:"error,omitempty"`
+	Output  string    `json:"output,omitempty"`
 	Started time.Time `json:"started"`
 }
 
@@ -120,6 +122,7 @@ type tableInfo struct {
 	Extension  string `json:"extension"` // quoted schema of timescaledb, "" without it
 	Found      bool   `json:"found"`     // the named chunk or index belongs to the table
 	Constraint string `json:"constraint"`
+	Comment    string `json:"comment"`
 }
 
 var (
@@ -204,6 +207,14 @@ func TableOpSQL(op TableOp, t tableInfo) (sql string, asOwner bool, err error) {
 			return fail("only tables can be vacuumed")
 		}
 		return "VACUUM (ANALYZE) " + rel + ";", true, nil
+	case "drop_old":
+		if t.Kind != "r" || !strings.HasPrefix(t.Comment, convertMark) {
+			return fail("%s is not the old copy of a converted table", op.Table)
+		}
+		if op.Confirm != op.Table {
+			return fail("deleting the old copy needs confirm to repeat its name, %s", op.Table)
+		}
+		return "DROP TABLE " + rel + ";", true, nil
 	case "rename_table":
 		if !name(op.NewName) {
 			return fail("invalid name %q", op.NewName)
@@ -380,7 +391,7 @@ SELECT coalesce((SELECT quote_ident(n.nspname) FROM pg_extension e JOIN pg_names
 	}
 	out, err = o.psqlInput(ctx, op.Database, `SET search_path = pg_catalog;
 SELECT json_build_object('kind', c.relkind, 'owner', pg_get_userbyid(c.relowner), 'hypertable', `+hyper+`, 'extension', `+quoteLiteral(ext)+`,
-  'found', `+found+`, 'constraint', `+constraint+`)
+  'found', `+found+`, 'constraint', `+constraint+`, 'comment', coalesce(obj_description(c.oid, 'pg_class'), ''))
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE c.oid = to_regclass(`+quoteLiteral(rel)+`) AND n.nspname !~ '^(pg_|_timescaledb_|timescaledb_|information_schema$|pgforge$)';`)
 	if err != nil {
@@ -415,6 +426,17 @@ func (o *Ops) StartTableOp(ctx context.Context, op TableOp) (*TableOpRun, error)
 	}
 	script += stmt + "\n"
 
+	return o.startRun(op.Database, script, func(err error) error {
+		if err != nil && op.Op == "create_index" {
+			return errors.Join(err, o.dropInvalidIndex(op))
+		}
+		return err
+	})
+}
+
+// startRun runs a psql script in the background. It waits a moment, so a
+// short one is answered at once.
+func (o *Ops) startRun(db, script string, after func(error) error) (*TableOpRun, error) {
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)
 	run := &TableOpRun{ID: hex.EncodeToString(b), Running: true, Started: time.Now().UTC()}
@@ -433,12 +455,12 @@ func (o *Ops) StartTableOp(ctx context.Context, op TableOp) (*TableOpRun, error)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, err := o.psqlInput(context.Background(), op.Database, script)
-		if err != nil && op.Op == "create_index" {
-			err = errors.Join(err, o.dropInvalidIndex(op))
+		out, err := o.psqlInput(context.Background(), db, script)
+		if after != nil {
+			err = after(err)
 		}
 		o.tableRuns.mu.Lock()
-		run.Running = false
+		run.Running, run.Output = false, strings.TrimSpace(out)
 		if err != nil {
 			run.Error = psqlErr(err)
 		}

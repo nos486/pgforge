@@ -113,6 +113,7 @@ function brForm(o) {
     }
   };
   form.addEventListener("input", sync);
+  if (o.changed) { form.addEventListener("input", (e) => { if (e.target.id !== "brF__reason") o.changed(values()); }); o.changed(values()); }
   sync();
   const err = form.appendChild(el("p", "", "err"));
   err.setAttribute("role", "alert");
@@ -233,7 +234,7 @@ function brDrawTree() {
       const b = el("button", null, "br-item" + (br.table && brName(br.table) === brName(t) ? " on" : ""));
       b.type = "button";
       const n = el("span", t.name);
-      const kind = t.hypertable ? "hypertable" : brKinds[t.kind];
+      const kind = t.converting ? "converting" : t.old_copy ? "old copy" : t.hypertable ? "hypertable" : brKinds[t.kind];
       if (kind) n.appendChild(el("span", kind, "br-kind"));
       b.append(n, el("small", t.kind === "v" ? "" : bytes(t.size_bytes)));
       b.title = brName(t) + (t.rows === null ? "" : ", about " + brNum(t.rows) + " rows");
@@ -568,6 +569,7 @@ function brTableMenu(t) {
       { label: "Compress...", need, off: no, fn: withDetail(brCompress) },
       { label: "Decompress...", need, off: no, fn: withDetail(brDecompress) },
       { label: "Chunk interval...", need, off: hyper ? "" : "Only hypertables have chunks", fn: withDetail(brInterval) },
+      { label: t.old_copy || /^Replaced by a PGForge conversion/.test(t.comment || "") ? "Delete old copy..." : hyper ? "Convert to a plain table..." : "Convert to a hypertable...", need, fn: withDetail(brConvert) },
       null] : []),
     ...(data ? [{ label: "New index...", need, fn: withDetail(brNewIndex) }] : []),
     { label: "Permissions", fn: () => brOpen(t, "access") },
@@ -579,6 +581,62 @@ function brTableMenu(t) {
       { label: "Update statistics (ANALYZE)", need, fn: () => brOp(t, "analyze", { title: "Update statistics of " + brName(t), help: "Reads a sample of the table so PostgreSQL plans its queries better. Nothing is blocked.", submit: "Run" }) },
       { label: "Clean up (VACUUM)", need, fn: () => brOp(t, "vacuum", { title: "Clean up " + brName(t), help: "Makes the space of deleted rows usable again. Reads and writes go on, but it can take long on a large table and uses disk bandwidth.", submit: "Run" }) }] : []),
   ];
+}
+
+// ---- converting to a hypertable and back -------------------------------------
+
+const brTimeTypes = /^(date|timestamp( with(out)? time zone)?|timestamp\(\d\) with(out)? time zone)$/;
+
+function brFindings(list) {
+  return list.map((f) => el("p", f.message, { blocker: "err", warning: "warn", info: "muted" }[f.level]));
+}
+
+async function brConvert(t) {
+  const rel = { database: br.db, schema: t.schema, table: t.name };
+  const plan = (v) => api("POST", brURL("convert/plan"), Object.assign({}, rel, v));
+  const send = async (body, h) => { const r = await api("POST", brURL("convert"), Object.assign({}, rel, body), h); brWatch(r.job, body.action !== "cancel"); };
+  if ((t.comment || "").startsWith("Replaced by a PGForge conversion")) {
+    brOp(t, "drop_old", { title: "Delete the old copy " + brName(t), warn: "This deletes the table and its rows for good. Check the converted table first.", fields: [{ key: "confirm", label: "Type " + t.name, required: true }], submit: "Delete" });
+    return;
+  }
+  const hyper = !!t.hypertable, first = await plan(hyper ? { to_plain: true } : {}), st = first.facts.state;
+  if (st) {
+    brForm({ title: "Unfinished conversion of " + brName(t), submit: "Go",
+      help: brNum(st.rows) + " rows are copied" + (st.copied_to ? ", up to " + st.copied_to : "") + ". The table works as before, but every change to it is also logged until the conversion ends.",
+      fields: [{ key: "action", label: "What now", type: "select", options: [["continue", "Continue"], ["cancel", "Cancel it and delete the partial copy"]] }],
+      run: (v, h) => send({ action: v.action }, h) });
+    return;
+  }
+  const box = el("div", null, "br-plan");
+  const show = (p) => {
+    const need = bytes(p.need_bytes);
+    box.replaceChildren(...brFindings(p.findings), p.blocked ? "" : el("p", "Needs " + need + " of free space on every database server for the second copy" + (p.first ? ". The rows go from " + p.first.slice(0, 10) + " to " + p.last.slice(0, 10) : "") + (!hyper && p.chunks ? ", which makes about " + brChunkCount(p.chunks) : "") + ".", "muted"));
+  };
+  const how = "The rows are copied to a new table while applications keep reading and writing. At the end the two tables are exchanged; the table is locked only for that moment. The old table is kept until you delete it.";
+  if (hyper) {
+    brForm({ title: "Convert " + brName(t) + " to a plain table", help: [how, "Compression, automatic deletion and chunks are gone afterwards. Old data is then deleted row by row, which is slow."], body: box, submit: "Convert", run: (v, h) => send({ action: "start", to_plain: true }, h) });
+    show(first);
+    return;
+  }
+  const cols = t.columns.filter((c) => brTimeTypes.test(c.type));
+  if (!cols.length) throw new Error("A hypertable is split by time, and this table has no date or timestamp column.");
+  const best = cols.find((c) => c.indexed && c.not_null) || cols.find((c) => c.not_null) || cols[0];
+  const args = (v) => ({ time_column: v.time, interval: v.pick || v.own, extend_keys: !!v.extend });
+  let seq = 0;
+  const lacking = (col) => first.facts.indexes.some((i) => i.unique && !i.columns.includes(col));
+  brForm({ title: "Convert " + brName(t) + " to a hypertable", help: how, body: box, submit: "Convert",
+    fields: [{ key: "time", label: "Time column", type: "select", options: cols.map((c) => c.name), value: best.name },
+      { key: "pick", label: "One chunk holds", type: "select", options: [["1 day", "1 day"], ["7 days", "7 days"], ["1 month", "1 month"], ["", "Another interval"]], value: "7 days", hint: "A chunk with its indexes should fit in about a quarter of the memory." },
+      { key: "own", label: "Interval", placeholder: "12 hours", show: (v) => !v.pick },
+      { key: "extend", label: "Add the time column to unique keys", type: "check", show: (v) => lacking(v.time), hint: "TimescaleDB needs it in the primary key and in every unique index." }],
+    changed: brSafe(async (v) => {
+      const n = ++seq;
+      if (!args(v).interval) { box.replaceChildren(); return; }
+      await new Promise((ok) => setTimeout(ok, 250));
+      if (n !== seq) return;
+      try { const p = await plan(args(v)); if (n === seq) show(p); } catch (e) { if (n === seq) box.replaceChildren(el("p", e.message, "err")); }
+    }),
+    run: (v, h) => send(Object.assign({ action: "start" }, args(v)), h) });
 }
 
 const brIdent = (s) => (/^[a-z_][a-z0-9_]*$/.test(s) ? s : '"' + s.replaceAll('"', '""') + '"');
@@ -617,7 +675,7 @@ function brWatch(id, canStop) {
       return;
     }
     brMsg(what + " is running. " + (last ? last.detail + " " : ""));
-    if (canStop) $("brMsg").appendChild(brButton("Stop after this chunk", () => api("POST", brURL("jobs/" + id + "/stop"))));
+    if (canStop) $("brMsg").appendChild(brButton("Stop after this part", () => api("POST", brURL("jobs/" + id + "/stop"))));
     setTimeout(tick, 2000);
   });
   tick();
