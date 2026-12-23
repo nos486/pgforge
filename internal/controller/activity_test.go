@@ -18,6 +18,8 @@ import (
 	"github.com/nos486/pgforge/internal/store"
 )
 
+func (actNode) FreeWALReserve(context.Context) (int64, error) { return 2 << 30, nil }
+
 type actNode struct {
 	okNode
 	name    string
@@ -131,6 +133,20 @@ func TestActivityAPI(t *testing.T) {
 	_, out = req(t, "GET", u+"/wal?node=pg-node3", nil, nil)
 	if out["node"] != "pg-node3" || out["wal"].(map[string]any)["findings"].([]any)[0].(map[string]any)["cause"] != "pg-node3" {
 		t.Fatalf("%v", out)
+	}
+
+	// The WAL reserve is removed on a named server only, with a reason.
+	why := map[string]string{"X-PGForge-Reason": "WAL disk is full"}
+	for path, h := range map[string]map[string]string{"/wal/reserve?node=pg-node3": nil, "/wal/reserve": why} {
+		if resp, _ := req(t, "DELETE", u+path, nil, h); resp.StatusCode != 400 {
+			t.Fatalf("%s: %d", path, resp.StatusCode)
+		}
+	}
+	if resp, out := req(t, "DELETE", u+"/wal/reserve?node=pg-node3", nil, why); resp.StatusCode != 200 || out["freed_bytes"] != float64(2<<30) {
+		t.Fatalf("%d %v", resp.StatusCode, out)
+	}
+	if log, _ := st.AuditLog(context.Background(), 1); len(log) != 1 || log[0].Action != "wal.free-reserve" || !strings.Contains(log[0].Detail, "node=pg-node3") {
+		t.Fatalf("audit %+v", log)
 	}
 
 	_, out = req(t, "GET", u+"/diskguard", nil, nil)

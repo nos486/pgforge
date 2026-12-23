@@ -179,7 +179,7 @@ async function loadWAL() {
       ["Last archived", ar.last_archived_wal ? ar.last_archived_wal + ", " + ago(ar.last_archived_time, w.now) + " ago" : "never"],
       ["Archive failures", ar.failed_count ? ar.failed_count + ", last " + ar.last_failed_wal + " " + ago(ar.last_failed_time, w.now) + " ago" : "none"],
       ["Limits", "max_wal_size " + size(w.settings.max_wal_size) + ", wal_keep_size " + size(w.settings.wal_keep_size) + ", max_slot_wal_keep_size " + size(w.settings.max_slot_wal_keep_size)],
-      ["Ballast file", w.ballast ? "present (/app/postgres/data/wal/.ballast)" : "absent"],
+      ["WAL reserve", !w.reserve ? (w.ballast ? "present" : "none") : w.reserve.bytes ? size(w.reserve.bytes) + " kept free for a restart on a full disk" : "none: " + w.reserve.missing],
     ];
     const dl = el("div", null, "grid");
     for (const [k, v] of facts) { dl.appendChild(el("strong", k)); dl.appendChild(el("span", v)); }
@@ -220,6 +220,17 @@ async function loadWAL() {
   }
 }
 
+async function freeReserve(node, bytes) {
+  try {
+    const why = reason();
+    if (!window.confirm("Remove the WAL reserve of " + node + "?\n\nIt gives " + size(bytes) + " back to the WAL disk, enough for PostgreSQL to start again. " +
+      "Then fix what fills the disk. The reserve comes back by itself when the disk has room.")) return;
+    const r = await api("DELETE", base("/wal/reserve?node=" + encodeURIComponent(node)), undefined, { "X-PGForge-Reason": why });
+    actMsg(size(r.freed_bytes) + " freed on " + r.node + ". Recorded in the audit log.", "ok");
+    loadDiskGuard();
+  } catch (e) { actMsg(e.message, "err"); }
+}
+
 async function loadDiskGuard() {
   const tb = $("guardNodes").querySelector("tbody");
   try {
@@ -246,11 +257,15 @@ async function loadDiskGuard() {
       cell(tr, worst.path ? worst.path + " " + pct(worst.used_ratio) + (worst.inodes_used_ratio > worst.used_ratio ? ", inodes " + pct(worst.inodes_used_ratio) : "") : "no data paths",
         worst.used_ratio >= st.pause_at ? "err" : worst.used_ratio >= st.resume_at ? "warn" : "");
       cell(tr, (st.paused || []).map((p) => p.kind + " " + p.database + " #" + p.id + " " + p.name).join("; "));
-      cell(tr, (st.errors || []).join("; "), "err");
+      const problems = cell(tr, (st.errors || []).join("; "), "err");
+      const wal = (st.paths || []).find((p) => p.path === "/app/postgres/data/wal");
+      if (st.wal_reserve && st.wal_reserve.bytes && wal && wal.used_ratio >= st.pause_at) {
+        problems.appendChild(actionButton("Free the WAL reserve", () => freeReserve(n.node, st.wal_reserve.bytes)));
+      }
       tb.appendChild(tr);
     }
-    $("guardMsg").textContent = engaged ? engaged + " node(s) paused non-essential jobs: free space, then they resume by themselves below 85%." :
-      "Each agent pauses non-essential jobs at 90% used space or inodes and resumes them below 85%. It never deletes files.";
+    $("guardMsg").textContent = engaged ? engaged + " node(s) have a disk that is almost full and pause non-essential jobs: free space, then the jobs resume by themselves below 85%." :
+      "Each server pauses non-essential jobs when a disk is 90% full and resumes them below 85%. Compression goes on while the data disk has 50 GB free, because it frees space. No file is ever deleted.";
     $("guardMsg").className = engaged ? "err" : "muted";
   } catch (e) {
     tb.replaceChildren();

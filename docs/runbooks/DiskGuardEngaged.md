@@ -10,16 +10,19 @@ Every agent checks its data filesystems (`/app/postgres/data/pgdata`, `/app/post
 `/app/postgres/logs`, `/app/pgbackrest/data`, `/app/etcd/data`, `/app/docker/data`) every 30
 seconds, without the controller. When space or inodes of one of them reach 90%, it:
 
-- turns off pg_cron jobs whose name starts with `nonessential:` (on the primary),
-- unschedules TimescaleDB compression, columnstore and reorder policies (on the primary),
-- skips the scheduled restore test on the repository host.
+- skips the scheduled restore test on the repository host, for any of these disks,
+- turns off pg_cron jobs whose name starts with `nonessential:` and TimescaleDB reorder policies,
+  when the data or the WAL disk of the primary is full,
+- unschedules TimescaleDB compression and columnstore policies, when the WAL disk of the primary is
+  full, or when its data disk is full and has less than 50 GB free. On a large disk compression
+  goes on: it needs room for one chunk and then frees much more.
 
-It records what it paused in `/app/pgforge-agent/data/diskguard-state.json` and turns exactly
-those jobs back on when every filesystem is below 85%. **It never deletes a file.**
+It keeps the list of what it paused in the `postgres` database, so the list follows the primary,
+and turns exactly those jobs back on when the disk is below 85%. **It never deletes a file.**
 
 ## Impact
 
-Compression and reports wait, so chunks stay uncompressed longer. The disk itself is still
+The paused jobs wait. The disk itself is still
 filling: the guard buys time, it does not fix the cause.
 
 ## Fix, in this order

@@ -198,6 +198,48 @@ func (s *Server) signalSession(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"node": node, "result": res})
 }
 
+// freeWALReserve removes the WAL reserve of one database server, so that
+// PostgreSQL on a full WAL disk can start. It works while the server is down
+// and while another operation runs.
+func (s *Server) freeWALReserve(w http.ResponseWriter, r *http.Request) {
+	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	if reason == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		return
+	}
+	if r.URL.Query().Get("node") == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("node is required"))
+		return
+	}
+	c, conn, node, err := s.activityTarget(r)
+	if err != nil {
+		s.writeActivityErr(w, err)
+		return
+	}
+	n, ok := conn.Nodes[node].(interface {
+		FreeWALReserve(ctx context.Context) (int64, error)
+	})
+	if !ok {
+		writeErr(w, http.StatusNotImplemented, fmt.Errorf("the agent on %s has no WAL reserve; upgrade it", node))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	freed, err := n.FreeWALReserve(ctx)
+	detail := fmt.Sprintf("node=%s freed_bytes=%d", node, freed)
+	if err != nil {
+		detail += " error=" + err.Error()
+	}
+	if aerr := s.Store.Audit(r.Context(), actor(r), "wal.free-reserve", c.Name, detail+" reason="+reason); aerr != nil {
+		s.Log.Warn("audit", "err", aerr)
+	}
+	if err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"node": node, "freed_bytes": freed})
+}
+
 // getWAL is the "why is pg_wal big?" widget of one database node.
 func (s *Server) getWAL(w http.ResponseWriter, r *http.Request) {
 	c, conn, node, err := s.activityTarget(r)
