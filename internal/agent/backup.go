@@ -211,10 +211,7 @@ func (b *Backup) saveState() {
 	raw, _ := json.MarshalIndent(b.state, "", "  ")
 	p := b.path(b.own(backupStatePath))
 	_ = os.MkdirAll(filepath.Dir(p), 0o750)
-	tmp := p + ".tmp"
-	if os.WriteFile(tmp, raw, 0o640) == nil {
-		_ = os.Rename(tmp, p)
-	}
+	_ = keepState(p, raw)
 }
 
 // Status returns the last runs and the next scheduled times.

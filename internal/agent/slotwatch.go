@@ -242,9 +242,7 @@ func (w *SlotWatch) Check(ctx context.Context, now time.Time) error {
 	raw, _ := json.Marshal(w.st)
 	p := filepath.Join(w.Root, slotWatchPath)
 	_ = os.MkdirAll(filepath.Dir(p), 0o750)
-	if os.WriteFile(p+".tmp", raw, 0o640) == nil {
-		_ = os.Rename(p+".tmp", p)
-	}
+	_ = keepState(p, raw)
 	return nil
 }
 

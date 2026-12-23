@@ -827,10 +827,7 @@ func (p *PITR) save() {
 	raw, _ := json.MarshalIndent(pitrState{Side: p.side, Restore: p.restore, SideRequest: p.sideReq, RestoreRequest: p.restoreReq}, "", "  ")
 	path := p.B.path(p.B.own(pitrStatePath))
 	_ = os.MkdirAll(filepath.Dir(path), 0o750)
-	tmp := path + ".tmp"
-	if os.WriteFile(tmp, raw, 0o640) == nil {
-		_ = os.Rename(tmp, path)
-	}
+	_ = keepState(path, raw)
 }
 
 func copyRun(r *PITRRun) *PITRRun {

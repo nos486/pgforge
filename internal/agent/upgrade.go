@@ -210,9 +210,7 @@ func (u *Upgrade) save() {
 	raw, _ := json.MarshalIndent(u.run, "", "  ")
 	path := u.B.path(u.B.own(upgradeStatePath))
 	_ = os.MkdirAll(filepath.Dir(path), 0o750)
-	if os.WriteFile(path+".tmp", raw, 0o640) == nil {
-		_ = os.Rename(path+".tmp", path)
-	}
+	_ = keepState(path, raw)
 }
 
 // Status is the node's last upgrade step (nil if none).

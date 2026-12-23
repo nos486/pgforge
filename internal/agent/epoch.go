@@ -64,12 +64,22 @@ func (g *EpochGuard) store(v int64) error {
 	if err := os.MkdirAll(filepath.Dir(g.Path), 0o700); err != nil {
 		return err
 	}
-	tmp := g.Path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	return keep(g.Path, []byte(strconv.FormatInt(v, 10)+"\n"), 0o600)
+}
+
+// keepState replaces a state file of the agent.
+func keepState(path string, raw []byte) error { return keep(path, raw, 0o640) }
+
+// keep replaces a small file. It is on the disk before it takes the place of
+// the old one: after a power cut the file would otherwise be empty, and the
+// agent would have forgotten its last backups or the upgrade it is in.
+func keep(path string, raw []byte, mode os.FileMode) error {
+	tmp := path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
 	if err != nil {
 		return err
 	}
-	if _, err := f.WriteString(strconv.FormatInt(v, 10) + "\n"); err != nil {
+	if _, err := f.Write(raw); err != nil {
 		f.Close()
 		return err
 	}
@@ -80,7 +90,7 @@ func (g *EpochGuard) store(v int64) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp, g.Path)
+	return os.Rename(tmp, path)
 }
 
 // Current returns the highest epoch seen.

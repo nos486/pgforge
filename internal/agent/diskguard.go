@@ -146,9 +146,7 @@ func (g *DiskGuard) save() {
 	raw, _ := json.MarshalIndent(g.state, "", "  ")
 	p := filepath.Join(g.Root, diskGuardStatePath)
 	_ = os.MkdirAll(filepath.Dir(p), 0o750)
-	if os.WriteFile(p+".tmp", raw, 0o640) == nil {
-		_ = os.Rename(p+".tmp", p)
-	}
+	_ = keepState(p, raw)
 }
 
 // Engaged reports whether non-essential work is paused (the backup

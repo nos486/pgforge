@@ -442,9 +442,7 @@ func (l *Logical) save() {
 	raw, _ := json.Marshal(logicalState{Run: l.run, Schedules: l.schedules})
 	p := l.B.path(l.B.own(logicalStatePath))
 	_ = os.MkdirAll(filepath.Dir(p), 0o750)
-	if os.WriteFile(p+".tmp", raw, 0o640) == nil {
-		_ = os.Rename(p+".tmp", p)
-	}
+	_ = keepState(p, raw)
 }
 
 // record keeps the outcome of a named schedule for status and metrics.
