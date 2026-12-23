@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1040,6 +1041,7 @@ func (p *PITR) runSide(ctx context.Context, run *PITRRun, req PITRSideRequest, s
 		logs, _ := x.Exec(context.Background(), "sh", "-c", containerLog, "sh", pitrContainer, "400")
 		if logs != "" {
 			step("postgres log:\n%s", logs)
+			err = withServerLog(err, logs)
 		}
 		drop()
 		return log.String(), "", err
@@ -1117,6 +1119,34 @@ func noContainer(err error) bool {
 	return err != nil && strings.Contains(strings.ToLower(err.Error()), "no such")
 }
 
+// errStopped is all that waitPromoted knows; withServerLog tells more.
+var errStopped = errors.New("PostgreSQL stopped during recovery (target not found, or WAL missing)")
+
+// withServerLog replaces the guess in errStopped by what PostgreSQL wrote before
+// it stopped, such as a port that is in use.
+func withServerLog(err error, logs string) error {
+	if !errors.Is(err, errStopped) {
+		return err
+	}
+	var why []string
+	for _, l := range strings.Split(logs, "\n") {
+		if strings.Contains(l, "LOG:  could not ") {
+			_, l, _ = strings.Cut(l, "LOG:  ")
+		} else if _, m, ok := strings.Cut(l, "FATAL:  "); ok {
+			l = m
+		} else {
+			continue
+		}
+		if l = strings.TrimSpace(l); !slices.Contains(why, l) {
+			why = append(why, l)
+		}
+	}
+	if len(why) == 0 {
+		return err
+	}
+	return fmt.Errorf("PostgreSQL stopped during recovery: %s", tail(strings.Join(why[max(0, len(why)-3):], "; "), 600))
+}
+
 // waitPromoted polls until PostgreSQL in container left recovery.
 var waitPromoted = func(ctx context.Context, x Executor, container string, psql func(string) (string, error), limit time.Duration) error {
 	deadline := time.Now().Add(limit)
@@ -1127,7 +1157,7 @@ var waitPromoted = func(ctx context.Context, x Executor, container string, psql 
 		}
 		running, err := x.Exec(ctx, "docker", "inspect", "-f", "{{.State.Running}}", container)
 		if strings.TrimSpace(running) == "false" {
-			return errors.New("PostgreSQL stopped during recovery (target not found, or WAL missing)")
+			return errStopped
 		}
 		if noContainer(err) {
 			return fmt.Errorf("the container %s is gone: somebody removed it during the recovery", container)
@@ -1314,7 +1344,7 @@ func (p *PITR) inPlace(ctx context.Context, run *PITRRun, req PITRRestoreRequest
 			step("postgres log:\n%s", logs)
 			_, _ = x.Exec(context.Background(), "docker", "stop", "-t", "600", pitrRecoverName)
 			_, _ = x.Exec(context.Background(), "docker", "rm", "-f", pitrRecoverName)
-			return log.String(), err
+			return log.String(), withServerLog(err, logs)
 		}
 		tl, _ := psql("SELECT timeline_id FROM pg_control_checkpoint()")
 		_, _ = psql("CHECKPOINT")

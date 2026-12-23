@@ -45,12 +45,16 @@ func (s *Server) strangers(ctx context.Context, c *spec.Cluster, conn *orchestra
 			own[addr(sv.IP)] = true
 		}
 	}
+	if err := s.adoptedServers(ctx, c.Name, own); err != nil {
+		return nil, err
+	}
 	noted, err := s.notedServers(ctx, c.Name)
 	if err != nil {
 		return nil, err
 	}
 	bad := map[string]*doctor.Check{}
-	var clean []string
+	var clean, nameless []string
+	var here bool // another server holds data of this very cluster
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for _, sv := range c.Servers {
@@ -59,21 +63,55 @@ func (s *Server) strangers(ctx context.Context, c *spec.Cluster, conn *orchestra
 			continue
 		}
 		wg.Go(func() {
-			ch, known := s.stranger(ctx, c, sv, conn.Nodes[sv.Name])
+			f := s.stranger(ctx, c, sv, conn.Nodes[sv.Name])
 			mu.Lock()
 			defer mu.Unlock()
-			if ch != nil {
-				bad[sv.Name] = ch
-			} else if known {
+			here = here || f.own
+			switch {
+			case f.check != nil:
+				bad[sv.Name] = f.check
+				if f.nameless {
+					nameless = append(nameless, sv.Name)
+				}
+			case f.known:
 				clean = append(clean, ip)
 			}
 		})
 	}
 	wg.Wait()
+	if run == nil && here {
+		// The cluster ran before this controller knew it. A server that kept no
+		// settings is most likely part of it, and its data may be in use.
+		for _, n := range nameless {
+			sv, _ := c.Server(n)
+			delete(bad, n)
+			clean = append(clean, addr(sv.IP))
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	return bad, s.noteServers(ctx, c, own, clean)
+}
+
+// adoptedServers adds the servers of a cluster that pgforge adopt read from
+// them. Its data is in use, and nothing was applied since then.
+func (s *Server) adoptedServers(ctx context.Context, cluster string, own map[string]bool) error {
+	v, err := s.Store.GetVersion(ctx, cluster, 1)
+	if errors.Is(err, store.ErrNotFound) || err == nil && (v.Author != "adopt" || !strings.Contains(v.Reason, "adopted from nodes:")) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	c, _, err := parseSpec(strings.NewReader(v.Spec))
+	if err != nil {
+		return err
+	}
+	for _, sv := range c.Servers {
+		own[addr(sv.IP)] = true
+	}
+	return nil
 }
 
 func (s *Server) notedServers(ctx context.Context, cluster string) (out []string, err error) {
@@ -114,13 +152,21 @@ func (s *Server) noteServers(ctx context.Context, c *spec.Cluster, own map[strin
 	return s.Store.SetState(ctx, ownServersKey(c.Name), string(b))
 }
 
-// stranger looks at one server. known is false when it does not answer.
-func (s *Server) stranger(ctx context.Context, c *spec.Cluster, sv spec.Server, node orchestrator.Node) (ch *doctor.Check, known bool) {
+// finding is what one server holds.
+type finding struct {
+	known    bool // it answered
+	own      bool // data of this very cluster
+	check    *doctor.Check
+	nameless bool // data, and no settings that say whose
+}
+
+// stranger looks at one server.
+func (s *Server) stranger(ctx context.Context, c *spec.Cluster, sv spec.Server, node orchestrator.Node) finding {
 	n, ok := node.(interface {
 		Hashes(ctx context.Context, paths []string) (map[string]string, error)
 	})
 	if !ok {
-		return nil, false
+		return finding{}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -128,7 +174,7 @@ func (s *Server) stranger(ctx context.Context, c *spec.Cluster, sv spec.Server, 
 	if sv.Has(spec.RoleDB) {
 		h, err := n.Hashes(ctx, []string{pgVersionFile})
 		if err != nil {
-			return nil, false
+			return finding{}
 		}
 		if h[pgVersionFile] != "" {
 			roles = append(roles, spec.RoleDB)
@@ -138,14 +184,14 @@ func (s *Server) stranger(ctx context.Context, c *spec.Cluster, sv spec.Server, 
 		// Every agent version can say that this is a directory: with an error.
 		_, err := n.Hashes(ctx, []string{etcdMemberDir})
 		if err != nil && !strings.Contains(err.Error(), "is a directory") {
-			return nil, false
+			return finding{}
 		}
 		if err != nil {
 			roles = append(roles, spec.RoleEtcd)
 		}
 	}
 	if len(roles) == 0 {
-		return nil, true
+		return finding{known: true}
 	}
 	var states []agent.ControllerState
 	if v, ok := node.(interface {
@@ -153,7 +199,7 @@ func (s *Server) stranger(ctx context.Context, c *spec.Cluster, sv spec.Server, 
 	}); ok {
 		var err error
 		if states, err = v.ControllerStates(ctx); err != nil {
-			return nil, false
+			return finding{}
 		}
 	}
 	var names, removed []string
@@ -164,7 +210,7 @@ func (s *Server) stranger(ctx context.Context, c *spec.Cluster, sv spec.Server, 
 		}
 		switch s.whose(ctx, c, st, sv.IP) {
 		case ownData:
-			return nil, true
+			return finding{known: true, own: true}
 		case removedData:
 			removed = append(removed, st.Cluster)
 		}
@@ -172,7 +218,8 @@ func (s *Server) stranger(ctx context.Context, c *spec.Cluster, sv spec.Server, 
 	}
 	slices.Sort(names)
 	slices.Sort(removed)
-	return leftoverCheck(roles, slices.Compact(names), slices.Compact(removed), sv.Has(spec.RoleController)), true
+	return finding{known: true, nameless: len(names) == 0,
+		check: leftoverCheck(roles, slices.Compact(names), slices.Compact(removed), sv.Has(spec.RoleController))}
 }
 
 // lastWith is the newest state in which the server has the role: the data of

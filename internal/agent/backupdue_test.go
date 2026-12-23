@@ -141,6 +141,10 @@ func TestMakeUpLeavesRepo2ToTheRunningBackup(t *testing.T) {
 	if !b.makeUp(j, day(14, 1, 3)) {
 		t.Fatal("repo2 is owed a backup")
 	}
+	b.mu.Lock()
+	b.running = ""
+	b.mu.Unlock()
+	waitIdle(t, b)
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }

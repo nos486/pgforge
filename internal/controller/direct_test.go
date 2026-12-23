@@ -176,9 +176,9 @@ func TestDirectRepo2(t *testing.T) {
 	}
 	writer = nil
 
-	// A restore whose last backup failed waits for a person; the cluster runs.
+	// A restore that failed after the primary ran waits for a person; the cluster runs.
 	w.calls = nil
-	if err := s.putInPlace(t.Context(), &inPlaceRun{PITRRequest: PITRRequest{Cluster: "main"}, Phase: inPlaceBackup, Error: "full failed", By: "alice"}); err != nil {
+	if err := s.putInPlace(t.Context(), &inPlaceRun{PITRRequest: PITRRequest{Cluster: "main"}, Phase: inPlaceRejoin, Error: "a replica did not come back", By: "alice"}); err != nil {
 		t.Fatal(err)
 	}
 	seen := map[string]*directState{}
@@ -240,5 +240,35 @@ func TestInPlaceWaitsForRepo1(t *testing.T) {
 	x.pc.conn.Nodes["pg-node1"] = db
 	if name, _, only := x.backups(t.Context(), true); name != "pg-node1" || only != 2 {
 		t.Fatalf("%s %d", name, only)
+	}
+}
+
+// lostNode starts a backup and is gone, or has forgotten it.
+type lostNode struct{ gone bool }
+
+func (n lostNode) BackupRun(context.Context, agent.BackupRequest) (*agent.BackupRun, error) {
+	return &agent.BackupRun{Started: time.Now()}, nil
+}
+
+func (n lostNode) BackupStatus(context.Context) (*agent.BackupState, error) {
+	if n.gone {
+		return nil, errors.New("no route to host")
+	}
+	return &agent.BackupState{}, nil
+}
+
+// TestLostBackupFreesTheSlot: the backup server dies during its backup. The job must
+// end, or the primary could never take a backup.
+func TestLostBackupFreesTheSlot(t *testing.T) {
+	was := backupLost
+	backupLost = 30 * time.Millisecond
+	t.Cleanup(func() { backupLost = was })
+	for _, n := range []lostNode{{true}, {false}} {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		err := runBackupAndWait(ctx, n, "repo", agent.BackupRequest{Kind: agent.KindFull}, time.Millisecond, func(orchestrator.Event) {})
+		cancel()
+		if err == nil || errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("%+v: %v", n, err)
+		}
 	}
 }

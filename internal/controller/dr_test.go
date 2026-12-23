@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,6 +31,7 @@ import (
 // drSite is one site of the fake two-site world.
 type drSite struct {
 	off      string // a server that Patroni does not have
+	history  string // newest timeline history, "" for the same as the other site
 	nodes    []string
 	leader   string
 	role     string // leader | standby_leader
@@ -178,7 +180,7 @@ func (n drNode) Position(context.Context) (*agent.Position, error) {
 	return &agent.Position{Now: time.Now(), InRecovery: true, ReceiveLSN: lsn, ReplayLSN: lsn, WALReceiver: "streaming"}, nil
 }
 func (n drNode) DRSpace(context.Context) (*agent.DRSpace, error) {
-	return &agent.DRSpace{DataBytes: 4 << 40, FreeBytes: n.w.free}, nil
+	return &agent.DRSpace{DataBytes: 4 << 40, FreeBytes: n.w.free, History: cmp.Or(n.w.site(n.name).history, "00000002.history\n1\t0/5000000")}, nil
 }
 func (n drNode) DropCopy(_ context.Context, name string) error {
 	n.w.log("drop " + n.name + " " + name)
@@ -598,6 +600,22 @@ func TestFailbackRewindAndSpace(t *testing.T) {
 	}
 	if c, _, _ := s.loadDRSpec(ctx, "main"); !c.IsStandbyCluster() {
 		t.Fatal("not stored")
+	}
+}
+
+// The old primary site elected a leader when it came back, and that took the
+// number of the timeline the DR site was promoted to.
+func TestRewindRefusesTheSameTimeline(t *testing.T) {
+	s, w, _ := drServer(t)
+	ctx := context.Background()
+	sc, err := s.siteContext(ctx, "dr", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.sites["10.30."].history = "00000002.history\n1\t0/6000000"
+	_, err = s.rebuildSite(ctx, sc, rebuildHow{Rewind: true, Discard: true}, func(string, string, orchestrator.Status, string, ...any) {})
+	if err == nil || !strings.Contains(err.Error(), "timeline 2 ") || slices.ContainsFunc(w.calls, func(c string) bool { return !strings.HasPrefix(c, "stop ") }) {
+		t.Fatalf("%v %v", err, w.calls)
 	}
 }
 

@@ -344,6 +344,10 @@ function lbOpenRestore(s, b) {
   overBox.append(over, " Also replace tables that views or foreign keys use. Their current rows are not kept, and nobody can read or change these tables while their rows are replaced.");
   const overLabel = el("span");
   g.append(overLabel, overBox);
+  const slow = el("input"); slow.type = "checkbox";
+  const slowBox = el("label");
+  slowBox.append(slow, " Go on even if applications have to wait. Needed only when the link to the synchronous replica is slow: the job measures it first, and stops with the expected wait before anything is restored.");
+  g.append(el("span"), slowBox);
   const confirm = el("input"); confirm.placeholder = cluster.name; confirm.autocomplete = "off";
   const confirmLabel = el("label", "Type the cluster name to confirm");
   g.append(confirmLabel, confirm);
@@ -371,6 +375,7 @@ function lbOpenRestore(s, b) {
         if (t.length < picks.length) body.tables = t;
       }
       if (mode.value === "replace") { body.confirm = confirm.value.trim(); if (table && over.checked) body.overwrite = true; }
+      if (slow.checked) body.slow_ok = true;
       const r = await api("POST", base("/logical/" + encodeURIComponent(s.server) + "/" + b.id + "/restore"), body, { "X-PGForge-Reason": reason() });
       followJob(r.job);
       box.replaceChildren();

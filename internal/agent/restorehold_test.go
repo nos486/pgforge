@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -62,6 +63,19 @@ func TestWaitPromotedContainerGone(t *testing.T) {
 	defer cancel()
 	x.fail = map[string]error{"docker inspect": errors.New("Cannot connect to the Docker daemon")}
 	if err := waitPromoted(ctx, x, "pgforge-recover", never, time.Hour); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+}
+
+func TestWithServerLog(t *testing.T) {
+	logs := `2026-12-23 10:00:00.000 UTC [1] LOG:  starting PostgreSQL 18.1
+2026-12-23 10:00:00.001 UTC [1] LOG:  could not bind IPv4 address "127.0.0.1": Address already in use
+2026-12-23 10:00:00.001 UTC [1] HINT:  Is another postmaster already running on port 5433?
+2026-12-23 10:00:00.002 UTC [1] FATAL:  could not create any TCP/IP sockets`
+	if got := withServerLog(errStopped, logs).Error(); !strings.Contains(got, `could not bind IPv4 address "127.0.0.1": Address already in use; could not create`) || strings.Contains(got, "WAL missing") {
+		t.Fatal(got)
+	}
+	if err := withServerLog(errStopped, "LOG:  redo starts"); !errors.Is(err, errStopped) {
 		t.Fatal(err)
 	}
 }
