@@ -77,6 +77,7 @@ the setup only and is never stored.
 
 Everything else is in [docs](docs/README.md). Good places to start:
 
+- [Step-by-step installation guide in Persian (راهنمای نصب)](docs/install-guide-fa.md)
 - [Install, update and recover](docs/offline.md)
 - [Migrate from another PostgreSQL server](docs/migration.md)
 - [Monitoring, alerts and logs](docs/monitoring.md) and the [runbooks](docs/runbooks/README.md)

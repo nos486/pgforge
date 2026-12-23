@@ -2,6 +2,7 @@
 
 **Install and keep it running**
 
+- [Step-by-step installation guide, in Persian](install-guide-fa.md)
 - [Install, update and recover](offline.md), with or without internet
 - [Bring back a lost controller](controller-recovery.md)
 - [A standby controller](controller-standby.md)
