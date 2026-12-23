@@ -18,15 +18,40 @@ import (
 // the container with the client programs is frozen: its sessions stay where
 // they are, and the server gets no new rows and no next statement.
 
+//
+// Every commit on the server waits until the synchronous replica has all WAL
+// written before it, also that of the restore, whatever synchronous_commit
+// the restore uses. Over a slow link a few seconds of loading stop the
+// applications for minutes. So with such a replica the restore runs in short
+// slices, which grow only while the replica keeps up.
+
 // brakeEvery is how often the server is asked.
 var brakeEvery = 10 * time.Second
 
-const brakeGrace = 3 * time.Second
+// brakeSync is how far the synchronous replica may be behind.
+var brakeSync int64 = 64 << 20
+
+const (
+	// brakeGrace is what a program needs to start.
+	brakeGrace = 2 * time.Second
+	// The slices between two looks with a synchronous replica.
+	brakeSlice, brakeSliceMax = 200 * time.Millisecond, 2 * time.Second
+	// brakeSyncTx is the largest transaction that nothing can hold back.
+	brakeSyncTx = 512 << 20
+)
 
 // gate holds new programs back while it is closed.
 type gate struct {
-	mu sync.Mutex
-	ch chan struct{} // nil while open
+	mu   sync.Mutex
+	ch   chan struct{} // nil while open
+	last time.Time     // when the last program started
+}
+
+// starting is how long the last program still needs to start.
+func (g *gate) starting() time.Duration {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return brakeGrace - time.Since(g.last)
 }
 
 func (g *gate) close() {
@@ -56,6 +81,9 @@ func (g *gate) wait(ctx context.Context) {
 		case <-ctx.Done():
 		}
 	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.last = time.Now()
 }
 
 // LogicalBrake are the limits of the cluster, when they are not the usual ones.
@@ -99,9 +127,11 @@ func (o *op) brake(ctx context.Context, b *LogicalBrake) (stop func(), err error
 		return nil, err
 	}
 	db := pgcopy.DB{Tool: o.tool(name), Name: "postgres"}
-	if _, err := b.wal(ctx, db); err != nil {
+	w, err := b.wal(ctx, db)
+	if err != nil {
 		return nil, fmt.Errorf("the WAL that waits on the primary cannot be read: %w", err)
 	}
+	o.syncReplica = w.SyncReplica
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -124,7 +154,7 @@ func (o *op) brake(ctx context.Context, b *LogicalBrake) (stop func(), err error
 			o.gate.close()
 			select {
 			case <-ctx.Done():
-			case <-time.After(brakeGrace):
+			case <-time.After(o.gate.starting()):
 			}
 			if err := o.l.docker(context.Background(), "pause", client).Run(); err != nil {
 				o.gate.open()
@@ -137,13 +167,14 @@ func (o *op) brake(ctx context.Context, b *LogicalBrake) (stop func(), err error
 			o.setWaiting("")
 		}()
 		var total time.Duration
-		t := time.NewTicker(brakeEvery)
-		defer t.Stop()
+		slice := brakeSlice
 		for {
 			w, err := b.wal(ctx, db)
 			why := ""
 			if err == nil { // the restore itself tells when the server is down
-				why = w.why(b.queueMax())
+				if why = w.why(b.queueMax()); why == "" && w.Sync > brakeSync {
+					why = fmt.Sprintf("the synchronous replica is %d MB behind, and every commit on this cluster waits for it", w.Sync>>20)
+				}
 			}
 			if ctx.Err() == nil && err == nil {
 				if why != "" && !held {
@@ -155,6 +186,15 @@ func (o *op) brake(ctx context.Context, b *LogicalBrake) (stop func(), err error
 				set(why != "")
 				o.setWaiting(why)
 			}
+			next := brakeEvery
+			if err == nil && w.SyncReplica {
+				if held {
+					slice = brakeSlice
+				} else {
+					slice = min(2*slice, brakeSliceMax)
+				}
+				next = min(slice, brakeEvery)
+			}
 			select {
 			case <-ctx.Done():
 				if held {
@@ -164,7 +204,7 @@ func (o *op) brake(ctx context.Context, b *LogicalBrake) (stop func(), err error
 					o.logf("waited %s for the backup repository or a replica", total.Round(time.Minute))
 				}
 				return
-			case <-t.C:
+			case <-time.After(next):
 			}
 		}
 	}()
@@ -172,6 +212,15 @@ func (o *op) brake(ctx context.Context, b *LogicalBrake) (stop func(), err error
 		cancel()
 		<-done
 	}, nil
+}
+
+// indexWorkers is how many indexes are built at once: nothing halts one that
+// runs, so with a synchronous replica the brake gets to look after each.
+func (o *op) indexWorkers(workers int) int {
+	if o.syncReplica {
+		return 1
+	}
+	return workers
 }
 
 func (o *op) setWaiting(why string) {
@@ -191,6 +240,9 @@ func (o *op) overwriteFits(ctx context.Context, b *LogicalBrake, tables []*Table
 	limit := b.queueMax() / 2
 	if w.Limit > 0 {
 		limit = min(limit, w.Limit/2)
+	}
+	if w.SyncReplica {
+		limit = min(limit, brakeSyncTx)
 	}
 	var big []string
 	var sum int64

@@ -64,6 +64,58 @@ func TestLogicalLiveBrake(t *testing.T) {
 		t.Fatalf("%s, want %s", got, want)
 	}
 
+	// A synchronous replica that stands still: commits of everybody wait for it.
+	it.q("postgres", "ALTER SYSTEM RESET max_slot_wal_keep_size;")
+	it.q("postgres", "ALTER SYSTEM SET synchronous_standby_names = 'recv';")
+	in := func(script string) {
+		t.Helper()
+		if out, err := exec.Command("docker", "exec", "-d", "-e", "PGPASSWORD=secret:pw", it.primary, "bash", "-c", "PATH=$(ls -d /usr/lib/postgresql/*/bin):$PATH; "+script).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	savedSync := brakeSync
+	brakeSync = 128 << 10
+	t.Cleanup(func() { brakeSync = savedSync })
+	in("mkdir -p /tmp/recv; exec pg_receivewal -D /tmp/recv --synchronous -d 'application_name=recv host=127.0.0.1 user=postgres sslmode=require port=" + it.port + "' 2>/tmp/recv.log")
+	time.Sleep(3 * time.Second)
+	it.q("postgres", "SELECT pg_reload_conf();")
+	time.Sleep(time.Second)
+	if got := it.q("postgres", "SELECT sync_state FROM pg_stat_replication;"); got != "sync" {
+		out, _ := exec.Command("docker", "exec", it.primary, "cat", "/tmp/recv.log").CombinedOutput()
+		t.Fatalf("sync state %q: %s", got, out)
+	}
+	slow, err := l.StartRestore(LogicalRestoreRequest{Conn: it.conn, ID: table.ID, Mode: RestoreCopy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped := false
+	for i := 0; i < 400; i++ {
+		st := l.Status(time.Now()).Run
+		if st == nil || st.Status != PITRRunning {
+			t.Fatalf("not held back: %+v", st)
+		}
+		if !stopped && strings.HasPrefix(st.Step, "load") {
+			in("pkill -STOP pg_receivewal")
+			stopped = true
+		}
+		if strings.Contains(st.Waiting, "synchronous") && paused() {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !paused() {
+		t.Fatalf("not held back for the synchronous replica: %+v", l.Status(time.Now()).Run)
+	}
+	in("pkill -CONT pg_receivewal")
+	if done := it.ok(slow, nil); done.Waiting != "" {
+		t.Fatal(done.Waiting)
+	}
+	it.q("postgres", "ALTER SYSTEM RESET synchronous_standby_names;")
+	it.q("postgres", "SELECT pg_reload_conf();")
+	in("pkill pg_receivewal")
+	it.q("postgres", "ALTER SYSTEM SET max_slot_wal_keep_size = '4MB';")
+	it.q("postgres", "SELECT pg_reload_conf();")
+
 	// The same, stopped by a person while it is held.
 	it.q("postgres", "SELECT pg_create_physical_replication_slot('slow', true);")
 	it.q("postgres", "CREATE TABLE public.filler AS SELECT repeat('x', 900) FROM generate_series(1, 4000);")
