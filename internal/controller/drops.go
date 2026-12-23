@@ -78,7 +78,7 @@ func (s *Server) waitLeaderRole(ctx context.Context, sc *siteCtx, role string, l
 	err := waitState(ctx, sc.ex, s.pitrPoll(), limit, func(cl *patroni.Cluster) bool {
 		m, ok := cl.Leader()
 		got = m
-		return ok && m.Role == role && m.Healthy()
+		return ok && m.Role == role && m.Up()
 	}, sc.c.Name+" has no healthy "+role)
 	if err != nil {
 		return got, err
@@ -115,7 +115,9 @@ func (sc *siteCtx) agentOf(name string) (drAgent, error) {
 	return ag, nil
 }
 
-// leaderRunning reports the site's leader when it is reachable.
+// leaderRunning reports the site's leader when it is reachable. A
+// standby_leader whose primary site is gone replays the archive; Patroni does
+// not call that streaming or running, and it is the one to promote.
 func (s *Server) leaderRunning(ctx context.Context, sc *siteCtx) (patroni.Member, bool) {
 	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -124,7 +126,7 @@ func (s *Server) leaderRunning(ctx context.Context, sc *siteCtx) (patroni.Member
 		return patroni.Member{}, false
 	}
 	m, ok := cl.Leader()
-	return m, ok && m.Healthy()
+	return m, ok && m.Up()
 }
 
 // reconfigure writes every database and repository server's files for the
@@ -358,10 +360,6 @@ func (s *Server) drPromote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pname := dsc.c.DR.StandbyOf.Cluster
-	if s.jobs.busy(pname) {
-		writeErr(w, http.StatusConflict, fmt.Errorf("an operation is running on %s", pname))
-		return
-	}
 	if _, ok := s.leaderRunning(ctx, dsc); !ok {
 		writeErr(w, http.StatusConflict, fmt.Errorf("%s has no healthy standby_leader to promote", name))
 		return
@@ -375,6 +373,12 @@ func (s *Server) drPromote(w http.ResponseWriter, r *http.Request) {
 	if alivePrimary && !b.FencePrimary {
 		writeErr(w, http.StatusConflict, fmt.Errorf("%s still runs a primary (%s): promoting now would give two primaries. Fence it (fence_primary) or use a planned switchover", pname, plead.Name))
 		return
+	}
+	// A job that waits for the servers of a dead site must not hold up its
+	// replacement; one on a site that works would run against the promotion.
+	slots := []string{name}
+	if alivePrimary {
+		slots = append(slots, pname)
 	}
 	var lag *DRLag
 	if alivePrimary {
@@ -401,7 +405,7 @@ func (s *Server) drPromote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	who, todo := actor(r), after()
-	s.startJobOn(w, r, []string{name, pname}, "dr-promote", name, dsc.version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+	s.startJobOn(w, r, slots, "dr-promote", name, dsc.version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		ev := evFunc(emit)
 		withEmit(dsc, emit)
 		fail := func(stage string, err error) (string, error) {
@@ -633,7 +637,7 @@ func (s *Server) rebuildSite(ctx context.Context, sc *siteCtx, ev func(string, s
 		}
 		if err := waitState(ctx, sc.ex, s.pitrPoll(), drCloneLimit, func(cl *patroni.Cluster) bool {
 			m, ok := cl.Member(sv.Name)
-			return ok && m.Healthy()
+			return ok && m.Up()
 		}, sv.Name+" did not become a healthy replica"); err != nil {
 			return fail("replica", sv.Name, err)
 		}
