@@ -173,7 +173,10 @@ func (s *Server) pitrStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := map[string]any{"repository": pc.repo.Name, "requests": s.pitr.list(pc.c.Name, s.now()), "four_eyes": s.fourEyesActive(r.Context(), pc.c.Name)}
-	if side, err := pc.repoAg.PITRSideStatus(r.Context()); err == nil {
+	if !repoAnswers(r.Context(), pc.conn.Nodes[pc.repo.Name]) {
+		out["repository_down"] = true
+		out["side_error"] = "the backup server " + pc.repo.Name + " does not answer"
+	} else if side, err := pc.repoAg.PITRSideStatus(r.Context()); err == nil {
 		out["side"] = side
 	} else {
 		out["side_error"] = err.Error()
@@ -286,7 +289,7 @@ func (s *Server) pitrCheck(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	res, err := pc.repoAg.PITRCheck(r.Context(), t)
+	res, err := pc.check(r.Context(), t)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return
@@ -323,7 +326,11 @@ func (s *Server) pitrSide(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	chk, err := pc.repoAg.PITRCheck(r.Context(), body.Target)
+	if !repoAnswers(r.Context(), pc.conn.Nodes[pc.repo.Name]) {
+		writeErr(w, http.StatusBadGateway, fmt.Errorf("a side instance runs on the backup server, and %s does not answer. Only a restore in place works without it", pc.repo.Name))
+		return
+	}
+	chk, err := pc.check(r.Context(), body.Target)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return
@@ -440,7 +447,7 @@ func (s *Server) pitrInPlaceRequest(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("%q is not a database server of this cluster", body.Node))
 		return
 	}
-	chk, err := pc.repoAg.PITRCheck(r.Context(), body.Target)
+	chk, err := pc.check(r.Context(), body.Target)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return
@@ -594,7 +601,7 @@ func waitState(ctx context.Context, ex *pgconfig.Executor, poll, limit time.Dura
 
 // runBackupAndWait starts a backup on the repository host and follows it.
 // repo is 0 for every configured repository, or 1 or 2.
-func runBackupAndWait(ctx context.Context, node orchestrator.Node, host string, req agent.BackupRequest, poll time.Duration, emit func(orchestrator.Event)) error {
+func runBackupAndWait(ctx context.Context, node backupRunner, host string, req agent.BackupRequest, poll time.Duration, emit func(orchestrator.Event)) error {
 	kind, repo := req.Kind, req.Repo
 	emit(orchestrator.Event{Stage: "backup", Node: host, Status: orchestrator.Started, Detail: kind + repoLabel(repo)})
 	run, err := node.BackupRun(ctx, req)

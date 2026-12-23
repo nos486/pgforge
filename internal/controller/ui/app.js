@@ -435,6 +435,10 @@ async function loadBackups() {
     const st = b.status;
     $("backupMsg").textContent = st.running || st.running_repo2 || st.testing ? "Running now: " + [st.running, st.running_repo2 && st.running_repo2 + " on repo2", st.testing && "restore-test"].filter(Boolean).join(" and ") : (b.info_error ? "pgbackrest info: " + b.info_error : "");
     $("backupMsg").className = b.info_error ? "warn" : "muted";
+    if (b.repository_down) {
+      $("backupMsg").textContent = "The backup server " + b.repository + " does not answer. This is what repo2 holds. Until it is back, scheduled backups go from the primary to repo2, and you can restore in place from repo2." + (b.info_error ? " " + b.info_error : "") + (st.running_repo2 ? " Running now: " + st.running_repo2 + " on repo2." : "");
+      $("backupMsg").className = "err";
+    }
     if (typeof showRepo2 === "function") showRepo2(b);
     showArchiveGap(b);
     loadBackupSpace();

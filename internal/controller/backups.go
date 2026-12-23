@@ -46,7 +46,13 @@ func (s *Server) backupStatus(w http.ResponseWriter, r *http.Request) {
 		writeStoreErr(w, err)
 		return
 	}
-	st, err := node.BackupStatus(r.Context())
+	ctx, cancel := context.WithTimeout(r.Context(), 2*repoAnswer)
+	defer cancel()
+	st, err := node.BackupStatus(ctx)
+	if err != nil && c.Backup.Repo2.Enabled() {
+		s.backupStatusDirect(w, r, c, repo.Name, err)
+		return
+	}
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return
@@ -57,6 +63,32 @@ func (s *Server) backupStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	if info, err := node.BackupInfo(r.Context()); err == nil {
 		out["info"] = json.RawMessage(info)
+	} else {
+		out["info_error"] = err.Error()
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// backupStatusDirect is backupStatus while the backup server is down: what the
+// second repository holds, and the backups the primary took itself.
+func (s *Server) backupStatusDirect(w http.ResponseWriter, r *http.Request, c *spec.Cluster, repo string, down error) {
+	conn, err := s.Connect(c)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	out := map[string]any{"repository": repo, "repository_down": down.Error(), "status": &agent.BackupState{Last: map[string]*agent.BackupRun{}}}
+	if r2 := s.repo2Summary(r.Context(), c); r2 != nil {
+		out["repo2"] = r2
+	}
+	if name, n, err := s.directPrimary(r.Context(), c, conn, repo); err == nil {
+		if st, err := n.BackupStatus(r.Context()); err == nil {
+			out["status"], out["from"] = st, name
+		}
+	}
+	info, _, err := directCheck(r.Context(), c, conn, func(ctx context.Context, ag directAgent) (json.RawMessage, error) { return ag.DirectInfo(ctx) })
+	if err == nil {
+		out["info"] = info
 	} else {
 		out["info_error"] = err.Error()
 	}
@@ -128,8 +160,21 @@ func (s *Server) backupRun(w http.ResponseWriter, r *http.Request) {
 	case agent.KindRestoreTest:
 		slot += "/restore-test"
 	}
+	runner, name := backupRunner(node), host.Name
+	if slot == c.Name+"/backup" && repo != 1 && c.Backup.Repo2.Enabled() && !repoAnswers(r.Context(), node) {
+		conn, err := s.Connect(c)
+		if err == nil {
+			name, runner, err = s.directPrimary(r.Context(), c, conn, host.Name)
+		}
+		if err != nil {
+			writeErr(w, http.StatusBadGateway, fmt.Errorf("the backup server %s does not answer, and the primary cannot back up to repo2 itself: %w", host.Name, err))
+			return
+		}
+		repo = 2
+		reason += " (from " + name + " to repo2: the backup server " + host.Name + " does not answer)"
+	}
 	s.startJobIn(w, r, slot, "backup", c.Name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
-		return "", runBackupAndWait(ctx, node, host.Name, agent.BackupRequest{Kind: kind, Repo: repo, Mode: mode}, poll, emit)
+		return "", runBackupAndWait(ctx, runner, name, agent.BackupRequest{Kind: kind, Repo: repo, Mode: mode}, poll, emit)
 	})
 }
 

@@ -150,6 +150,9 @@ async function loadPITRState() {
   try {
     const st = await api("GET", base("/pitr"));
     const reqs = st.requests || [];
+    if (st.repository_down && !$("pitrRepoLabel").hidden && $("pitrRepo").value === "1") {
+      pitrMsg("The backup server " + st.repository + " does not answer. Choose repo2 to restore in place without it.", "err");
+    }
     $("pitrPoints").replaceChildren(...Object.entries(st.restore_points || {}).sort((a, b) => b[1].localeCompare(a[1])).map(([n, at]) => {
       const o = el("option", new Date(at).toLocaleString());
       o.value = n;
