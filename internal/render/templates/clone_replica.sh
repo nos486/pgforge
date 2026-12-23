@@ -44,6 +44,14 @@ note() {
 }
 trap 'rm -f "$NOTE" "$out" "$NOTE.err"' EXIT
 
+# source_answers reports whether a server answers that could give a base backup.
+source_answers() {
+  for s in {{ range $i, $h := .CloneSources }}{{ if $i }} {{ end }}{{ $h }}{{ end }}; do
+    ! /usr/lib/postgresql/$MAJOR/bin/pg_isready -q -t 10 -h "${s%:*}" -p "${s##*:}" || return 0
+  done
+  return 1
+}
+
 empty() {
   find "$DATA" -mindepth 1 -delete
   rm -rf "$target"
@@ -61,12 +69,16 @@ restore)
   # on with the files that are complete. This script fails, and leaves the rest
   # to the base backup, when
   #   - the repository has no backup,
-  #   - the error is not about the link, for the third time,
+  #   - the error is not about the link, for the third time without 10 GB of
+  #     new files in between,
   #   - nothing arrived for 15 minutes, or 24 hours with a part of the database
   #     here already.
-  # With --keep-trying (a server behind a weak link, a DR site) only the first
-  # of these counts: a base backup cannot go on after a cut at all.
-  forever= fresh= again= tries=0 bad=0 good=$since
+  # With --keep-trying (a server behind a weak link, a DR site) errors do not
+  # count, and the limits are 24 hours and 7 days: a base backup cannot go on
+  # after a cut at all.
+  # A part of the database stays as long as no server answers that could give a
+  # base backup: giving up removes it.
+  forever= fresh= again= tries=0 bad=0 size=0 good=$since
   if [ "$1" = --keep-trying ]; then
     forever=1
     shift
@@ -103,14 +115,22 @@ restore)
     # A base backup would not fit either.
     ! grep -q 'No space left on device' "$out" || cut=1
     if [ -z "$cut" ]; then
+      had=$size size=$(du -sk "$DATA" | cut -f1)
+      [ $((size - had)) -lt 10485760 ] || bad=0
       bad=$((bad + 1))
-      [ $bad -lt 3 ] || why="it failed $bad times"
-    elif [ -f "$DATA/backup.manifest" ]; then
-      [ $((now - good)) -lt 86400 ] || why="nothing arrived for 24 hours"
-    else
-      [ $((now - good)) -lt 900 ] || why="nothing arrived for 15 minutes"
     fi
-    if [ -n "$why" ] && [ -z "$forever" ]; then
+    limit=900 text="15 minutes"
+    [ -z "$forever" ] || limit=86400 text="24 hours"
+    if [ -f "$DATA/backup.manifest" ]; then
+      limit=86400 text="24 hours"
+      [ -z "$forever" ] || limit=604800 text="7 days"
+    fi
+    if [ -z "$cut" ] && [ -z "$forever" ]; then
+      [ $bad -lt 3 ] || why="it failed $bad times"
+    elif [ $((now - good)) -ge $limit ]; then
+      why="nothing arrived for $text"
+    fi
+    if [ -n "$why" ] && { [ ! -f "$DATA/backup.manifest" ] && [ -z "$forever" ] || source_answers; }; then
       echo "clone_replica.sh: gave up the restore: $why (pgBackRest error $rc)" >&2
       exit $rc
     fi

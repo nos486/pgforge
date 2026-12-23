@@ -48,6 +48,7 @@ type Backup struct {
 	loaded  bool
 
 	archiveMu sync.Mutex             // one archive check at a time
+	remoteWAL map[string]*remoteWAL  // what listWALRemote knows already
 	archive   map[int]*archiveStatus // by repository
 	failures  map[int]map[string]int // failed runs in a row, per repository and kind
 	histories map[string]string      // timeline history files, see PITR.history

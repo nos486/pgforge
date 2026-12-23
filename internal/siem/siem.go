@@ -62,6 +62,7 @@ type Store interface {
 	AuditHead(ctx context.Context) (int64, string, error)
 	AuditCursor(ctx context.Context, sink string) (int64, string, error)
 	SetAuditCursor(ctx context.Context, sink string, id int64, hash string) error
+	AuditChainAfter(ctx context.Context, id int64, hash string) (*store.AuditChain, error)
 }
 
 // SinkStatus is the export state of one sink.
@@ -252,7 +253,10 @@ func (s *Shipper) ShipOnce(ctx context.Context, k Sink) (bool, error) {
 	}
 
 	recs := make([]Record, len(entries))
-	order := store.NewAuditChain(lastHash)
+	order, err := s.Store.AuditChainAfter(ctx, lastID, lastHash)
+	if err != nil {
+		return false, s.fail(name, fmt.Errorf("read audit log: %w", err))
+	}
 	var broken int64
 	for i, e := range entries {
 		chain := "ok"

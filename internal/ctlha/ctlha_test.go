@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -358,6 +359,18 @@ func TestPromoteChecksBeforeItDemotes(t *testing.T) {
 	}
 	if r, _ := ctlha.LoadRole(dir); a.fenced || r.Role != ctlha.RoleStandby {
 		t.Fatalf("fenced %t, role %+v", a.fenced, r)
+	}
+	// An older one that restores is enough.
+	if _, err := sb.SyncOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	broken := "replica-99991231T000000Z.pgfbak"
+	if err := os.WriteFile(filepath.Join(rd, broken), []byte("half a file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := sb.Promote(ctx, ctlha.PromoteOptions{Checklist: confirmed, Reason: "x", DryRun: true})
+	if err != nil || !slices.Equal(res.Unusable, []string{broken}) || res.Archive == broken {
+		t.Fatalf("%+v %v", res, err)
 	}
 }
 

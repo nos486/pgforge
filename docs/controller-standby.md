@@ -85,7 +85,8 @@ pgforge controller promote -data /app/pgforge/data -reason "site A lost" \
    could not be demoted: at most one pull interval.
 
 Before it demotes the old controller, the command proves that the newest
-archive restores; `-dry-run` does that check too and changes nothing. Then it
+archive restores, or the newest one that does, and says which it uses;
+`-dry-run` does that check too and changes nothing. Then it
 restores the newest archive, records `controller.promote` in the audit log, and writes the new
 role and epoch. A running `pgforge serve` on the host restarts itself as the
 active controller within 15 seconds. Within 5 minutes it calls every agent,

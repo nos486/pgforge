@@ -91,7 +91,7 @@ func (s *Server) audit(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	ver, err := s.Store.VerifyAuditChain(r.Context())
+	ver, err := s.Store.AuditStatus(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return

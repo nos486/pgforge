@@ -198,6 +198,7 @@ func healthySeries() series {
 	add("pgforge_config_drift_check_errors", "", flat(0))
 	add("pgforge_config_drift_checked_timestamp_seconds", "", ago(60))
 	add("pgforge_config_last_apply_ok", "", flat(1))
+	add("pgforge_config_left_behind_since_timestamp_seconds", "", flat(0))
 	for _, k := range []string{"rw", "ro"} {
 		add("pgforge_probe_up", `service="`+k+`"`, flat(1))
 		add("pgforge_probe_duration_seconds", `service="`+k+`"`, flat(0.02))
@@ -405,6 +406,7 @@ func TestRulesIT(t *testing.T) {
 		"TsdbBgwExhausted":          set(flat(15), p("background_workers")),
 		"TsdbCaggStale":             set(flat(9000), n("pgforge_tsdb_job_since_success_seconds", "pg-node1", ts)),
 		"ConfigApplyFailed":         set(flat(0), `pgforge_config_last_apply_ok{cluster="main"}`),
+		"ServerLeftBehind":          set(ago(2*86400), `pgforge_config_left_behind_since_timestamp_seconds{cluster="main"}`),
 
 		"DrTwoPrimaries":         set(flat(1), `pgforge_dr_replaced_site_running{cluster="main"}`),
 		"DrRoleChangeUnfinished": set(flat(1), `pgforge_dr_role_change_unfinished{cluster="main"}`),

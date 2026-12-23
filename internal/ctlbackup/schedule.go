@@ -197,6 +197,9 @@ func (s *Scheduler) RunOnce(ctx context.Context, actor, reason string) (*RunResu
 	action := "controller.backup"
 	if err != nil {
 		action, detail = "controller.backup.failed", err.Error()
+		if len(res.Shipped) > 0 {
+			detail += fmt.Sprintf("; copies on other servers: %d of %d", shippedOK, len(res.Shipped))
+		}
 	}
 	if aerr := s.Store.Audit(ctx, actor, action, res.Name, detail); aerr != nil && err == nil {
 		err = aerr
@@ -219,20 +222,27 @@ func (s *Scheduler) run(ctx context.Context, res *RunResult, key *RecoveryKey) e
 		return err
 	}
 	res.Size, res.Clusters, res.Files = int64(len(sealed)), len(m.Clusters), len(m.Files)
-	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
-		return err
-	}
-	res.Path = filepath.Join(s.Dir, res.Name)
-	if err := writeFile(res.Path, sealed, 0o600); err != nil {
-		return err
-	}
-	if _, err := Prune(s.Dir, s.Keep); err != nil {
-		return err
+	// The copies on other servers do not depend on the disk of this one: when
+	// it is full or broken, they are what a new controller comes back from.
+	local := s.keepHere(res.Name, sealed)
+	if local == nil {
+		res.Path = filepath.Join(s.Dir, res.Name)
 	}
 	if s.Ship != nil {
 		res.Shipped = s.Ship(ctx, res.Name, sealed)
 	}
-	return nil
+	return local
+}
+
+func (s *Scheduler) keepHere(name string, sealed []byte) error {
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		return err
+	}
+	if err := writeFile(filepath.Join(s.Dir, name), sealed, 0o600); err != nil {
+		return fmt.Errorf("the backup is not on this server: %w", err)
+	}
+	_, err := Prune(s.Dir, s.Keep)
+	return err
 }
 
 // BackupFile is an archive in a backup directory.

@@ -642,6 +642,11 @@ func (m *Membership) preflight(ctx context.Context, ch MembershipChange) error {
 				return fail(n, "%s still holds the leader key; wait for the failover", n)
 			}
 		}
+		for _, n := range ch.Remove {
+			if err := m.lastCopy(cl, n, len(joinsDB(m.Cluster, ch))); err != nil {
+				return fail(n, "%v", err)
+			}
+		}
 		if m.dead[leader.Name] {
 			return fail(leader.Name, "%s is the leader but its agent does not answer; start the agent, or wait for the failover when the server is off", leader.Name)
 		}
@@ -1085,6 +1090,10 @@ func (m *Membership) retire(ctx context.Context, name string) error {
 			m.emit(stage, name, Failed, err.Error())
 			return err
 		}
+		if err := m.lastCopy(cl, name, 0); err != nil {
+			m.emit(stage, name, Failed, err.Error())
+			return err
+		}
 		if leader, ok := cl.Leader(); ok && leader.Name == name {
 			if err := m.switchAway(ctx, cl, base, name); err != nil {
 				return err
@@ -1105,6 +1114,33 @@ func (m *Membership) retire(ctx context.Context, name string) error {
 	}
 	m.emit(stage, name, OK, "Patroni stopped and the member left the DCS; Patroni drops its replication slot (after member_slots_ttl when set)")
 	return nil
+}
+
+// lastCopy refuses to remove a server that works when only one of the servers
+// that stay would hold the data afterwards. joining are the servers that get a
+// copy before the removal.
+func (m *Membership) lastCopy(cl *patroni.Cluster, name string, joining int) error {
+	stay := m.Cluster.With(spec.RoleDB)
+	if mem, ok := cl.Member(name); !ok || !mem.Up() || len(stay) < 2 {
+		return nil
+	}
+	n, not := joining, []string{}
+	for _, s := range stay {
+		if mem, ok := cl.Member(s.Name); ok && mem.Up() {
+			n++
+		} else {
+			not = append(not, s.Name)
+		}
+	}
+	if n >= 2 {
+		return nil
+	}
+	return fmt.Errorf("without %s only one server would hold the data: PostgreSQL does not run on %s. Bring it back first, or remove it instead", name, strings.Join(not, ", "))
+}
+
+// joinsDB are the database servers that a change adds or builds again.
+func joinsDB(c *spec.Cluster, ch MembershipChange) []string {
+	return slices.DeleteFunc(slices.Concat(ch.Add, ch.Replace), func(n string) bool { s, _ := c.Server(n); return !s.Has(spec.RoleDB) })
 }
 
 // switchAway moves the leader off name to the best replica.
@@ -1301,7 +1337,7 @@ func (m *Membership) decommission(ctx context.Context, name string) error {
 	}
 	detail := "services stopped: " + strings.Join(projects, ", ")
 	if m.Member.Wipe && s.Has(spec.RoleDB) {
-		detail += "; PostgreSQL data removed"
+		detail += "; PostgreSQL data moved aside, it is deleted in the background"
 	}
 	m.emit(stage, name, OK, detail)
 	return nil

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -200,8 +201,42 @@ func TestGitOpsPoller(t *testing.T) {
 		t.Errorf("second check: %+v", st.Plan)
 	}
 
+	// A person changes the cluster in the panel, and the controller restarts:
+	// also one of a version that did not keep what it stored.
+	mine := strings.Replace(spec, "cron.timezone: Asia/Tehran", "cron.timezone: Asia/Dubai", 1)
+	for i, forget := range []bool{false, true} {
+		if _, err := s.Store.PutCluster(ctx, "main", mine+strings.Repeat("\n", i), i+1, "ops", "panel"); err != nil {
+			t.Fatal(err)
+		}
+		if forget {
+			if err := s.Store.SetState(ctx, gitopsStoredKey, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s.gitops = gitopsState{}
+		if st, err = s.CheckGitOps(ctx); err != nil || st.Error != "" || len(st.Stored) != 0 || !slices.Equal(st.Kept, []string{"main"}) || st.Plan.Pending != 1 {
+			t.Fatalf("after a restart: %+v %v", st, err)
+		}
+	}
+	// A commit about something else does not take the change back either.
+	os.WriteFile(filepath.Join(repo, "README.md"), []byte("more"), 0o644)
+	gitCmd(t, repo, "commit", "-q", "-a", "-m", "readme")
+	if st, err = s.CheckGitOps(ctx); err != nil || len(st.Stored) != 0 || len(st.Kept) != 1 {
+		t.Fatalf("another commit: %+v %v", st, err)
+	}
+	if row, _ = s.Store.GetCluster(ctx, "main"); row.Version != 3 {
+		t.Fatalf("version %d", row.Version)
+	}
+	// One that changes its file does.
+	spec = strings.Replace(spec, "cron.timezone: Asia/Tehran", "cron.timezone: Asia/Baku", 1)
+	os.WriteFile(filepath.Join(repo, "clusters", "main.cluster.yaml"), []byte(spec), 0o644)
+	gitCmd(t, repo, "commit", "-q", "-a", "-m", "time zone")
+	if st, err = s.CheckGitOps(ctx); err != nil || len(st.Stored) != 1 || len(st.Kept) != 0 {
+		t.Fatalf("a changed file: %+v %v", st, err)
+	}
+
 	// A commit with an invalid file stores nothing.
-	os.WriteFile(filepath.Join(repo, "clusters", "main.cluster.yaml"), []byte(strings.Replace(spec, "cron.timezone: Asia/Tehran", "cron.timezone: UTC", 1)), 0o644)
+	os.WriteFile(filepath.Join(repo, "clusters", "main.cluster.yaml"), []byte(strings.Replace(spec, "cron.timezone: Asia/Baku", "cron.timezone: UTC", 1)), 0o644)
 	os.WriteFile(filepath.Join(repo, "cluster.yml"), []byte("name: [\n"), 0o644)
 	gitCmd(t, repo, "add", ".")
 	gitCmd(t, repo, "commit", "-q", "-m", "change and break")
@@ -209,7 +244,7 @@ func TestGitOpsPoller(t *testing.T) {
 	if st.Error == "" || !st.Plan.Blocked {
 		t.Errorf("blocked commit: %+v", st)
 	}
-	if row, _ := s.Store.GetCluster(ctx, "main"); row.Version != 1 {
+	if row, _ := s.Store.GetCluster(ctx, "main"); row.Version != 4 {
 		t.Errorf("a blocked commit stored version %d", row.Version)
 	}
 

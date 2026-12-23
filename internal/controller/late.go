@@ -242,12 +242,12 @@ func (s *Server) readyServers(ctx context.Context, c *spec.Cluster, conn *orches
 				if b, err := conn.Nodes[n].BackupStatus(ctx); err != nil || b.Running != "" || b.RunningRepo2 != "" || b.Testing {
 					return
 				}
-			case orchestrator.WaitCopy:
+			case orchestrator.WaitCopy, orchestrator.WaitDown, orchestrator.WaitPrimary:
 				if api == nil {
 					return
 				}
 				st, err := api.Node(ctx, fmt.Sprintf("https://%s:%d", sv.IP, c.Network.Ports.PatroniAPI))
-				if err != nil || !(patroni.Member{State: st.State}).Up() {
+				if err != nil || !(patroni.Member{State: st.State}).Up() || left.Wait == orchestrator.WaitPrimary && st.Role != "replica" {
 					return
 				}
 			}
