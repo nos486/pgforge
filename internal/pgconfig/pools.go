@@ -204,6 +204,7 @@ func (e *Executor) ReserveHostMemory(ctx context.Context) error {
 // otherwise every server is compared with what its kernel reports (a rolling
 // restart may bring in values that were stored another way).
 func (e *Executor) reserveHostMemory(ctx context.Context, changedOnly bool) error {
+	var bad []error
 	for _, s := range e.Cluster.With(spec.RoleDB) {
 		want, params, err := kernelFor(e.Cluster, s)
 		if err != nil {
@@ -253,10 +254,14 @@ func (e *Executor) reserveHostMemory(ctx context.Context, changedOnly bool) erro
 			e.emit("host-memory", s.Name, orchestrator.Skipped, detail)
 		default:
 			e.emit("host-memory", s.Name, orchestrator.Failed, detail)
-			return errors.New("huge pages on " + s.Name + ": " + detail + ". Free memory or reboot the server and try again, or set huge_pages to try on it")
+			err := errors.New("huge pages on " + s.Name + ": " + detail + ". Free memory or reboot the server and try again, or set huge_pages to try on it")
+			if changedOnly {
+				return err
+			}
+			bad = append(bad, err) // the others may have to start all the same
 		}
 	}
-	return nil
+	return errors.Join(bad...)
 }
 
 func hostMemory(k standards.Kernel) agent.HostMemoryRequest {

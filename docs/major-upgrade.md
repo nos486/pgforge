@@ -49,6 +49,10 @@ The state line names the step, and the message says what the servers do now.
 | **Roll back** | From `start` until Finalize | Starts the kept replica on the old major. Everything written since the upgrade is lost. |
 | **Drop** | Always | Forgets the upgrade and touches no server. For a cluster that you repaired by hand. |
 
+- **PostgreSQL does not start:** the job shows the reason from the log of PostgreSQL within about half
+  a minute. When at least three starts have failed for more than a minute, the step ends with that
+  reason: remove the cause and **Continue**, or **Roll back**. A start that is slow but does not fail
+  gets 30 minutes.
 - When the controller restarts, it goes on by itself. After more than an hour with stopped servers it
   waits for you, because somebody may have started them by hand. `pg_upgrade` goes on when the agent
   restarts.

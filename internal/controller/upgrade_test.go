@@ -36,6 +36,18 @@ type upgWorld struct {
 	failPGU bool
 	failOn  map[string]int    // how often a call fails
 	hook    func(call string) // runs before the call
+	starts  func(node string, looks int) *agent.StartLog
+	looks   int
+}
+
+func (n upgNode) PostgresStartLog(context.Context) (*agent.StartLog, error) {
+	n.w.mu.Lock()
+	defer n.w.mu.Unlock()
+	if n.u.starts == nil {
+		return &agent.StartLog{}, nil
+	}
+	n.u.looks++
+	return n.u.starts(n.name, n.u.looks), nil
 }
 
 // call logs a call and says whether it fails.

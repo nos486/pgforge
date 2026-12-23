@@ -34,6 +34,10 @@ func (s *Server) upgradeRoutes(mux *http.ServeMux) {
 		out, err := u.Live(r.Context(), major)
 		s.reply(w, r, "", out, err)
 	})
+	mux.HandleFunc("GET /v1/postgres/start-log", func(w http.ResponseWriter, r *http.Request) {
+		out, err := u.StartLog(r.Context())
+		s.reply(w, r, "", out, err)
+	})
 	mux.HandleFunc("POST /v1/upgrade/position", func(w http.ResponseWriter, r *http.Request) {
 		var req UpgradeRequest
 		if err := decode(r, &req); err != nil {

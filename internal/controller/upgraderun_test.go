@@ -2,7 +2,9 @@ package controller
 
 import (
 	"context"
+	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -402,3 +404,82 @@ func TestUpgradeRollbackAfterFailoverKeepsTheNewestRows(t *testing.T) {
 		t.Fatal(w.calls)
 	}
 }
+
+// failingStarts is a log that gets a new failed start at every look.
+func failingStarts(message string) func(node string, n int) *agent.StartLog {
+	return func(_ string, n int) *agent.StartLog {
+		l := &agent.StartLog{}
+		for i := range n + 4 { // four are older than this start
+			l.Failures = append(l.Failures, agent.StartFailure{At: strconv.Itoa(i), Message: message})
+		}
+		return l
+	}
+}
+
+func quickStartWatch(t *testing.T) {
+	t.Helper()
+	every, fails, limit := startLookEvery, startFailsFor, upgradeStartLimit
+	startLookEvery, startFailsFor, upgradeStartLimit = 5*time.Millisecond, 20*time.Millisecond, 20*time.Second
+	t.Cleanup(func() { startLookEvery, startFailsFor, upgradeStartLimit = every, fails, limit })
+}
+
+func TestUpgradeShowsWhyPostgresDoesNotStart(t *testing.T) {
+	w, u, s, url := upgradeServer(t)
+	rehearse(t, url, "19")
+	quickStartWatch(t)
+	const why = "FATAL: could not map anonymous shared memory"
+	u.starts = failingStarts(why)
+	u.hook = func(call string) {
+		if call == "up pg-node2" {
+			w.mu.Lock()
+			w.neverLeads = "pg-node2"
+			w.mu.Unlock()
+		}
+	}
+	began := time.Now()
+	j := upgStep(t, url, "", `{"to":19}`, 202)
+	e, _ := j["error"].(string)
+	if !strings.Contains(e, why) || !strings.Contains(e, "does not start") || time.Since(began) > 10*time.Second {
+		t.Fatalf("%s: %q", time.Since(began), e)
+	}
+	st := upgState(t, s)
+	if can := st.can(false); st.Phase != upgradeBusy || st.Step != stepStart || !can.Continue || !can.Rollback || !strings.Contains(st.Error, why) {
+		t.Fatalf("%+v", st)
+	}
+	w.mu.Lock()
+	w.neverLeads, u.starts, u.hook = "", nil, nil
+	w.mu.Unlock()
+	if j := upgStep(t, url, "/continue", "", 202); j["error"] != nil {
+		t.Fatal(j["error"])
+	}
+}
+
+// Old failures in the log, or one that passes, do not cut off a slow start.
+func TestStartWatchWaitsForASlowStart(t *testing.T) {
+	quickStartWatch(t)
+	n := 0
+	log := startLogFunc(func() (*agent.StartLog, error) {
+		n++
+		return failingStarts("FATAL: x")("", min(n, 2)), nil
+	})
+	var shown []string
+	w := watchStart(context.Background(), log, "pg-node1", startFailsFor, func(_, _ string, _ orchestrator.Status, f string, a ...any) {
+		shown = append(shown, fmt.Sprintf(f, a...))
+	})
+	for range 20 {
+		time.Sleep(startLookEvery)
+		if err := w.look(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(shown) != 1 || !strings.Contains(w.said(), "FATAL: x") {
+		t.Fatalf("%v, %s", shown, w.said())
+	}
+	if watchStart(context.Background(), okNode{}, "x", time.Second, nil).look(context.Background()) != nil {
+		t.Fatal("an older agent stops the wait")
+	}
+}
+
+type startLogFunc func() (*agent.StartLog, error)
+
+func (f startLogFunc) PostgresStartLog(context.Context) (*agent.StartLog, error) { return f() }
