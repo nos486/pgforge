@@ -406,6 +406,7 @@ func TestRulesIT(t *testing.T) {
 		"TsdbCaggStale":             set(flat(9000), n("pgforge_tsdb_job_since_success_seconds", "pg-node1", ts)),
 		"ConfigApplyFailed":         set(flat(0), `pgforge_config_last_apply_ok{cluster="main"}`),
 
+		"DrTwoPrimaries":         set(flat(1), `pgforge_dr_replaced_site_running{cluster="main"}`),
 		"MigrationStalled":       set(flat(1), `pgforge_migration_stalled{cluster="main",source="old"}`),
 		"ClusterWriteFailed":     set(flat(0), `pgforge_probe_up{cluster="main",service="rw"}`),
 		"ClusterReadFailed":      set(flat(0), `pgforge_probe_up{cluster="main",service="ro"}`),

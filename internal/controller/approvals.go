@@ -114,6 +114,7 @@ var fourEyesRules = map[string]fourEyesRule{
 	},
 	"POST /api/v1/clusters/{name}/dr/promote":    always("promote the DR site (the primary site is given up; unreceived writes are lost)"),
 	"POST /api/v1/clusters/{name}/dr/failback":   always("fail back (set aside the data and rebuild as a standby of the new primary site)"),
+	"POST /api/v1/clusters/{name}/dr/replaced":   always("stop or release the site that a DR site replaced:"),
 	"POST /api/v1/clusters/{name}/dr/rebuild":    always("rebuild the DR site from its primary site (local data is set aside)"),
 	"POST /api/v1/clusters/{name}/dr/switchover": always("switch the primary to the DR site (planned; writes stop during the switch)"),
 	"POST /api/v1/clusters/{name}/dr/drills": func(s *Server, r *http.Request, body []byte) (bool, string) {

@@ -185,6 +185,8 @@ var featureDocs = map[string]routeDoc{
 		Reason: true, Job: true, DryRun: true},
 	"POST /api/v1/clusters/{name}/dr/switchover": {Tag: "dr", Summary: "Planned switch of the primary to the DR site (four-eyes)",
 		Reason: true, Job: true, DryRun: true},
+	"POST /api/v1/clusters/{name}/dr/replaced": {Tag: "dr", Summary: "Act on an old primary site that its DR site replaced (four-eyes): stop its PostgreSQL now, or release it, so that it runs on its own",
+		Body: "`{action: stop|release, confirm}`", Reason: true},
 	"POST /api/v1/clusters/{name}/dr/failback": {Tag: "dr", Summary: "Rebuild the old primary site as a standby of the new one (four-eyes)",
 		Reason: true, Job: true, DryRun: true},
 	"POST /api/v1/clusters/{name}/dr/rebuild": {Tag: "dr", Summary: "Rebuild the DR site from its primary site (four-eyes; local data is set aside)",

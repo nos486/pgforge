@@ -94,6 +94,13 @@ func (s *Server) holdCluster(ctx context.Context, name, why string) (held []stri
 		note("scheduled "+op.Kind, s.Store.SetScheduled(ctx, op.ID, store.OpCancelled, "", why, "controller"))
 	}
 
+	if x, err := s.supersededBy(ctx, name); err != nil {
+		errs = append(errs, err)
+	} else if x != nil && !x.Held {
+		x.Held = true
+		note("stop of the replaced site", s.putSuperseded(ctx, name, x))
+	}
+
 	late, err := s.late(ctx, name)
 	if err != nil {
 		errs = append(errs, err)
