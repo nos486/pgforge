@@ -498,6 +498,11 @@ func (b *Backup) do(ctx context.Context, j *render.BackupJobSpec, kind string, r
 		} else if b.holdExpiry(ctx, j, repo, time.Now()) {
 			args = append(args, "--no-expire-auto")
 		}
+		if repo > 0 && !b.onDB {
+			// While the other repository is away, WAL comes minutes late (WALRelief),
+			// and the backup is only complete with its last segment.
+			args = append(args, "--archive-timeout=900")
+		}
 		return pgbr(append(args, "backup")...)
 	case KindRepo2Init:
 		return b.repo2Init(ctx)
