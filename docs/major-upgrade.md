@@ -64,8 +64,9 @@ The state line names the step, and the message says what the servers do now.
 
 A DR site cannot follow over a major upgrade. From the upgrade until it is copied again there is no
 working DR site. After **Finalize**, set `pg_major` and the images of the DR site to the new ones, then
-use **DR site → Rebuild**. Do not rebuild it earlier: the copy can take days, a rollback is refused while
-it runs, and a rollback would make the copy useless.
+use **DR site → Rebuild**, and **Apply** the DR site when the copy is done: until then a password that
+changes on the primary site does not reach it. Do not rebuild it earlier: the copy can take days, a
+rollback is refused while it runs, and a rollback would make the copy useless.
 
 ## Command line
 
