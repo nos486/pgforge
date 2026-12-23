@@ -93,6 +93,8 @@ func (p *PITR) SetAsideData(ctx context.Context, suffix string, now time.Time) (
 // set aside. Unlike StopPostgres it accepts data that was not shut down
 // cleanly: the servers of a lost site usually lost power.
 func (p *PITR) StopForRebuild(ctx context.Context) error {
+	ctx, cancel := whole(ctx)
+	defer cancel()
 	if _, err := p.B.X.Exec(ctx, "docker", composeArgs("postgres", "stop", "-t", "1800", "postgres")...); err != nil {
 		return err
 	}
