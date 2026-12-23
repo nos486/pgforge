@@ -178,9 +178,30 @@ func (v *verified) Close() error {
 
 // Profile reads the image underneath (not the added packages).
 func (c *Client) Profile(ctx context.Context, p *PGImage) (*extpkg.Profile, error) {
+	prof, err := extpkg.ReadProfile(c.baseReader(ctx, p))
+	if err != nil {
+		return nil, fmt.Errorf("%s:%s: %w", p.Repo, p.Tag, err)
+	}
+	prof.Image, prof.Arch = p.BaseRef(), p.Arch
+	_, _ = fmt.Sscan(p.labels["io.pgforge.pg-major"], &prof.PGMajor)
+	return prof, nil
+}
+
+// KeepTimescale makes a package of the TimescaleDB libraries of one version in
+// the image underneath, for databases that still use them with a newer image.
+func (c *Client) KeepTimescale(ctx context.Context, p *PGImage, major int, version, dir string) (*extpkg.Built, error) {
+	b, err := extpkg.KeepTimescale(c.baseReader(ctx, p), major, version, p.Arch, dir)
+	if err != nil {
+		return nil, fmt.Errorf("%s:%s: %w", p.Repo, p.Tag, err)
+	}
+	return b, nil
+}
+
+// baseReader opens the layers of the image underneath one after the other.
+func (c *Client) baseReader(ctx context.Context, p *PGImage) func() (io.ReadCloser, error) {
 	layers := p.baseLayers()
 	i := 0
-	prof, err := extpkg.ReadProfile(func() (io.ReadCloser, error) {
+	return func() (io.ReadCloser, error) {
 		if i == len(layers) {
 			return nil, io.EOF
 		}
@@ -200,13 +221,7 @@ func (c *Client) Profile(ctx context.Context, p *PGImage) (*extpkg.Profile, erro
 		}
 		h := sha256.New()
 		return &verified{Reader: io.TeeReader(resp.Body, h), body: resp.Body, h: h, digest: l.Digest}, nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("%s:%s: %w", p.Repo, p.Tag, err)
 	}
-	prof.Image, prof.Arch = p.BaseRef(), p.Arch
-	_, _ = fmt.Sscan(p.labels["io.pgforge.pg-major"], &prof.PGMajor)
-	return prof, nil
 }
 
 // Composed is an image that was put together but not stored yet.

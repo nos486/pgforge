@@ -156,8 +156,13 @@ func TestWeakNetworkAlerts(t *testing.T) {
 			t.Errorf("%s counts the weak server: %q", name, m[name])
 		}
 	}
-	if !strings.Contains(m["PgReplicationLagBytesCritical"], "node3") {
-		t.Error("a weak server far behind raises no critical alert")
+	if strings.Contains(m["PgReplicationLagBytesCritical"], "node3") {
+		t.Error("a weak server far behind raises a critical alert")
+	}
+	for _, name := range []string{"PgDown", "PatroniMemberDown", "PatroniMembersDown", "NodeDown", "PgReplicationLagSecondsCritical", "ReplicaWalMissing", "ReplicaWalLowCritical", "PgSlotLost", "WeakNodeDown", "WeakReplicaBehind"} {
+		if !strings.Contains(m[name], "node3") {
+			t.Errorf("%s makes no difference for the weak server: %q", name, m[name])
+		}
 	}
 	if !strings.HasSuffix(m["HaproxyRoPoolDegraded"], "< 1") || !strings.Contains(m["PgSlotInactive"], `slot=~"pg_node3"`) {
 		t.Errorf("%q %q", m["HaproxyRoPoolDegraded"], m["PgSlotInactive"])
@@ -179,5 +184,8 @@ func TestWeakNetworkAlerts(t *testing.T) {
 	}
 	if m["ReplicaWalMissing"] == "" || m["ReplicaWalLowCritical"] == "" {
 		t.Error("the WAL alerts are missing")
+	}
+	if strings.Contains(m["ReplicaWalMissing"]+m["PgSlotLost"], "node") {
+		t.Error("without an archive the weak replica cannot catch up, but nothing says so")
 	}
 }

@@ -467,7 +467,11 @@ func loadFirewall(ctx context.Context, n Node, backend string, seconds int) erro
 // firewall loads the ruleset on each node and confirms it over a new
 // connection; an unconfirmed node rolls itself back.
 func (r *Rollout) firewall(ctx context.Context) error {
-	return r.forEach(ctx, "firewall", r.here(r.Cluster.Servers), func(ctx context.Context, s spec.Server) (string, error) {
+	return r.firewallOn(ctx, r.here(r.Cluster.Servers))
+}
+
+func (r *Rollout) firewallOn(ctx context.Context, servers []spec.Server) error {
+	return r.forEach(ctx, "firewall", servers, func(ctx context.Context, s spec.Server) (string, error) {
 		defer lockServer(s)()
 		n, check := r.Nodes[s.Name], r.Options.BeforeFirewallConfirm
 		if check == nil {

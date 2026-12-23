@@ -2,7 +2,7 @@
 
 > A transaction has been open for a long time.
 
-**Severity:** warning · **Fires when:** a client transaction has been active for over 15 minutes · **Plan:** §11.21
+**Severity:** warning · **Fires when:** a client transaction has been active for over 15 minutes; PGForge's own table backups, migrations and conversions count only after a day · **Plan:** §11.21
 
 ## What it means
 
@@ -14,7 +14,7 @@ Tables bloat, and DDL waits behind it with everything that queues behind the DDL
 
 ## Diagnose
 
-1. Panel, Activity: sort by transaction age and check the lock tree.
+1. Panel **Activity and locks**: sort by transaction age and check the lock tree.
 
 ## Fix
 

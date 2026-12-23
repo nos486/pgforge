@@ -32,6 +32,12 @@ type PGDatabase struct {
 	ConnLimit  int           `json:"conn_limit"`
 	AllowConn  bool          `json:"allow_conn"`
 	Extensions []PGExtension `json:"extensions"`
+	// Collations are collations whose rules changed since the database was
+	// built with them (another glibc or ICU): text indexes may be wrong.
+	Collations []string `json:"collations,omitempty"`
+	// Locales are the operating system's locales the database needs: without
+	// one of them PostgreSQL refuses connections or queries.
+	Locales []string `json:"locales,omitempty"`
 }
 
 // PGExtension is an installed extension.
@@ -283,7 +289,7 @@ func ObjectSQL(op ObjectOp) (db, sql string, err error) {
 const objectsQuery = `SELECT json_build_object(
  'databases', (SELECT coalesce(json_agg(json_build_object('name', d.datname, 'owner', pg_get_userbyid(d.datdba),
     'size_bytes', CASE WHEN d.datallowconn THEN pg_database_size(d.oid) ELSE 0 END, 'conn_limit', d.datconnlimit,
-    'allow_conn', d.datallowconn) ORDER BY d.datname), '[]') FROM pg_database d WHERE NOT d.datistemplate),
+    'allow_conn', d.datallowconn, 'locales', json_build_array(d.datcollate, d.datctype)) ORDER BY d.datname), '[]') FROM pg_database d WHERE NOT d.datistemplate),
  'roles', (SELECT coalesce(json_agg(json_build_object('name', r.rolname, 'login', r.rolcanlogin, 'superuser', r.rolsuper,
     'createdb', r.rolcreatedb, 'createrole', r.rolcreaterole, 'replication', r.rolreplication, 'conn_limit', r.rolconnlimit,
     'member_of', (SELECT coalesce(json_agg(g.rolname ORDER BY g.rolname), '[]') FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid WHERE m.member = r.oid))
@@ -293,6 +299,23 @@ const objectsQuery = `SELECT json_build_object(
 const extensionsQuery = `SELECT coalesce(json_agg(json_build_object('name', e.extname, 'version', e.extversion, 'schema', n.nspname,
   'default_version', coalesce(a.default_version, '')) ORDER BY e.extname), '[]')
 FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace LEFT JOIN pg_available_extensions a ON a.name = e.extname`
+
+// collationsQuery compares the version PostgreSQL recorded with the one of the
+// library it runs with, for the database and the collations its columns use.
+const collationsQuery = `SELECT coalesce(json_agg(x.n ORDER BY x.n), '[]') FROM (
+  SELECT 'the default collation of the database (' || d.datcollversion || ' to ' || pg_database_collation_actual_version(d.oid) || ')' AS n
+    FROM pg_database d WHERE d.datname = current_database() AND d.datcollversion <> pg_database_collation_actual_version(d.oid)
+  UNION ALL
+  SELECT quote_ident(c.collname) || ' (' || c.collversion || ' to ' || pg_collation_actual_version(c.oid) || ')'
+    FROM pg_collation c WHERE c.collversion <> pg_collation_actual_version(c.oid)
+     AND EXISTS (SELECT 1 FROM pg_index i WHERE c.oid = ANY (i.indcollation::oid[]))) x`
+
+// localesQuery lists the locales of the database and of its columns' collations.
+const localesQuery = `SELECT json_agg(DISTINCT x.l) FROM (
+  SELECT unnest(ARRAY[datcollate, datctype]::text[]) AS l FROM pg_database WHERE datname = current_database()
+  UNION ALL
+  SELECT unnest(ARRAY[c.collcollate, c.collctype]::text[]) FROM pg_collation c
+   WHERE c.collprovider = 'c' AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attcollation = c.oid AND a.attrelid >= 16384)) x WHERE x.l IS NOT NULL`
 
 // Objects reads databases, roles, available extensions and the extensions
 // installed in every database that accepts connections.
@@ -311,12 +334,18 @@ func (o *Ops) Objects(ctx context.Context) (*PGObjects, error) {
 		if !d.AllowConn {
 			continue
 		}
-		out, err := o.psql(ctx, d.Name, extensionsQuery)
+		out, err := o.psqlCatalog(ctx, d.Name, extensionsQuery)
 		if err != nil {
 			return nil, fmt.Errorf("extensions of %s: %w", d.Name, err)
 		}
 		if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &d.Extensions); err != nil {
 			return nil, fmt.Errorf("extensions of %s: %w", d.Name, err)
+		}
+		if out, err := o.psqlCatalog(ctx, d.Name, collationsQuery); err == nil {
+			_ = json.Unmarshal([]byte(strings.TrimSpace(out)), &d.Collations)
+		}
+		if out, err := o.psqlCatalog(ctx, d.Name, localesQuery); err == nil {
+			_ = json.Unmarshal([]byte(strings.TrimSpace(out)), &d.Locales)
 		}
 	}
 	return &res, nil

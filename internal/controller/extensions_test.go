@@ -358,13 +358,22 @@ func TestUploadedExtensionOffline(t *testing.T) {
 // release pushes a bundle with PostgreSQL 18.9.
 func (e *extServer) release(t *testing.T) string {
 	t.Helper()
-	why := map[string]string{"X-PGForge-Reason": "18.9"}
+	inst := map[string]string{"postgresql-18": "18.9-1.pgdg13+1", "libc6": "2.41-12"}
+	return e.releaseOf(t, "18.9", exttest.ImageFiles(18, e.repo.Key, inst))
+}
+
+// releaseOf pushes a bundle with a PostgreSQL image and others.
+func (e *extServer) releaseOf(t *testing.T, version string, files map[string]string, more ...bundle.Image) string {
+	t.Helper()
+	why := map[string]string{"X-PGForge-Reason": version}
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "images"), 0o755)
-	inst := map[string]string{"postgresql-18": "18.9-1.pgdg13+1", "libc6": "2.41-12"}
-	os.WriteFile(filepath.Join(dir, "images", "pg.tar"), exttest.SaveArchive(t, "pgforge/postgres:18.9", 18, exttest.ImageFiles(18, e.repo.Key, inst)), 0o600)
-	if _, err := bundle.Seal(dir, bundle.Manifest{Name: "pgforge-bundle", Version: "test", Arch: "amd64", Components: map[string]string{"postgres": "18.9"},
-		Images: []bundle.Image{{Ref: "pgforge/postgres:18.9", File: "images/pg.tar"}}}, e.priv); err != nil {
+	os.WriteFile(filepath.Join(dir, "images", "pg.tar"), exttest.SaveArchive(t, "pgforge/postgres:"+version, 18, files), 0o600)
+	for _, im := range more {
+		os.WriteFile(filepath.Join(dir, im.File), exttest.SaveArchive(t, im.Ref, 18, map[string]string{"v": im.Ref}), 0o600)
+	}
+	if _, err := bundle.Seal(dir, bundle.Manifest{Name: "pgforge-bundle", Version: "test", Arch: "amd64", Components: map[string]string{"postgres": version},
+		Images: append([]bundle.Image{{Ref: "pgforge/postgres:" + version, File: "images/pg.tar"}}, more...)}, e.priv); err != nil {
 		t.Fatal(err)
 	}
 	file := filepath.Join(t.TempDir(), "b.tar.zst")

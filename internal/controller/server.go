@@ -360,6 +360,9 @@ func parseSpec(r io.Reader) (*spec.Cluster, string, error) {
 	dec := yaml.NewDecoder(strings.NewReader(string(b)))
 	dec.KnownFields(true)
 	if err := dec.Decode(&c); err != nil {
+		if strings.Contains(err.Error(), "not found in type") {
+			return nil, "", fmt.Errorf("spec: %w (either a typing error, or the spec comes from a newer PGForge: start that version again, or go back with its data by pgforge undo-update)", err)
+		}
 		return nil, "", fmt.Errorf("spec: %w", err)
 	}
 	c.ApplyDefaults()
@@ -520,6 +523,14 @@ func (s *Server) putCluster(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			writeAccessErr(w, err)
+			return
+		}
+	}
+	// Nobody takes their own way in away: the firewall drops SSH and this
+	// panel from every address outside the admin networks.
+	if from := operatorAddr(r); from != "" {
+		if prev, err := s.loadSpec(r.Context(), name); err == nil && inNets(from, prev.Network.AdminNets) && !inNets(from, c.Network.AdminNets) {
+			writeErr(w, http.StatusUnprocessableEntity, fmt.Errorf("you are connected from %s. This change takes that address out of the networks allowed to manage the cluster (%s), so its firewall would close this panel and SSH for you. Keep a network that holds your address, or make the change from a machine inside the networks that stay", from, strings.Join(c.Network.AdminNets, ", ")))
 			return
 		}
 	}

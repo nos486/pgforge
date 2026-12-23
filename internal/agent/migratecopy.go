@@ -85,6 +85,8 @@ type migrationRun struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 	err    error // valid once done is closed
+
+	started time.Time
 }
 
 // moved tells that a finished run only ended because this node was not the
@@ -247,7 +249,7 @@ func (o *Ops) MigrationCopyStart(r MigrationCopyRequest) error {
 	}
 	e.Init()
 	ctx, cancel := context.WithCancel(context.Background())
-	m := &migrationRun{e: e, cancel: cancel, done: make(chan struct{})}
+	m := &migrationRun{e: e, cancel: cancel, done: make(chan struct{}), started: time.Now().UTC()}
 	migrationRuns[r.Database] = m
 	go func() {
 		defer close(m.done)

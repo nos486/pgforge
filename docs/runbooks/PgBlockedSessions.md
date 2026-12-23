@@ -14,7 +14,7 @@ These clients hang, and the connection pool can fill up.
 
 ## Diagnose
 
-1. Panel, Activity: the lock tree shows the session at its root.
+1. Panel **Activity and locks**: the lock tree shows the session at its root.
 
 ## Fix
 

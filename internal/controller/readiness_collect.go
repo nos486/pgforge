@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"time"
@@ -211,7 +213,20 @@ func collectCertificates(ctx context.Context, r *readinessRun) {
 }
 
 func collectAlerts(ctx context.Context, r *readinessRun) {
-	r.ev.Alerts = readiness.From(r.s.countAlerts(ctx, r.c.Name))
+	a, err := r.s.countAlerts(ctx, r.c.Name)
+	if err == nil {
+		// Trouble of the controller (nobody gets the alerts, its disk is
+		// full) is trouble of every cluster.
+		var l []Alert
+		if l, err = r.s.alerts(ctx, ""); err == nil {
+			for _, x := range l {
+				if x.Cluster == "" && x.State == "firing" && x.Severity == "critical" {
+					a.Controller++
+				}
+			}
+		}
+	}
+	r.ev.Alerts = readiness.From(a, err)
 }
 
 // collectStored reads what the controller already knows: the last drift
@@ -289,10 +304,13 @@ func collectTuning(ctx context.Context, r *readinessRun) {
 }
 
 func collectControllerBackup(_ context.Context, r *readinessRun) {
-	b := r.s.CtlBackup
+	r.ev.ControllerBackup = readiness.From(r.s.controllerBackupState())
+}
+
+func (s *Server) controllerBackupState() (readiness.ControllerBackup, error) {
+	b := s.CtlBackup
 	if b == nil || b.Key() == nil {
-		r.ev.ControllerBackup = readiness.Got(readiness.ControllerBackup{})
-		return
+		return readiness.ControllerBackup{}, nil
 	}
 	out := readiness.ControllerBackup{Configured: true, Copies: -1}
 	if last := b.Last(); last != nil {
@@ -307,13 +325,28 @@ func collectControllerBackup(_ context.Context, r *readinessRun) {
 	// The run result is lost at a restart; the archives are not.
 	files, err := ctlbackup.List(b.Dir)
 	if err != nil {
-		r.ev.ControllerBackup = readiness.Missing[readiness.ControllerBackup](err)
-		return
+		return readiness.ControllerBackup{}, err
 	}
 	for _, f := range files {
 		if t, err := time.Parse(time.RFC3339, f.ModTime); err == nil && t.After(out.Last) {
 			out.Last = t
 		}
 	}
-	r.ev.ControllerBackup = readiness.Got(out)
+	return out, nil
+}
+
+// controllerBackupMetrics writes nothing without a recovery key: then there
+// are no backups to watch, and the readiness page says so.
+func (s *Server) controllerBackupMetrics(w io.Writer) {
+	b, err := s.controllerBackupState()
+	if err != nil || !b.Configured {
+		return
+	}
+	var at int64
+	if !b.Last.IsZero() {
+		at = b.Last.Unix()
+	}
+	fmt.Fprintf(w, "# HELP pgforge_controller_backup_timestamp_seconds Newest backup of the controller itself (0: none).\n# TYPE pgforge_controller_backup_timestamp_seconds gauge\npgforge_controller_backup_timestamp_seconds %d\n", at)
+	// Copies are unknown (-1) after a restart of the controller.
+	fmt.Fprintf(w, "# HELP pgforge_controller_backup_ok 1 if the last backup of the controller worked and another server has a copy.\n# TYPE pgforge_controller_backup_ok gauge\npgforge_controller_backup_ok %d\n", b2i(b.Error == "" && b.Copies != 0))
 }

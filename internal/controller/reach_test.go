@@ -1,13 +1,18 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/nos486/pgforge/internal/spec"
 )
@@ -102,5 +107,58 @@ func TestOperatorConfirmOnlyOnTheControllerServer(t *testing.T) {
 	check := s.operatorConfirm("192.0.2.10")
 	if err := check(context.Background(), spec.Server{Name: "db1", Roles: []spec.Role{spec.RoleDB}}); err != nil {
 		t.Fatalf("a database server waited for the browser: %v", err)
+	}
+}
+
+// A change that takes the sender's own address out of the admin networks is
+// refused; from an address that was never in them, or with a network that
+// still holds it, it is stored.
+func TestSaveRefusesTakingYourOwnWayIn(t *testing.T) {
+	ts, s := newServerWith(t)
+	body, err := os.ReadFile("../../examples/standard.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _, err := parseSpec(bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Network.AdminNets = []string{"10.20.0.0/24", "192.0.2.0/24"}
+	put := func(from string, nets []string, base int) *httptest.ResponseRecorder {
+		t.Helper()
+		c.Network.AdminNets = nets
+		text, err := yaml.Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest("PUT", "/api/v1/clusters/"+c.Name, bytes.NewReader(text))
+		req.RemoteAddr = from + ":40000"
+		req.Header.Set("Authorization", "Bearer t0ken")
+		req.Header.Set("If-Match", strconv.Itoa(base))
+		req.Header.Set("X-PGForge-Reason", "test")
+		rec := httptest.NewRecorder()
+		ts.Config.Handler.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := put("192.0.2.10", []string{"10.20.0.0/24", "192.0.2.0/24"}, 0); rec.Code != http.StatusOK && rec.Code != http.StatusCreated {
+		t.Fatalf("first version: %d %s", rec.Code, rec.Body)
+	}
+	if rec := put("192.0.2.10", []string{"10.20.0.0/24"}, 1); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "192.0.2.10") {
+		t.Fatalf("taking the sender's network out: %d %s", rec.Code, rec.Body)
+	}
+	if row, _ := s.Store.GetCluster(context.Background(), c.Name); row.Version != 1 {
+		t.Fatalf("the refused change was stored as version %d", row.Version)
+	}
+	if rec := put("192.0.2.10", []string{"10.20.0.0/24", "192.0.2.10/32"}, 1); rec.Code >= 300 {
+		t.Fatalf("narrowing to the sender's address: %d %s", rec.Code, rec.Body)
+	}
+	if rec := put("10.20.0.7", []string{"10.20.0.0/24"}, 2); rec.Code >= 300 {
+		t.Fatalf("removing another network from inside one that stays: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestSameNets(t *testing.T) {
+	if !sameNets([]string{"b", "a"}, []string{"a", "b", "a"}) || sameNets([]string{"a"}, []string{"a", "b"}) || !sameNets(nil, []string{}) {
+		t.Fatal("sameNets")
 	}
 }

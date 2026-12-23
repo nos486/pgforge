@@ -33,6 +33,15 @@ function drawConnect() {
   if (!s) return;
   const { host, note } = connHost(s);
   $("connNote").textContent = host ? note : "This cluster has no servers yet.";
+  const from = (s.network && s.network.client_nets) || [];
+  const where = $("connFrom");
+  where.replaceChildren();
+  if (host && from.length) {
+    where.append("Reachable from: " + from.join(", ") + ". From any other network the connection gets no answer. ");
+    const a = el("a", "Change the networks");
+    a.href = pageHref("c:config", "Networks");
+    where.appendChild(a);
+  }
   if (!host) return;
   const ports = (s.network && s.network.ports) || {};
   const db = $("connDB").value.trim() || "postgres";

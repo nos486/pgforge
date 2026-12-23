@@ -35,6 +35,14 @@ func (o *Ops) psql(ctx context.Context, db, q string) (string, error) {
 		"psql", "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-h", "/var/run/postgresql", "-d", psqlDB(db), "-c", q)
 }
 
+// psqlCatalog is psql for queries of the system catalogs. TimescaleDB is not
+// loaded: after a change of the image a database whose extension waits for its
+// update refuses every other query.
+func (o *Ops) psqlCatalog(ctx context.Context, db, q string) (string, error) {
+	return o.X.Exec(ctx, "docker", "exec", "-e", trustedPath+" -c timescaledb.disable_load=on", "-u", "postgres", "postgres",
+		"psql", "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-h", "/var/run/postgresql", "-d", psqlDB(db), "-c", q)
+}
+
 // psqlInput runs SQL from stdin, so password verifiers never appear in a
 // process list.
 func (o *Ops) psqlInput(ctx context.Context, db, q string) (string, error) {

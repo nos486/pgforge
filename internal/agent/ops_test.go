@@ -103,7 +103,7 @@ func TestPullRejectsBadRefs(t *testing.T) {
 	if err := o.Pull(context.Background(), PullRequest{Images: good}); err != nil {
 		t.Fatal(err)
 	}
-	if len(x.calls) != 3 {
+	if len(x.calls) != 4 { // the one with a digest is looked up first
 		t.Fatalf("got %v", x.lines())
 	}
 	x.fail = map[string]error{"docker pull --quiet pgforge/etcd": errors.New("manifest unknown")}

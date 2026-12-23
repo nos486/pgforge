@@ -220,7 +220,7 @@ func (s *Server) profile(ctx context.Context, im *registry.PGImage) (*extpkg.Pro
 	if p == nil {
 		if b, err := os.ReadFile(file); err == nil {
 			var q extpkg.Profile
-			if json.Unmarshal(b, &q) == nil && len(q.Packages) > 0 {
+			if json.Unmarshal(b, &q) == nil && len(q.Packages) > 0 && q.Versioned != nil {
 				p = &q
 			}
 		}
@@ -392,9 +392,6 @@ func (ps *packageSource) materialize(ctx context.Context, l []*extpkg.Available,
 	for _, a := range l {
 		p, ok := ps.stored[a.SHA256]
 		if !ok {
-			if ps.s.RegistryReadOnly() {
-				return nil, errors.New("the registry's garbage collection runs; try again in a few minutes")
-			}
 			emit(orchestrator.Event{Stage: "package", Status: orchestrator.Started, Detail: fmt.Sprintf("%s %s from %s", a.Name, a.Version, a.Repo.URL)})
 			file, err := ps.fetcher.Download(ctx, a, tmp)
 			if err != nil {
@@ -409,7 +406,7 @@ func (ps *packageSource) materialize(ctx context.Context, l []*extpkg.Available,
 			}
 			u, _ := url.Parse(a.Repo.URL)
 			b.Source, b.Verified, b.Codename = u.Host, true, ps.profile.Codename
-			if err := ps.s.Bundles.Registry.PutPackage(ctx, b, ps.s.now().UTC().Format(time.RFC3339)); err != nil {
+			if err := ps.s.putPackage(ctx, b); err != nil {
 				return nil, err
 			}
 			os.Remove(file)
@@ -789,15 +786,22 @@ func (x *extRun) store(ctx context.Context, next *spec.Cluster, why string) erro
 	return nil
 }
 
-// image tries, stores and rolls out another PostgreSQL image.
+// image brings another PostgreSQL image to the servers, stores the version
+// that names it and rolls it out.
 func (x *extRun) image(ctx context.Context, ref, why string) error {
 	next := cloneSpec(x.c)
 	next.Images.Postgres = ref
+	u := x.s.minorUpdate(x.c, next, x.conn, x.secrets, orchestrator.UpdateOptions{})
+	u.OnEvent = x.emit
+	if err := x.s.settle(ctx, u.Rollout, x.conn, x.emit); err != nil {
+		return fmt.Errorf("no server was changed: %w", err)
+	}
+	if err := u.Prepare(ctx); err != nil {
+		return fmt.Errorf("no server was changed: %w", err)
+	}
 	if err := x.store(ctx, next, why); err != nil {
 		return err
 	}
-	u := x.s.minorUpdate(x.c, next, x.conn, x.secrets, orchestrator.UpdateOptions{})
-	u.OnEvent = x.emit
 	rep := u.Run(ctx)
 	if rep.Primary != "" {
 		x.primary = rep.Primary
@@ -871,7 +875,7 @@ func (s *Server) extensionJob(p *ExtensionPlan, who, reason string) jobFunc {
 			}
 			im, err := p.image.Compose(append(slices.Clone(p.keep), added...))
 			if err == nil {
-				err = s.Bundles.Registry.PutComposed(ctx, im)
+				err = s.putComposed(ctx, im)
 			}
 			if err != nil {
 				return fail("image", err)
@@ -1054,6 +1058,9 @@ func (s *Server) carryPackages(ctx context.Context, p *UpdatePlan) {
 		if _, ok := prof.Packages[x.Name]; ok {
 			continue // the new image ships it
 		}
+		if x.Kept() {
+			continue // keepTimescale decides
+		}
 		if x.Codename != "" && x.Codename != prof.Codename {
 			p.check("blocker", "%s was built for Debian %s and the new image is %s; build the image with pgforge extension build and set it in the spec", x.Name, x.Codename, prof.Codename)
 		}
@@ -1079,7 +1086,7 @@ func (p *UpdatePlan) compose(on *registry.PGImage, prof *extpkg.Profile, pkgs []
 		p.check("blocker", "%v", err)
 		return
 	}
-	p.composed = im
+	p.composed, p.on = im, on
 	p.after.Images.Postgres = im.Ref()
 }
 
@@ -1172,7 +1179,7 @@ func (s *Server) keepUsedPackages(ctx context.Context, p *UpdatePlan) {
 				}
 			}
 		}
-		pkgs := slices.Clone(old.Packages)
+		pkgs := slices.DeleteFunc(slices.Clone(old.Packages), extpkg.Package.Kept) // keepTimescale decides
 		var names []string
 		for _, x := range cur.Packages {
 			if _, ok := prof.Packages[x.Name]; ok || !keep[x.Name] {
@@ -1310,7 +1317,7 @@ func (s *Server) buildExtensionImage(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return "", err
 		}
-		if err := reg.PutComposed(ctx, next); err != nil {
+		if err := s.putComposed(ctx, next); err != nil {
 			return "", err
 		}
 		_ = s.Store.Audit(ctx, who, "extension.image", next.Repo+":"+next.Tag, next.Digest+": "+reason)
@@ -1455,7 +1462,7 @@ func (s *Server) removeExtension(w http.ResponseWriter, r *http.Request) {
 		}
 		img, err := im.Compose(without(im.Packages, pkg.Name))
 		if err == nil {
-			err = s.Bundles.Registry.PutComposed(ctx, img)
+			err = s.putComposed(ctx, img)
 		}
 		if err != nil {
 			x.event(orchestrator.Failed, "image", "", "%v", err)
@@ -1528,7 +1535,7 @@ func (s *Server) listExtensions(w http.ResponseWriter, r *http.Request) {
 		i := slices.IndexFunc(c.Databases, func(x spec.Database) bool { return x.Name == d.Name })
 		for _, le := range d.Extensions {
 			u := ExtensionUsed{Database: d.Name, Version: le.Version, Declared: i >= 0 && slices.Contains(c.Databases[i].Extensions, le.Name)}
-			if le.DefaultVersion != "" && le.DefaultVersion != le.Version {
+			if newerVersion(le) {
 				u.Update = le.DefaultVersion
 			}
 			e := get(le.Name)
@@ -1700,7 +1707,7 @@ func (s *Server) importExtension(w http.ResponseWriter, r *http.Request, b *Bund
 			if err != nil {
 				break
 			}
-			if err = b.Registry.PutPackage(ctx, x, s.now().UTC().Format(time.RFC3339)); err == nil {
+			if err = s.putPackage(ctx, x); err == nil {
 				st.Packages = append(st.Packages, x.Package)
 				ids = append(ids, x.ID())
 			}

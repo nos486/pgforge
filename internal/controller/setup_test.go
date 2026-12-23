@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -365,5 +366,95 @@ func TestProposeWithAServerInAnotherNetwork(t *testing.T) {
 	far.RAMMB = 2048
 	if p, err = Propose(SetupRequest{Name: "main", Servers: append(setupServers(5), far), VIP: "10.10.0.100"}); err != nil || !slices.Contains(p.Needs, "cluster_cidr") {
 		t.Fatalf("%v %+v", err, p.Needs)
+	}
+}
+
+// "Add a cluster" with the name of a cluster that was rolled out once must
+// not store a fresh proposal over it (final review, D2).
+func TestInstallNeverReplacesAnInstalledCluster(t *testing.T) {
+	ts, s := newServerWith(t)
+	s.Connect = func(*spec.Cluster) (*orchestrator.Conn, error) { return nil, errors.New("not reached") }
+	root, err := ca.New("test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.CA = root
+	ctx := context.Background()
+	servers := setupServers(4)
+	keys := map[string]string{}
+	for _, sv := range servers {
+		keys[sv.IP] = "SHA256:x"
+	}
+	propose := func() map[string]any {
+		t.Helper()
+		body, _ := json.Marshal(SetupRequest{Name: "shop", Servers: servers, VIP: "10.10.0.100"})
+		req := httptest.NewRequest("POST", "/api/v1/setup/propose", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer t0ken")
+		rec := httptest.NewRecorder()
+		ts.Config.Handler.ServeHTTP(rec, req)
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		return out
+	}
+	install := func(yamlText string, seen *int) *httptest.ResponseRecorder {
+		body, _ := json.Marshal(installRequest{YAML: yamlText, SSH: SetupSSH{User: "root", Password: "x"}, HostKeys: keys, Seen: seen, Small: true})
+		req := httptest.NewRequest("POST", "/api/v1/setup/install", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer t0ken")
+		rec := httptest.NewRecorder()
+		ts.Config.Handler.ServeHTTP(rec, req)
+		return rec
+	}
+	p := propose()
+	if p["exists"] != nil {
+		t.Fatalf("a new name is reported as taken: %v", p)
+	}
+	text := p["yaml"].(string)
+
+	// A stored cluster that was never rolled out is an unfinished setup: the
+	// review says so, and an install that saw another version is refused.
+	if _, err := s.Store.PutCluster(ctx, "shop", text, 0, "admin", "first setup"); err != nil {
+		t.Fatal(err)
+	}
+	if p = propose(); p["exists"] != true || p["installed"] != false || p["version"] != float64(1) {
+		t.Fatalf("unfinished setup: %v %v %v", p["exists"], p["installed"], p["version"])
+	}
+	zero := 0
+	if rec := install(text+"\n# changed\n", &zero); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "changed since") {
+		t.Fatalf("install over a version the page did not see: %d %s", rec.Code, rec.Body)
+	}
+
+	// After one successful rollout the cluster is in use.
+	if err := s.Store.AddApply(ctx, store.Apply{Job: "j1", Cluster: "shop", Version: 1, Kind: "setup", Started: time.Now(), Finished: time.Now(), OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	if p = propose(); p["installed"] != true {
+		t.Fatalf("an installed cluster is not reported: %v", p["installed"])
+	}
+	one := 1
+	for _, y := range []string{text, text + "\n# changed\n"} {
+		rec := install(y, &one)
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "installed and in use") {
+			t.Fatalf("install over an installed cluster: %d %s", rec.Code, rec.Body)
+		}
+	}
+	if row, err := s.Store.GetCluster(ctx, "shop"); err != nil || row.Version != 1 || row.Spec != text {
+		t.Fatalf("the installed cluster changed: version %d, %v", row.Version, err)
+	}
+}
+
+// The application networks entered in the setup reach the description, next
+// to the servers' own network.
+func TestProposeApplicationNetworks(t *testing.T) {
+	p, err := Propose(SetupRequest{Name: "c1", Servers: setupServers(4), VIP: "10.10.0.100", ClientNets: []string{" 10.50.0.0/16", "10.50.0.0/16", "10.60.4.0/24"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"10.10.0.0/24", "10.50.0.0/16", "10.60.4.0/24"}; !slices.Equal(p.Spec.Network.ClientNets, want) {
+		t.Fatalf("client networks %v, want %v", p.Spec.Network.ClientNets, want)
+	}
+	if p, _ = Propose(SetupRequest{Name: "c1", Servers: setupServers(4), VIP: "10.10.0.100"}); !slices.Equal(p.Spec.Network.ClientNets, []string{"10.10.0.0/24"}) || !strings.Contains(strings.Join(p.Notes, " "), "gives no answer") {
+		t.Fatalf("default client networks %v, notes %v", p.Spec.Network.ClientNets, p.Notes)
 	}
 }

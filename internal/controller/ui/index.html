@@ -443,6 +443,7 @@
         <select id="connForm" aria-label="Format"><option value="uri">Connection string</option><option value="psql">psql command</option><option value="kv">Keywords</option></select>
       </div>
       <p id="connNote" class="muted"></p>
+      <p id="connFrom" class="muted"></p>
       <table id="connTable"><thead><tr><th>For</th><th>Connect with</th><th></th></tr></thead><tbody></tbody></table>
     </section>
 
@@ -681,6 +682,26 @@
         <label class="filebtn">Import template file <input id="tplImport" type="file" accept=".yaml,.yml"></label>
       </div>
       <p id="tplMsg" class="muted"></p>
+    </section>
+
+    <section data-page="c:config" data-tab="Networks" id="netBox">
+      <div class="row">
+        <h2>Networks</h2>
+        <span class="spacer"></span>
+        <button id="netCheck" title="Check the change without storing it">Check</button>
+        <button id="netSave" class="primary" data-need="config.edit" title="Store the networks as a new version; Apply version loads the firewall">Save as new version</button>
+      </div>
+      <p class="help">Who may reach this cluster. The servers' firewall answers only the networks listed here; from anywhere else a connection gets no answer at all. Write each network with its size, like 10.50.0.0/16, or one address as 10.50.3.7/32. Save, then press Apply version on the Overview page: the firewall changes at Apply.</p>
+      <div class="grid2">
+        <label for="netClient">Applications</label>
+        <textarea id="netClient" rows="2" spellcheck="false"></textarea>
+        <span></span><span class="muted">Networks whose programs connect to the database address. A new application in another network must be added here first.</span>
+        <label for="netAdmin">People who manage</label>
+        <textarea id="netAdmin" rows="2" spellcheck="false"></textarea>
+        <span></span><span class="muted">Networks that reach SSH on every server and this panel. Take a network out only from a machine in a network that stays: the panel refuses a change that would shut out the address you are using, and at Apply the new rules on the panel's server are kept only if this browser still gets through. Keep this page or the Overview open during that Apply.</span>
+      </div>
+      <p id="netCidr" class="muted"></p>
+      <ul id="netFindings" class="findings"></ul>
     </section>
 
     <section data-page="c:config" data-tab="Drift">
@@ -1351,7 +1372,7 @@
         <button id="updRefresh">Refresh</button>
       </div>
       <p class="help">Move the cluster to newer images (PostgreSQL minor versions, Patroni, PgBouncer and so on) from a signed bundle, one server at a time, with a rollback path.</p>
-      <p class="muted">The bundle this controller was installed or updated from is already listed. For another one, upload a signed bundle; the controller checks its signature and every checksum, then pushes its images to the internal registry. A rolling update pre-pulls them on every node, then updates the PGForge agents, etcd, the replicas one at a time, switches over and updates the old primary, then the load balancers. The previous images stay on the nodes for a rollback.</p>
+      <p class="muted">The bundle this controller was installed or updated from is already listed. For another one, upload a signed bundle; the controller checks its signature and every checksum, then pushes its images to the internal registry. A rolling update pre-pulls them on every node, then updates the PGForge agents, etcd, the replicas one at a time, switches over and updates the old primary, then the load balancers, and MinIO, the exporters and the logs. A slow or cut link only makes the first step longer: nothing restarts and no new version is saved before every server has its images. The update does not start while a backup, a restore or a table copy runs that it would cut. The previous images stay on the nodes for a rollback.</p>
       <div class="row">
         <input id="updFile" type="file" accept=".zst,.tar,.gz">
         <select id="updKind" title="A plain docker save archive is not signed; its images land under unverified/ until an admin trusts them">
@@ -1376,6 +1397,7 @@
       <h3>Extension updates</h3>
       <p class="muted">A separate step once every database server runs the new image. It is the point of no return: a restore point is created first, and afterwards the previous images can no longer be rolled back.</p>
       <p id="updExtMsg" class="muted"></p>
+      <ul id="updColl" class="findings"></ul>
       <table id="updExt"><thead><tr><th>Database</th><th>Extension</th><th>Installed</th><th>Available</th></tr></thead><tbody></tbody></table>
       <div class="row">
         <input id="updRP" placeholder="restore point name (optional)" size="32">
@@ -1487,6 +1509,7 @@
 <script src="replicawal.js"></script>
 <script src="replication.js"></script>
 <script src="connect.js"></script>
+<script src="networks.js"></script>
 <script src="kit.js"></script>
 <script src="storage.js"></script>
 <script src="shell.js"></script>

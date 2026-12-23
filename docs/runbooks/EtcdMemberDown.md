@@ -2,7 +2,7 @@
 
 > An etcd member does not answer.
 
-**Severity:** warning · **Fires when:** the etcd scrape target is down for 1m · **Plan:** §11.12
+**Severity:** warning · **Fires when:** the etcd scrape target is down for 1m; not for a server behind a weak network that is unreachable as a whole · **Plan:** §11.12
 
 ## What it means
 

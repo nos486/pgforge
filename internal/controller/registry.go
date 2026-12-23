@@ -33,10 +33,10 @@ import (
 
 // registryState is the controller's registry bookkeeping.
 type registryState struct {
-	gcRunning bool
-	mu        sync.Mutex
-	nodes     map[string]string // node IP -> "cluster/node", refreshed every minute
-	nodesAt   time.Time
+	gate    registryGate
+	mu      sync.Mutex
+	nodes   map[string]string // node IP -> "cluster/node", refreshed every minute
+	nodesAt time.Time
 }
 
 // Consumer is a server outside the clusters that may pull (plan §13b.1).
@@ -167,9 +167,7 @@ func inCIDRs(ip string, cidrs []string) bool {
 
 // RegistryReadOnly reports a running garbage collection.
 func (s *Server) RegistryReadOnly() bool {
-	s.registry.mu.Lock()
-	defer s.registry.mu.Unlock()
-	return s.registry.gcRunning
+	return s.registry.gate.collecting()
 }
 
 func (s *Server) regClient(w http.ResponseWriter) *registry.Client {
@@ -310,6 +308,16 @@ func (s *Server) trustImage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, fmt.Errorf("%s:%s already exists (%s); pick another tag", to, b.ToTag, d))
 		return
 	}
+	if s.RegistryReadOnly() {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("garbage collection runs"))
+		return
+	}
+	done, err := s.registry.gate.write(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusServiceUnavailable, err)
+		return
+	}
+	defer done()
 	d, err := c.Copy(r.Context(), b.Repo, b.Tag, to, b.ToTag)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
@@ -504,19 +512,12 @@ func (s *Server) registryGC(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnprocessableEntity, errors.New("no stored cluster names a controller server with an agent"))
 		return
 	}
-	s.registry.mu.Lock()
-	if s.registry.gcRunning {
-		s.registry.mu.Unlock()
-		writeErr(w, http.StatusConflict, errors.New("garbage collection already runs"))
+	done, err := s.registry.gate.collect()
+	if err != nil {
+		writeErr(w, http.StatusConflict, err)
 		return
 	}
-	s.registry.gcRunning = true
-	s.registry.mu.Unlock()
-	defer func() {
-		s.registry.mu.Lock()
-		s.registry.gcRunning = false
-		s.registry.mu.Unlock()
-	}()
+	defer done()
 	before := registryDisk(s.RegistryDataDir)
 	out, err := node.RegistryGC(r.Context())
 	after := registryDisk(s.RegistryDataDir)

@@ -14,7 +14,7 @@ Added latency for this database and user, and errors once `query_wait_timeout` i
 
 ## Diagnose
 
-1. Panel, Activity: PgBouncer pools.
+1. Panel **Activity and locks**: PgBouncer pools.
 2. Look for long transactions or locks that keep the connections busy.
 
 ## Fix

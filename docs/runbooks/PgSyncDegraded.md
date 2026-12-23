@@ -19,7 +19,7 @@ Either a silent loss of the zero-data-loss guarantee, or a write outage in stric
 
 ## Diagnose
 
-1. Panel **Status**: which replicas are streaming and their lag.
+1. Panel **Overview**: which replicas are streaming and their lag.
 2. ```sh
    docker exec postgres patronictl -c /etc/patroni/patroni.yml list
    docker exec -it postgres psql -U postgres -c "select application_name, state, sync_state, replay_lag from pg_stat_replication"

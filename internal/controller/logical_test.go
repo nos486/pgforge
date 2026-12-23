@@ -22,6 +22,7 @@ import (
 
 // logicalWorld is the state behind the fake agents.
 type logicalWorld struct {
+	free    map[string]int64 // MB
 	mu      sync.Mutex
 	runs    map[string]*agent.LogicalStatus
 	backup  agent.LogicalBackupRequest
@@ -58,12 +59,18 @@ func (n logicalNode) start(kind, id, level string) (*agent.LogicalRun, error) {
 	return &first, nil
 }
 
+func (n logicalNode) Facts(context.Context) (agent.Facts, error) {
+	n.l.mu.Lock()
+	defer n.l.mu.Unlock()
+	return agent.Facts{AppFreeMB: n.l.free[n.name]}, nil
+}
+
 func (n logicalNode) LogicalList(context.Context) ([]agent.LogicalBackupInfo, error) {
 	if n.name != "repo" {
 		return nil, nil
 	}
 	return []agent.LogicalBackupInfo{{ID: "20260101-000000-aaaaaa", Level: "table", Database: "shop", StoredBytes: 10,
-		Tables: []agent.TableInfo{{Rel: pgcopy.Rel{Schema: "public", Name: "orders"}, Rows: 5}}}}, nil
+		Tables: []agent.TableInfo{{Rel: pgcopy.Rel{Schema: "public", Name: "orders"}, Rows: 5, Size: 50 << 30}}, SourceBytes: 90 << 30}}, nil
 }
 
 func (n logicalNode) LogicalStatus(context.Context) (*agent.LogicalStatus, error) {
@@ -242,9 +249,65 @@ func TestLogicalAPI(t *testing.T) {
 	if j = waitJob(t, url, out["job"].(string)); j["error"] != nil || w.restore.ID != id || !w.restore.Overwrite || len(w.restore.Tables) != 1 {
 		t.Fatalf("%v %+v", j, w.restore)
 	}
+	if w.restore.Brake != nil {
+		t.Fatal("older agents do not know the field")
+	}
+
+	// Every database server needs room for the rows and some to spare.
+	room := func(server string, gb int64) {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.free = map[string]int64{"pg-node1": 900 << 10, server: gb << 10}
+	}
+	copyOne := `{"mode":"copy","tables":["public.orders"]}`
+	room("pg-node2", 59)
+	if out := do(422, "POST", "/"+repo+"/"+id+"/restore", copyOne); !strings.Contains(jsonText(out), "pg-node2 has 59") {
+		t.Fatal(out)
+	}
+	room("pg-node2", 61)
+	out = do(202, "POST", "/"+repo+"/"+id+"/restore", copyOne)
+	waitJob(t, url, out["job"].(string))
+	do(422, "POST", "/"+repo+"/"+id+"/restore", `{"mode":"copy"}`)
+	do(422, "POST", "/"+repo+"/"+id+"/restore", `{"mode":"replace","confirm":"main","tables":["public.orders"],"overwrite":true}`)
+	do(422, "POST", "/"+repo+"/20260101-000000-cccccc/restore", copyOne)
+
 	do(200, "DELETE", "/"+repo+"/"+id, "")
 	if w.deleted != repo+"/"+id {
 		t.Fatal(w.deleted)
+	}
+}
+
+// TestRestoreWatchSpace stops a restore that fills a disk.
+func TestRestoreWatchSpace(t *testing.T) {
+	s, w, _ := logicalServer(t)
+	row, _ := s.Store.GetCluster(t.Context(), "main")
+	c, _, _ := parseSpec(strings.NewReader(row.Spec))
+	conn, err := s.Connect(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lc := &logicalCtx{c: c, conn: conn}
+	ag := conn.Nodes["pg-node1"].(logicalAgent)
+	w.next(true, "")
+	if _, err := ag.LogicalRestore(t.Context(), agent.LogicalRestoreRequest{ID: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	w.mu.Lock()
+	w.free = map[string]int64{"pg-node1": 100 << 10, "pg-node2": 4 << 10}
+	w.mu.Unlock()
+	var said []orchestrator.Event
+	lc.watchSpace(t.Context(), ag, time.Millisecond, func(e orchestrator.Event) { said = append(said, e) })
+	st, _ := ag.LogicalStatus(t.Context())
+	if st.Run.Status != agent.PITRFailed || len(said) != 1 || !strings.Contains(said[0].Detail, "pg-node2 has 4") {
+		t.Fatalf("%+v %+v", st.Run, said)
+	}
+
+	c.Backup.PushQueueMax = "100GiB"
+	for i := range c.Servers {
+		c.Servers[i].WeakNetwork = c.Servers[i].Name == "pg-node2"
+	}
+	if b := restoreBrake(c); b == nil || b.QueueMax != 100<<30 || len(b.IgnoreSlots) != 1 || b.IgnoreSlots[0] != "pg_node2" {
+		t.Fatalf("%+v", b)
 	}
 }
 

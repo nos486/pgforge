@@ -498,18 +498,7 @@ func (m *Membership) spread(ctx context.Context, c *spec.Cluster) error {
 	if m.Options.SkipFirewall {
 		return nil
 	}
-	sub := m.on(c)
-	return sub.forEach(ctx, "firewall", servers, func(ctx context.Context, s spec.Server) (string, error) {
-		defer lockServer(s)()
-		n := m.node(s.Name)
-		if err := applyFirewall(ctx, n, c.FirewallOn(s), m.Options.FirewallConfirmSeconds); err != nil {
-			return "", err
-		}
-		if err := n.ConfirmFirewall(ctx); err != nil {
-			return "", fmt.Errorf("controller lost access after the new ruleset; it rolls back in %ds: %w", m.Options.FirewallConfirmSeconds, err)
-		}
-		return "applied and confirmed", nil
-	})
+	return m.on(c).firewallOn(ctx, servers)
 }
 
 // flushReload reloads Patroni on running members whose patroni.yml changed

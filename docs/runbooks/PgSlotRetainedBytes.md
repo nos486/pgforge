@@ -26,7 +26,7 @@ a repository it must be rebuilt. See [weak-network.md](../weak-network.md).
 
 ## Diagnose
 
-1. Panel **DR site** on the primary site's cluster: slot state, retained bytes, and on the DR
+1. Panel **Failover and DR**, tab DR site, on the primary site's cluster: slot state, retained bytes, and on the DR
    site's cluster the standby_leader's state and lag.
 2. On the primary:
    ```sh

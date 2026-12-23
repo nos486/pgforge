@@ -2,7 +2,7 @@
 
 > A transaction has been open for over an hour.
 
-**Severity:** critical · **Fires when:** a client transaction has been active for over 1 hour · **Plan:** §11.21
+**Severity:** critical · **Fires when:** a client transaction has been active for over 1 hour; PGForge's own table backups, migrations and conversions count only after a day · **Plan:** §11.21
 
 ## What it means
 
@@ -14,7 +14,7 @@ Dead rows pile up in busy tables, and the transaction id age rises.
 
 ## Diagnose
 
-1. Panel, Activity: the oldest transaction and who waits for it.
+1. Panel **Activity and locks**: the oldest transaction and who waits for it.
 
 ## Fix
 

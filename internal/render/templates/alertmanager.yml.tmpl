@@ -45,7 +45,8 @@
 {{- end -}}
 # Rendered by PGForge (plan §8 step 9) for every cluster of this controller:
 # each cluster's alerts go to its own receivers. Critical alerts repeat every
-# hour, the rest every 4 hours; NodeDown silences the alerts of the same node.
+# hour, the rest every 4 hours; NodeDown and
+# WeakNodeDown silence the other alerts of the same node.
 global:
   resolve_timeout: 5m
 route:
@@ -64,8 +65,8 @@ route:
           repeat_interval: 1h
 {{- end }}
 inhibit_rules:
-  - source_matchers: ['alertname="NodeDown"']
-    target_matchers: ['alertname!="NodeDown"']
+  - source_matchers: ['alertname=~"NodeDown|WeakNodeDown"']
+    target_matchers: ['alertname!~"NodeDown|WeakNodeDown"']
     equal: [cluster, node]
 receivers:
   - name: default

@@ -62,7 +62,14 @@ func (u *MinorUpdate) agents(ctx context.Context) error {
 			u.emit(stage, s.Name, Skipped, agent.ErrNoSelfUpdate.Error())
 			continue
 		}
+		if err := u.quiet(ctx, stage); err != nil {
+			return err
+		}
 		u.emit(stage, s.Name, Started, image)
+		if err := u.Nodes[s.Name].Pull(ctx, []string{image}); err != nil {
+			u.emit(stage, s.Name, Failed, err.Error())
+			return fmt.Errorf("agent on %s: %w", s.Name, err)
+		}
 		if _, err := applyFiles(ctx, u.Nodes[s.Name], []render.File{f}, u.Secrets); err != nil {
 			u.emit(stage, s.Name, Failed, err.Error())
 			return fmt.Errorf("agent on %s: %w", s.Name, err)
