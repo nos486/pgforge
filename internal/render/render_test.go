@@ -1,6 +1,8 @@
 package render
 
 import (
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -133,7 +135,7 @@ func TestHAProxyFallback(t *testing.T) {
 	}
 	cfg := string(find(files, "/app/haproxy/config/haproxy.cfg").Content)
 	// The VIP leaves a load balancer that has no way to the primary while the other has one.
-	for _, want := range []string{"    server lb-b 10.10.0.22:7000\n", "if { nbsrv(pg_rw) eq 0 } { nbsrv(other_lb) gt 0 }", "if { path /primary-seen } { nbsrv(pg_rw) gt 0 }"} {
+	for _, want := range []string{"    server lb-b 10.10.0.22:7000\n", "if { nbsrv(pg_rw) eq 0 } { nbsrv(primary_gone) eq 0 } { nbsrv(other_lb) gt 0 }", "if { path /primary-seen } { nbsrv(pg_rw) gt 0 }"} {
 		if !strings.Contains(cfg, want) {
 			t.Errorf("haproxy.cfg has no %q", want)
 		}
@@ -141,6 +143,43 @@ func TestHAProxyFallback(t *testing.T) {
 	for _, want := range []string{"use_backend pg_ro_primary if { nbsrv(pg_ro_replicas) eq 0 }", "listen pg_rw_direct", "bind 10.50.0.100:5434", "server pg-node3 10.10.0.13:6432"} {
 		if !strings.Contains(cfg, want) {
 			t.Errorf("haproxy.cfg missing %q", want)
+		}
+	}
+}
+
+// When the primary changes, both load balancers lose it, and each one learns
+// some seconds later that the other lost it too. Until then neither may give
+// the VIP up: keepalived would release it after three failed checks.
+func TestVIPStaysDuringAPrimaryChange(t *testing.T) {
+	seconds := func(cfg, backend, word string) int {
+		t.Helper()
+		_, rest, ok := strings.Cut(cfg, backend+"\n")
+		_, rest, found := strings.Cut(rest, "default-server ")
+		line, _, _ := strings.Cut(rest, "\n")
+		m := regexp.MustCompile(`\b` + word + ` (\d+)s?\b`).FindStringSubmatch(line)
+		if !ok || !found || m == nil {
+			t.Fatalf("%s has no %s: %s", backend, word, line)
+		}
+		n, _ := strconv.Atoi(m[1])
+		return n
+	}
+	for _, every := range []string{"1s", "2s", "5s", "10s"} {
+		c := example(t)
+		c.HAProxy.CheckInterval = every
+		s, _ := c.Server("lb-a")
+		files, err := Server(c, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg := string(find(files, "/app/haproxy/config/haproxy.cfg").Content)
+		// The longest time until a loss is seen: one interval, then the fast ones.
+		latest := func(backend string) int {
+			return seconds(cfg, backend, "inter") + (seconds(cfg, backend, "fall")-1)*seconds(cfg, backend, "fastinter")
+		}
+		known := latest("listen pg_rw") + latest("backend other_lb")
+		gone := (seconds(cfg, "backend primary_gone", "fall") - 1) * seconds(cfg, "backend primary_gone", "inter")
+		if keepalived := 2 * 2; gone+keepalived < known {
+			t.Errorf("checks every %s: the VIP can go %d s after the loss, and the other one's loss is known after %d s", every, gone+keepalived, known)
 		}
 	}
 }
