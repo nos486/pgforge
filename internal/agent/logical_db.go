@@ -396,8 +396,27 @@ func (o *op) loadDatabase(ctx context.Context, m *LogicalManifest, d pgcopy.DB, 
 	if err := restore("TimescaleDB catalog", "data", catalog.String(), 1); err != nil {
 		return 0, fmt.Errorf("TimescaleDB catalog: %w", err)
 	}
-	if err := restore("load data", "data", rows.String(), workers); err != nil {
+	var loaded []pgcopy.Rel
+	for _, x := range m.Data {
+		if !timescaleCatalog(x.Schema) && (only == nil || only[x.DumpID]) {
+			loaded = append(loaded, x.Rel)
+		}
+	}
+	quiet, err := o.holdAutovacuum(ctx, d, loaded)
+	if err != nil {
+		return 0, err
+	}
+	unthrottle := o.throttle()
+	err = restore("load data", "data", rows.String(), workers)
+	unthrottle()
+	if err != nil {
 		return 0, fmt.Errorf("data: %w", err)
+	}
+	if err := o.markLoaded(ctx, d, loaded); err != nil {
+		return 0, err
+	}
+	if err := alterEach(ctx, d, quiet, "RESET (autovacuum_enabled)"); err != nil {
+		return 0, err
 	}
 
 	// Compare before TimescaleDB's jobs can change anything.
@@ -558,6 +577,15 @@ func (o *op) restoreDatabaseLive(ctx context.Context, m *LogicalManifest, r Logi
 		}
 	}
 	if err := o.needRoles(ctx, m); err != nil {
+		return err
+	}
+	var largest DumpData
+	for _, x := range m.Data {
+		if x.Size > largest.Size && !timescaleCatalog(x.Schema) {
+			largest = x
+		}
+	}
+	if err := o.slowFits(ctx, "an index of "+largest.Rel.String(), indexWAL(largest.Size), r.SlowOK); err != nil {
 		return err
 	}
 	if err := o.openDump(ctx, m, nil, r.Workers); err != nil {

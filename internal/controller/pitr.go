@@ -616,11 +616,25 @@ func waitStart(ctx context.Context, ex *pgconfig.Executor, poll, limit time.Dura
 
 // runBackupAndWait starts a backup on the repository host and follows it.
 // repo is 0 for every configured repository, or 1 or 2.
+// A server that is lost for so long during its backup, or that knows nothing of
+// the backup any more, does not hold the slot for backups: another server has to be
+// able to take them.
+var backupLost = 30 * time.Minute
+
 func runBackupAndWait(ctx context.Context, node backupRunner, host string, req agent.BackupRequest, poll time.Duration, emit func(orchestrator.Event)) error {
 	kind, repo := req.Kind, req.Repo
 	emit(orchestrator.Event{Stage: "backup", Node: host, Status: orchestrator.Started, Detail: kind + repoLabel(repo)})
 	run, err := node.BackupRun(ctx, req)
 	if err != nil {
+		emit(orchestrator.Event{Stage: "backup", Node: host, Status: orchestrator.Failed, Detail: err.Error()})
+		return err
+	}
+	known := time.Now()
+	lost := func(why string) error {
+		if time.Since(known) < backupLost {
+			return nil
+		}
+		err := fmt.Errorf("%s backup on %s: %s for %s; look at the list of backups when it is back", kind, host, why, backupLost)
 		emit(orchestrator.Event{Stage: "backup", Node: host, Status: orchestrator.Failed, Detail: err.Error()})
 		return err
 	}
@@ -631,10 +645,14 @@ func runBackupAndWait(ctx context.Context, node backupRunner, host string, req a
 		case <-time.After(poll):
 		}
 		st, err := node.BackupStatus(ctx)
-		if err != nil {
-			continue // the repository host may be busy; keep waiting
+		if err != nil { // the server may be busy
+			if err := lost("the server does not answer"); err != nil {
+				return err
+			}
+			continue
 		}
 		if repo != 2 && st.Running == kind || repo != 1 && st.RunningRepo2 == kind || kind == agent.KindRestoreTest && st.Testing {
+			known = time.Now()
 			continue
 		}
 		// The runs of this request: repo1's (or the only one) and repo2's.
@@ -650,6 +668,9 @@ func runBackupAndWait(ctx context.Context, node backupRunner, host string, req a
 			results = append(results, result{" on repo2", st.Repo2[kind]})
 		}
 		if len(results) == 0 || results[0].run == nil || results[0].run.Started.Before(run.Started) {
+			if err := lost("its agent restarted and has no result"); err != nil {
+				return err
+			}
 			continue
 		}
 		var failed []string

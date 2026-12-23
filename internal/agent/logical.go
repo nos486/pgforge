@@ -209,6 +209,9 @@ type LogicalRestoreRequest struct {
 	// swapped, so its current rows are not kept.
 	Overwrite bool `json:"overwrite,omitempty"`
 	Workers   int  `json:"workers,omitempty"`
+	// SlowOK goes on although commits of the applications wait long for a slow
+	// synchronous replica.
+	SlowOK bool `json:"slow_ok,omitempty"`
 	// Brake holds the limits for the WAL, nil for the usual ones.
 	Brake *LogicalBrake `json:"brake,omitempty"`
 }
@@ -520,8 +523,11 @@ type op struct {
 	conn LogicalConn
 	// gate is closed while the brake holds the client container.
 	gate gate
+	// share is small while a slow link is loaded.
+	share share
 	// syncReplica: commits of the live cluster wait for a replica (brake).
 	syncReplica bool
+	rate        *SyncRate // see op.syncRate
 	// drain asks the brake to close the channel once the replica caught up.
 	// chunk is held while a chunk is compressed.
 	drain chan chan struct{}
@@ -1036,7 +1042,7 @@ func (o *op) workFile(name string, b []byte) error {
 func (o *op) tool(container string) func(context.Context, string, string, ...string) *exec.Cmd {
 	return func(ctx context.Context, db, program string, args ...string) *exec.Cmd {
 		if container == o.l.B.own(logicalContainer) {
-			o.gate.wait(ctx)
+			return o.l.docker(ctx, append([]string{"exec", "-i", "-e", "PGDATABASE=" + db, container}, o.gate.wait(ctx, program, args)...)...)
 		}
 		return o.l.docker(ctx, append([]string{"exec", "-i", "-e", "PGDATABASE=" + db, container, program}, args...)...)
 	}

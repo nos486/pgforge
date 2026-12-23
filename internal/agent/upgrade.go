@@ -766,7 +766,7 @@ func (u *Upgrade) rehearse(ctx context.Context, q UpgradeRequest, repoPath strin
 	if err := waitPromoted(ctx, x, upgradeRecover, psql, upgradeRunTimeout); err != nil {
 		logs, _ := x.Exec(context.Background(), "docker", "logs", "--tail", "30", upgradeRecover)
 		step("postgres log:\n%s", logs)
-		return log.String(), "", err
+		return log.String(), "", withServerLog(err, logs)
 	}
 	_, _ = psql("CHECKPOINT")
 	if _, err := x.Exec(ctx, "docker", "stop", "-t", "600", upgradeRecover); err != nil {

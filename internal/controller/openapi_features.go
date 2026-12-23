@@ -125,7 +125,7 @@ var featureDocs = map[string]routeDoc{
 	"POST /api/v1/clusters/{name}/logical/{server}/{id}/test": {Tag: "backups", Summary: "Repeat the restore test of a stored backup",
 		Body: "`{workers, test_limit_gb}`", In: logicalTestBody{}, Reason: true, Job: true},
 	"POST /api/v1/clusters/{name}/logical/{server}/{id}/restore": {Tag: "backups", Summary: "Restore a table or database backup next to the live data (copy) or in its place (replace: four-eyes)",
-		Body: "`{mode: copy|replace, database, tables: [\"schema.table\"], overwrite, workers, confirm}`", In: logicalRestoreBody{}, Reason: true, Job: true},
+		Body: "`{mode: copy|replace, database, tables: [\"schema.table\"], overwrite, slow_ok, workers, confirm}`", In: logicalRestoreBody{}, Reason: true, Job: true},
 	"DELETE /api/v1/clusters/{name}/logical/{server}/{id}": {Tag: "backups", Summary: "Delete a stored table or database backup (four-eyes)", Reason: true},
 
 	// Migration from another PostgreSQL server.
