@@ -153,6 +153,11 @@ func (p rotPatroni) Reload(_ context.Context, base string) error {
 // Get adds Patroni /health to the world's prober.
 func (rw *rotWorld) Get(ctx context.Context, url string) (int, []byte, error) {
 	if strings.HasSuffix(url, ":8008/health") {
+		for _, s := range rw.c.Servers {
+			if s.Name == rw.stopped && strings.Contains(url, "//"+s.IP+":") {
+				return 503, []byte(`{"state":"stopped","role":"uninitialized"}`), nil
+			}
+		}
 		return 200, nil, nil
 	}
 	return rw.world.Get(ctx, url)
@@ -290,6 +295,25 @@ func TestRotateWithoutAServerThatIsOff(t *testing.T) {
 	rw.off = map[string]bool{rw.primary: true}
 	if res := newRotation(t, rw, nodes, "pg_monitor").Run(context.Background()); !res.RolledBack || res.Err == nil || len(rw.passwords) != 0 {
 		t.Fatalf("%+v %v", res, rw.log)
+	}
+}
+
+// A server left out of an upgrade is back: its agent and Patroni answer, and
+// PostgreSQL stays stopped until the server is replaced.
+func TestRotateWithStoppedPostgreSQL(t *testing.T) {
+	rw, nodes := newRotWorld(t)
+	for _, s := range rw.c.With(spec.RoleDB) {
+		if s.Name != rw.primary {
+			rw.stopped = s.Name
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if res := newRotation(t, rw, nodes, "pg_replication").Run(ctx); res.Err != nil {
+		t.Fatalf("%v %v", res.Err, rw.log)
+	}
+	if rw.index("patroni-reload "+rw.stopped) < 0 {
+		t.Fatal(rw.log)
 	}
 }
 

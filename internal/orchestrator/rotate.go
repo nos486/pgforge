@@ -372,7 +372,10 @@ func (x *SecretRotation) patroniReload(ctx context.Context, r *Rollout, s spec.S
 	if x.Secret.Name == "patroni_rest" {
 		pw = []string{prev, value}
 	}
-	var err error
+	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	_, body, err := r.Probe.Get(pctx, r.patroniURL(s, "/health"))
+	cancel()
+	down := err == nil && slices.Contains([]string{"stopped", "start failed", "crashed"}, patroniState(body))
 	for _, p := range pw {
 		if err = x.Patroni(p).Reload(ctx, base); err == nil {
 			break
@@ -380,6 +383,12 @@ func (x *SecretRotation) patroniReload(ctx context.Context, r *Rollout, s spec.S
 	}
 	if err != nil {
 		return err
+	}
+	// PostgreSQL that did not run before does not start from a reload, for
+	// example on a server left out of an upgrade. It reads the file when it
+	// starts, and a wait would keep the server from being replaced.
+	if down {
+		return nil
 	}
 	return r.waitFor(ctx, time.Minute, r.patroniURL(s, "/health"), statusOK)
 }
