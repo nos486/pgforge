@@ -27,6 +27,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	_ "time/tzdata" // the controller image has no zone files; the setup checks zone names
 
 	"gopkg.in/yaml.v3"
 
@@ -283,6 +284,9 @@ type SetupRequest struct {
 	// from: only they and the servers' own network reach SSH and this panel
 	// once the firewall is loaded.
 	AdminNets []string `json:"admin_nets,omitempty"`
+	// Timezone is the IANA zone the backup schedules and the maintenance
+	// window are read in (default UTC), usually the browser's.
+	Timezone string `json:"timezone,omitempty"`
 	// From is the address the request came from, which must stay allowed.
 	From string `json:"-"`
 	// Shared is what other clusters already run on the controller server.
@@ -555,11 +559,21 @@ func Propose(in SetupRequest) (*Proposal, error) {
 		note("Memory settings are sized for %d GB of RAM, the smallest database server.", (tune.Nominal(minRAM)+512)/1024)
 	}
 	sizing.SetShm(c.Servers)
+	if tz := strings.TrimSpace(in.Timezone); tz != "" && tz != "Local" {
+		if _, err := time.LoadLocation(tz); err != nil {
+			return nil, fmt.Errorf("the time zone %q is not known; use a name like Europe/Berlin or Asia/Tehran, or UTC", tz)
+		}
+		c.Timezone = tz
+	}
 	c.ApplyDefaults()
 	if len(c.Maintenance.Windows) == 0 {
 		c.Maintenance.Windows = []string{spec.DefaultMaintenanceWindow}
-		note("Maintenance window: Saturdays 03:00-05:00 (%s). Certificate renewal and scheduled restarts run only then; change it on the Overview page.", c.Timezone)
 	}
+	backups := ""
+	if len(c.With(spec.RoleRepo)) > 0 {
+		backups = "the full backup starts on Sundays at 01:00 and the others daily at 01:00, the restore test runs on Wednesdays at 04:00, and "
+	}
+	note("Times are in %s: %sthe maintenance window (certificate renewal, scheduled restarts) is Saturdays 03:00-05:00. Change the time zone above if the cluster's quiet hours are in another one.", c.Timezone, backups)
 	if sh := in.Shared; sh != nil && sh.Roles[spec.RoleRepo] && slices.Contains(roles[ctl.IP], spec.RoleRepo) {
 		c.Backup.OwnInstance = true
 		for sh.BackupPorts[c.Network.Ports.PgBackRest] {

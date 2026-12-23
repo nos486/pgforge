@@ -66,6 +66,11 @@
       <input id="suAdmin" placeholder="192.168.5.0/24, 10.8.0.0/24" autocomplete="off">
       <span class="muted hint">After the install, the servers' firewall lets SSH and this panel in only from the servers' own network and from the networks listed here. Enter the network of your desk, VPN or jump host, with its size, like 192.168.5.0/24. If your address changes from day to day, as on a home or mobile line, a single address locks you out tomorrow: manage through a VPN or a jump host with a fixed address, or enter a network wide enough to hold every address you get. <span id="suFrom"></span></span>
     </div>
+    <div class="grid" id="tzBox">
+      <label for="suTZ">Time zone</label>
+      <input id="suTZ" placeholder="UTC" autocomplete="off" list="suTZs"><datalist id="suTZs"></datalist>
+      <span class="muted hint">Backups and the maintenance window run at night in this time zone. It starts as your browser's; choose the one where the cluster's quiet hours are.</span>
+    </div>
     <div class="grid" id="clientBox">
       <label for="suClient">Networks of your applications</label>
       <input id="suClient" placeholder="10.50.0.0/16, 10.60.4.0/24" autocomplete="off">
