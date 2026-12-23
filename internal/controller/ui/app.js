@@ -109,6 +109,7 @@ async function selectCluster(name, keepTyped) {
   $("clusterVer").textContent = "version " + cluster.version + ", updated " + new Date(cluster.updated_at).toLocaleString();
   $("paramHint").textContent = hint;
   forgetReads(keepTyped && same);
+  findRunningJob(cluster.name);
   await loadPage();
 }
 
@@ -163,8 +164,10 @@ async function loadStatus(again) {
       const act = el("td");
       act.appendChild(actionButton("Restart", () => run("POST", base("/members/" + encodeURIComponent(m.name) + "/restart"),
         m.role === "leader" ? "Restart the PRIMARY " + m.name + " in place? Clients see a short outage." : "Restart " + m.name + "?")));
+      // A server marked as never leading (weak network, DR copy) is not offered as the new primary.
+      const never = (((cluster.spec_json || {}).servers || []).find((x) => x.name === m.name) || {}).nofailover;
       if (m.role !== "leader") {
-        act.appendChild(actionButton("Switch over here", () => run("POST", base("/switchover?candidate=" + encodeURIComponent(m.name)), "Make " + m.name + " the primary?")));
+        if (!never) act.appendChild(actionButton("Switch over here", () => run("POST", base("/switchover?candidate=" + encodeURIComponent(m.name)), "Make " + m.name + " the primary?")));
         act.appendChild(actionButton("Reinit", () => run("POST", base("/members/" + encodeURIComponent(m.name) + "/reinit"), copy ? m.name + " is being copied already. Follow that copy?" :
           "Rebuild " + m.name + "? Its data is replaced by a new copy of the whole database. The cluster keeps working; until the copy is done " + m.name + " cannot take over.")));
       }
@@ -301,8 +304,26 @@ async function run(method, path, question, body, headers) {
     const r = await api(method, path, body, h);
     followJob(r.job);
   } catch (e) {
+    // Busy: show the operation that is in the way instead of only refusing.
+    if (e.status === 409 && e.data && e.data.job) {
+      report("Another operation is running on this cluster, so this one was not started. Its progress is shown under Jobs and versions; try again when it is done.", "err");
+      followJob(e.data.job);
+      return;
+    }
     report(e.message, "err");
   }
+}
+
+// findRunningJob picks up a job that runs on this cluster, so its progress is
+// there again after a reload and in a second tab.
+async function findRunningJob(name) {
+  if (pollTimer) return;
+  try {
+    const o = await api("GET", "/api/v1/overview?live=0");
+    const row = ((o && o.clusters) || []).find((c) => c.name === name);
+    const j = row && row.jobs && row.jobs.running;
+    if (j && j.id && !pollTimer && cluster && cluster.name === name) followJob(j.id);
+  } catch (e) { /* the overview is not needed for anything else here */ }
 }
 
 // ---- jobs ------------------------------------------------------------------
@@ -394,10 +415,12 @@ function followJob(id) {
         return;
       }
       followed = "";
+      pollTimer = null;
       jobPill(e.message, "err");
       return;
     }
     followed = "";
+    pollTimer = null; // nothing is followed any more
     try { await selectCluster(cluster.name, true); } catch (e) { report(e.message, "err"); }
     loadJobs();
   };
@@ -576,7 +599,7 @@ async function loadBackups() {
       const tr = el("tr");
       tr.appendChild(el("td", label));
       tr.appendChild(el("td", last ? new Date(last.started).toLocaleString() + " (" + last.trigger + ")" : ""));
-      const res = el("td", last ? (last.ok ? "ok" + (last.mode ? " (" + last.mode + ")" : "") : "failed: " + last.error) : "", last ? (last.ok ? "ok" : "err") : "");
+      const res = el("td", last ? (last.ok ? "ok" + (last.mode ? " (" + last.mode + ")" : "") + (last.note ? ", but " + last.note : "") : "failed: " + last.error) : "", last ? (last.ok ? "ok" : "err") : "");
       if (last && last.output) res.title = last.output;
       tr.appendChild(res);
       tr.appendChild(el("td", next ? new Date(next).toLocaleString() : ""));
@@ -605,8 +628,14 @@ async function loadBackups() {
 // what that means for a restore.
 function showArchiveGap(b) {
   const st = b.status;
-  $("backupGap").replaceChildren(...Object.entries(st.archive || {}).filter(([, a]) => a.missing > 0).map(([repo, a]) => {
-    const where = b.repo2 ? (repo === "2" ? "the second location" : "the first location, " + b.repository) : b.repository;
+  const place = (repo) => b.repo2 ? (repo === "2" ? "the second location" : "the first location, " + b.repository) : b.repository;
+  const older = Object.entries(st.archive || {}).flatMap(([repo, a]) => (a.older || []).map((h) =>
+    el("p", "On " + place(repo) + ", changes (WAL) between " + new Date(h.from).toLocaleString() + " and " + new Date(h.to).toLocaleString() +
+      " are missing. A restore to a moment in between is not possible from there; before and after it is.", "warn")));
+  const old = Object.entries(st.archive || {}).filter(([, a]) => a.checked && Date.now() - new Date(a.checked) > 3 * 3600e3).map(([repo, a]) =>
+    el("p", "The change logs (WAL) on " + place(repo) + " could not be checked since " + new Date(a.checked).toLocaleString() + ".", "warn"));
+  $("backupGap").replaceChildren(...older, ...old, ...Object.entries(st.archive || {}).filter(([, a]) => a.missing > 0).map(([repo, a]) => {
+    const where = place(repo);
     return el("p", a.missing + " change log (WAL) files are missing on " + where + ", because it could not be reached for too long. " +
       (a.until ? "You can restore up to " + new Date(a.until).toLocaleString() + ", but not to a later moment. " : "Restoring to a later moment is not possible. ") +
       ((repo === "2" ? st.running_repo2 : st.running) ? "A backup is running; when it finishes, this is solved from that moment on."

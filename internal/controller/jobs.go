@@ -244,7 +244,7 @@ func (s *Server) launch(ctx context.Context, j jobStart) (*Job, error) {
 		defer s.jobs.wg.Done()
 		var stored storedVersions
 		unmute := func() {}
-		if kind != "alert-settings" { // restarts nothing, and a test alert follows it
+		if !quietJob(kind) {
 			unmute = sync.OnceFunc(s.jobSilence(name, kind, id.Actor))
 		}
 		onlyWaits := func() {

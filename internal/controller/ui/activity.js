@@ -77,7 +77,8 @@ function renderSessions(node, a) {
     cell(tr, s.pid);
     cell(tr, s.usename + (s.datname ? "@" + s.datname : ""));
     cell(tr, s.application_name || (s.backend_type !== "client backend" ? s.backend_type : ""));
-    cell(tr, s.client_addr || (s.backend_type === "client backend" ? "local" : ""));
+    const from = cell(tr, s.client_addr || (s.backend_type === "client backend" ? "pooler or local" : ""));
+    if (from && !s.client_addr && s.backend_type === "client backend") from.title = "Connections through the pooler reach PostgreSQL over its local socket, so the application's own address is not known here.";
     const idleTx = s.state.startsWith("idle in transaction");
     cell(tr, s.state, idleTx ? "warn" : "");
     cell(tr, s.wait_event ? s.wait_event_type + "/" + s.wait_event : "");

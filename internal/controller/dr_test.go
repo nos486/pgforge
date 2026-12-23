@@ -72,6 +72,15 @@ func (w *drWorld) Cluster(_ context.Context, base string) (*patroni.Cluster, err
 		m := patroni.Member{Name: n, Role: "replica", State: "streaming"}
 		if n == st.leader {
 			m.Role, m.State = st.role, "running"
+			if st.role == "standby_leader" {
+				// Patroni's words for one with a restore_command that does not stream.
+				m.State = "in archive recovery"
+				for _, o := range w.sites {
+					if o != st && o.role == "leader" && !o.down {
+						m.State = "streaming"
+					}
+				}
+			}
 		}
 		cl.Members = append(cl.Members, m)
 	}
@@ -214,7 +223,9 @@ func drMainSpec(t *testing.T) []byte {
 	return []byte(s + "dr: {site_slot: true, site_nets: [10.30.0.0/24]}\n")
 }
 
-func TestDRSite(t *testing.T) {
+// drServer is a controller with the two sites "main" and "dr".
+func drServer(t *testing.T) (*Server, *drWorld, *httptest.Server) {
+	t.Helper()
 	st, _ := store.Open(t.TempDir())
 	t.Cleanup(func() { st.Close() })
 	cf, _ := compat.Load("../../compat.yaml")
@@ -244,7 +255,6 @@ func TestDRSite(t *testing.T) {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	api := ts.URL + "/api/v1/clusters/"
-	reason := map[string]string{"X-PGForge-Reason": "dr test"}
 	put := func(name string, body []byte, base string) (*http.Response, map[string]any) {
 		return req(t, "PUT", api+name, body, map[string]string{"If-Match": base, "X-PGForge-Reason": "dr test"})
 	}
@@ -254,9 +264,19 @@ func TestDRSite(t *testing.T) {
 	if resp, out := put("dr", []byte(drSiteSpec), "0"); resp.StatusCode != 200 {
 		t.Fatalf("dr: %d %v", resp.StatusCode, out)
 	}
+	return s, w, ts
+}
+
+func TestDRSite(t *testing.T) {
+	s, w, ts := drServer(t)
+	st, ctx := s.Store, context.Background()
+	api := ts.URL + "/api/v1/clusters/"
+	reason := map[string]string{"X-PGForge-Reason": "dr test"}
+	put := func(name string, body []byte, base string) (*http.Response, map[string]any) {
+		return req(t, "PUT", api+name, body, map[string]string{"If-Match": base, "X-PGForge-Reason": "dr test"})
+	}
 
 	// standby_of is resolved from the primary site; the shared secrets are the primary's.
-	ctx := context.Background()
 	dr, _, err := s.loadDRSpec(ctx, "dr")
 	if err != nil {
 		t.Fatal(err)
@@ -387,6 +407,31 @@ func TestDRSite(t *testing.T) {
 	if len(ev) < 3 || ev[0].Kind != "switchover" || ev[0].RPOBytes == nil || *ev[0].RPOBytes != 0 {
 		b, _ := json.Marshal(ev)
 		t.Fatalf("events: %s", b)
+	}
+}
+
+// The primary site is gone, a job still waits for its servers, and the
+// standby_leader has nobody to stream from: this is what Promote is for.
+func TestPromoteWithoutPrimarySite(t *testing.T) {
+	s, w, ts := drServer(t)
+	w.sites["10.10."].down = true
+	stuck := make(chan struct{})
+	defer close(stuck)
+	if _, err := s.launchJob(context.Background(), "t", "apply", "main", 1, "t", func(context.Context, func(orchestrator.Event)) (string, error) {
+		<-stuck
+		return "", nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/dr/dr/promote", []byte(`{"confirm":"dr","primary_site_down":true,"accept_rpo_bytes":0,"clients_redirect_planned":true}`), map[string]string{"X-PGForge-Reason": "t"})
+	if resp.StatusCode != 202 {
+		t.Fatalf("%d %v", resp.StatusCode, out)
+	}
+	if j := waitJob(t, ts.URL, out["job"].(string)); j["error"] != nil {
+		t.Fatalf("%v", j)
+	}
+	if c, _, _ := s.loadDRSpec(context.Background(), "dr"); c.IsStandbyCluster() {
+		t.Error("still a DR site")
 	}
 }
 

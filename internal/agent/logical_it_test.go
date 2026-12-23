@@ -94,7 +94,7 @@ func startLogicalIT(t *testing.T) *logicalIT {
 	_ = exec.Command("docker", "rm", "-f", primary).Run()
 	script := `set -e; B=$(pg_config --bindir); echo secret:pw >/tmp/pw
 $B/initdb -D /tmp/d -U postgres --pwfile=/tmp/pw --auth-host=scram-sha-256 --encoding=UTF8 --locale=C.UTF-8 >/dev/null
-printf "local all all trust\nhostssl all all 127.0.0.1/32 scram-sha-256\n" > /tmp/d/pg_hba.conf
+printf "local all all trust\nhostssl all,replication all 127.0.0.1/32 scram-sha-256\n" > /tmp/d/pg_hba.conf
 P=pg_stat_statements; [ -e $($B/pg_config --pkglibdir)/timescaledb.so ] && P=timescaledb,pg_stat_statements
 exec $B/postgres -D /tmp/d -c listen_addresses=127.0.0.1 -c port=` + itLogicalPort + ` -c unix_socket_directories=/tmp -c shared_preload_libraries=$P \
  -c ssl=on -c ssl_cert_file=/certs/server.crt -c ssl_key_file=/certs/server.key -c fsync=off -c TimeZone=Asia/Tehran -c max_locks_per_transaction=512`

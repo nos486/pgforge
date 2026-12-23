@@ -105,6 +105,25 @@ inside a table (`overwrite`, for tables that views or foreign keys use) up to ha
 queue, because that is one transaction: for a larger table restore a copy and change the rows
 from there in parts.
 
+With a synchronous replica every commit of every application waits until the replica has all WAL
+written before it, so there the restore runs in slices of a second or less and pauses while the
+replica is more than 64 MB behind. Rows inside a live table are then replaced up to 512 MB only.
+One thing cannot be paused: the build of a single index. PGForge builds them one at a time, but
+on a slow link a large index (tens of GB) holds up commits until its WAL has arrived. Restore very
+large tables at a quiet hour, or restore into another cluster.
+
+## Limits
+
+- A backup reads everything from one moment: it holds one snapshot on the primary until it ends. For
+  a table of 1 TB that is hours, in which dead rows are not cleaned up, and `ALTER` or `DROP` of
+  the chosen tables waits. When the link breaks for long the run fails and starts again from the
+  beginning; parts that are stored already are not stored twice. Large tables are better covered by the
+  whole-server backup, with single tables here for quick restores.
+- With a schedule the key `logical_cipher` is in a file (mode 0600) on the storing server, because
+  the agent works without the controller. The encryption protects copies of the backup files, not
+  against someone who has root on that server. A database backup is in clear text in the
+  work directory (mode 0700) until it is encrypted at the end of the run.
+
 ## Command line
 
 ```sh
