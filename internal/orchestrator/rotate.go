@@ -109,6 +109,9 @@ type SecretRotation struct {
 	// do not answer, the rotation needs nothing from them, and they are not in
 	// RotateResult.Left.
 	Leaving []string
+	// Kept is the replica that is stopped on the previous major (kept.go). The
+	// rollback of the upgrade gives its data the passwords in use then.
+	Kept string
 
 	primary string
 	states  map[string]string // of the members at the start, nil when Patroni does not say
@@ -211,6 +214,9 @@ func (x *SecretRotation) files() (map[string][]render.File, error) {
 	}
 	out := map[string][]render.File{}
 	for name, files := range all {
+		if name == x.Kept {
+			files = WithoutPostgres(files)
+		}
 		var mine []render.File
 		for _, f := range files {
 			if slices.Contains(render.SecretNames(f.Content), x.Secret.Name) {
@@ -279,7 +285,7 @@ func (x *SecretRotation) members(ctx context.Context, r *Rollout, primary string
 // files again. A Patroni that is stopped reads them when it starts.
 func (x *SecretRotation) hung(ctx context.Context, r *Rollout, primary string) {
 	for _, s := range r.here(x.Cluster.With(spec.RoleDB)) {
-		if s.Name == primary || served(x.states, s.Name) {
+		if s.Name == primary || s.Name == x.Kept || served(x.states, s.Name) {
 			continue
 		}
 		if err := r.patroniAnswers(ctx, s); err != nil && !errors.Is(err, syscall.ECONNREFUSED) {
@@ -501,7 +507,7 @@ func (x *SecretRotation) verify(ctx context.Context, r *Rollout, primary string)
 			}
 		}
 		for _, s := range r.here(x.Cluster.With(spec.RoleDB)) {
-			if x.idle[s.Name+"/patroni-reload"] {
+			if s.Name == x.Kept || x.idle[s.Name+"/patroni-reload"] {
 				continue // the check runs in the PostgreSQL container
 			}
 			n, ok := r.Nodes[s.Name].(RotateNode)
@@ -532,7 +538,7 @@ func (x *SecretRotation) verify(ctx context.Context, r *Rollout, primary string)
 		}
 	case x.Secret.Name == "patroni_rest":
 		for _, s := range r.here(x.Cluster.With(spec.RoleDB)) {
-			if x.idle[s.Name+"/patroni-reload"] {
+			if s.Name == x.Kept || x.idle[s.Name+"/patroni-reload"] {
 				continue
 			}
 			r.emit(stage, s.Name, Started, "Patroni accepts the new password")

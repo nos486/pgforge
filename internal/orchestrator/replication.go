@@ -33,7 +33,7 @@ func (r *Rollout) runReplication(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	after, err := render.Cluster(r.Cluster)
+	after, err := r.render(r.Cluster)
 	if err != nil {
 		return err
 	}

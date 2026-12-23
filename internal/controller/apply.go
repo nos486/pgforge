@@ -66,6 +66,10 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if err := s.sameMajor(r.Context(), c); err != nil {
+		writeErr(w, http.StatusConflict, err)
+		return
+	}
 	rep := s.report(r.Context(), c)
 	if rep.Blocked && !dry {
 		writeJSON(w, http.StatusUnprocessableEntity, rep)
@@ -147,6 +151,9 @@ func (s *Server) rolloutJobWith(ctx context.Context, c *spec.Cluster, name strin
 		if len(only) == 0 {
 			var err error
 			if x, err = s.serverChangeTo(ctx, name, c); err != nil {
+				return "", err
+			}
+			if err := s.refuseKept(ctx, name, x); err != nil {
 				return "", err
 			}
 			next.leaving = x.leaving()

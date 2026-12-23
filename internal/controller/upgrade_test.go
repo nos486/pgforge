@@ -95,6 +95,11 @@ func (n upgNode) call(s string) error {
 	return nil
 }
 
+func (n upgNode) SetServicePassword(_ context.Context, role, _ string) error {
+	return n.call("alter " + n.name + " " + role)
+}
+func (n upgNode) LoginCheck(context.Context, agent.LoginCheckRequest) error { return nil }
+
 func (n upgNode) UpgradeLive(context.Context, int) ([]agent.UpgradeProblem, error) {
 	return n.u.live, nil
 }

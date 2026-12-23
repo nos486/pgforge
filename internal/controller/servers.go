@@ -155,7 +155,7 @@ func (s *Server) changeServers(ctx context.Context, x *serverChange, ro *orchest
 	}
 	m := &orchestrator.Membership{
 		Rollout: &orchestrator.Rollout{Cluster: ro.Cluster, Nodes: nodes, Probe: ro.Probe, Secrets: ro.Secrets, Options: ro.Options,
-			HTTP: ro.HTTP, Patroni: ro.Patroni, Certs: ro.Certs, OnEvent: emit},
+			HTTP: ro.HTTP, Patroni: ro.Patroni, Certs: ro.Certs, Kept: ro.Kept, OnEvent: emit},
 		Before: x.now, Open: &x.change, Elsewhere: x.elsewhere, Etcd: etcdClient(conn), Member: opts, Certs: conn.Certs}
 	if err := s.rememberUnfinished(ctx, m.Rollout); err != nil {
 		return orchestrator.Report{}, err

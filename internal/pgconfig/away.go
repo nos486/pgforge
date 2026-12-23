@@ -93,7 +93,7 @@ func (e *Executor) reach(ctx context.Context, cl *patroni.Cluster) error {
 		case errs[i] == nil:
 		case s.Name == leader.Name:
 			stop = append(stop, fmt.Errorf("%s, the primary, does not answer: %w", s.Name, errs[i]))
-		case e.own(s.Name):
+		case e.own(s.Name) && s.Name != e.Kept:
 			stop = append(stop, fmt.Errorf("%s does not answer, and its own settings change: %w", s.Name, errs[i]))
 		}
 	}
@@ -103,6 +103,10 @@ func (e *Executor) reach(ctx context.Context, cl *patroni.Cluster) error {
 	for i, s := range dbs {
 		if errs[i] != nil {
 			e.holdAway(s.Name, errs[i])
+			continue
+		}
+		if s.Name == e.Kept {
+			e.hold(s.Name, orchestrator.WaitDown, "", "PostgreSQL is stopped there on the previous major until the upgrade is finalized or rolled back: it gets the new values then")
 			continue
 		}
 		if m, _ := cl.Member(s.Name); !m.Up() {

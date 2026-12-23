@@ -266,6 +266,11 @@ func (s *Server) planUpdate(ctx context.Context, name string, req UpdateRequest)
 		p.Steps = append([]string{"the PGForge agents, one server at a time; PostgreSQL keeps running, and an agent that does not start goes back to its previous image"}, p.Steps...)
 	}
 
+	if kept, err := s.keptServer(ctx, name); err != nil {
+		return nil, err
+	} else if kept != "" && len(p.Changes) > 0 {
+		p.check("blocker", "%v", errKept(kept, "the images cannot change now"))
+	}
 	if p.before.Images.Postgres != p.after.Images.Postgres {
 		oldBase, oldKnown := s.baseImage(ctx, p.before.Images.Postgres)
 		if !oldKnown || !baseKnown {
@@ -623,6 +628,7 @@ func (s *Server) runUpdate(ctx context.Context, name string, p *UpdatePlan, req 
 func (s *Server) minorUpdate(before, after *spec.Cluster, conn *orchestrator.Conn, secrets map[string]string, opt orchestrator.UpdateOptions) *orchestrator.MinorUpdate {
 	ro := &orchestrator.Rollout{Cluster: after, Previous: before, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets,
 		Options: s.ApplyOptions, HTTP: conn.HTTP, Patroni: conn.Patroni, Certs: conn.Certs}
+	ro.Kept, _ = s.keptServer(context.Background(), after.Name) // settle asks again and reports the error
 	if ro.Patroni == nil && conn.HTTP != nil {
 		ro.Patroni = &patroni.Client{HTTP: conn.HTTP, Username: "patroni", Password: secrets["patroni_rest"]}
 	}

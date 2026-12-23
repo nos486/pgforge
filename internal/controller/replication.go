@@ -432,7 +432,7 @@ func (s *Server) putReplication(w http.ResponseWriter, r *http.Request) {
 		}
 		ex := s.executor(old, cur, plan, conn, secrets, emit)
 		ro := &orchestrator.Rollout{Cluster: cur, Previous: old, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets,
-			Options: s.ApplyOptions, HTTP: conn.HTTP, Patroni: ex.Patroni, OnEvent: emit}
+			Options: s.ApplyOptions, HTTP: conn.HTTP, Patroni: ex.Patroni, Kept: ex.Kept, OnEvent: emit}
 		if err := s.rememberUnfinished(ctx, ro); err != nil {
 			return "", err
 		}

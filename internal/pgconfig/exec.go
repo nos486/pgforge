@@ -59,6 +59,10 @@ type Executor struct {
 	Options  Options
 	Emit     func(stage, node string, st orchestrator.Status, detail string)
 
+	// Kept is the replica that a major upgrade keeps stopped on the previous
+	// major. Nothing writes the files of PostgreSQL there.
+	Kept string
+
 	// Left are the servers the change went on without.
 	Left map[string]orchestrator.Left
 	// InForce: the cluster has the new values, also when Apply ended with an
@@ -183,7 +187,7 @@ func (e *Executor) patch(ctx context.Context, body map[string]any) error {
 func (e *Executor) writeNodes(ctx context.Context, c *spec.Cluster) error {
 	for _, name := range e.Plan.Nodes {
 		s, found := c.Server(name)
-		if !found {
+		if !found || name == e.Kept {
 			continue
 		}
 		e.emit("node-config", name, orchestrator.Started, "")
