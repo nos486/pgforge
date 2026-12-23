@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,7 +27,9 @@ import (
 //  3. the new value is checked from every node,
 //  4. only then does the controller drop the old value.
 //
-// If a step fails, the old value is put back the same way.
+// If a step fails, the old value is put back the same way. A server that does
+// not answer is left out (RotateResult.Left): the caller writes the value in
+// use to it when it is back. Until then it can not log in with that password.
 
 // ManagedSecret describes one secret the controller generates for a cluster.
 type ManagedSecret struct {
@@ -95,12 +99,19 @@ type SecretRotation struct {
 	Patroni func(password string) PatroniAPI
 	Options Options
 	OnEvent func(Event)
+
+	before map[string]bool // the replicas that streamed at the start
 }
 
 // RotateResult tells the caller what to do with the stored values.
 type RotateResult struct {
 	// RolledBack: the old value is in use again everywhere.
 	RolledBack bool
+	// Untouched: it failed before it changed anything. An earlier attempt may
+	// have changed something.
+	Untouched bool
+	// Left are the servers that did not get the value in use now.
+	Left map[string]Left
 	// Err is the failure, nil on success.
 	Err error
 }
@@ -118,7 +129,7 @@ func (x *SecretRotation) rollout(value string) *Rollout {
 
 // Run performs the rotation. On failure it rolls back and reports whether
 // that worked; a failed rollback leaves the rotation pending.
-func (x *SecretRotation) Run(ctx context.Context) RotateResult {
+func (x *SecretRotation) Run(ctx context.Context) (res RotateResult) {
 	if x.Secret.Manual != "" {
 		return RotateResult{Err: fmt.Errorf("%s is not rotated automatically: %s", x.Secret.Name, x.Secret.Manual)}
 	}
@@ -127,22 +138,38 @@ func (x *SecretRotation) Run(ctx context.Context) RotateResult {
 	}
 	r := x.rollout(x.New)
 	stage := "rotate " + x.Secret.Name
-	primary := ""
-	if x.Secret.Role != "" {
-		primary = r.currentPrimary(ctx)
-		if primary == "" {
-			r.emit(stage, "", Failed, "no primary answers; nothing was changed")
-			return RotateResult{RolledBack: true, Err: errors.New("no primary: nothing was changed")}
-		}
+	primary := r.currentPrimary(ctx)
+	if primary == "" {
+		r.emit(stage, "", Failed, "no primary answers; nothing was changed")
+		return RotateResult{RolledBack: true, Untouched: true, Err: errors.New("no primary: nothing was changed")}
 	}
-	err := x.forward(ctx, r, primary)
+	files, err := x.files()
+	if err != nil {
+		return RotateResult{RolledBack: true, Untouched: true, Err: err}
+	}
+	r.Only = append(slices.Collect(maps.Keys(files)), primary)
+	if err := r.reach(ctx, primary); err != nil {
+		return RotateResult{RolledBack: true, Untouched: true, Err: err}
+	}
+	if x.Secret.Name == "patroni_rest" && len(r.left) > 0 {
+		// Patroni asks for its old password when it reloads, and only this
+		// rotation knows it.
+		err := fmt.Errorf("nothing was changed: this password needs every database server: %s", Later(r.left))
+		r.emit(stage, "", Failed, err.Error())
+		return RotateResult{RolledBack: true, Untouched: true, Err: err}
+	}
+	defer func() { res.Left = r.left }()
+	x.before = x.streaming(ctx, r, primary)
+	err = x.forward(ctx, r, files, primary)
 	if err == nil {
 		r.emit(stage, "", OK, "new value in use and checked on every node")
 		return RotateResult{}
 	}
 	r.emit(stage, "", Failed, err.Error()+"; rolling back")
 	back := x.rollout(x.Old)
-	if rerr := x.apply(ctx, back, primary, x.Old, x.New); rerr != nil {
+	back.left, back.Only = r.left, r.Only
+	defer func() { res.Left = back.left }()
+	if rerr := x.apply(ctx, back, files, primary, x.Old, x.New); rerr != nil {
 		back.emit(stage, "", Failed, "rollback failed: "+rerr.Error())
 		return RotateResult{Err: fmt.Errorf("%w; rollback failed: %v (the rotation stays pending: run it again to finish)", err, rerr)}
 	}
@@ -150,43 +177,82 @@ func (x *SecretRotation) Run(ctx context.Context) RotateResult {
 	return RotateResult{RolledBack: true, Err: err}
 }
 
-func (x *SecretRotation) forward(ctx context.Context, r *Rollout, primary string) error {
-	if err := x.apply(ctx, r, primary, x.New, x.Old); err != nil {
+func (x *SecretRotation) forward(ctx context.Context, r *Rollout, files map[string][]render.File, primary string) error {
+	if err := x.apply(ctx, r, files, primary, x.New, x.Old); err != nil {
 		return err
 	}
 	return x.verify(ctx, r, primary)
 }
 
+// files are the files with the secret of every server that has any.
+func (x *SecretRotation) files() (map[string][]render.File, error) {
+	all, err := render.Cluster(x.Cluster)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]render.File{}
+	for name, files := range all {
+		var mine []render.File
+		for _, f := range files {
+			if slices.Contains(render.SecretNames(f.Content), x.Secret.Name) {
+				mine = append(mine, f)
+			}
+		}
+		if len(mine) > 0 {
+			out[name] = render.WithCloneScript(mine, files)
+		}
+	}
+	return out, nil
+}
+
 // apply sets value in PostgreSQL and on every node. prev is the value the
 // services may still be running with (Patroni REST authentication).
-func (x *SecretRotation) apply(ctx context.Context, r *Rollout, primary, value, prev string) error {
+func (x *SecretRotation) apply(ctx context.Context, r *Rollout, files map[string][]render.File, primary, value, prev string) error {
 	if x.Secret.Role != "" {
 		if err := x.setPassword(ctx, r, primary, value); err != nil {
 			return err
 		}
 	}
-	files, err := render.Cluster(x.Cluster)
-	if err != nil {
-		return err
-	}
 	for _, s := range x.order(primary) {
-		var mine []render.File
-		for _, f := range files[s.Name] {
-			for _, n := range render.SecretNames(f.Content) {
-				if n == x.Secret.Name {
-					mine = append(mine, f)
-					break
-				}
-			}
-		}
-		if len(mine) == 0 {
+		if len(files[s.Name]) == 0 || r.away(s.Name) {
 			continue
 		}
-		if err := x.node(ctx, r, s, render.WithCloneScript(mine, files[s.Name]), value, prev); err != nil {
+		if err := x.node(ctx, r, s, files[s.Name], value, prev); err != nil && !x.lost(ctx, r, s.Name, primary, err) {
 			return err
 		}
 	}
 	return nil
+}
+
+// lost leaves out a server that stopped answering in the middle.
+func (x *SecretRotation) lost(ctx context.Context, r *Rollout, name, primary string, cause error) bool {
+	if name == primary || x.Secret.Name == "patroni_rest" || ctx.Err() != nil {
+		return false
+	}
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if _, err := r.Nodes[name].Facts(cctx); err == nil {
+		return false
+	}
+	r.hold(name, WaitAgent, cause.Error())
+	r.emit("reach", name, Skipped, "does not answer any more. The change goes on without it, and PGForge finishes this server by itself when it is back")
+	return true
+}
+
+// streaming are the replicas that stream now, nil when Patroni does not say.
+func (x *SecretRotation) streaming(ctx context.Context, r *Rollout, primary string) map[string]bool {
+	s, _ := x.Cluster.Server(primary)
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cl, err := x.Patroni(x.Secrets["patroni_rest"]).Cluster(cctx, r.patroniURL(s, ""))
+	if err != nil {
+		return nil
+	}
+	out := map[string]bool{}
+	for _, m := range cl.Members {
+		out[m.Name] = m.State == "streaming"
+	}
+	return out
 }
 
 // order puts DB replicas first and the primary last.
@@ -321,7 +387,7 @@ func (x *SecretRotation) verify(ctx context.Context, r *Rollout, primary string)
 				ip = s.IP
 			}
 		}
-		for _, s := range x.Cluster.With(spec.RoleDB) {
+		for _, s := range r.here(x.Cluster.With(spec.RoleDB)) {
 			n, ok := r.Nodes[s.Name].(RotateNode)
 			if !ok {
 				return errors.New("the agent on " + s.Name + " cannot run login checks (upgrade the agent)")
@@ -329,6 +395,13 @@ func (x *SecretRotation) verify(ctx context.Context, r *Rollout, primary string)
 			r.emit(stage, s.Name, Started, x.Secret.Role+" logs in to the primary")
 			if err := n.LoginCheck(ctx, agent.LoginCheckRequest{Host: ip, Port: x.Cluster.Network.Ports.Postgres, User: x.Secret.Role,
 				Replication: x.Secret.Replication, Password: x.New}); err != nil {
+				if s.WeakNetwork && !strings.Contains(err.Error(), "authentication failed") {
+					r.emit(stage, s.Name, Skipped, "not checked over the weak network: "+err.Error())
+					continue
+				}
+				if x.lost(ctx, r, s.Name, primary, err) {
+					continue
+				}
 				r.emit(stage, s.Name, Failed, err.Error())
 				return err
 			}
@@ -351,7 +424,7 @@ func (x *SecretRotation) verify(ctx context.Context, r *Rollout, primary string)
 			r.emit(stage, "", Skipped, "no HTTP client to read the stats page")
 			return nil
 		}
-		for _, s := range x.Cluster.With(spec.RoleLB) {
+		for _, s := range r.here(x.Cluster.With(spec.RoleLB)) {
 			r.emit(stage, s.Name, Started, "stats page with the new password")
 			if !r.pgRWUp(ctx, s) {
 				r.emit(stage, s.Name, Failed, "the stats page refuses the new password or pg_rw has no server up")
@@ -363,7 +436,7 @@ func (x *SecretRotation) verify(ctx context.Context, r *Rollout, primary string)
 	return nil
 }
 
-// waitStreaming waits until every replica streams again from the primary.
+// waitStreaming waits until every replica that streamed before does again.
 func (x *SecretRotation) waitStreaming(ctx context.Context, r *Rollout, primary string) error {
 	var base string
 	for _, s := range x.Cluster.Servers {
@@ -379,7 +452,7 @@ func (x *SecretRotation) waitStreaming(ctx context.Context, r *Rollout, primary 
 		if err == nil {
 			var lagging []string
 			for _, m := range cl.Members {
-				if !m.IsLeader() && m.State != "streaming" {
+				if !m.IsLeader() && m.State != "streaming" && !r.away(m.Name) && (x.before == nil || x.before[m.Name]) {
 					lagging = append(lagging, m.Name+" ("+m.State+")")
 				}
 			}

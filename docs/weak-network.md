@@ -135,6 +135,10 @@ itself when it is back or its copy is done, without touching the others. When an
 off, the other members keep their old settings until it is back: restarting one more could cost the
 majority.
 
+A change of passwords goes on without such a server too. Until PGForge finishes it, the server
+cannot log in with the new password, so it does not stream; it catches up afterwards. Only the
+password of the Patroni REST API needs every database server.
+
 The primary must answer, and so must every server of a cluster that does not run yet; otherwise
 nothing is changed. Adding a server is done when it is part of the cluster, after 10 minutes at
 most: a longer copy goes on by itself, and the replica joins when it is complete. A change that also

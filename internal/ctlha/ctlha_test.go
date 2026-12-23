@@ -212,7 +212,7 @@ func TestStandbyPullAndPromote(t *testing.T) {
 
 	// The standby is now the active controller with the full state.
 	r, err := ctlha.LoadRole(sdir)
-	if err != nil || r.Role != ctlha.RoleActive || r.Epoch != 2 || r.CACert != "" {
+	if err != nil || r.Role != ctlha.RoleActive || r.Epoch != 2 || r.CACert != "" || r.Hold == "" {
 		t.Fatalf("new role %+v %v", r, err)
 	}
 	if _, err := os.Stat(filepath.Join(sdir, ctlha.TokenFile)); err == nil {
@@ -376,10 +376,16 @@ func TestActivateAFencedController(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, err := ctlha.LoadRole(dir)
-	if err != nil || !r.Writable() || r.Epoch != 6 || r.FencedBy != 0 || r.Unrecorded == nil {
+	if err != nil || !r.Writable() || r.Epoch != 6 || r.FencedBy != 0 || r.Unrecorded == nil || r.Hold == "" {
 		t.Fatalf("%+v %v", r, err)
 	}
-	if r, err = ctlha.RaiseEpoch(dir); err != nil || r.Epoch != 7 {
+	if err := ctlha.Held(dir); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ = ctlha.LoadRole(dir); r.Hold != "" || r.Epoch != 6 {
+		t.Fatalf("%+v", r)
+	}
+	if r, err = ctlha.RaiseEpoch(dir); err != nil || r.Epoch != 7 || r.Hold == "" {
 		t.Fatalf("%+v %v", r, err)
 	}
 }

@@ -453,7 +453,7 @@ func (s *Server) clusterStatus(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"cluster": c.Name, "version": row.Version, "patroni": st, "copies": copies(ctx, st, conn.Nodes), "late": late.view()})
+	writeJSON(w, http.StatusOK, map[string]any{"cluster": c.Name, "version": row.Version, "patroni": st, "copies": copies(ctx, st, conn.Nodes), "late": late.view(), "newer": s.newerVersion(c.Name), "rotation": s.rotationView(r.Context(), c.Name)})
 }
 
 // copies asks the members whose database is being copied how far that is.

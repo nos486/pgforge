@@ -148,9 +148,12 @@ function mvCard(m) {
     act("Drop the old copy", () => ({ action: "drop_old", confirm: m.database }), "Drop database " + m.database + " on " + m.from + " for good? The one on " + m.to + " stays.");
   } else {
     const text = { prepare: "The clusters are being prepared for the copy.", switch: "The application waits while the last changes are copied.", route: "The database is on " + m.to + "; the shared address is being changed.", finish: "The application works on " + m.to + ". The rest is cleaned up.", cancel: "The move is being cancelled." }[m.phase];
-    box.appendChild(el("p", text));
+    if (!m.held) box.appendChild(el("p", text));
     if (!m.running && m.error) act("Try again", () => ({ action: "continue" }), "", "primary");
     if (!m.running && m.phase === "prepare") cancel();
+  }
+  if (m.held) {
+    act("Forget the move", () => ({ action: "forget" }), "Forget the move of " + m.database + "? Do this when it was finished or cancelled after the backup of this controller was taken. PGForge only drops its record: no server and no database is changed.");
   }
   if (m.lost && m.phase !== "moved") {
     box.appendChild(el("p", "A cluster of this move does not work: " + m.lost + ". When it works again, the move can go on. Otherwise abandon it.", "err"));

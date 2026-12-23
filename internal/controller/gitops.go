@@ -230,9 +230,18 @@ func (s *Server) storeSecretsFor(ctx context.Context, name string, c *spec.Clust
 			return err
 		}
 	}
-	files, err := render.Cluster(c)
+	names, err := generatedSecrets(c)
 	if err != nil {
 		return err
+	}
+	return s.Store.EnsureSecrets(ctx, name, names)
+}
+
+// generatedSecrets are the secrets in the files of c that PGForge generates.
+func generatedSecrets(c *spec.Cluster) ([]string, error) {
+	files, err := render.Cluster(c)
+	if err != nil {
+		return nil, err
 	}
 	var names []string
 	seen := map[string]bool{}
@@ -249,7 +258,7 @@ func (s *Server) storeSecretsFor(ctx context.Context, name string, c *spec.Clust
 			}
 		}
 	}
-	return s.Store.EnsureSecrets(ctx, name, names)
+	return names, nil
 }
 
 // GitOpsConfig turns on the poller of a local git repository.

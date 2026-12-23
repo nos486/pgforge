@@ -33,6 +33,8 @@ type lateServers struct {
 	Tries int       `json:"tries,omitempty"`
 	Next  time.Time `json:"next,omitzero"`
 	Error string    `json:"error,omitempty"`
+	// Held: only an Apply by a person goes on with them (HoldOperations).
+	Held bool `json:"held,omitempty"`
 }
 
 func lateKey(cluster string) string { return "late_servers/" + cluster }
@@ -142,6 +144,9 @@ func (s *Server) finishLate(ctx context.Context) {
 	var wg sync.WaitGroup
 	for _, row := range rows {
 		wg.Go(func() {
+			if err := s.finishRotationOf(ctx, row.Name); err != nil && ctx.Err() == nil {
+				s.Log.Warn("finish an unfinished rotation", "cluster", row.Name, "err", err)
+			}
 			if err := s.finishLateOf(ctx, row.Name); err != nil && ctx.Err() == nil {
 				s.Log.Warn("finish the servers that were left out", "cluster", row.Name, "err", err)
 			}
@@ -152,7 +157,7 @@ func (s *Server) finishLate(ctx context.Context) {
 
 func (s *Server) finishLateOf(ctx context.Context, name string) error {
 	l, err := s.late(ctx, name)
-	if err != nil || l == nil || s.Connect == nil || s.jobs.busy(name) || s.now().Before(l.Next) {
+	if err != nil || l == nil || l.Held || s.Connect == nil || s.jobs.busy(name) || s.now().Before(l.Next) {
 		return err
 	}
 	// A job in between, such as a changed parameter, brought the others further.
@@ -268,13 +273,14 @@ type LateView struct {
 	Since   time.Time    `json:"since"`
 	Servers []LateServer `json:"servers"`
 	Error   string       `json:"error,omitempty"`
+	Held    bool         `json:"held,omitempty"`
 }
 
 func (l *lateServers) view() *LateView {
 	if l == nil {
 		return nil
 	}
-	v := &LateView{Version: l.Version, Since: l.Since, Error: l.Error}
+	v := &LateView{Version: l.Version, Since: l.Since, Error: l.Error, Held: l.Held}
 	for n, x := range l.Servers {
 		v.Servers = append(v.Servers, LateServer{n, x})
 	}

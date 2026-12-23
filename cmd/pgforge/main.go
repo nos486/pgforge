@@ -419,6 +419,14 @@ func cmdServe(args []string) error {
 		if srv.HA, err = controller.NewControllerHA(*dataDir, filepath.Dir(*compatPath), cbf.registry); err != nil {
 			return nil, err
 		}
+		if role.Hold != "" && srv.HA.Writable() {
+			if err := srv.HoldOperations(ctx, role.Hold); err != nil {
+				return nil, fmt.Errorf("hold the unfinished operations of the restored state: %w", err)
+			}
+			if err := ctlha.Held(*dataDir); err != nil {
+				return nil, err
+			}
+		}
 		// Jobs that change anything stop when this controller is fenced (a
 		// standby was promoted); the API then refuses every change.
 		wctx, fence := context.WithCancel(ctx)

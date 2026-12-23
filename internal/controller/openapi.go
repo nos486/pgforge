@@ -143,6 +143,7 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/v1/clusters/{name}/replication": {Tag: "operations", Summary: "WAL limit, replicas (how far behind, time left before their WAL is removed) and whether the limit fits every disk", Out: ReplicationView{}},
 	"PUT /api/v1/clusters/{name}/replication": {Tag: "operations", Summary: "Change the WAL limit, slot retention, read lag, archive queue or weak_network marks", In: ReplicationChange{}, Body: "the fields to change",
 		Reason: true, IfMatch: true, Job: true, Query: []string{"dry_run: 1 only checks the change against the live disks"}},
+	"POST /api/v1/clusters/{name}/newer-version": {Tag: "clusters", Summary: "Take over the newer version of the cluster that its servers hold, after this controller came back from an older backup", Reason: true},
 	"DELETE /api/v1/clusters/{name}/wal/reserve": {Tag: "operations", Summary: "Remove the WAL reserve file of a server (node), so that PostgreSQL on a full WAL disk can start", Reason: true, Query: []string{"node: DB server (required)"}},
 	"GET /api/v1/clusters/{name}/diskguard":      {Tag: "operations", Summary: "Disk guard state of every agent"},
 	"GET /api/v1/clusters/{name}/queries": {Tag: "operations", Summary: "Query insights from pg_stat_statements and pg_wait_sampling",
