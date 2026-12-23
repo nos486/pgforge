@@ -60,6 +60,12 @@ type ClusterRemoval struct {
 	Stays []string `json:"stays"`
 
 	version int
+	// lost are the admin networks only this cluster brings to a shared
+	// controller's server, shrunk the setting that remembers them, and
+	// rest the clusters that share that server.
+	lost   []string
+	shrunk string
+	rest   []*spec.Cluster
 }
 
 // RemovalServer is one server and whether its agent answers.
@@ -119,6 +125,13 @@ func (s *Server) removeCluster(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": strings.Join(v.Blockers, ". "), "blockers": v.Blockers})
 		return
 	}
+	// Whoever removes the cluster must not lose the panel by it.
+	if from := operatorAddr(r); from != "" && inNets(from, v.lost) && !slices.ContainsFunc(v.rest, func(o *spec.Cluster) bool {
+		return inNets(from, o.Network.AdminNets)
+	}) {
+		writeErr(w, http.StatusUnprocessableEntity, fmt.Errorf("you are connected from %s, and the controller's server lets that address in only because of this cluster (%s). After the removal the next Apply of another cluster would close this panel and SSH for you. Add your network to a cluster that stays (Configuration, Networks, then Apply) and remove this one after that", from, strings.Join(v.lost, ", ")))
+		return
+	}
 	if v.Running && !b.AcceptRunning {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": v.Why + ". Say that the cluster may run on without PGForge (accept_running) to remove it anyway", "running": true})
 		return
@@ -132,6 +145,12 @@ func (s *Server) removeCluster(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeStoreErr(w, err)
 		return
+	}
+	if fwKey := v.shrunk; fwKey != "" {
+		// The next rollout on that server asks the browser again.
+		if err := s.Store.PutSetting(ctx, fwKey, strings.Join(v.lost, ","), actor(r)); err != nil {
+			s.Log.Error("note the admin networks a removed cluster took along", "cluster", name, "err", err)
+		}
 	}
 	s.forgetCluster(ctx, name)
 	s.backupSoon(actor(r), "cluster "+name+" was removed")
@@ -156,7 +175,13 @@ func (s *Server) clusterRemoval(ctx context.Context, name string) (*ClusterRemov
 	if v.Running {
 		v.Warnings = removalWarnings(c, len(others) > 0, expires)
 	}
+	// The controller's server has one firewall for every cluster on it.
+	if v.lost = adminNetsLost(c, others); len(v.lost) > 0 {
+		v.shrunk = shrunkSetting(c)
+		v.Warnings = append(v.Warnings, fmt.Sprintf("The controller's server lets SSH and this panel in from %s only because of this cluster. The next Apply of another cluster on that server closes them for these networks. If you manage from one of them, add it to a cluster that stays first (Configuration, Networks, then Apply). That Apply keeps the new firewall only if your browser still gets through", strings.Join(v.lost, ", ")))
+	}
 	v.Stays = s.staysBehind(ctx, c, others)
+	v.rest = others
 	return v, nil
 }
 

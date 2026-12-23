@@ -140,9 +140,7 @@ func (s *Server) rolloutJobWith(ctx context.Context, c *spec.Cluster, name strin
 	// the admin networks change (or on a first rollout).
 	// The version before this one says nothing here: it may never have been
 	// rolled out (a first setup that is run again, a saved change).
-	if run := s.confirmedSpec(ctx, name); run != nil && sameNets(run.Network.AdminNets, c.Network.AdminNets) {
-		ro.Options.BeforeFirewallConfirm = nil
-	}
+	ro.Options.BeforeFirewallConfirm = s.operatorConfirmOf(ctx, name, c, ro.Options.BeforeFirewallConfirm)
 	return func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		if err := s.settle(ctx, ro, conn, version, emit); err != nil {
 			return "", err
