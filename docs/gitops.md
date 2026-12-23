@@ -108,6 +108,10 @@ pgforge serve ... -gitops-repo /app/pgforge/gitops.git -gitops-ref main -gitops-
   stored, cluster by cluster, as user `gitops` with the reason
   `gitops <commit>: <subject>`. A commit with any blocked or invalid file
   stores nothing. Rollouts stay a person's step (`pgforge apply`, the panel).
+  A file is stored once: when somebody changes the cluster in the panel later,
+  a restart of the controller or a commit about other files does not take that
+  back. The cluster is then listed under `kept` in `pgforge gitops status` until
+  its file changes in git.
 - `POST /api/v1/gitops/poll` (`pgforge gitops poll`, `config.edit`) checks now.
 - `/metrics` exposes `pgforge_gitops_error`, `pgforge_gitops_pending_clusters`
   and `pgforge_gitops_checked_timestamp_seconds`.
