@@ -46,6 +46,7 @@ type Backup struct {
 
 	archiveMu sync.Mutex             // one archive check at a time
 	archive   map[int]*archiveStatus // by repository
+	failures  map[int]map[string]int // failed runs in a row, per repository and kind
 	histories map[string]string      // timeline history files, see PITR.history
 
 	// Statfs replaces syscall.Statfs in tests.
@@ -91,6 +92,8 @@ type BackupState struct {
 	// Repo2 holds the last backup runs on the second repository; Last
 	// holds repo1's (and the operations that are not per repository).
 	Repo2 map[string]*BackupRun `json:"repo2,omitempty"`
+	// Seen are the schedules the agent knows.
+	Seen map[string]ScheduleSeen `json:"seen,omitempty"`
 	// Next is the next scheduled time per kind, in the cluster's time zone.
 	Next map[string]time.Time `json:"next,omitempty"`
 	// Archive is the state of the archived WAL per repository ("1", "2").
@@ -343,6 +346,7 @@ func (b *Backup) Start(ctx context.Context, r BackupRequest, trigger string) (*B
 			} else {
 				b.state.Last[r.Kind] = run
 			}
+			b.countResult(repo, r.Kind, run.OK)
 			switch {
 			case test:
 				b.testing = false
@@ -447,7 +451,11 @@ func (b *Backup) do(ctx context.Context, j *render.BackupJobSpec, kind string, r
 	case KindCheck:
 		return pgbr("check")
 	case KindFull, KindDiff, KindIncr:
-		return pgbr("--type="+kind, "backup")
+		args := []string{"--type=" + kind}
+		if b.holdExpiry(ctx, j, repo, time.Now()) {
+			args = append(args, "--no-expire-auto")
+		}
+		return pgbr(append(args, "backup")...)
 	case KindRepo2Init:
 		return b.repo2Init(ctx)
 	}
@@ -519,15 +527,32 @@ func (b *Backup) Tick(t time.Time) {
 		return err == nil && s.Match(lt)
 	}
 	start := func(kind string) {
+		b.mu.Lock()
+		delete(b.failures[1], kind) // a new day, new tries
+		delete(b.failures[2], kind)
+		b.mu.Unlock()
 		if _, err := b.Start(context.Background(), BackupRequest{Kind: kind}, "schedule"); err != nil && b.Log != nil {
 			b.Log.Warn("scheduled backup operation skipped", "kind", kind, "err", err)
 		}
 	}
+	b.seeSchedules(j, t)
 	for _, k := range []struct{ kind, expr string }{{KindFull, j.Full}, {KindDiff, j.Diff}, {KindIncr, j.Incr}} {
 		if match(k.expr) {
+			// A full backup that is still owed goes before the next small one, which
+			// would throw away what the interrupted one has copied already.
+			b.mu.Lock()
+			_, owed := b.missed(KindFull, 1, location(j.Timezone), t)
+			b.mu.Unlock()
+			if owed && k.kind != KindFull {
+				start(KindFull)
+				return
+			}
 			start(k.kind)
 			return
 		}
+	}
+	if !match(j.RestoreTest) && b.makeUp(j, t) {
+		return
 	}
 	if match(j.RestoreTest) {
 		if b.Hold != nil && b.Hold() {

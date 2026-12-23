@@ -140,7 +140,7 @@ func (p *PITR) StartWALMove(ctx context.Context, req WALMoveRequest) (*PITRRun, 
 		return nil, fmt.Errorf("stop PostgreSQL first: %w", err)
 	}
 	run := &PITRRun{Kind: "wal-move", Status: PITRRunning, Started: time.Now().UTC()}
-	if err := p.begin(&p.restore, run); err != nil {
+	if err := p.begin(&p.restore, run, nil); err != nil {
 		return nil, err
 	}
 	started := copyRun(run)
