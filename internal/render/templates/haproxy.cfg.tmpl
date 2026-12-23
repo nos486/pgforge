@@ -73,7 +73,13 @@ backend pg_ro_primary
 listen pg_rw_direct
     bind {{ .C.Network.VIP }}:{{ .P.RWDirect }}
     option httpchk
+{{- if or .C.DR.SiteSlot .C.DR.StandbyOf }}
+    # The other site replicates through this port. In a planned switchover it
+    # reads the last WAL here after this site is no longer /primary.
+    http-check send meth GET uri /leader
+{{- else }}
     http-check send meth GET uri /primary
+{{- end }}
     http-check expect status 200
     default-server inter {{ .C.HAProxy.CheckInterval }} fall 3 rise 2 on-marked-down shutdown-sessions {{ $chk }}
 {{- range .DB }}

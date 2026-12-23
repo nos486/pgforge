@@ -328,40 +328,104 @@ async function findRunningJob(name) {
 
 // ---- jobs ------------------------------------------------------------------
 
+let shownJob = "";    // the operation whose steps are on the page
+let followed = "";    // the running one that the page follows
+
+const jobText = (j) => j.kind + " on " + j.cluster + (j.version ? " (version " + j.version + ")" : "") + " by " + j.actor + ": " +
+  (j.running ? (j.stopping ? "stopping at the next step" : "running") : j.error ? "FAILED: " + j.error : "done" + (j.primary ? ", primary is " + j.primary : ""));
+
+// loadJobs lists the operations of the cluster, also those from before the
+// last restart of the controller, and follows the one that runs.
+async function loadJobs() {
+  const tb = $("jobs").querySelector("tbody"), of = cluster.name;
+  let list;
+  try { list = await api("GET", base("/jobs?limit=20")); } catch (e) { return; }
+  if (cluster.name !== of) return;
+  tb.replaceChildren(...list.map((j) => {
+    const tr = el("tr");
+    for (const v of [new Date(j.started).toLocaleString(), j.kind, j.actor, j.reason]) tr.appendChild(el("td", v));
+    tr.appendChild(el("td", j.running ? "running" : j.error ? "failed" : "done", j.running ? "" : j.error ? "err" : "ok"));
+    const act = el("td");
+    act.appendChild(actionButton("Steps", () => showJob(j.id)));
+    tr.appendChild(act);
+    return tr;
+  }));
+  if (!list.length) tb.appendChild(el("tr")).appendChild(el("td", "Nothing yet.", "muted"));
+  const runs = list.find((j) => j.running);
+  if (runs && !followed) followJob(runs.id);
+  else if (!list.some((j) => j.id === shownJob)) { shownJob = ""; $("jobSteps").hidden = true; }
+}
+
+async function showJob(id) {
+  shownJob = id;
+  try { drawJob(await api("GET", "/api/v1/jobs/" + encodeURIComponent(id))); } catch (e) { report(e.message, "err"); }
+}
+
+function drawJob(j) {
+  if (j.id !== shownJob) return;
+  $("jobSteps").hidden = false;
+  $("jobStop").hidden = !(j.running && j.stoppable && !j.stopping);
+  $("jobStop").dataset.job = j.id;
+  $("jobHead").textContent = jobText(j);
+  $("jobHead").className = j.running ? "muted" : (j.error ? "err" : "ok");
+  $("events").querySelector("tbody").replaceChildren(...j.events.map((e) => {
+    const tr = el("tr");
+    tr.appendChild(el("td", new Date(e.time).toLocaleTimeString()));
+    tr.appendChild(el("td", e.stage));
+    tr.appendChild(el("td", e.node || ""));
+    tr.appendChild(el("td", e.status, e.status === "failed" ? "err" : (e.status === "ok" ? "ok" : "")));
+    tr.appendChild(el("td", e.detail || ""));
+    return tr;
+  }));
+}
+
+$("jobStop").addEventListener("click", async () => {
+  const b = $("jobStop");
+  try {
+    const h = { "X-PGForge-Reason": reason() };
+    if (!window.confirm("Stop this operation at its next step? What is done stays; an Apply finishes the rest later.")) return;
+    await api("POST", base("/jobs/" + b.dataset.job + "/stop"), undefined, h);
+    b.hidden = true;
+  } catch (e) { report(e.message, "err"); }
+});
+
+// jobPill says at the top of every page how the operation goes.
+function jobPill(text, cls) {
+  const pill = $("jobPill");
+  pill.hidden = false;
+  pill.textContent = pill.title = text;
+  pill.className = "badge update " + cls;
+  if (cluster) pill.href = pageHref("c:history");
+}
+
 function followJob(id) {
   if (pollTimer) clearTimeout(pollTimer);
+  followed = shownJob = id;
   const tick = async () => {
     try {
       const j = await api("GET", "/api/v1/jobs/" + encodeURIComponent(id));
-      $("jobHead").textContent = j.kind + " on " + j.cluster + " (version " + j.version + ") by " + j.actor + ": " +
-        (j.running ? "running" : (j.error ? "FAILED: " + j.error : "done" + (j.primary ? ", primary is " + j.primary : "")));
-      $("jobHead").className = j.running ? "muted" : (j.error ? "err" : "ok");
-      $("events").querySelector("tbody").replaceChildren(...j.events.map((e) => {
-        const tr = el("tr");
-        tr.appendChild(el("td", new Date(e.time).toLocaleTimeString()));
-        tr.appendChild(el("td", e.stage));
-        tr.appendChild(el("td", e.node || ""));
-        tr.appendChild(el("td", e.status, e.status === "failed" ? "err" : (e.status === "ok" ? "ok" : "")));
-        tr.appendChild(el("td", e.detail || ""));
-        return tr;
-      }));
+      drawJob(j);
+      jobPill(jobText(j), j.running ? "" : j.error ? "err" : "ok");
       if (j.running) { pollTimer = setTimeout(tick, 2000); return; }
     } catch (e) {
       // No answer, or one of a proxy in between: the job goes on without us.
       if (!e.status || e.status >= 500) {
-        $("jobHead").textContent = "The controller does not answer (" + e.message + "). The operation goes on there; trying again.";
-        $("jobHead").className = "warn";
+        jobPill("The controller does not answer (" + e.message + "). The operation goes on there; trying again.", "warn");
         pollTimer = setTimeout(tick, 5000);
         return;
       }
-      $("jobHead").textContent = e.status === 404 ? "This operation is not known any more: the controller has been restarted since. Look at the page of what it changed." : e.message;
-      $("jobHead").className = "err";
+      followed = "";
+      pollTimer = null;
+      jobPill(e.message, "err");
       return;
     }
+    followed = "";
     pollTimer = null; // nothing is followed any more
     try { await selectCluster(cluster.name, true); } catch (e) { report(e.message, "err"); }
+    loadJobs();
   };
   tick();
+  loadJobs();
 }
 
 // ---- configuration ---------------------------------------------------------

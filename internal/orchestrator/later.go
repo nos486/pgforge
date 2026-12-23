@@ -79,10 +79,8 @@ func (r *Rollout) reach(ctx context.Context, primary string) error {
 		wg.Go(func() {
 			for try := range 2 {
 				if try > 0 {
-					select {
-					case <-ctx.Done():
+					if err := pause(ctx, r.Options.PollInterval); err != nil {
 						return
-					case <-time.After(r.Options.PollInterval):
 					}
 				}
 				cctx, cancel := context.WithTimeout(ctx, 15*time.Second)

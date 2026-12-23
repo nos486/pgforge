@@ -127,6 +127,9 @@ func (r *Rollout) etcdRolling(ctx context.Context, changed map[string]map[string
 		}
 	}
 	for _, s := range append(followers, leaders...) {
+		if err := stopped(ctx); err != nil {
+			return err
+		}
 		recreates := r.etcdRecreates(ctx, s)
 		restart := changed[s.Name][etcdYML] && !recreates // a new container reads the new file
 		fail := func(err error) error {
@@ -550,6 +553,9 @@ func (r *Rollout) loadBalancers(ctx context.Context, changed map[string]map[stri
 	}
 	order = append(order, holders...)
 	for i, s := range order {
+		if err := stopped(ctx); err != nil {
+			return err
+		}
 		n := r.Nodes[s.Name]
 		r.emit("load-balancers", s.Name, Started, "")
 		if err := n.ComposeUp(ctx, "haproxy", false); err != nil {

@@ -24,12 +24,14 @@ import (
 // Limits of the DR operations.
 var (
 	drPromoteLimit = 5 * time.Minute  // standby_leader -> leader
-	drDemoteLimit  = 2 * time.Minute  // leader -> standby_leader
-	drCatchUpLimit = 60 * time.Second // DR site receives the demoted primary's last WAL
+	drStallLimit   = 60 * time.Second // the DR site receives no more of the last WAL
 	drReturnLimit  = 30 * time.Minute // a failback waits for the lost site's servers
 	drStartLimit   = 3 * time.Minute  // their etcd and repository
 	drCloneLimit   = 12 * time.Hour   // a rebuild clones the whole database
 	drFollowLimit  = 2 * time.Minute  // the old site follows the new timeline
+	// leader -> standby_leader. PostgreSQL stops with a checkpoint, and nothing
+	// makes that shorter: an undo waits for the same stop.
+	drDemoteLimit = 15 * time.Minute
 )
 
 // siteCtx is one site (cluster) with agent connections.
@@ -454,7 +456,7 @@ func (s *Server) drPromote(w http.ResponseWriter, r *http.Request) {
 		}
 		// Give the DR site a moment to receive the fenced primary's last WAL.
 		var after *agent.Position
-		deadline := time.Now().Add(drCatchUpLimit)
+		deadline := time.Now().Add(drStallLimit)
 		for {
 			after, err = dag.Position(ctx)
 			if err != nil || before == nil || caughtUp(before.CurrentLSN, after) || time.Now().After(deadline) {
@@ -495,6 +497,9 @@ func (s *Server) drPromote(w http.ResponseWriter, r *http.Request) {
 			return fail("store", err)
 		}
 		ev("store", "", orchestrator.OK, "version %d: %s is a primary site", dsc.version, name)
+		if err := s.endSwitch(ctx, name); err != nil {
+			return fail("store", err)
+		}
 		if err := s.reconfigure(ctx, dsc, ev); err != nil {
 			return "", err
 		}
@@ -512,12 +517,16 @@ func (s *Server) drPromote(w http.ResponseWriter, r *http.Request) {
 
 // caughtUp reports whether a standby received everything up to lsn.
 func caughtUp(lsn string, p *agent.Position) bool {
-	want, ok1 := agent.LSN(lsn)
-	got, ok2 := agent.LSN(p.ReceiveLSN)
-	if !ok2 {
-		got, ok2 = agent.LSN(p.ReplayLSN)
-	}
-	return ok1 && ok2 && got >= want
+	want, ok := agent.LSN(lsn)
+	return ok && received(p) >= want
+}
+
+// received is how far a standby has the WAL. After a broken stream the
+// archive may have brought it further than the stream did.
+func received(p *agent.Position) uint64 {
+	a, _ := agent.LSN(p.ReceiveLSN)
+	b, _ := agent.LSN(p.ReplayLSN)
+	return max(a, b)
 }
 
 // ---- rebuild and failback ----------------------------------------------------
@@ -876,7 +885,7 @@ func (s *Server) switchChecks(ctx context.Context, d, p *siteCtx, maxLag int64) 
 // role before PostgreSQL has restarted as a standby, so it waits until the
 // server is in recovery and has replayed its own WAL (the same position twice).
 func (s *Server) finalPosition(ctx context.Context, ag drAgent) (*agent.Position, error) {
-	deadline := time.Now().Add(drCatchUpLimit)
+	deadline := time.Now().Add(drStallLimit)
 	last := ""
 	for {
 		pos, err := ag.Position(ctx)
@@ -892,123 +901,10 @@ func (s *Server) finalPosition(ctx context.Context, ag drAgent) (*agent.Position
 			if err != nil {
 				return nil, fmt.Errorf("no WAL position after the demotion: %w", err)
 			}
-			return nil, fmt.Errorf("no final WAL position within %s of the demotion", drCatchUpLimit)
+			return nil, fmt.Errorf("no final WAL position within %s of the demotion", drStallLimit)
 		}
 		time.Sleep(s.pitrPoll())
 	}
-}
-
-// siteSwitch moves the primary from site p to its DR site d without losing
-// data: p is demoted into a standby cluster of d (Patroni demote-cluster),
-// d receives p's last WAL, then d is promoted and p follows it.
-func (s *Server) siteSwitch(ctx context.Context, d, p *siteCtx, who, reason string, ev func(string, string, orchestrator.Status, string, ...any)) (*switchResult, error) {
-	res := &switchResult{From: p.c.Name, To: d.c.Name}
-	newD := asPrimarySite(d.c, p.c)
-	newP := asStandbySite(p.c, newD)
-	slot := newD.DR.SlotName
-	if err := d.patch(ctx, map[string]any{"slots": map[string]any{slot: map[string]any{"type": "physical"}}}); err != nil {
-		ev("prepare", "", orchestrator.Failed, "slot %s on %s: %v", slot, d.c.Name, err)
-		return nil, err
-	}
-	ev("prepare", "", orchestrator.OK, "permanent slot %s on %s", slot, d.c.Name)
-	t0 := time.Now()
-	if err := p.patch(ctx, map[string]any{"standby_cluster": render.StandbyClusterConfig(newP)}); err != nil {
-		ev("demote", "", orchestrator.Failed, "%v", err)
-		return nil, err
-	}
-	undo := func(why error) (*switchResult, error) {
-		ev("undo", "", orchestrator.Started, "%v: promoting %s again", why, p.c.Name)
-		if err := p.patch(context.Background(), map[string]any{"standby_cluster": nil}); err != nil {
-			ev("undo", "", orchestrator.Failed, "%v: remove standby_cluster from %s by hand (patronictl edit-config)", err, p.c.Name)
-			return nil, fmt.Errorf("%v; undo failed: %w", why, err)
-		}
-		if _, err := s.waitLeaderRole(context.Background(), p, "leader", drPromoteLimit); err != nil {
-			ev("undo", "", orchestrator.Failed, "%v", err)
-			return nil, fmt.Errorf("%v; undo: %w", why, err)
-		}
-		ev("undo", "", orchestrator.OK, "%s is the primary site again; nothing was lost", p.c.Name)
-		return nil, why
-	}
-	old, err := s.waitLeaderRole(ctx, p, "standby_leader", drDemoteLimit)
-	if err != nil {
-		return undo(err)
-	}
-	ev("demote", old.Name, orchestrator.OK, "%s is read-only (standby_leader)", p.c.Name)
-	oag, err := p.agentOf(old.Name)
-	if err != nil {
-		return undo(err)
-	}
-	fin, err := s.finalPosition(ctx, oag)
-	if err != nil {
-		return undo(fmt.Errorf("%s: %w", old.Name, err))
-	}
-	res.FinalLSN = fin.ReplayLSN
-	_, dag, err := s.siteLeader(ctx, d)
-	if err != nil {
-		return undo(err)
-	}
-	deadline := time.Now().Add(drCatchUpLimit)
-	for {
-		pos, err := dag.Position(ctx)
-		if err == nil && caughtUp(fin.ReplayLSN, pos) {
-			break
-		}
-		if time.Now().After(deadline) {
-			return undo(fmt.Errorf("%s did not receive %s's last WAL (%s) within %s", d.c.Name, p.c.Name, fin.ReplayLSN, drCatchUpLimit))
-		}
-		time.Sleep(s.pitrPoll())
-	}
-	ev("catch-up", "", orchestrator.OK, "%s received everything up to %s", d.c.Name, fin.ReplayLSN)
-	if err := d.patch(ctx, map[string]any{"standby_cluster": nil}); err != nil {
-		return undo(err)
-	}
-	m, err := s.waitLeaderRole(ctx, d, "leader", drPromoteLimit)
-	if err != nil {
-		// Both sites are read-only now: the DR site's promotion may still
-		// finish; do not demote anything automatically.
-		ev("promote", "", orchestrator.Failed, "%v: check %s and remove standby_cluster by hand if needed", err, d.c.Name)
-		return nil, err
-	}
-	res.RTO, res.NewPrimary = time.Since(t0), m.Name
-	ev("promote", m.Name, orchestrator.OK, "%s is the primary of %s after %s", m.Name, d.c.Name, res.RTO.Round(time.Second))
-	if err := s.storeSpec(ctx, d, newD, who, "planned DR switchover from "+p.c.Name+": "+reason); err != nil {
-		return res, err
-	}
-	if err := s.storeSpec(ctx, p, newP, who, "planned DR switchover to "+d.c.Name+": "+reason); err != nil {
-		return res, err
-	}
-	if _, err := s.copyDRSecrets(ctx, p.c, d.c.Name); err != nil {
-		return res, err
-	}
-	if p.secrets, err = s.Store.Secrets(ctx, p.c.Name); err != nil {
-		return res, err
-	}
-	if err := s.reconfigure(ctx, d, ev); err != nil {
-		return res, err
-	}
-	if err := s.reconfigure(ctx, p, ev); err != nil {
-		return res, err
-	}
-	deadline = time.Now().Add(drFollowLimit)
-	for {
-		pos, err := oag.Position(ctx)
-		if err == nil && pos.WALReceiver == "streaming" {
-			res.Followed = true
-			break
-		}
-		if time.Now().After(deadline) {
-			res.FollowError = fmt.Sprintf("%s does not stream from %s yet: check its standby_leader (Rebuild if its timeline diverged)", p.c.Name, d.c.Name)
-			break
-		}
-		time.Sleep(s.pitrPoll())
-	}
-	if res.Followed {
-		ev("follow", old.Name, orchestrator.OK, "%s streams from %s", p.c.Name, d.c.Name)
-	} else {
-		ev("follow", old.Name, orchestrator.Failed, "%s", res.FollowError)
-	}
-	s.startBackups(ctx, d, ev)
-	return res, nil
 }
 
 func (s *Server) drSwitchover(w http.ResponseWriter, r *http.Request) {
@@ -1056,7 +952,7 @@ func (s *Server) drSwitchover(w http.ResponseWriter, r *http.Request) {
 	todo := s.afterRoleChange(ctx, p.c, name)
 	if r.URL.Query().Get("dry_run") == "1" {
 		writeJSON(w, http.StatusOK, map[string]any{"dry_run": true, "lag": lag, "steps": append([]string{
-			"create the permanent slot on " + name,
+			"create the permanent slot on " + name + "; checkpoint on " + p.c.Name + " so that it stops quickly",
 			"demote " + p.c.Name + " to a standby cluster of " + name + " (writes stop here)",
 			"wait until " + name + " has received " + p.c.Name + "'s last WAL (otherwise undo)",
 			"promote " + name + "; " + p.c.Name + " follows it",

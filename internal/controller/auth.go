@@ -129,6 +129,7 @@ var routePerms = map[string]string{
 	"POST /api/v1/gitops/poll":                   PermConfigEdit,
 
 	"POST /api/v1/clusters/{name}/apply":                       PermConfigApply,
+	"POST /api/v1/clusters/{name}/jobs/{job}/stop":             PermConfigApply,
 	"POST /api/v1/clusters/{name}/config/apply":                PermConfigApply,
 	"POST /api/v1/clusters/{name}/drift/resolve":               PermConfigApply,
 	"POST /api/v1/clusters/{name}/objects/sync":                PermConfigApply,
@@ -160,6 +161,7 @@ var routePerms = map[string]string{
 	"POST /api/v1/clusters/{name}/dr/promote":                  PermConfigApply,
 	"POST /api/v1/clusters/{name}/dr/failback":                 PermConfigApply,
 	"POST /api/v1/clusters/{name}/dr/replaced":                 PermConfigApply,
+	"POST /api/v1/clusters/{name}/dr/finish":                   PermConfigApply,
 	"POST /api/v1/clusters/{name}/dr/rebuild":                  PermConfigApply,
 	"POST /api/v1/clusters/{name}/dr/switchover":               PermConfigApply,
 	"POST /api/v1/clusters/{name}/dr/drills":                   PermOps,
