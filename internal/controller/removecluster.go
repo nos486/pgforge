@@ -31,7 +31,7 @@ import (
 var clusterSettings = []string{
 	"servers/", "late_servers/", "unfinished_apply/", "rotation_retry/", "upgrade/", "pitr-inplace/", "restore-points/",
 	"moves/", "dr/", "dr-drills/", "dr-drill-anchor/", "dr-last-lag/", "dr-role-change/", "dr-superseded/", "entry-follow/",
-	"sealed/migration/", "migration-run/", "migration-report/", "own_servers/",
+	"sealed/migration/", "migration-run/", "migration-report/", "own_servers/", "planned-stop/",
 }
 
 func ownSetting(cluster string) func(string) bool {

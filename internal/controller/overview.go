@@ -112,9 +112,18 @@ type ClusterOverview struct {
 	// hypertable is not finished.
 	Conversions int    `json:"conversions,omitempty"`
 	Error       string `json:"error,omitempty"`
+	// PlannedStop is a planned stop of servers that is open.
+	PlannedStop *PlannedStopBrief `json:"planned_stop,omitempty"`
 
 	// Readiness is the last production readiness result, if there is one.
 	Readiness *readiness.Brief `json:"readiness,omitempty"`
+}
+
+// PlannedStopBrief names the servers that are off on purpose.
+type PlannedStopBrief struct {
+	Servers []string  `json:"servers"`
+	Phase   string    `json:"phase"`
+	Until   time.Time `json:"until"`
 }
 
 // healthOf classifies a Patroni view.
@@ -220,6 +229,9 @@ func (s *Server) clusterOverview(ctx context.Context, row store.ClusterRow, appl
 		o.Jobs.Scheduled = len(l)
 	}
 	o.Readiness = s.readinessBrief(row.Name, row.Version)
+	if st, err := s.plannedStop(ctx, row.Name); err == nil && st.open() {
+		o.PlannedStop = &PlannedStopBrief{st.Servers, st.Phase, st.Until}
+	}
 	prefix := "/api/v1/clusters/" + row.Name + "/"
 	for _, a := range approvals {
 		if strings.HasPrefix(a.Path, prefix) || a.Path == strings.TrimSuffix(prefix, "/") {

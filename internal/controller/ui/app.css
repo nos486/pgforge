@@ -373,3 +373,6 @@ input.short { width: 7rem; }
 dialog.wide { width: min(860px, 94vw); max-height: 88vh; overflow-y: auto; }
 dialog.wide table { margin-bottom: .8rem; }
 #applyFiles td:nth-child(2) { overflow-wrap: anywhere; }
+
+.ps-items { list-style: none; padding: 0; margin: .6rem 0; max-width: 90ch; }
+.ps-items li { display: grid; grid-template-columns: 8rem 1fr; gap: .6rem; padding: .4rem 0; border-bottom: 1px solid var(--line-soft); }

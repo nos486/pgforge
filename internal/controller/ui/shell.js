@@ -95,7 +95,7 @@ function showRoute() {
 // fills it, kind]; "live" is read again when the page is opened later, "form"
 // holds input that should survive the end of a job.
 const READS = [
-  ["members", "loadStatus", "live"], ["windowMsg", "loadScheduled", "live"], ["connectBox", "loadConnect"], ["readinessCard", "loadReadiness", "live"], ["readinessBox", "loadReadiness", "live"],
+  ["members", "loadStatus", "live"], ["windowMsg", "loadScheduled", "live"], ["plannedStop", "loadPlannedStop", "live"], ["connectBox", "loadConnect"], ["readinessCard", "loadReadiness", "live"], ["readinessBox", "loadReadiness", "live"],
   ["activity", "loadActivity", "live"], ["queries", "loadQueries", "live"], ["correlation", "loadCorrelation"],
   ["cfgTemplate", "loadTemplates"], ["driftItems", "loadDrift", "live"], ["tuningBox", "loadTuning", "form"], ["replicaWAL", "loadReplicaWAL", "form"],
   ["storageBox", "loadStorage"], ["objItems", "loadObjects", "live"], ["tsOut", "loadTimescale", "live"], ["extBox", "loadExtPage"],

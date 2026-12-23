@@ -113,6 +113,7 @@ type Server struct {
 	pitr             pitrRequests
 	points           sync.Mutex // the list of restore points
 	ownServers       sync.Mutex // strangers.go
+	stops            sync.Mutex // the stored planned stops
 	vault            vaultState
 	images           imageCopies
 	drills           drillRuns
@@ -272,6 +273,10 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/v1/clusters/{name}/certs/reissue", s.reissueCerts)
 	api.HandleFunc("POST /api/v1/clusters/{name}/certs/rescue", s.rescueCerts)
 	api.HandleFunc("PUT /api/v1/clusters/{name}/maintenance", s.putMaintenance)
+	api.HandleFunc("GET /api/v1/clusters/{name}/planned-stop", s.getPlannedStop)
+	api.HandleFunc("POST /api/v1/clusters/{name}/planned-stop/check", s.checkPlannedStop)
+	api.HandleFunc("POST /api/v1/clusters/{name}/planned-stop", s.startPlannedStop)
+	api.HandleFunc("DELETE /api/v1/clusters/{name}/planned-stop", s.endPlannedStop)
 	api.HandleFunc("GET /api/v1/clusters/{name}/queries", s.getQueries)
 	api.HandleFunc("POST /api/v1/clusters/{name}/queries/reset", s.resetQueries)
 	api.HandleFunc("GET /api/v1/clusters/{name}/update", s.updatePlan)

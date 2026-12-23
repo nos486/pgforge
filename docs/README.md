@@ -26,6 +26,7 @@
 - [Backups of tables and databases](backup-tables-databases.md)
 - [Backups of several clusters on one server](backup-several-clusters.md)
 - [Second site and DR drills](dr-site.md)
+- [Turn a server off for some hours](planned-stop.md)
 - [Replicas on weak networks](weak-network.md)
 - [Testing certificate renewal in a lab](cert-renewal-lab.md)
 
