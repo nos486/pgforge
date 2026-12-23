@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/nos486/pgforge/internal/agent"
@@ -30,6 +31,8 @@ import (
 // If a step fails, the old value is put back the same way. A server that does
 // not answer is left out (RotateResult.Left): the caller writes the value in
 // use to it when it is back. Until then it can not log in with that password.
+// A replica that answers but whose PostgreSQL does not run gets its files, and
+// reads them when it starts.
 
 // ManagedSecret describes one secret the controller generates for a cluster.
 type ManagedSecret struct {
@@ -102,8 +105,17 @@ type SecretRotation struct {
 	// Replicated: this is a DR site, and its roles have the new password from
 	// the primary site. Only the files change.
 	Replicated bool
+	// Leaving are servers that the caller removes or rebuilds next. When they
+	// do not answer, the rotation needs nothing from them, and they are not in
+	// RotateResult.Left.
+	Leaving []string
+	// Kept is the replica that is stopped on the previous major (kept.go). The
+	// rollback of the upgrade gives its data the passwords in use then.
+	Kept string
 
-	before map[string]bool // the replicas that streamed at the start
+	primary string
+	states  map[string]string // of the members at the start, nil when Patroni does not say
+	idle    map[string]bool   // "server/service" that does not run
 }
 
 // RotateResult tells the caller what to do with the stored values.
@@ -146,6 +158,7 @@ func (x *SecretRotation) Run(ctx context.Context) (res RotateResult) {
 		r.emit(stage, "", Failed, "no primary answers; nothing was changed")
 		return RotateResult{RolledBack: true, Untouched: true, Err: errors.New("no primary: nothing was changed")}
 	}
+	x.primary = primary
 	files, err := x.files()
 	if err != nil {
 		return RotateResult{RolledBack: true, Untouched: true, Err: err}
@@ -154,20 +167,21 @@ func (x *SecretRotation) Run(ctx context.Context) (res RotateResult) {
 	if err := r.reach(ctx, primary); err != nil {
 		return RotateResult{RolledBack: true, Untouched: true, Err: err}
 	}
-	if x.Secret.Name == "patroni_rest" && len(r.left) > 0 {
+	x.states = x.members(ctx, r, primary)
+	x.hung(ctx, r, primary)
+	if left := x.staying(r.left); x.Secret.Name == "patroni_rest" && len(left) > 0 {
 		// Patroni asks for its old password when it reloads, and only this
 		// rotation knows it.
-		err := fmt.Errorf("nothing was changed: this password needs every database server: %s", Later(r.left))
+		err := fmt.Errorf("nothing was changed: this password needs every database server: %s. Bring that server back, or remove or replace it", Later(left))
 		r.emit(stage, "", Failed, err.Error())
 		return RotateResult{RolledBack: true, Untouched: true, Err: err}
 	}
-	defer func() { res.Left = r.left }()
+	defer func() { res.Left = x.staying(r.left) }()
 	if x.Replicated {
 		if err := x.arrived(ctx, r, primary); err != nil {
 			return RotateResult{RolledBack: true, Untouched: true, Err: err}
 		}
 	}
-	x.before = x.streaming(ctx, r, primary)
 	err = x.forward(ctx, r, files, primary)
 	if err == nil {
 		r.emit(stage, "", OK, "new value in use and checked on every node")
@@ -176,7 +190,7 @@ func (x *SecretRotation) Run(ctx context.Context) (res RotateResult) {
 	r.emit(stage, "", Failed, err.Error()+"; rolling back")
 	back := x.rollout(x.Old)
 	back.left, back.Only = r.left, r.Only
-	defer func() { res.Left = back.left }()
+	defer func() { res.Left = x.staying(back.left) }()
 	if rerr := x.apply(ctx, back, files, primary, x.Old, x.New); rerr != nil {
 		back.emit(stage, "", Failed, "rollback failed: "+rerr.Error())
 		return RotateResult{Err: fmt.Errorf("%w; rollback failed: %v (the rotation stays pending: run it again to finish)", err, rerr)}
@@ -200,6 +214,9 @@ func (x *SecretRotation) files() (map[string][]render.File, error) {
 	}
 	out := map[string][]render.File{}
 	for name, files := range all {
+		if name == x.Kept {
+			files = WithoutPostgres(files)
+		}
 		var mine []render.File
 		for _, f := range files {
 			if slices.Contains(render.SecretNames(f.Content), x.Secret.Name) {
@@ -234,7 +251,7 @@ func (x *SecretRotation) apply(ctx context.Context, r *Rollout, files map[string
 
 // lost leaves out a server that stopped answering in the middle.
 func (x *SecretRotation) lost(ctx context.Context, r *Rollout, name, primary string, cause error) bool {
-	if name == primary || x.Secret.Name == "patroni_rest" || ctx.Err() != nil {
+	if name == primary || x.Secret.Name == "patroni_rest" && !slices.Contains(x.Leaving, name) || ctx.Err() != nil {
 		return false
 	}
 	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -247,8 +264,8 @@ func (x *SecretRotation) lost(ctx context.Context, r *Rollout, name, primary str
 	return true
 }
 
-// streaming are the replicas that stream now, nil when Patroni does not say.
-func (x *SecretRotation) streaming(ctx context.Context, r *Rollout, primary string) map[string]bool {
+// members are the states of the members now, nil when Patroni does not say.
+func (x *SecretRotation) members(ctx context.Context, r *Rollout, primary string) map[string]string {
 	s, _ := x.Cluster.Server(primary)
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -256,11 +273,53 @@ func (x *SecretRotation) streaming(ctx context.Context, r *Rollout, primary stri
 	if err != nil {
 		return nil
 	}
-	out := map[string]bool{}
+	out := map[string]string{}
 	for _, m := range cl.Members {
-		out[m.Name] = m.State == "streaming"
+		out[m.Name] = m.State
 	}
 	return out
+}
+
+// hung leaves out the replicas whose PostgreSQL did not run before and whose
+// Patroni does not even refuse a connection: nobody knows when it reads its
+// files again. A Patroni that is stopped reads them when it starts.
+func (x *SecretRotation) hung(ctx context.Context, r *Rollout, primary string) {
+	for _, s := range r.here(x.Cluster.With(spec.RoleDB)) {
+		if s.Name == primary || s.Name == x.Kept || served(x.states, s.Name) {
+			continue
+		}
+		if err := r.patroniAnswers(ctx, s); err != nil && !errors.Is(err, syscall.ECONNREFUSED) {
+			r.hold(s.Name, WaitAgent, err.Error())
+			r.emit("reach", s.Name, Skipped, "PostgreSQL does not run there and Patroni does not answer: "+err.Error()+". The change goes on without it, and PGForge finishes this server by itself")
+		}
+	}
+}
+
+// staying are the servers of left that the caller keeps.
+func (x *SecretRotation) staying(left map[string]Left) map[string]Left {
+	out := maps.Clone(left)
+	for _, n := range x.Leaving {
+		delete(out, n)
+	}
+	return out
+}
+
+// patroniAnswers asks Patroni on s for any answer.
+func (r *Rollout) patroniAnswers(ctx context.Context, s spec.Server) error {
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	_, _, err := r.Probe.Get(cctx, r.patroniURL(s, "/health"))
+	return err
+}
+
+// errIdle is the reload of a service that does not run. It reads its files
+// when it starts.
+var errIdle = errors.New("does not run there")
+
+// idleContainer reports whether the reload of PgBouncer or HAProxy failed
+// because its container does not run.
+func idleContainer(stage string, err error) bool {
+	return err != nil && (stage == "pgbouncer" || stage == "haproxy") && (strings.Contains(err.Error(), "is not running") || strings.Contains(err.Error(), "No such container"))
 }
 
 // order puts DB replicas first and the primary last.
@@ -339,7 +398,9 @@ func (x *SecretRotation) reload(ctx context.Context, r *Rollout, s spec.Server, 
 	case patroniYML:
 		stage = "patroni-reload"
 		r.emit(stage, s.Name, Started, "")
-		err = x.patroniReload(ctx, r, s, value, prev)
+		if err = x.patroniReload(ctx, r, s, value, prev); errors.Is(err, errIdle) && s.Name == x.primary {
+			err = errors.New("Patroni on the primary refuses the connection")
+		}
 	case userlistTXT:
 		stage = "pgbouncer"
 		r.emit(stage, s.Name, Started, "reload")
@@ -354,6 +415,14 @@ func (x *SecretRotation) reload(ctx context.Context, r *Rollout, s spec.Server, 
 		err = n.ReloadHAProxy(ctx)
 	default:
 		return nil // read when the service needs it (e.g. post_bootstrap.sh)
+	}
+	if errors.Is(err, errIdle) || idleContainer(stage, err) {
+		if x.idle == nil {
+			x.idle = map[string]bool{}
+		}
+		x.idle[s.Name+"/"+stage] = true
+		r.emit(stage, s.Name, Skipped, "it does not run there, and reads the new value when it starts")
+		return nil
 	}
 	if err != nil {
 		r.emit(stage, s.Name, Failed, err.Error())
@@ -372,14 +441,26 @@ func (x *SecretRotation) patroniReload(ctx context.Context, r *Rollout, s spec.S
 	if x.Secret.Name == "patroni_rest" {
 		pw = []string{prev, value}
 	}
-	var err error
+	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	_, body, err := r.Probe.Get(pctx, r.patroniURL(s, "/health"))
+	cancel()
+	down := err == nil && slices.Contains([]string{"stopped", "start failed", "crashed"}, patroniState(body))
 	for _, p := range pw {
 		if err = x.Patroni(p).Reload(ctx, base); err == nil {
 			break
 		}
 	}
 	if err != nil {
+		if errors.Is(r.patroniAnswers(ctx, s), syscall.ECONNREFUSED) {
+			return errIdle
+		}
 		return err
+	}
+	// PostgreSQL that did not run before does not start from a reload, for
+	// example on a server left out of an upgrade. It reads the file when it
+	// starts, and a wait would keep the server from being replaced.
+	if down || !served(x.states, s.Name) {
+		return nil
 	}
 	return r.waitFor(ctx, time.Minute, r.patroniURL(s, "/health"), statusOK)
 }
@@ -426,6 +507,9 @@ func (x *SecretRotation) verify(ctx context.Context, r *Rollout, primary string)
 			}
 		}
 		for _, s := range r.here(x.Cluster.With(spec.RoleDB)) {
+			if s.Name == x.Kept || x.idle[s.Name+"/patroni-reload"] {
+				continue // the check runs in the PostgreSQL container
+			}
 			n, ok := r.Nodes[s.Name].(RotateNode)
 			if !ok {
 				return errors.New("the agent on " + s.Name + " cannot run login checks (upgrade the agent)")
@@ -433,8 +517,12 @@ func (x *SecretRotation) verify(ctx context.Context, r *Rollout, primary string)
 			r.emit(stage, s.Name, Started, x.Secret.Role+" logs in to the primary")
 			if err := n.LoginCheck(ctx, agent.LoginCheckRequest{Host: ip, Port: x.Cluster.Network.Ports.Postgres, User: x.Secret.Role,
 				Replication: x.Secret.Replication, Password: x.New}); err != nil {
-				if s.WeakNetwork && !strings.Contains(err.Error(), "authentication failed") {
-					r.emit(stage, s.Name, Skipped, "not checked over the weak network: "+err.Error())
+				if !strings.Contains(err.Error(), "authentication failed") && (s.WeakNetwork || s.Name != primary && !served(x.states, s.Name)) {
+					why := "PostgreSQL did not run there before"
+					if s.WeakNetwork {
+						why = "over the weak network"
+					}
+					r.emit(stage, s.Name, Skipped, "not checked, "+why+": "+err.Error())
 					continue
 				}
 				if x.lost(ctx, r, s.Name, primary, err) {
@@ -449,7 +537,10 @@ func (x *SecretRotation) verify(ctx context.Context, r *Rollout, primary string)
 			return x.waitStreaming(ctx, r, primary)
 		}
 	case x.Secret.Name == "patroni_rest":
-		for _, s := range x.Cluster.With(spec.RoleDB) {
+		for _, s := range r.here(x.Cluster.With(spec.RoleDB)) {
+			if s.Name == x.Kept || x.idle[s.Name+"/patroni-reload"] {
+				continue
+			}
 			r.emit(stage, s.Name, Started, "Patroni accepts the new password")
 			if err := x.Patroni(x.New).Reload(ctx, r.patroniURL(s, "")); err != nil {
 				r.emit(stage, s.Name, Failed, err.Error())
@@ -463,6 +554,9 @@ func (x *SecretRotation) verify(ctx context.Context, r *Rollout, primary string)
 			return nil
 		}
 		for _, s := range r.here(x.Cluster.With(spec.RoleLB)) {
+			if x.idle[s.Name+"/haproxy"] {
+				continue
+			}
 			r.emit(stage, s.Name, Started, "stats page with the new password")
 			if !r.pgRWUp(ctx, s) {
 				r.emit(stage, s.Name, Failed, "the stats page refuses the new password or pg_rw has no server up")
@@ -490,7 +584,7 @@ func (x *SecretRotation) waitStreaming(ctx context.Context, r *Rollout, primary 
 		if err == nil {
 			var lagging []string
 			for _, m := range cl.Members {
-				if !m.IsLeader() && m.State != "streaming" && !r.away(m.Name) && (x.before == nil || x.before[m.Name]) {
+				if !m.IsLeader() && m.State != "streaming" && !r.away(m.Name) && (x.states == nil || x.states[m.Name] == "streaming") {
 					lagging = append(lagging, m.Name+" ("+m.State+")")
 				}
 			}
@@ -654,6 +748,9 @@ func (x *CertReissue) reload(ctx context.Context, r *Rollout, s spec.Server, iss
 				return errors.New("no Patroni client")
 			}
 			if err := x.Patroni.Reload(ctx, r.patroniURL(s, "")); err != nil {
+				if errors.Is(r.patroniAnswers(ctx, s), syscall.ECONNREFUSED) {
+					return errIdle
+				}
 				return err
 			}
 			return r.waitFor(ctx, time.Minute, r.patroniURL(s, "/health"), statusOK)
@@ -681,7 +778,12 @@ func (x *CertReissue) reload(ctx context.Context, r *Rollout, s spec.Server, iss
 			continue
 		}
 		r.emit(st.stage, s.Name, Started, st.detail)
-		if err := st.fn(); err != nil {
+		err := st.fn()
+		if errors.Is(err, errIdle) || idleContainer(st.stage, err) {
+			r.emit(st.stage, s.Name, Skipped, "it does not run there, and reads the new certificate when it starts")
+			continue
+		}
+		if err != nil {
 			r.emit(st.stage, s.Name, Failed, err.Error())
 			return fmt.Errorf("%s on %s: %w", st.stage, s.Name, err)
 		}

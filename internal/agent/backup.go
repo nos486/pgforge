@@ -41,6 +41,8 @@ type Backup struct {
 	// running2 is the backup on repo2. pgBackRest locks each repository on its
 	// own, so a slow upload there does not keep the next backup on repo1 waiting.
 	running2 string
+	// both: the running backup goes on to repo2 after repo1.
+	both bool
 	// testing: a restore test runs. It has its own slot, because it only
 	// reads the repository and must not keep a backup from starting.
 	testing bool
@@ -53,6 +55,8 @@ type Backup struct {
 	failures  map[int]map[string]int // failed runs in a row, per repository and kind
 	histories map[string]string      // timeline history files, see PITR.history
 
+	// claim replaces claimRepo2 in tests.
+	claim func(kind string) (release func(), err error)
 	// Statfs replaces syscall.Statfs in tests.
 	Statfs func(path string) (FSUsage, error)
 }
@@ -103,6 +107,8 @@ type BackupState struct {
 	Success map[string]time.Time `json:"success,omitempty"`
 	// Seen are the schedules the agent knows.
 	Seen map[string]ScheduleSeen `json:"seen,omitempty"`
+	// Writer names this agent in repo2 (repo2writer.go).
+	Writer string `json:"writer,omitempty"`
 	// Next is the next scheduled time per kind, in the cluster's time zone.
 	Next map[string]time.Time `json:"next,omitempty"`
 	// Archive is the state of the archived WAL per repository ("1", "2").
@@ -327,6 +333,7 @@ func (b *Backup) Start(ctx context.Context, r BackupRequest, trigger string) (*B
 		b.running2 = r.Kind
 	default:
 		b.running = r.Kind
+		b.both = len(repos) == 2
 	}
 	now := time.Now().UTC()
 	runs := make([]*BackupRun, len(repos))
@@ -350,7 +357,7 @@ func (b *Backup) Start(ctx context.Context, r BackupRequest, trigger string) (*B
 			}
 			if i > 0 { // repo1 is free for the next backup from here on
 				b.mu.Lock()
-				b.running = ""
+				b.running, b.both = "", false
 				if b.running2 != "" {
 					skipped = "repo2 was left out: a " + b.running2 + " backup is still running there"
 				} else {
@@ -383,7 +390,9 @@ func (b *Backup) Start(ctx context.Context, r BackupRequest, trigger string) (*B
 				b.state.Last[r.Kind] = run
 				b.state.succeeded(1, run)
 			}
-			b.countResult(repo, r.Kind, run.OK)
+			if !errors.Is(err, ErrRepo2InUse) { // nothing is wrong: it only waits
+				b.countResult(repo, r.Kind, run.OK)
+			}
 			switch {
 			case test:
 				b.testing = false
@@ -492,11 +501,23 @@ func (b *Backup) do(ctx context.Context, j *render.BackupJobSpec, kind string, r
 	case KindCheck:
 		return pgbr("check")
 	case KindFull, KindDiff, KindIncr:
+		if repo == 2 {
+			release, err := b.claimRepo2(ctx, j, kind)
+			if err != nil {
+				return "", err
+			}
+			defer release()
+		}
 		args := []string{"--type=" + kind}
 		if b.onDB {
 			args = append(args, directArgs...)
-		} else if b.holdExpiry(ctx, j, repo, time.Now()) {
+		} else if hold, room := b.holdExpiry(ctx, j, kind, repo, time.Now()); hold && room {
 			args = append(args, "--no-expire-auto")
+		} else if hold {
+			// The expiry after the backup comes too late when the backup does not fit.
+			if out, err := pgbr("expire"); err != nil && b.Log != nil {
+				b.Log.Warn("could not expire old backups before the new one", "repo", max(repo, 1), "err", err, "output", tail(out, 500))
+			}
 		}
 		if repo > 0 && !b.onDB {
 			// While the other repository is away, WAL comes minutes late (WALRelief),

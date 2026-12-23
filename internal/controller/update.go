@@ -69,6 +69,7 @@ type UpdatePlan struct {
 
 	before, after *spec.Cluster
 	store         bool
+	links         bool               // FromVersion counts as applied, and Version does when the job is done
 	composed      *registry.Composed // the new image with the added extension packages
 	on            *registry.PGImage  // the image it stands on
 	keep          []keptLibrary      // libraries that the job adds to composed
@@ -201,13 +202,21 @@ func (s *Server) planUpdate(ctx context.Context, name string, req UpdateRequest)
 		s.keepTimescale(ctx, p)
 		newBase, baseKnown = s.baseImage(ctx, p.after.Images.Postgres)
 	default:
-		// Resume: the running images are those of the last version before
-		// this one with other images.
+		// Resume: some servers still run the images of the version that counts
+		// as applied. When that one says nothing, they are those of the last
+		// version before this one with other images.
+		if p.before, p.FromVersion, err = s.updateFrom(ctx, cur, row.Version); err != nil {
+			return nil, err
+		}
+		p.links = p.before != nil
 		hist, err := s.Store.History(ctx, name)
 		if err != nil {
 			return nil, err
 		}
 		for _, h := range hist {
+			if p.before != nil {
+				break
+			}
 			if h.Version >= row.Version {
 				continue
 			}
@@ -221,7 +230,6 @@ func (s *Server) planUpdate(ctx context.Context, name string, req UpdateRequest)
 			}
 			if old.Images != cur.Images {
 				p.before, p.FromVersion = old, h.Version
-				break
 			}
 		}
 		if p.before == nil {
@@ -258,6 +266,11 @@ func (s *Server) planUpdate(ctx context.Context, name string, req UpdateRequest)
 		p.Steps = append([]string{"the PGForge agents, one server at a time; PostgreSQL keeps running, and an agent that does not start goes back to its previous image"}, p.Steps...)
 	}
 
+	if kept, err := s.keptServer(ctx, name); err != nil {
+		return nil, err
+	} else if kept != "" && len(p.Changes) > 0 {
+		p.check("blocker", "%v", errKept(kept, "the images cannot change now"))
+	}
 	if p.before.Images.Postgres != p.after.Images.Postgres {
 		oldBase, oldKnown := s.baseImage(ctx, p.before.Images.Postgres)
 		if !oldKnown || !baseKnown {
@@ -271,6 +284,23 @@ func (s *Server) planUpdate(ctx context.Context, name string, req UpdateRequest)
 	}
 	s.liveUpdateChecks(ctx, p)
 	return p, nil
+}
+
+// updateFrom is the applied version when only images differ from cur, else nil.
+func (s *Server) updateFrom(ctx context.Context, cur *spec.Cluster, version int) (*spec.Cluster, int, error) {
+	applied, err := s.appliedVersion(ctx, cur.Name)
+	if err != nil || applied == 0 || applied >= version {
+		return nil, 0, err
+	}
+	v, err := s.Store.GetVersion(ctx, cur.Name, applied)
+	if err != nil {
+		return nil, 0, err
+	}
+	c, _, err := parseSpec(strings.NewReader(v.Spec))
+	if err != nil || c.Images == cur.Images || orchestrator.OnlyImagesDiffer(c, cur) != nil {
+		return nil, 0, nil
+	}
+	return c, applied, nil
 }
 
 // keepSameImages keeps the reference of every image that a bundle brings
@@ -535,7 +565,11 @@ func (s *Server) runUpdate(ctx context.Context, name string, p *UpdatePlan, req 
 	}
 	prepare := func(u *orchestrator.MinorUpdate) error {
 		u.OnEvent = emit
-		if err := s.settle(ctx, u.Rollout, conn, 0, emit); err != nil {
+		next := jobAhead{}
+		if len(p.Changes) > 0 { // its last step writes every file
+			next.version = version
+		}
+		if err := s.settle(ctx, u.Rollout, conn, next, emit); err != nil {
 			return err
 		}
 		return u.Prepare(ctx)
@@ -582,6 +616,9 @@ func (s *Server) runUpdate(ctx context.Context, name string, p *UpdatePlan, req 
 	}
 	primary, err := run(u)
 	if err == nil {
+		if p.links {
+			noteStored(ctx, name, p.FromVersion, version)
+		}
 		s.reportCollations(ctx, p, emit)
 	}
 	return primary, err
@@ -591,6 +628,7 @@ func (s *Server) runUpdate(ctx context.Context, name string, p *UpdatePlan, req 
 func (s *Server) minorUpdate(before, after *spec.Cluster, conn *orchestrator.Conn, secrets map[string]string, opt orchestrator.UpdateOptions) *orchestrator.MinorUpdate {
 	ro := &orchestrator.Rollout{Cluster: after, Previous: before, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets,
 		Options: s.ApplyOptions, HTTP: conn.HTTP, Patroni: conn.Patroni, Certs: conn.Certs}
+	ro.Kept, _ = s.keptServer(context.Background(), after.Name) // settle asks again and reports the error
 	if ro.Patroni == nil && conn.HTTP != nil {
 		ro.Patroni = &patroni.Client{HTTP: conn.HTTP, Username: "patroni", Password: secrets["patroni_rest"]}
 	}

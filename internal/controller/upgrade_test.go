@@ -38,6 +38,36 @@ type upgWorld struct {
 	hook    func(call string) // runs before the call
 	starts  func(node string, looks int) *agent.StartLog
 	looks   int
+	off     map[string]bool // servers whose agent does not answer
+	patroni map[string]bool // of those, the ones whose Patroni runs
+}
+
+func (n upgNode) Facts(ctx context.Context) (agent.Facts, error) {
+	n.w.mu.Lock()
+	defer n.w.mu.Unlock()
+	if n.u.off[n.name] {
+		return agent.Facts{}, errors.New("no route to host")
+	}
+	return n.pitrNode.Facts(ctx)
+}
+
+var upgIP = map[string]string{"pg-node1": "10.10.0.11:", "pg-node2": "10.10.0.12:", "pg-node3": "10.10.0.13:"}
+
+// upgProbe answers for the servers that are on.
+type upgProbe struct {
+	w *pitrWorld
+	u *upgWorld
+}
+
+func (p upgProbe) Get(ctx context.Context, url string) (int, []byte, error) {
+	p.w.mu.Lock()
+	defer p.w.mu.Unlock()
+	for n := range p.u.off {
+		if strings.Contains(url, upgIP[n]) && !p.u.patroni[n] {
+			return 0, nil, errors.New("no route to host")
+		}
+	}
+	return okProbe{}.Get(ctx, url)
 }
 
 func (n upgNode) PostgresStartLog(context.Context) (*agent.StartLog, error) {
@@ -64,6 +94,11 @@ func (n upgNode) call(s string) error {
 	}
 	return nil
 }
+
+func (n upgNode) SetServicePassword(_ context.Context, role, _ string) error {
+	return n.call("alter " + n.name + " " + role)
+}
+func (n upgNode) LoginCheck(context.Context, agent.LoginCheckRequest) error { return nil }
 
 func (n upgNode) UpgradeLive(context.Context, int) ([]agent.UpgradeProblem, error) {
 	return n.u.live, nil
@@ -216,7 +251,10 @@ func upgradeServer(t *testing.T) (*pitrWorld, *upgWorld, *Server, string) {
 	savedLeader := dcsLeader
 	dcsLeader = func(context.Context, *orchestrator.Conn, *spec.Cluster) (string, error) { return "", nil }
 	t.Cleanup(func() { dcsDeletePrefix, dcsPutConfig, dcsLeader = saved, savedPut, savedLeader })
-	u := &upgWorld{runs: map[string]*agent.UpgradeRun{}, majors: map[string]int{"pg-node1": 18, "pg-node2": 18, "pg-node3": 18}, ends: map[string]string{}, failOn: map[string]int{}}
+	u := &upgWorld{runs: map[string]*agent.UpgradeRun{}, majors: map[string]int{"pg-node1": 18, "pg-node2": 18, "pg-node3": 18}, ends: map[string]string{}, failOn: map[string]int{}, off: map[string]bool{}, patroni: map[string]bool{}}
+	away, second := upgradeAwayLimit, patroniSecond
+	upgradeAwayLimit, patroniSecond = 20*time.Millisecond, time.Millisecond
+	t.Cleanup(func() { upgradeAwayLimit, patroniSecond = away, second })
 	patience, startLimit, leaderLimit := upgradePatience, upgradeStartLimit, pitrLeaderTimeout
 	upgradePatience, upgradeStartLimit, pitrLeaderTimeout = 50*time.Millisecond, 200*time.Millisecond, 50*time.Millisecond
 	t.Cleanup(func() { upgradePatience, upgradeStartLimit, pitrLeaderTimeout = patience, startLimit, leaderLimit })
@@ -229,7 +267,7 @@ func upgradeServer(t *testing.T) (*pitrWorld, *upgWorld, *Server, string) {
 			for _, sv := range c.Servers {
 				nodes[sv.Name] = upgNode{pitrNode{okNode{open}, sv.Name, w}, u}
 			}
-			return &orchestrator.Conn{Nodes: nodes, Probe: okProbe{}, Patroni: upgPatroni{w}}, nil
+			return &orchestrator.Conn{Nodes: nodes, Probe: upgProbe{w, u}, Patroni: upgPatroni{w}}, nil
 		}}
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)

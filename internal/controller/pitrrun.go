@@ -211,6 +211,12 @@ func (s *Server) inPlaceJob(pc *pitrCtx, run *inPlaceRun) jobFunc {
 		x := &inPlaceJob{s: s, pc: pc, run: run, emit: emit, poll: s.pitrPoll(),
 			ex: s.executor(pc.c, pc.c, pgconfig.Plan{}, pc.conn, pc.secrets, emit), agents: map[string]pitrAgent{}}
 		for _, sv := range pc.c.With(spec.RoleDB) {
+			if sv.Name == x.ex.Kept { // it stays the way back of the major upgrade
+				if sv.Name == run.Node {
+					return "", errKept(sv.Name, "it cannot be restored now")
+				}
+				continue
+			}
 			ag, ok := pc.conn.Nodes[sv.Name].(pitrAgent)
 			if !ok {
 				return "", fmt.Errorf("the agent on %s does not support point-in-time restore; upgrade it", sv.Name)
@@ -483,7 +489,7 @@ func (x *inPlaceJob) start(ctx context.Context) error {
 		}
 	}
 	x.ev("start", node, orchestrator.Started, "Patroni takes the leader key")
-	w := watchStart(ctx, x.pc.conn.Nodes[node], node, startFailsFor, x.ev)
+	w := orchestrator.WatchStart(ctx, x.pc.conn.Nodes[node], node, orchestrator.StartFailsFor, x.ev)
 	if err := x.pc.conn.Nodes[node].ComposeUp(ctx, "postgres", false); err != nil {
 		return x.fail("start", node, err, x.stopped()+"; "+node+" holds the restored data")
 	}
@@ -560,7 +566,7 @@ func (x *inPlaceJob) backupIdle(ctx context.Context, name string, n backupRunner
 func (x *inPlaceJob) rejoin(ctx context.Context) error {
 	node := x.run.Node
 	if len(x.dbs) > 1 && !x.run.Ready {
-		repo, runner, only := x.backups(ctx)
+		repo, runner, only := x.backups(ctx, true)
 		if _, err := x.backupIdle(ctx, repo, runner, only == 2); err != nil {
 			return x.fail("backup", repo, err, node+" runs as the primary; the other nodes are stopped")
 		}
@@ -610,7 +616,7 @@ func (x *inPlaceJob) join(ctx context.Context, name string) error {
 }
 
 func (x *inPlaceJob) backup(ctx context.Context) error {
-	repo, runner, only := x.backups(ctx)
+	repo, runner, only := x.backups(ctx, false)
 	st, err := x.backupIdle(ctx, repo, runner, true)
 	if err != nil {
 		return x.fail("backup", repo, err, "")

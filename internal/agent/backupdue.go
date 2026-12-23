@@ -77,8 +77,13 @@ func (b *Backup) missed(kind string, repo int, loc *time.Location, now time.Time
 			continue
 		}
 		any = true
+		// A backup serves the times that pass while it runs too: it holds the
+		// data up to its end.
 		if r.OK && r.Started.After(from) {
 			from = r.Started
+		}
+		if r.OK && r.Finished != nil && r.Finished.After(from) {
+			from = *r.Finished
 		}
 	}
 	if !any {
@@ -127,6 +132,9 @@ func (b *Backup) makeUp(j *render.BackupJobSpec, now time.Time) bool {
 		busy := b.running
 		if repo == 2 {
 			busy = b.running2
+			if b.both { // the running one gets there
+				busy = b.running
+			}
 		}
 		kind, at := "", time.Time{}
 		for _, k := range []string{KindFull, KindDiff, KindIncr} {
@@ -179,11 +187,10 @@ func (b *Backup) finishedUnseen(j *render.BackupJobSpec, repo int, kind string, 
 			continue
 		}
 		for _, x := range st.Backup {
-			started := time.Unix(x.Timestamp.Start, 0).UTC()
-			if started.Before(at) || !slices.Contains(stronger(kind), x.Type) {
+			started, fin := time.Unix(x.Timestamp.Start, 0).UTC(), time.Unix(x.Timestamp.Stop, 0).UTC()
+			if fin.Before(at) || !slices.Contains(stronger(kind), x.Type) {
 				continue
 			}
-			fin := time.Unix(x.Timestamp.Stop, 0).UTC()
 			run := &BackupRun{Kind: x.Type, Trigger: "schedule", Started: started, Finished: &fin, OK: true, Output: fmt.Sprintf("backup %s, found in the repository", x.Label)}
 			b.mu.Lock()
 			if repo == 2 {

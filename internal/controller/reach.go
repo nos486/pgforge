@@ -155,10 +155,60 @@ func (s *Server) confirmedSpec(ctx context.Context, name string) *spec.Cluster {
 // networks of the version the servers run. A version that was stored and
 // never rolled out proves nothing about them.
 func (s *Server) operatorConfirmFor(ctx context.Context, name string, c *spec.Cluster, ip string) func(context.Context, spec.Server) error {
-	if run := s.confirmedSpec(ctx, name); run != nil && sameNets(run.Network.AdminNets, c.Network.AdminNets) {
+	return s.operatorConfirmOf(ctx, name, c, s.operatorConfirm(ip))
+}
+
+// operatorConfirmOf is the rule of operatorConfirmFor for a check that
+// exists already; nil when it is not needed.
+func (s *Server) operatorConfirmOf(ctx context.Context, name string, c *spec.Cluster, check func(context.Context, spec.Server) error) func(context.Context, spec.Server) error {
+	if check == nil {
 		return nil
 	}
-	return s.operatorConfirm(ip)
+	fwKey := shrunkSetting(c) // one setting of the controller, not of a cluster
+	shrunk := ""
+	if fwKey != "" {
+		shrunk, _ = s.Store.Setting(ctx, fwKey)
+	}
+	if run := s.confirmedSpec(ctx, name); shrunk == "" && run != nil && sameNets(run.Network.AdminNets, c.Network.AdminNets) {
+		return nil
+	}
+	if shrunk == "" {
+		return check
+	}
+	// A removed cluster took admin networks off the shared server; the
+	// first rollout that gets through with the browser settles that.
+	return func(ctx context.Context, sv spec.Server) error {
+		if err := check(ctx, sv); err != nil || !sv.Has(spec.RoleController) {
+			return err
+		}
+		return s.Store.PutSetting(ctx, fwKey, "", "system")
+	}
+}
+
+// shrunkSetting names the setting that remembers that a removed cluster took
+// admin networks off the controller's server of c; "" without such a server.
+func shrunkSetting(c *spec.Cluster) string {
+	ctrl := c.With(spec.RoleController)
+	if len(ctrl) == 0 {
+		return ""
+	}
+	return "firewall-shrunk/" + ctrl[0].IP
+}
+
+// adminNetsLost are the admin networks only c brings to a controller's
+// server that others share: without c the next rollout of one of the others
+// takes them off its firewall.
+func adminNetsLost(c *spec.Cluster, others []*spec.Cluster) []string {
+	if len(others) == 0 {
+		return nil
+	}
+	var out []string
+	for _, n := range c.Network.AdminNets {
+		if !slices.ContainsFunc(others, func(o *spec.Cluster) bool { return slices.Contains(o.Network.AdminNets, n) }) {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // sameNets reports whether two lists name the same networks.

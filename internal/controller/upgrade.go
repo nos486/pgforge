@@ -88,6 +88,9 @@ type UpgradeState struct {
 	// Newest is the server that led before a rollback: it has the newest rows
 	// of the new major.
 	Newest string `json:"newest,omitempty"`
+	// Quiet are servers of Without that were watched after all others had
+	// stopped, and did not take over.
+	Quiet []string `json:"quiet,omitempty"`
 	// Without are dead servers that a person said to go on without.
 	Without []string `json:"without,omitempty"`
 }
@@ -428,6 +431,11 @@ var (
 	// upgradePatience is how long a step waits for a server or a link that is
 	// away for a moment.
 	upgradePatience = 10 * time.Minute
+	// upgradeAwayLimit is how long a rollback waits for a server that is away:
+	// it can go on without it.
+	upgradeAwayLimit = 30 * time.Second
+	// patroniSecond is the unit of Patroni's settings.
+	patroniSecond = time.Second
 )
 
 // waitUpgrade polls an agent's upgrade step until it finishes.

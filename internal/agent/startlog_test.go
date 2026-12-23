@@ -72,3 +72,16 @@ func TestStartLog(t *testing.T) {
 		t.Fatalf("%v %+v", err, l)
 	}
 }
+
+func TestStartLogDataOfAnotherCluster(t *testing.T) {
+	root := t.TempDir()
+	p := filepath.Join(root, patroniLogHost)
+	_ = os.MkdirAll(filepath.Dir(p), 0o755)
+	_ = os.WriteFile(p, []byte("2026-12-23 11:20:01,123 INFO: No PostgreSQL configuration items changed\n"+
+		"2026-12-23 11:20:02,456 CRITICAL: system ID mismatch, node n1 belongs to a different cluster: 7586 != 7587\n"), 0o600)
+	u := &Upgrade{B: &Backup{X: &fakeExec{}, Root: root}}
+	l, err := u.StartLog(context.Background())
+	if err != nil || len(l.Failures) != 1 || !l.Failures[0].Final || !strings.Contains(l.Failures[0].Message, "node n1 belongs to a different cluster") {
+		t.Fatalf("%v %+v", err, l)
+	}
+}

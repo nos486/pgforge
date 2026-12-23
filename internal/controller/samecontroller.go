@@ -45,6 +45,13 @@ func (s *Server) SameController(c *spec.Cluster) ([]*spec.Cluster, error) {
 		if err != nil {
 			return nil, unread(row.Name, err)
 		}
+		// What the shared server is set up for is what the other cluster
+		// runs. Its newest version may hold changes nobody rolled out, and
+		// rolling this cluster out must not load them: its own Apply does,
+		// with its own checks. A cluster that never ran has only that one.
+		if run := s.confirmedSpec(ctx, row.Name); run != nil {
+			o = run
+		}
 		if oc := o.With(spec.RoleController); len(oc) > 0 && oc[0].IP == ctrl[0].IP {
 			out = append(out, o)
 		}

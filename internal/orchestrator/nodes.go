@@ -434,7 +434,7 @@ func (m *Membership) down(ctx context.Context, name, project string, removeData 
 
 // write sends the files of c to servers and records what changed.
 func (m *Membership) write(ctx context.Context, stage string, c *spec.Cluster, servers []spec.Server) error {
-	files, err := render.Cluster(c)
+	files, err := m.render(c)
 	if err != nil {
 		return err
 	}
@@ -649,6 +649,13 @@ func (m *Membership) preflight(ctx context.Context, ch MembershipChange) error {
 		}
 		if m.dead[leader.Name] {
 			return fail(leader.Name, "%s is the leader but its agent does not answer; start the agent, or wait for the failover when the server is off", leader.Name)
+		}
+		for _, n := range joinsDB(m.Cluster, ch) {
+			if detail, err := m.otherData(ctx, n, true); err != nil {
+				return fail(n, "%v", err)
+			} else if detail != "" {
+				m.emit(stage, n, OK, detail)
+			}
 		}
 		m.emit(stage, "", OK, "Patroni leader is "+leader.Name)
 	}
@@ -945,12 +952,21 @@ func (m *Membership) replica(ctx context.Context, name string, patience time.Dur
 			return err
 		}
 	}
+	if detail, err := m.otherData(ctx, name, false); err != nil {
+		m.emit(stage, name, Failed, err.Error())
+		return err
+	} else if detail != "" {
+		m.emit(stage, name, OK, detail)
+	}
+	w := WatchStart(ctx, m.node(name), name, ReplicaFailsFor, func(stage, node string, st Status, f string, a ...any) {
+		m.emit(stage, node, st, fmt.Sprintf(f, a...))
+	})
 	m.emit(stage, name, Started, "Patroni starts; the replica is restored from pgBackRest")
 	if err := m.node(name).ComposeUp(ctx, "postgres", false); err != nil {
 		m.emit(stage, name, Failed, err.Error())
 		return err
 	}
-	err := m.on(m.cur).waitCopy(ctx, m.Options.ReplicaTimeout, patience, m.patroniURL(s, ReplicaPath(s)), statusOK)
+	err := m.on(m.cur).waitCopy(ctx, m.Options.ReplicaTimeout, patience, m.patroniURL(s, ReplicaPath(s)), w, statusOK)
 	if err != nil && !errors.Is(err, errCopying) {
 		m.emit(stage, name, Failed, "not a healthy replica: "+err.Error())
 		return fmt.Errorf("%s is not a healthy replica: %w", name, err)
@@ -988,6 +1004,49 @@ func (m *Membership) replica(ctx context.Context, name string, patience time.Dur
 	}
 	m.emit(stage, name, OK, "replica streaming; PgBouncer started")
 	return nil
+}
+
+// dataOwner is an agent that knows which database cluster its data belongs to.
+type dataOwner interface {
+	DataIdentity(ctx context.Context) (*agent.DataIdentity, error)
+	OtherData(ctx context.Context, q agent.OtherDataRequest) (*agent.OtherDataResult, error)
+}
+
+// otherData moves the data of another database cluster aside on a server that
+// joins: what an upgrade or a rollback left there that went on without the
+// server. Patroni would refuse it forever. With check it only looks.
+func (m *Membership) otherData(ctx context.Context, name string, check bool) (string, error) {
+	n, ok := m.node(name).(dataOwner)
+	if !ok || m.Patroni == nil {
+		return "", nil
+	}
+	cl, _, err := m.patroniCluster(ctx, m.cur, name)
+	if err != nil {
+		return "", fmt.Errorf("Patroni does not answer: %w", err)
+	}
+	leader, ok := cl.Leader()
+	if !ok || leader.Name == name {
+		return "", errors.New("the cluster has no leader")
+	}
+	l, ok := m.node(leader.Name).(dataOwner)
+	if !ok {
+		return "", nil
+	}
+	var res *agent.OtherDataResult
+	id, err := l.DataIdentity(ctx)
+	if err == nil {
+		if id.SystemID == 0 || id.Major == 0 {
+			return "", fmt.Errorf("the data directory of the primary %s could not be read", leader.Name)
+		}
+		res, err = n.OtherData(ctx, agent.OtherDataRequest{DataIdentity: *id, Check: check})
+	}
+	switch {
+	case err != nil && strings.Contains(err.Error(), "older than the controller"):
+		return "not checked for data of another database cluster: " + err.Error(), nil
+	case err != nil:
+		return "", err
+	}
+	return res.Detail, nil
 }
 
 // waitLag waits until a running replica has caught up. One behind a weak

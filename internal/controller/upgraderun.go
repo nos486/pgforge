@@ -109,8 +109,10 @@ type upgradeRunner struct {
 }
 
 func (s *Server) upgradeSteps(uc *upgradeCtx, st *UpgradeState, emit func(orchestrator.Event)) *upgradeRunner {
+	ex := s.executor(uc.c, uc.c, pgconfig.Plan{}, uc.conn, uc.secrets, emit)
+	ex.Kept = "" // the upgrade itself decides about it
 	return &upgradeRunner{s: s, uc: uc, st: st, emit: emit, poll: s.pitrPoll(), dbs: uc.c.With(spec.RoleDB),
-		ex: s.executor(uc.c, uc.c, pgconfig.Plan{}, uc.conn, uc.secrets, emit), bridge: uc.c.Images.Registry + "/" + st.Bridge}
+		ex: ex, bridge: uc.c.Images.Registry + "/" + st.Bridge}
 }
 
 func (x *upgradeRunner) ev(stage, node string, st orchestrator.Status, f string, a ...any) {
@@ -232,7 +234,7 @@ func (x *upgradeRunner) prepare(ctx context.Context) error {
 		return unchanged("pre-check", "", err)
 	}
 	ro := orchestrator.Rollout{Cluster: c, Secrets: x.uc.secrets}
-	if err := x.s.settle(ctx, &ro, x.uc.conn, 0, x.emit); err != nil {
+	if err := x.s.settle(ctx, &ro, x.uc.conn, jobAhead{}, x.emit); err != nil {
 		return unchanged("pre-check", "", fmt.Errorf("an earlier change of a password is not finished: %w", err))
 	}
 	next, _, err := x.next(c)
@@ -425,8 +427,20 @@ func (x *upgradeRunner) stop(ctx context.Context) error {
 }
 
 func (x *upgradeRunner) stopNode(ctx context.Context, node string) error {
+	return x.stopWithin(ctx, node, upgradePatience)
+}
+
+// stopWithin stops a server, and waits at most limit for one that is away.
+func (x *upgradeRunner) stopWithin(ctx context.Context, node string, limit time.Duration) error {
 	x.ev("stop", node, orchestrator.Started, "Patroni and PostgreSQL")
-	if err := x.patiently(ctx, func() error { return x.agent(node).PITRStopPostgres(ctx) }); err != nil {
+	var away error
+	err := x.patiently(ctx, func() error {
+		if away = x.await(ctx, "stop", node, limit); away != nil {
+			return nil // it had its time
+		}
+		return x.agent(node).PITRStopPostgres(ctx)
+	})
+	if err = errors.Join(away, err); err != nil {
 		return x.fail("stop", node, err)
 	}
 	x.ev("stop", node, orchestrator.OK, "stopped cleanly")
@@ -700,13 +714,13 @@ func (x *upgradeRunner) reserve(ctx context.Context) {
 	}
 }
 
-func (x *upgradeRunner) watch(ctx context.Context, node string, after time.Duration) *startWatch {
-	return watchStart(ctx, x.node(node), node, after, x.ev)
+func (x *upgradeRunner) watch(ctx context.Context, node string, after time.Duration) *orchestrator.StartWatch {
+	return orchestrator.WatchStart(ctx, x.node(node), node, after, x.ev)
 }
 
 func (x *upgradeRunner) lead(ctx context.Context, node string) error {
 	x.reserve(ctx)
-	w := x.watch(ctx, node, startFailsFor)
+	w := x.watch(ctx, node, orchestrator.StartFailsFor)
 	if err := x.patiently(ctx, func() error { return x.node(node).ComposeUp(ctx, "postgres", false) }); err != nil {
 		return x.fail("start", node, err)
 	}
@@ -750,7 +764,7 @@ func (x *upgradeRunner) undo(ctx context.Context) error {
 	}
 	order := slices.DeleteFunc(slices.Clone(x.dbs), func(sv spec.Server) bool { return x.without(sv.Name) })
 	sort.SliceStable(order, func(i, j int) bool { return order[i].Name == st.Primary && order[j].Name != st.Primary })
-	led := func(w *startWatch) error {
+	led := func(w *orchestrator.StartWatch) error {
 		return waitStart(ctx, x.ex, x.poll, upgradeStartLimit, w, func(cl *patroni.Cluster) bool {
 			m, ok := cl.Leader()
 			return ok && m.State == "running"
@@ -759,7 +773,7 @@ func (x *upgradeRunner) undo(ctx context.Context) error {
 	x.reserve(ctx)
 	var bad []error
 	for _, sv := range order {
-		w := x.watch(ctx, sv.Name, startFailsFor)
+		w := x.watch(ctx, sv.Name, orchestrator.StartFailsFor)
 		err := x.write(ctx, x.uc.c, sv.Name)
 		if err == nil {
 			err = x.patiently(ctx, func() error { return x.node(sv.Name).ComposeUp(ctx, "postgres", false) })
@@ -954,6 +968,7 @@ func (x *upgradeRunner) replicas(ctx context.Context) error {
 		return err
 	}
 	if st.Phase == upgradeBack {
+		x.ev("next", "", orchestrator.OK, "users, passwords and tables are as they were before the upgrade. Press Sync on the Databases page when users changed since then")
 		return x.enter(ctx, upgradeWentBack, "")
 	}
 	if kept != "" {
@@ -989,7 +1004,7 @@ func (x *upgradeRunner) rebuild(ctx context.Context, node string, drop bool) err
 	if err := x.write(ctx, x.uc.c, node); err != nil {
 		return err
 	}
-	w := x.watch(ctx, node, replicaFailsFor)
+	w := x.watch(ctx, node, orchestrator.ReplicaFailsFor)
 	if err := x.patiently(ctx, func() error { return x.node(node).ComposeUp(ctx, "postgres", false) }); err != nil {
 		return err
 	}
@@ -1044,17 +1059,170 @@ func (x *upgradeRunner) finalDelete(ctx context.Context) error {
 // ---- rollback --------------------------------------------------------------------
 
 func (x *upgradeRunner) backStop(ctx context.Context) error {
-	kept := x.st.KeptReplica
+	var away, asked []string // not stopped; asked are those that nobody left out yet
 	for _, sv := range x.dbs {
-		if x.without(sv.Name) && sv.Name != kept {
-			x.ev("stop", sv.Name, orchestrator.Skipped, "left out")
+		if x.answers(ctx, sv.Name) != nil {
+			away = append(away, sv.Name)
 			continue
 		}
-		if err := x.stopNode(ctx, sv.Name); err != nil {
-			return fmt.Errorf("%w. If the server is dead, continue without it", err)
+		if x.without(sv.Name) { // one try; it may be broken
+			if err := x.agent(sv.Name).PITRStopPostgres(ctx); err != nil {
+				away = append(away, sv.Name)
+				continue
+			}
+			x.ev("stop", sv.Name, orchestrator.OK, "stopped cleanly; it is left out")
+			continue
+		}
+		if err := x.stopWithin(ctx, sv.Name, upgradeAwayLimit); err != nil {
+			if ctx.Err() != nil || x.answers(ctx, sv.Name) == nil {
+				return err
+			}
+			away = append(away, sv.Name)
 		}
 	}
+	// The servers that answer are stopped first: the others get their time now.
+	left := away[:0:0]
+	for _, n := range away {
+		if x.without(n) {
+			x.ev("stop", n, orchestrator.Skipped, "left out")
+			left = append(left, n)
+		} else if err := x.stopWithin(ctx, n, upgradeAwayLimit); err != nil {
+			if ctx.Err() != nil {
+				return err
+			}
+			asked, left = append(asked, n), append(left, n)
+		}
+	}
+	if err := x.quiet(ctx, left); err != nil {
+		return x.fail("stop", strings.Join(left, ", "), err)
+	}
+	if len(asked) > 0 {
+		names := strings.Join(asked, ", ")
+		return fmt.Errorf("%s does not answer, so it was not stopped. It does not run as the primary: it left the leader key free. Write %s in \"Go on without\" and continue, or start the server and continue", names, names)
+	}
 	return x.enter(ctx, upgradeBack, stepStore)
+}
+
+// answers asks the agent of a server for a sign of life. A server that is off
+// would keep a longer call waiting for minutes.
+func (x *upgradeRunner) answers(ctx context.Context, node string) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, err := x.node(node).Facts(ctx)
+	return err
+}
+
+// await waits until a server answers, and shows at once when it does not.
+func (x *upgradeRunner) await(ctx context.Context, stage, node string, limit time.Duration) error {
+	err := x.answers(ctx, node)
+	if err == nil {
+		return nil
+	}
+	x.ev(stage, node, orchestrator.Started, "it does not answer; waiting up to %s for it: %v", limit, err)
+	if err := x.s.retry(ctx, limit, func() error { return x.answers(ctx, node) }); err != nil {
+		return fmt.Errorf("it does not answer: %w", err)
+	}
+	return nil
+}
+
+// quiet makes sure that servers whose agent did not stop them run no primary.
+// Every other server is stopped, so a Patroni that runs there would take the
+// free leader key at once, and one that is cut off from etcd has stopped its
+// primary by the time the key expires.
+func (x *upgradeRunner) quiet(ctx context.Context, nodes []string) error {
+	if len(nodes) == 0 {
+		return nil
+	}
+	p := x.uc.c.Patroni
+	need := time.Duration(2*p.LoopWait) * patroniSecond
+	seen := !slices.ContainsFunc(nodes, func(n string) bool { return !slices.Contains(x.st.Quiet, n) })
+	if seen { // a look is enough: it would have the key by now
+		need = 0
+	} else {
+		x.ev("stop", strings.Join(nodes, ", "), orchestrator.Started, "making sure that no primary runs there")
+	}
+	var free time.Time
+	deadline := time.Now().Add(need + time.Duration(p.TTL+2*p.LoopWait)*patroniSecond)
+	for {
+		err := x.mayRun(ctx, nodes)
+		switch {
+		case err != nil:
+			free = time.Time{}
+		case free.IsZero():
+			free = time.Now()
+		}
+		if err == nil && time.Since(free) >= need {
+			x.st.Quiet = slices.Clone(nodes)
+			return x.put(ctx)
+		}
+		if err != nil && time.Now().After(deadline) {
+			return fmt.Errorf("%w. Do not go on without it while it may run: turn the server off, or start its agent, then continue", err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(x.poll):
+		}
+	}
+}
+
+// mayRun returns why PostgreSQL may run on one of the servers.
+func (x *upgradeRunner) mayRun(ctx context.Context, nodes []string) error {
+	leader, err := dcsLeader(ctx, x.uc.conn, x.uc.c)
+	if err != nil {
+		return err
+	}
+	if leader != "" {
+		return fmt.Errorf("%s holds the leader key, so its PostgreSQL may run as the primary", leader)
+	}
+	for _, n := range nodes {
+		if x.patroniAnswers(ctx, n) {
+			return fmt.Errorf("Patroni on %s runs, and its agent did not stop it", n)
+		}
+	}
+	return nil
+}
+
+func (x *upgradeRunner) patroniAnswers(ctx context.Context, node string) bool {
+	sv, _ := x.uc.c.Server(node)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, _, err := x.uc.conn.Probe.Get(ctx, fmt.Sprintf("https://%s:%d/liveness", sv.IP, x.uc.c.Network.Ports.PatroniAPI))
+	return err == nil
+}
+
+// allAnswer is the check before a rollback stops anything.
+func (x *upgradeRunner) allAnswer(ctx context.Context) error {
+	// A paused Patroni does not stop a primary that lost the leader key.
+	if cl, err := x.ex.State(ctx); err == nil && cl.Pause {
+		return errors.New("Patroni is paused, so a server that is cut off could go on as the primary: leave maintenance mode first")
+	}
+	for _, sv := range x.dbs {
+		n := sv.Name
+		if x.without(n) {
+			continue
+		}
+		err := x.await(ctx, "pre-check", n, upgradeAwayLimit)
+		if err == nil {
+			continue
+		}
+		if ctx.Err() != nil {
+			return err
+		}
+		if n == x.st.KeptReplica {
+			return fmt.Errorf("%s: %w. It is the way back, so the rollback needs it", n, err)
+		}
+		if leader, lerr := dcsLeader(ctx, x.uc.conn, x.uc.c); lerr != nil {
+			return fmt.Errorf("%s: %w. PGForge cannot tell whether it runs as the primary: %w", n, err, lerr)
+		} else if leader == n {
+			return fmt.Errorf("%s: %w. It holds the leader key, so its PostgreSQL may run: turn the server off or start its agent, then roll back again", n, err)
+		}
+		if x.patroniAnswers(ctx, n) {
+			return fmt.Errorf("%s: %w. Its Patroni runs: start the agent or turn the server off, then roll back again", n, err)
+		}
+		return fmt.Errorf("%s: %w. It is not the primary. To roll back without it, write %s in \"Go on without\" and roll back again", n, err, n)
+	}
+	return nil
 }
 
 func (x *upgradeRunner) backStore(ctx context.Context) error {
@@ -1076,6 +1244,16 @@ func (x *upgradeRunner) backStart(ctx context.Context) error {
 		return err
 	}
 	x.ev("start", x.st.KeptReplica, orchestrator.OK, "primary on PostgreSQL %d", x.st.From)
+	// Passwords that changed since the upgrade are in the files, not in this data.
+	if _, ok := x.node(x.st.KeptReplica).(orchestrator.RotateNode); !ok {
+		x.ev("passwords", x.st.KeptReplica, orchestrator.Skipped, "the agent cannot set service passwords (upgrade it)")
+	} else if err := x.patiently(ctx, func() error {
+		return x.s.setServicePasswords(ctx, x.uc.c.Name, x.node(x.st.KeptReplica), x.uc.secrets, "ended by the rollback of the major upgrade")
+	}); err != nil {
+		return x.fail("passwords", x.st.KeptReplica, err)
+	} else {
+		x.ev("passwords", x.st.KeptReplica, orchestrator.OK, "the service roles have the passwords in use")
+	}
 	x.appliedBack(ctx)
 	x.st.PrimaryAt, x.st.Joined, x.st.Copying = x.s.now().UTC(), nil, nil
 	return x.enter(ctx, upgradeBack, stepRepo)
@@ -1194,6 +1372,11 @@ func (s *Server) upgradeRollback(w http.ResponseWriter, r *http.Request) {
 	s.changeUpgrade(w, r, "upgrade-rollback", "rollback needs an upgrade with a kept replica that was not finalized", func(c upgradeCan) bool { return c.Rollback },
 		func(ctx context.Context, x *upgradeRunner) error {
 			kept := x.st.KeptReplica
+			if err := x.allAnswer(ctx); err != nil {
+				err = x.fail("pre-check", "", err)
+				x.ev("state", "", orchestrator.Failed, "nothing was changed")
+				return err
+			}
 			// Every server stops next: be sure that this one can start.
 			p, err := x.position(ctx, kept)
 			if err == nil && p.Major != x.st.From {
@@ -1212,7 +1395,7 @@ func (s *Server) upgradeRollback(w http.ResponseWriter, r *http.Request) {
 					x.st.Newest = m.Name
 				}
 			}
-			x.st.Reason = reason
+			x.st.Reason, x.st.Quiet = reason, nil
 			return x.enter(ctx, upgradeBack, stepStop)
 		})
 }

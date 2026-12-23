@@ -66,6 +66,10 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if err := s.sameMajor(r.Context(), c); err != nil {
+		writeErr(w, http.StatusConflict, err)
+		return
+	}
 	rep := s.report(r.Context(), c)
 	if rep.Blocked && !dry {
 		writeJSON(w, http.StatusUnprocessableEntity, rep)
@@ -140,11 +144,21 @@ func (s *Server) rolloutJobWith(ctx context.Context, c *spec.Cluster, name strin
 	// the admin networks change (or on a first rollout).
 	// The version before this one says nothing here: it may never have been
 	// rolled out (a first setup that is run again, a saved change).
-	if run := s.confirmedSpec(ctx, name); run != nil && sameNets(run.Network.AdminNets, c.Network.AdminNets) {
-		ro.Options.BeforeFirewallConfirm = nil
-	}
+	ro.Options.BeforeFirewallConfirm = s.operatorConfirmOf(ctx, name, c, ro.Options.BeforeFirewallConfirm)
 	return func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
-		if err := s.settle(ctx, ro, conn, version, emit); err != nil {
+		next := jobAhead{version: version}
+		var x *serverChange
+		if len(only) == 0 {
+			var err error
+			if x, err = s.serverChangeTo(ctx, name, c); err != nil {
+				return "", err
+			}
+			if err := s.refuseKept(ctx, name, x); err != nil {
+				return "", err
+			}
+			next.leaving = x.leaving()
+		}
+		if err := s.settle(ctx, ro, conn, next, emit); err != nil {
 			return "", err
 		}
 		if len(only) > 0 {
@@ -153,10 +167,6 @@ func (s *Server) rolloutJobWith(ctx context.Context, c *spec.Cluster, name strin
 				err = s.vipCerts(ctx, c, conn, ro.Patroni, emit)
 			}
 			return primary, err
-		}
-		x, err := s.serverChangeTo(ctx, name, c)
-		if err != nil {
-			return "", err
 		}
 		// changed: this Apply took servers out, or takes a version back that
 		// did. It counts as done only at its end, see changeServers.

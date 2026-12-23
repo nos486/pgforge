@@ -30,6 +30,9 @@ func (s *Server) moveMemberWAL(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) moveWAL(ctx context.Context, ex *pgconfig.Executor, name string) error {
+	if name == ex.Kept {
+		return errKept(name, "its WAL cannot move now")
+	}
 	c := ex.Cluster
 	n, ok := ex.Nodes[name].(walMoveNode)
 	if !ok {

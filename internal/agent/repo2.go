@@ -33,8 +33,8 @@ const pgbackrestConfPath = "config/pgbackrest.conf"
 // S3Repo is what the agent needs to reach repo2 (read from pgbackrest.conf,
 // so the credentials have one source).
 type S3Repo struct {
-	Host, Region, Bucket, URIStyle, Key, Secret string
-	Port                                        int
+	Host, Region, Bucket, URIStyle, Key, Secret, Path string
+	Port                                              int
 	// CAFile is the CA bundle on this host ("" means the system roots).
 	CAFile string
 }
@@ -68,7 +68,7 @@ func readRepo2(root, dir string) (*S3Repo, error) {
 		return nil, ErrNoRepo2
 	}
 	r := &S3Repo{Host: opts["repo2-s3-endpoint"], Region: opts["repo2-s3-region"], Bucket: opts["repo2-s3-bucket"],
-		URIStyle: opts["repo2-s3-uri-style"], Key: opts["repo2-s3-key"], Secret: opts["repo2-s3-key-secret"], Port: 443}
+		URIStyle: opts["repo2-s3-uri-style"], Key: opts["repo2-s3-key"], Secret: opts["repo2-s3-key-secret"], Path: opts["repo2-path"], Port: 443}
 	if p := opts["repo2-storage-port"]; p != "" {
 		if r.Port, err = strconv.Atoi(p); err != nil {
 			return nil, fmt.Errorf("repo2-storage-port: %w", err)

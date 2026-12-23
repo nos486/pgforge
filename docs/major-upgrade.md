@@ -38,6 +38,23 @@ A full backup, a restore point and a second check come first; until then nothing
 One replica stays stopped on the old major: the way back. Test the application, update the
 extensions, then **Finalize**. PostgreSQL makes missing planner statistics in the background.
 
+### Until you finalize
+
+The kept replica waits with the data and the files of the old major. PGForge writes no PostgreSQL file
+there and never starts it, whatever you do with the cluster:
+
+| What you do | What happens to the kept replica |
+|---|---|
+| Change a password | It works, and does not wait for the kept replica. |
+| Change settings, replication or other servers, or **Apply** | Works. The kept replica gets the PostgreSQL files at **Finalize** or **Roll back**. |
+| Remove or replace the kept replica, update images, add an extension that needs another image, apply a version with the old major | Refused: finalize or roll back first. An update of the agents alone works. |
+
+**Roll back** gives the old data the passwords in use, so nothing has to log in with an older one. Users,
+their passwords and tables are as before the upgrade: press **Sync** on the Databases page when users
+changed since then.
+
+There is one replica less in this time, so finalize within days, not weeks.
+
 ## When a step fails
 
 The state line names the step, and the message says what the servers do now.
@@ -59,7 +76,14 @@ The state line names the step, and the message says what the servers do now.
 - While the servers are stopped for the upgrade, PGForge refuses other operations on the cluster. A
   change of the etcd members and the switch to a DR site stay open.
 - **A server is dead:** write its name in "Go on without" and continue, or roll back without it.
-  Replace it from the Servers page when it is back.
+  Replace it from the Servers page when it is back. A rollback notices such a server within about half
+  a minute, before it stops anything, and says whether you may leave it out. PGForge then waits some
+  20 seconds after the other servers have stopped, to be sure that no primary runs there. If its Patroni
+  answers or it holds the leader key, the rollback stops: turn the server off or start its agent.
+- **Replace** of a server that was left out moves its old data to `/app/postgres/data/pgdata.pg<major>`
+  first, because it belongs to another database cluster by now. PGForge never deletes that copy: it may
+  hold rows that exist nowhere else. Without room for a new copy next to it, or when PostgreSQL runs
+  there, the replacement stops before it changes anything.
 - **Finalize has started:** there is no way back any more, also when it stopped with an error. Continue.
 - **The kept replica is behind:** look at the replication, or choose another kept replica. With `none`
   the upgrade goes without a way back; then only a restore of the backup leads back.

@@ -427,12 +427,12 @@ func (s *Server) putReplication(w http.ResponseWriter, r *http.Request) {
 		version, err = s.Store.PutCluster(ctx, name, string(text), base, who, reason)
 		return version, err
 	}, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
-		if err := s.finishRotations(ctx, old, conn, 0, secrets, emit); err != nil {
+		if err := s.finishRotations(ctx, old, conn, jobAhead{}, secrets, emit); err != nil {
 			return "", err
 		}
 		ex := s.executor(old, cur, plan, conn, secrets, emit)
 		ro := &orchestrator.Rollout{Cluster: cur, Previous: old, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets,
-			Options: s.ApplyOptions, HTTP: conn.HTTP, Patroni: ex.Patroni, OnEvent: emit}
+			Options: s.ApplyOptions, HTTP: conn.HTTP, Patroni: ex.Patroni, Kept: ex.Kept, OnEvent: emit}
 		if err := s.rememberUnfinished(ctx, ro); err != nil {
 			return "", err
 		}

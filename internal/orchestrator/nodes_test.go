@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nos486/pgforge/internal/agent"
 	"github.com/nos486/pgforge/internal/patroni"
 	"github.com/nos486/pgforge/internal/render"
 	"github.com/nos486/pgforge/internal/spec"
@@ -461,5 +462,81 @@ func TestEtcdIDJSON(t *testing.T) {
 	b, _ := json.Marshal(map[string]any{"ID": m.ID})
 	if string(b) != `{"ID":"10276657743932975437"}` {
 		t.Fatal(string(b))
+	}
+}
+
+// ownerNode has data that may belong to another database cluster.
+type ownerNode struct {
+	memberNode
+	other string // what the agent finds
+	fail  error
+	log   *agent.StartLog
+}
+
+func (n ownerNode) DataIdentity(context.Context) (*agent.DataIdentity, error) {
+	return &agent.DataIdentity{SystemID: 7586, Major: 18, Bytes: 10}, nil
+}
+
+func (n ownerNode) OtherData(_ context.Context, q agent.OtherDataRequest) (*agent.OtherDataResult, error) {
+	n.w.record(fmt.Sprintf("other-data %s %d check=%v", n.name, q.SystemID, q.Check))
+	if n.fail != nil {
+		return nil, n.fail
+	}
+	return &agent.OtherDataResult{Other: n.other != "", Detail: n.other}, nil
+}
+
+func (n ownerNode) PostgresStartLog(context.Context) (*agent.StartLog, error) {
+	n.w.mu.Lock()
+	defer n.w.mu.Unlock()
+	if n.log == nil || !n.w.running[n.name]["postgres"] {
+		return &agent.StartLog{}, nil
+	}
+	return n.log, nil
+}
+
+func TestReplaceMovesDataOfAnotherCluster(t *testing.T) {
+	run := func(mine ownerNode) (*world, *Membership, Report) {
+		w, before := upWorld(t)
+		w.running["pg-node3"] = map[string]bool{}
+		m := newMembership(t, w, before, clone(t, before), newFakeEtcd(w))
+		m.Replace = []string{"pg-node3"}
+		for n, x := range m.Nodes {
+			o := ownerNode{memberNode: x.(memberNode)}
+			if n == "pg-node3" {
+				o.other, o.fail, o.log = mine.other, mine.fail, mine.log
+			}
+			m.Nodes[n] = o
+		}
+		return w, m, m.Run(context.Background())
+	}
+	w, _, rep := run(ownerNode{other: "moved"})
+	if rep.Error != "" {
+		t.Fatal(rep.Error)
+	}
+	mustBefore(t, w, "other-data pg-node3 7586 check=true", "etcd-remove https://10.10.0.13:2380")
+	mustBefore(t, w, "other-data pg-node3 7586 check=false", "up pg-node3 postgres")
+
+	w, m, rep := run(ownerNode{fail: errors.New("no room for a new copy")})
+	if !strings.Contains(rep.Error, "no room") || !m.Untouched || w.index("up pg-node3 postgres") >= 0 {
+		t.Fatalf("%q\n%s", rep.Error, strings.Join(w.log, "\n"))
+	}
+
+}
+
+// Patroni refuses the data: nothing waits for a replica that cannot come.
+func TestStartWatchEndsOnDataOfAnotherCluster(t *testing.T) {
+	every := StartLookEvery
+	StartLookEvery = 0
+	defer func() { StartLookEvery = every }()
+	w, _ := upWorld(t)
+	w.running["pg-node3"] = map[string]bool{}
+	n := ownerNode{memberNode: memberNode{hbaNode{fakeNode{w, "pg-node3"}}}, log: &agent.StartLog{Failures: []agent.StartFailure{{At: "1", Message: "system ID mismatch", Final: true}}}}
+	watch := WatchStart(context.Background(), n, "pg-node3", time.Hour, nil)
+	if err := watch.Look(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	_ = n.ComposeUp(context.Background(), "postgres", false)
+	if err := watch.Look(context.Background()); err == nil || !strings.Contains(err.Error(), "system ID mismatch") {
+		t.Fatalf("%v", err)
 	}
 }

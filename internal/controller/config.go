@@ -504,8 +504,12 @@ func (s *Server) executor(old, cur *spec.Cluster, plan pgconfig.Plan, conn *orch
 	if api == nil {
 		api = &patroni.Client{HTTP: conn.HTTP, Username: "patroni", Password: secrets["patroni_rest"]}
 	}
+	kept, err := s.keptServer(context.Background(), cur.Name)
+	if err != nil {
+		s.Log.Warn("major upgrade", "cluster", cur.Name, "err", err)
+	}
 	return &pgconfig.Executor{
-		Previous: old, Cluster: cur, Plan: plan, Catalog: s.Catalogs[cur.PGMajor],
+		Previous: old, Cluster: cur, Plan: plan, Kept: kept, Catalog: s.Catalogs[cur.PGMajor],
 		Nodes: conn.Nodes, Patroni: api, Secrets: secrets, Options: s.ConfigOptions,
 		Emit: func(stage, node string, st orchestrator.Status, detail string) {
 			if emit != nil {

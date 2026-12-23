@@ -76,6 +76,11 @@ func (s *Server) setLate(ctx context.Context, cluster string, l *lateServers) er
 // worked on every other server; a membership change adds to the list, and
 // does not release servers that wait for a person.
 func (s *Server) keepLate(ctx context.Context, c *spec.Cluster, version, from int, left map[string]orchestrator.Left, all bool) error {
+	kept, err := s.keptServer(ctx, c.Name)
+	if err != nil {
+		return err
+	}
+	left = withoutKept(left, kept)
 	old, err := s.late(ctx, c.Name)
 	if err != nil {
 		return err
@@ -118,7 +123,11 @@ func (s *Server) keepLate(ctx context.Context, c *spec.Cluster, version, from in
 // is only for a base that the servers run: anything else would bring saved
 // changes that nobody applied. The next Apply then brings the files.
 func (s *Server) keepLateSettings(ctx context.Context, c *spec.Cluster, version, base int, left map[string]orchestrator.Left, emit func(orchestrator.Event)) error {
-	if len(left) == 0 {
+	kept, err := s.keptServer(ctx, c.Name)
+	if err != nil {
+		return err
+	}
+	if left = withoutKept(left, kept); len(left) == 0 {
 		return nil
 	}
 	runs, err := s.runsNow(ctx, c.Name)
@@ -199,6 +208,14 @@ func (s *Server) finishLateOf(ctx context.Context, name string) error {
 	if err != nil || len(st.Open) > 0 {
 		return err // a person decides which version it will be
 	}
+	if kept, err := s.keptServer(ctx, name); err != nil {
+		return err
+	} else if left := withoutKept(l.Servers, kept); len(left) < len(l.Servers) {
+		l.Servers = left
+		if err := s.setLate(ctx, name, l); err != nil || len(left) == 0 {
+			return err
+		}
+	}
 	version, err := s.appliedVersion(ctx, name)
 	if err != nil {
 		return err
@@ -210,15 +227,8 @@ func (s *Server) finishLateOf(ctx context.Context, name string) error {
 		version = max(version, l.Version)
 	default: // that one, or a job in between such as a changed parameter
 	}
-	v, err := s.Store.GetVersion(ctx, name, version)
+	c, err := s.appliedSpec(ctx, name, version)
 	if err != nil {
-		return err
-	}
-	c, _, err := parseSpec(strings.NewReader(v.Spec))
-	if err != nil {
-		return err
-	}
-	if err := s.sameMajor(ctx, c, version); err != nil {
 		return s.retryLate(ctx, name, err)
 	}
 	conn, secrets, err := s.connect(ctx, c)

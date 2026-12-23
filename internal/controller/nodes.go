@@ -199,6 +199,10 @@ func (s *Server) membership(w http.ResponseWriter, r *http.Request, kind string,
 		x = &serverChange{state: serverState{In: row.Version}, now: before, versions: []*spec.Cluster{before}}
 	}
 	x.change = x.change.With(ch).Of(x.now)
+	if err := s.refuseKept(r.Context(), name, x); err != nil {
+		writeErr(w, http.StatusConflict, err)
+		return
+	}
 	plan := MembershipPlan{Change: x.change, Steps: x.change.Steps(x.now, after), Report: s.report(r.Context(), after)}
 	if plan.Report.Blocked {
 		writeJSON(w, http.StatusUnprocessableEntity, plan)
@@ -246,7 +250,7 @@ func (s *Server) membership(w http.ResponseWriter, r *http.Request, kind string,
 	// carry admin networks that were saved and never rolled out.
 	ro.Options.BeforeFirewallConfirm = s.operatorConfirmFor(r.Context(), name, after, operatorAddr(r))
 	s.startJobStoring(w, r, kind, name, reason, store, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
-		if err := s.settle(ctx, ro, conn, 0, emit); err != nil {
+		if err := s.settle(ctx, ro, conn, jobAhead{leaving: x.leaving()}, emit); err != nil {
 			return "", fmt.Errorf("%w (no server was changed; the new version is stored, and Apply makes the change)", err)
 		}
 		noteStored(ctx, name, row.Version, version)

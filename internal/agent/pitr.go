@@ -327,7 +327,10 @@ type infoBackup struct {
 		OID  int64  `json:"oid"`
 	} `json:"database-ref"`
 	Info struct {
-		Size int64 `json:"size"`
+		Size       int64 `json:"size"`
+		Repository struct {
+			Delta int64 `json:"delta"` // what this backup added to the repository
+		} `json:"repository"`
 	} `json:"info"`
 }
 
@@ -949,7 +952,7 @@ func (p *PITR) goSide(run *PITRRun, req PITRSideRequest, resume bool) {
 		defer freeSidePort(p.B.own(pitrContainer))
 		ctx, cancel := context.WithCancelCause(context.Background())
 		defer cancel(nil)
-		go p.B.watchRestoreDisk(ctx, cancel)
+		go p.B.watchRestoreDisk(ctx, cancel, time.NewTicker(restoreTestWatch))
 		var log, summary string
 		j, err := p.B.job()
 		if err == nil {
@@ -1108,6 +1111,12 @@ func (p *PITR) runSide(ctx context.Context, run *PITRRun, req PITRSideRequest, s
 	return log.String(), summary, nil
 }
 
+// noContainer reports whether docker inspect failed because there is no such
+// container, and not because Docker did not answer.
+func noContainer(err error) bool {
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), "no such")
+}
+
 // waitPromoted polls until PostgreSQL in container left recovery.
 var waitPromoted = func(ctx context.Context, x Executor, container string, psql func(string) (string, error), limit time.Duration) error {
 	deadline := time.Now().Add(limit)
@@ -1116,9 +1125,12 @@ var waitPromoted = func(ctx context.Context, x Executor, container string, psql 
 		if err == nil && strings.TrimSpace(out) == "f" {
 			return nil
 		}
-		running, _ := x.Exec(ctx, "docker", "inspect", "-f", "{{.State.Running}}", container)
+		running, err := x.Exec(ctx, "docker", "inspect", "-f", "{{.State.Running}}", container)
 		if strings.TrimSpace(running) == "false" {
 			return errors.New("PostgreSQL stopped during recovery (target not found, or WAL missing)")
+		}
+		if noContainer(err) {
+			return fmt.Errorf("the container %s is gone: somebody removed it during the recovery", container)
 		}
 		if time.Now().After(deadline) {
 			return errors.New("recovery did not finish in time")
