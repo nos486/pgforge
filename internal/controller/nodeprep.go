@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/nos486/pgforge/internal/bootstrap"
@@ -136,6 +137,11 @@ func (s *Server) prepareNode(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// The controller's server lets the machine in before the cluster knows
+	// it. That ruleset is the one the servers run plus this one address:
+	// the newest stored version may hold changes nobody rolled out yet, and
+	// a rebuild on a new address keeps the old address until the change.
+	guest := withGuest(s.confirmedSpec(r.Context(), name), sv)
 	conn, _, err := s.connect(r.Context(), c)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -148,8 +154,10 @@ func (s *Server) prepareNode(w http.ResponseWriter, r *http.Request) {
 		// a stored version.
 		s.registryJoining(sv.IP, name+"/"+sv.Name)
 		defer s.registryJoining(sv.IP, "")
-		if err := s.openController(ctx, c, conn, emit); err != nil {
-			return "", err
+		if guest != nil {
+			if err := s.openController(ctx, guest, conn, emit); err != nil {
+				return "", err
+			}
 		}
 		if err := s.bootstrapOne(ctx, c, sv, conn, dial, login, pin, opts, emit); err != nil {
 			return "", fmt.Errorf("preparing %s failed; nothing of the cluster changed. Fix what the step reports and prepare it again: %w", sv.Name, err)
@@ -172,4 +180,15 @@ func (s *Server) registryJoining(ip, who string) {
 		rs.joining = map[string]string{}
 	}
 	rs.joining[ip] = who
+}
+
+// withGuest is the running version with the address of a machine that is
+// being prepared let in; nil when nothing runs yet or the address is in it.
+func withGuest(run *spec.Cluster, sv spec.Server) *spec.Cluster {
+	if run == nil || slices.ContainsFunc(run.Servers, func(o spec.Server) bool { return o.IP == sv.IP }) {
+		return nil
+	}
+	run.Servers = append(run.Servers, spec.Server{Name: sv.Name + "-joining", IP: sv.IP, Roles: sv.Roles})
+	run.ApplyDefaults()
+	return run
 }

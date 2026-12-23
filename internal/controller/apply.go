@@ -138,7 +138,9 @@ func (s *Server) rolloutJobWith(ctx context.Context, c *spec.Cluster, name strin
 	}
 	// The browser check costs the person an open page, so it runs only when
 	// the admin networks change (or on a first rollout).
-	if ro.Previous != nil && sameNets(ro.Previous.Network.AdminNets, c.Network.AdminNets) {
+	// The version before this one says nothing here: it may never have been
+	// rolled out (a first setup that is run again, a saved change).
+	if run := s.confirmedSpec(ctx, name); run != nil && sameNets(run.Network.AdminNets, c.Network.AdminNets) {
 		ro.Options.BeforeFirewallConfirm = nil
 	}
 	return func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {

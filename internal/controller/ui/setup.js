@@ -159,6 +159,18 @@ async function propose(open) {
     showProposal();
     if (open) show(2);
   } catch (e) {
+    // The time zone field is on the review step, so a zone the controller
+    // does not know must not stop the way there.
+    const tz = $("suTZ").value.trim();
+    if (open && tz && /time zone/.test(e.message)) {
+      $("suTZ").value = "UTC";
+      await propose(true);
+      if (proposal) {
+        $("reviewMsg").className = "err";
+        $("reviewMsg").textContent = "The time zone " + tz + " is not known here, so UTC is used. Choose another one above if the cluster's quiet hours are elsewhere.";
+      }
+      return;
+    }
     const m = open ? $("probeMsg") : $("reviewMsg");
     m.className = "err";
     m.textContent = e.message;
@@ -236,7 +248,8 @@ async function install() {
     if (e.data && e.data.small) showSmall(e.data.small);
     show(2);
     m.className = "err";
-    m.textContent = e.status === 409 ? "Another operation is running on this cluster. Wait for it, then try again." : e.message;
+    // Only the busy answer names a job; the other refusals say what to do.
+    m.textContent = e.status === 409 && e.data && e.data.job ? "Another operation is running on this cluster. Wait for it, then try again." : e.message;
     installState();
   }
 }
@@ -297,7 +310,7 @@ function follow() {
     const m = $("instMsg");
     if (j.running) {
       m.className = "muted";
-      m.textContent = later.length ? "Installing and starting the services." : "Preparing the servers.";
+      m.textContent = (later.length ? "Installing and starting the services." : "Preparing the servers.") + " Keep this page open and in front until the firewall step is done.";
       timer = setTimeout(tick, 2000);
       return;
     }

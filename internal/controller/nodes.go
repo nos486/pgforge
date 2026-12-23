@@ -228,9 +228,12 @@ func (s *Server) membership(w http.ResponseWriter, r *http.Request, kind string,
 		version, err = s.Store.PutCluster(ctx, name, string(text), row.Version, who, reason)
 		return version, err
 	}
-	if x.change.Empty() { // a server that was only saved, and never rolled out
+	confirm := s.operatorConfirm(operatorAddr(r)) // dropped when the admin networks are the ones that run
+	if x.change.Empty() {                         // a server that was only saved, and never rolled out
 		s.startJobStoring(w, r, kind, name, reason, store, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
-			run, err := s.rolloutJob(ctx, after, name, version)
+			opt := s.ApplyOptions
+			opt.BeforeFirewallConfirm = confirm
+			run, err := s.rolloutJobWith(ctx, after, name, version, opt)
 			if err != nil {
 				return "", err
 			}
@@ -239,6 +242,9 @@ func (s *Server) membership(w http.ResponseWriter, r *http.Request, kind string,
 		return
 	}
 	ro := &orchestrator.Rollout{Cluster: after, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets, Options: s.ApplyOptions, HTTP: conn.HTTP, Patroni: patroniOf(conn, secrets), Certs: conn.Certs}
+	// A change of servers rolls the whole newest version out, and that can
+	// carry admin networks that were saved and never rolled out.
+	ro.Options.BeforeFirewallConfirm = s.operatorConfirmFor(r.Context(), name, after, operatorAddr(r))
 	s.startJobStoring(w, r, kind, name, reason, store, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		if err := s.settle(ctx, ro, conn, 0, emit); err != nil {
 			return "", fmt.Errorf("%w (no server was changed; the new version is stored, and Apply makes the change)", err)
