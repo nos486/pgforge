@@ -503,7 +503,8 @@ GRANT SELECT ON extra.orders TO readers;`)
 		t.Errorf("settings: %s", v)
 	}
 	call("POST", "main/moves/shop", map[string]any{"action": "drop_old", "confirm": "nope"}, 400)
-	if e := job(call("POST", "main/moves/shop", map[string]any{"action": "drop_old", "confirm": "shop"}, 202)); e != "" {
+	call("POST", "main/moves/shop", map[string]any{"action": "drop_old", "confirm": "shop"}, 409) // no backup from after the move
+	if e := job(call("POST", "main/moves/shop", map[string]any{"action": "drop_old", "confirm": "shop", "without_backup": true}, 202)); e != "" {
 		t.Fatal(e)
 	}
 	move("second", "main")

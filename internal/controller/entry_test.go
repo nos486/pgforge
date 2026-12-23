@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -21,6 +22,7 @@ func TestSharedAddress(t *testing.T) {
 			t.Fatalf("%s: %d %v", name, resp.StatusCode, out)
 		}
 	}
+	s.Connect = func(*spec.Cluster) (*orchestrator.Conn, error) { return nil, errors.New("down") } // does not hold up a route
 	reason := map[string]string{"X-PGForge-Reason": "test"}
 	put := func(cluster, body string) (int, map[string]any) {
 		resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/"+cluster+"/entry", []byte(body), reason)

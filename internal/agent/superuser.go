@@ -64,7 +64,7 @@ func (o *Ops) psqlOwnPath(ctx context.Context, db, q string) (string, error) {
 // tsCalled are the functions of TimescaleDB that the agent calls.
 var tsCalled = []string{"add_compression_policy", "add_continuous_aggregate_policy", "add_retention_policy", "alter_job",
 	"approximate_row_count", "by_range", "chunk_compression_stats", "chunks_detailed_size", "create_hypertable", "drop_chunks",
-	"hypertable_approximate_size", "hypertable_compression_stats", "hypertable_size", "remove_compression_policy",
+	"hypertable_approximate_size", "hypertable_compression_stats", "hypertable_detailed_size", "hypertable_size", "remove_compression_policy",
 	"remove_continuous_aggregate_policy", "remove_retention_policy", "show_chunks"}
 
 // timescaleSQL finds the schema of the extension and functions that somebody
@@ -87,6 +87,11 @@ func (o *Ops) timescaleIn(ctx context.Context, db string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return timescaleSchema(db, out)
+}
+
+// timescaleSchema reads the answer to timescaleSQL.
+func timescaleSchema(db, out string) (string, error) {
 	var r struct{ Schema, Foreign string }
 	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &r); err != nil {
 		return "", fmt.Errorf("unexpected psql output: %w", err)

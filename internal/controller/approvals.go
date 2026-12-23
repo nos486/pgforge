@@ -145,6 +145,18 @@ var fourEyesRules = map[string]fourEyesRule{
 		}
 		return false, ""
 	},
+	"POST /api/v1/clusters/{name}/moves/{database}": func(s *Server, r *http.Request, body []byte) (bool, string) {
+		var a moveAction
+		_ = json.Unmarshal(body, &a)
+		if a.Action != "drop_old" {
+			return false, ""
+		}
+		what := "drop the old copy of database " + r.PathValue("database") + ", which moved to or from " + r.PathValue("name")
+		if a.WithoutBackup {
+			what += " (a missing backup of the new one is accepted)"
+		}
+		return true, what
+	},
 	"POST /api/v1/clusters/{name}/extensions":        addExtensionFourEyes,
 	"POST /api/v1/clusters/{name}/extensions/remove": removeExtensionFourEyes,
 	// A retention policy deletes data for good (lifetime.go).

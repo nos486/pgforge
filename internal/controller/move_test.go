@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -168,11 +170,11 @@ func TestMoveSettles(t *testing.T) {
 			f.status, f.routeFail = c.status, c.fail
 			s.ApplyOptions = orchestrator.Options{PollInterval: time.Millisecond, DCSSettle: time.Millisecond, LBCheckTimeout: time.Millisecond, SkipFirewall: true}
 			home, _ := s.loadSpec(ctx, "main")
-			if err := s.moveRollout(ctx, "second", "t", "t", func(orchestrator.Event) {}, func(c *spec.Cluster) { c.Network.EntrySources = home.EntryAddresses() }); err != nil {
-				t.Fatal(err)
-			}
 			m := &dbMove{Database: "app", From: "main", To: "second", Phase: c.phase, Back: c.back, By: "t"}
 			r := &moveRun{s: s, home: "main", m: m, who: "t", reason: "t", emit: func(orchestrator.Event) {}}
+			if err := r.rollout(ctx, "second", "t", true, func(c *spec.Cluster) { c.Network.EntrySources = home.EntryAddresses() }); err != nil {
+				t.Fatal(err)
+			}
 			err := r.next(ctx)
 			if got := strings.Join(*f.log, " "); got != c.want {
 				t.Errorf("source: %q, want %q (%v)", got, c.want, err)
@@ -291,6 +293,12 @@ func TestMoveAndEntryAfterDR(t *testing.T) {
 		t.Errorf("%+v %+v", h.Network.MoveReaders, h.Entry)
 	}
 
+	f.db.obj.Databases = []agent.PGDatabase{{Name: "app", AllowConn: false}}
+	if resp, out := req(t, "PUT", url+"/api/v1/clusters/main/entry", []byte(`{"enabled":true,"routes":[{"database":"app","cluster":"third"}]}`), reason); resp.StatusCode != 422 || !strings.Contains(stringify(out), "refuses connections") {
+		t.Errorf("a route to an old copy: %d %v", resp.StatusCode, out)
+	}
+	f.db.obj.Databases[0].AllowConn = true
+
 	// The home keeps its address; its own databases can go to the new site.
 	body := `{"enabled":true,"routes":[{"database":"app","cluster":"third"}]}`
 	if resp, out := req(t, "PUT", url+"/api/v1/clusters/main/entry", []byte(body), reason); resp.StatusCode != 200 {
@@ -362,5 +370,139 @@ func TestMoveRequests(t *testing.T) {
 	}
 	if code, out := post("moves/app", `{"action":"drop_old","confirm":"App"}`); code != 400 {
 		t.Error(code, out)
+	}
+}
+
+// backupNode has a repository whose newest backup ended at stop.
+type backupNode struct {
+	moveFake
+	stop time.Time
+}
+
+func (n backupNode) BackupInfo(context.Context) (json.RawMessage, error) {
+	return fmt.Appendf(nil, `[{"backup":[{"timestamp":{"stop":%d}}]}]`, n.stop.Unix()), nil
+}
+
+// The end of a finished move: the old copy is dropped with a backup of the new
+// cluster only, and forgotten when its cluster is lost.
+func TestMoveOldCopy(t *testing.T) {
+	s, url, f := moveWorld(t)
+	ctx := context.Background()
+	at := time.Now().Add(-time.Hour)
+	m := &dbMove{Database: "app", From: "second", To: "main", Phase: moveDone, By: "t", Switched: &at}
+	if err := s.putMove(ctx, "main", "app", m); err != nil {
+		t.Fatal(err)
+	}
+	stop, lost := at.Add(-time.Hour), false
+	s.Connect = func(c *spec.Cluster) (*orchestrator.Conn, error) {
+		if lost && c.Name == "second" {
+			return nil, errors.New("no route to host")
+		}
+		nodes := map[string]orchestrator.Node{}
+		for _, sv := range c.Servers {
+			nodes[sv.Name] = backupNode{*f, stop}
+		}
+		return &orchestrator.Conn{Nodes: nodes, Probe: okProbe{}, Patroni: labPatroni{&livePG{dcs: map[string]string{}}}}, nil
+	}
+	post := func(body string, want int, text string) {
+		t.Helper()
+		resp, out := req(t, "POST", url+"/api/v1/clusters/main/moves/app", []byte(body), map[string]string{"X-PGForge-Reason": "test"})
+		if resp.StatusCode != want || !strings.Contains(stringify(out), text) {
+			t.Fatalf("%s: %d %v", body, resp.StatusCode, out)
+		}
+	}
+	post(`{"action":"drop_old","confirm":"app"}`, 409, "no backup from after the move")
+	post(`{"action":"forget"}`, 409, "drop the old copy there")
+	stop = at.Add(time.Minute)
+	if err := s.backedUp(ctx, m); err != nil {
+		t.Error(err)
+	}
+	lost = true
+	if _, out := req(t, "GET", url+"/api/v1/clusters/main/moves", nil, nil); !strings.Contains(stringify(out), "no route to host") {
+		t.Errorf("the lost cluster is not said: %v", out)
+	}
+	post(`{"action":"forget"}`, 200, "app")
+	if all, _ := s.moves(ctx, "main"); len(all) != 0 {
+		t.Errorf("%v", all)
+	}
+	need, what := fourEyesRules["POST /api/v1/clusters/{name}/moves/{database}"](s, httptest.NewRequest("POST", "/", nil), []byte(`{"action":"drop_old","without_backup":true}`))
+	if stopNeeds, _ := fourEyesRules["POST /api/v1/clusters/{name}/moves/{database}"](s, httptest.NewRequest("POST", "/", nil), []byte(`{"action":"stop"}`)); !need || stopNeeds || !strings.Contains(what, "missing backup") {
+		t.Errorf("%v %v %s", need, stopNeeds, what)
+	}
+}
+
+// Settings that somebody saved during a move are not applied by it.
+func TestMoveLeavesOtherChanges(t *testing.T) {
+	s, _, _ := moveWorld(t)
+	ctx := context.Background()
+	s.ApplyOptions = orchestrator.Options{PollInterval: time.Millisecond, DCSSettle: time.Millisecond, LBCheckTimeout: time.Millisecond, SkipFirewall: true}
+	m := &dbMove{Database: "app", From: "main", To: "second", Phase: moveFinish, By: "t"}
+	r := &moveRun{s: s, home: "main", m: m, who: "t", reason: "t", emit: func(orchestrator.Event) {}}
+	row, _ := s.Store.GetCluster(ctx, "second")
+	if _, err := s.Store.PutCluster(ctx, "second", row.Spec+"\n# note\n", row.Version, "t", "t"); err != nil {
+		t.Fatal(err)
+	}
+	readers := func(l ...string) func(*spec.Cluster) {
+		return func(c *spec.Cluster) { c.Network.MoveReaders = l }
+	}
+	version := func() (stored, applied int) {
+		row, _ := s.Store.GetCluster(ctx, "second")
+		a, _, _ := s.Store.LatestApplies(ctx)
+		return row.Version, a["second"].Version
+	}
+	if err := r.rollout(ctx, "second", "t", true, readers("10.9.9.9")); err == nil || !strings.Contains(err.Error(), "apply them first") {
+		t.Errorf("%v", err)
+	}
+	if err := r.rollout(ctx, "second", "t", false, readers("10.9.9.9")); err != nil || len(m.Notes) != 1 {
+		t.Errorf("%v %q", err, m.Notes)
+	}
+	if v, a := version(); v != row.Version+2 || a != row.Version {
+		t.Errorf("stored %d, applied %d, was %d", v, a, row.Version)
+	}
+	// Its own version is, also after a rollout that failed.
+	v, _ := version()
+	m.Stored = map[string]int{"second": v}
+	if err := r.rollout(ctx, "second", "t", true, readers("10.9.9.9")); err != nil {
+		t.Error(err)
+	}
+	if v, a := version(); v != a {
+		t.Errorf("stored %d, applied %d", v, a)
+	}
+}
+
+// The application waits in the shared address: MoveLoop does not leave that to
+// a person, and does not start a job every time it looks either.
+func TestMoveLoopEndsTheRoute(t *testing.T) {
+	s, _, f := moveWorld(t)
+	ctx := context.Background()
+	s.ApplyOptions = orchestrator.Options{PollInterval: time.Millisecond, DCSSettle: time.Millisecond, LBCheckTimeout: time.Millisecond, SkipFirewall: true}
+	f.status, f.routeFail = &pgmigrate.Status{Phase: pgmigrate.PhaseSwitched, Settled: true}, true
+	m := &dbMove{Database: "app", From: "main", To: "second", Phase: moveRoute, Error: "database is locked", By: "t"}
+	home, _ := s.loadSpec(ctx, "main")
+	r := &moveRun{s: s, home: "main", m: m, who: "t", reason: "t", emit: func(orchestrator.Event) {}}
+	if err := r.rollout(ctx, "second", "t", true, func(c *spec.Cluster) { c.Network.EntrySources = home.EntryAddresses() }); err != nil {
+		t.Fatal(err)
+	}
+	look := func() *dbMove {
+		s.resumeMoves(ctx)
+		for s.jobs.busy("main") {
+			time.Sleep(time.Millisecond)
+		}
+		all, _ := s.moves(ctx, "main")
+		return all["app"]
+	}
+	m = look()
+	if m.Tries != 1 || m.Retry == nil || m.Phase != moveRoute {
+		t.Fatalf("%+v", m)
+	}
+	if again := look(); again.Job != m.Job {
+		t.Error("a second attempt at once")
+	}
+	f.routeFail = false
+	at := time.Now().Add(-time.Second)
+	m.Retry = &at
+	_ = s.putMove(ctx, "main", "app", m)
+	if m = look(); m.Phase != moveDone || m.Tries != 0 || m.Error != "" {
+		t.Errorf("%+v", m)
 	}
 }

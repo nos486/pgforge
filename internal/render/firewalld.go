@@ -191,7 +191,11 @@ func firewallServices(d data) []fwService {
 
 // Firewalld renders the firewalld policy of one server.
 func Firewalld(c *spec.Cluster, s spec.Server) ([]byte, error) {
-	return firewalldPolicy(newData(c, s))
+	d, err := newData(c, s)
+	if err != nil {
+		return nil, err
+	}
+	return firewalldPolicy(d)
 }
 
 func firewalldPolicy(d data) ([]byte, error) {

@@ -195,11 +195,11 @@ func TestControllerFilesServeEveryCluster(t *testing.T) {
 	b.Monitoring.Loki = spec.LokiSettings{Enabled: true, RetentionDays: 7, IngestionRateMB: 2}
 	a.ApplyDefaults()
 	b.ApplyDefaults()
-	SameController = func(c *spec.Cluster) []*spec.Cluster {
+	SameController = func(c *spec.Cluster) ([]*spec.Cluster, error) {
 		if c.Name == a.Name {
-			return []*spec.Cluster{b}
+			return []*spec.Cluster{b}, nil
 		}
-		return []*spec.Cluster{a}
+		return []*spec.Cluster{a}, nil
 	}
 	defer func() { SameController = nil }()
 	ctrl := func(c *spec.Cluster) []File {

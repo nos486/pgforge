@@ -72,6 +72,9 @@ CREATE SCHEMA cron; CREATE VIEW cron.job AS SELECT public.trap() AS jobid, true 
 	if r, err := o.Storage(ctx); err != nil || len(r.Errors) > 0 {
 		t.Errorf("%+v, %v", r, err)
 	}
+	if m, err := o.MoveInspect(ctx, db, 5432); err != nil || m.Facts.HypertablesErr != "" {
+		t.Errorf("%+v, %v", m, err)
+	}
 	if has {
 		if p, err := o.LifetimePreview(ctx, "/", LifetimeRequest{Database: db, Schema: "public", Table: "m", CompressAfter: "7 days", DropAfter: "1 year"}); err != nil || p.Chunks != 1 {
 			t.Errorf("%+v, %v", p, err)
