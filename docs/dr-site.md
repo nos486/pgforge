@@ -81,6 +81,21 @@ All of them are under **DR site** in the panel and need `config.apply` and a sec
 The shared address and a database move do not follow a role change by themselves; the dry run and the
 job say what is left to do. See [Shared address](shared-address.md#with-a-dr-site).
 
+### Promote without the controller
+
+The panel needs a working controller. Keep it, or a [standby controller](controller-standby.md),
+outside the primary site. Without one, promote on a database server of the DR site:
+
+```bash
+docker exec postgres patronictl -c /etc/patroni/patroni.yml list      # a "Standby Leader" that is up
+docker exec postgres patronictl -c /etc/patroni/patroni.yml edit-config --force -s standby_cluster=null
+docker exec postgres patronictl -c /etc/patroni/patroni.yml list      # "Leader" after some seconds
+```
+
+First make sure that the primary site is off or takes no writes: nothing checks it here. When a
+controller works again, run **Promote** in the panel. It stores the role the site already has, and
+starts the backups.
+
 Run Failback before the old primary site's servers start again after a promotion: Docker
 would otherwise start its PostgreSQL as a primary of its own etcd, on its own VIP. Failback
 waits up to 30 minutes for the servers and stops PostgreSQL on each one as soon as its agent

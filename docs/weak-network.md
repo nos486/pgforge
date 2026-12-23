@@ -140,6 +140,9 @@ itself when it is back or its copy is done, without touching the others. When an
 off, the other members keep their old settings until it is back: restarting one more could cost the
 majority.
 
+**A link that is cut while a container is replaced** does not leave it stopped: the agent finishes
+what it started without the controller. When PGForge asks again, it waits for that and goes on.
+
 **When a change of servers stops in the middle**, for example because a new server never caught
 up, the Overview page says so and offers two buttons: finish the change, or take it back. Both are
 an Apply, of the new version or of the one before, so a restart of the controller loses nothing.

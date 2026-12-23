@@ -402,7 +402,7 @@ func (o *op) loadTables(ctx context.Context, m *LogicalManifest, dst pgcopy.DB, 
 	}
 
 	o.step("indexes and constraints", 0)
-	err = parallel(ctx, workers, len(tables), func(ctx context.Context, i int) error {
+	err = parallel(ctx, o.indexWorkers(workers), len(tables), func(ctx context.Context, i int) error {
 		var sql strings.Builder
 		sql.WriteString("SET maintenance_work_mem = '512MB';\n")
 		if tables[i].Hyper == nil {

@@ -20,6 +20,13 @@ func (o *Ops) RestartContainer(ctx context.Context, name string) error {
 	if !Restartable[name] && !repoInstanceRE.MatchString(name) {
 		return fmt.Errorf("container %q may not be restarted by the controller", name)
 	}
+	done, err := o.alone(ctx, name) // the containers have the names of their projects
+	if err != nil {
+		return err
+	}
+	defer done()
+	ctx, cancel := whole(ctx)
+	defer cancel()
 	if _, err := o.X.Exec(ctx, "docker", "restart", "--time", "30", name); err != nil {
 		return err
 	}

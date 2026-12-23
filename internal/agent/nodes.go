@@ -32,6 +32,13 @@ func (o *Ops) ComposeDown(ctx context.Context, r ComposeDownRequest) error {
 	if r.RemoveData && !wipable {
 		return fmt.Errorf("project %q has no data PGForge may remove", r.Project)
 	}
+	done, err := o.alone(ctx, r.Project)
+	if err != nil {
+		return err
+	}
+	defer done()
+	ctx, cancel := whole(ctx)
+	defer cancel()
 	if _, err := o.X.Exec(ctx, "docker", composeArgs(r.Project, "down", "--remove-orphans", "--timeout", "60")...); err != nil {
 		return err
 	}

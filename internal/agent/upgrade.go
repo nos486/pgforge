@@ -210,20 +210,31 @@ echo "== initdb $NEW"
 "$NEWB/initdb" -D "$D/pgdata" --waldir="$W/pg$NEW" -U postgres $INITDB >/dev/null
 printf 'local all all trust\n' > /tmp/pgu_hba.conf
 cd /tmp
-OPTS="-c hba_file=/tmp/pgu_hba.conf -c ssl=off -c archive_mode=off -c listen_addresses= ${PRELOAD:+-c shared_preload_libraries=$PRELOAD}"
-NOPTS="-c hba_file=/tmp/pgu_hba.conf ${PRELOAD:+-c shared_preload_libraries=$PRELOAD}"
+# The old server reads the cluster's postgresql.conf. That is sized for the
+# database server (huge pages, a quarter of its memory), and may wait for a
+# synchronous replica that does not run now.
+SMALL="-c huge_pages=off -c shared_buffers=256MB"
+OPTS="$SMALL -c hba_file=/tmp/pgu_hba.conf -c ssl=off -c archive_mode=off -c listen_addresses= -c logging_collector=off -c synchronous_standby_names= ${PRELOAD:+-c shared_preload_libraries=$PRELOAD}"
+NOPTS="$SMALL -c hba_file=/tmp/pgu_hba.conf ${PRELOAD:+-c shared_preload_libraries=$PRELOAD}"
+# pg_upgrade only names the files that have the reason.
+why() {
+  for f in "$D"/pgdata/pg_upgrade_output.d/*/log/pg_upgrade_server.log "$D"/pgdata/pg_upgrade_output.d/*/*.txt; do
+    if [ -s "$f" ]; then echo "== $(basename "$f")"; tail -n 25 "$f"; fi
+  done
+  exit 1
+}
 echo "== pg_upgrade --check"
-"$NEWB/pg_upgrade" -b "$OLDB" -B "$NEWB" -d "$D/pgdata.pg$OLD" -D "$D/pgdata" -U postgres --socketdir=/tmp --$MODE -o "$OPTS" -O "$NOPTS" --check
+"$NEWB/pg_upgrade" -b "$OLDB" -B "$NEWB" -d "$D/pgdata.pg$OLD" -D "$D/pgdata" -U postgres --socketdir=/tmp --$MODE -o "$OPTS" -O "$NOPTS" --check || why
 echo "== pg_upgrade --$MODE"
 start=$(date +%s)
-"$NEWB/pg_upgrade" -b "$OLDB" -B "$NEWB" -d "$D/pgdata.pg$OLD" -D "$D/pgdata" -U postgres --socketdir=/tmp --$MODE -o "$OPTS" -O "$NOPTS"
+"$NEWB/pg_upgrade" -b "$OLDB" -B "$NEWB" -d "$D/pgdata.pg$OLD" -D "$D/pgdata" -U postgres --socketdir=/tmp --$MODE -o "$OPTS" -O "$NOPTS" || why
 echo "== pg_upgrade took $(( $(date +%s) - start ))s"
 `
 
 // smokeScript starts the new major on the upgraded copy and checks it.
 const smokeScript = `
 NEWB=/usr/lib/postgresql/$NEW/bin
-"$NEWB/pg_ctl" -D "$D/pgdata" -w -t 600 -o "-c hba_file=/tmp/pgu_hba.conf -c listen_addresses= -c unix_socket_directories=/tmp -c archive_mode=off ${PRELOAD:+-c shared_preload_libraries=$PRELOAD}" start >/dev/null
+"$NEWB/pg_ctl" -D "$D/pgdata" -w -t 600 -o "$SMALL -c hba_file=/tmp/pgu_hba.conf -c listen_addresses= -c unix_socket_directories=/tmp -c archive_mode=off ${PRELOAD:+-c shared_preload_libraries=$PRELOAD}" start >/dev/null
 q() { "$NEWB/psql" -h /tmp -U postgres -d "$1" -X -A -t -c "$2"; }
 echo "== server: $(q postgres 'SHOW server_version')"
 for db in $(q postgres "SELECT datname FROM pg_database WHERE datallowconn ORDER BY 1"); do
@@ -562,7 +573,7 @@ func (u *Upgrade) rehearse(ctx context.Context, q UpgradeRequest, repoPath strin
 	args = append(args, q.Image, bin(q.OldMajor)+"/postgres", "-D", "/restore/pgdata",
 		"-c", "hba_file=/restore/pg_hba.conf", "-c", "listen_addresses=", "-c", "unix_socket_directories=/restore",
 		"-c", "ssl=off", "-c", "archive_mode=off", "-c", "hot_standby=on", "-c", "shared_buffers=256MB", "-c", "huge_pages=off",
-		"-c", "logging_collector=off", "-c", "primary_conninfo=", "-c", "primary_slot_name=", "-c", "cluster_name="+upgradeRecover)
+		"-c", "logging_collector=off", "-c", "synchronous_standby_names=", "-c", "primary_conninfo=", "-c", "primary_slot_name=", "-c", "cluster_name="+upgradeRecover)
 	if q.Preload != "" {
 		args = append(args, "-c", "shared_preload_libraries="+q.Preload)
 	}

@@ -37,6 +37,8 @@ const (
 	// restoreTestKeepFree is the share of the filesystem that has to stay
 	// free: below it RepoDiskUsageCritical fires.
 	restoreTestKeepFree = 0.15
+	// restoreTestStill ends the replay when its log says nothing new for so long.
+	restoreTestStill = 2 * time.Hour
 	// restoreTestStopFree ends a running test: a full disk would stop WAL archiving.
 	restoreTestStopFree = 0.10
 )
@@ -360,14 +362,18 @@ func (b *Backup) runRestoreTest(ctx context.Context, j *render.BackupJobSpec, pl
 	psql := func(db, q string) (string, error) {
 		return b.X.Exec(ctx, "docker", "exec", "-e", trustedPath, container, j.PGBin+"/psql", "-h", "/restore", "-U", "postgres", "-d", db, "-X", "-A", "-t", "-c", q)
 	}
-	deadline := time.Now().Add(4 * time.Hour)
+	// The WAL of a busy day takes hours. It fails when nothing moves any more.
+	last, moved := "", time.Now()
 	for {
 		out, err := psql("postgres", "SELECT pg_is_in_recovery()")
 		if err == nil && strings.TrimSpace(out) == "f" {
 			break
 		}
+		if line, _ := b.X.Exec(ctx, "sh", "-c", containerLog, "sh", container, "1"); line != last {
+			last, moved = line, time.Now()
+		}
 		running, _ := b.X.Exec(ctx, "docker", "inspect", "-f", "{{.State.Running}}", container)
-		if strings.TrimSpace(running) == "false" || time.Now().After(deadline) {
+		if strings.TrimSpace(running) == "false" || time.Since(moved) > restoreTestStill {
 			logs, _ := b.X.Exec(ctx, "docker", "logs", "--tail", "40", container)
 			step("postgres log:\n%s", logs)
 			return errors.New("restored PostgreSQL did not finish recovery")

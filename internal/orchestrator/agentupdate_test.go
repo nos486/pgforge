@@ -32,7 +32,7 @@ func TestAgentsOnly(t *testing.T) {
 		fail        string
 	}{
 		"all":    {},
-		"broken": {broken: "pg-node2", fail: "did not come back"},
+		"broken": {broken: "pg-node2", fail: "went back to its previous image"},
 		"old":    {old: "pg-node2"},
 	} {
 		t.Run(name, func(t *testing.T) {

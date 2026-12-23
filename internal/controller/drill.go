@@ -120,10 +120,10 @@ func (s *Server) drillChecks(ctx context.Context, rep *DrillReport, d, p *siteCt
 		add("standby_leader", false, "%v", err)
 	} else {
 		m, ok := cl.Leader()
-		add("standby_leader", ok && m.Role == "standby_leader" && m.Healthy(), "%s %s %s", m.Name, m.Role, m.State)
+		add("standby_leader", ok && m.Role == "standby_leader" && m.Up(), "%s %s %s", m.Name, m.Role, m.State)
 		healthy := 0
 		for _, mm := range cl.Members {
-			if mm.Healthy() {
+			if mm.Up() {
 				healthy++
 			}
 		}

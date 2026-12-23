@@ -45,7 +45,7 @@ func cmdNode(args []string) error {
 	dry := fs.Bool("dry-run", false, "show the plan and the validation report only")
 	sshKey := fs.String("ssh-key", "", "add/replace: bootstrap the new machine over SSH first (Standards, pre-flight, certificates, agent)")
 	sshUser := fs.String("ssh-user", "root", "SSH user for -ssh-key")
-	caDir := fs.String("ca", "ca", "internal CA directory for -ssh-key")
+	caDir := fs.String("ca", defaultCA(), "internal CA directory for -ssh-key (default: the controller's on this machine, else ./ca)")
 	fs.Parse(args[1:])
 	if *cluster == "" {
 		return errors.New("-cluster is required")

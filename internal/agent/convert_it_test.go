@@ -419,6 +419,9 @@ CREATE INDEX ON big (at); CREATE INDEX big_dev ON big (dev, at); ANALYZE big; AL
 		admin("ALTER SYSTEM SET synchronous_standby_names = 'slow'; SELECT pg_reload_conf();")
 		defer admin("SET synchronous_commit = local; ALTER SYSTEM RESET synchronous_standby_names; SELECT pg_reload_conf();")
 		admin("INSERT INTO public.app VALUES (0);") // it has caught up
+		if q, err := o.WALQueue(ctx, "/"); err != nil || !q.Synchronous {
+			t.Errorf("WAL queue: %v %+v", err, q)
+		}
 		stop, worst := make(chan struct{}), make(chan time.Duration)
 		go func() {
 			var w time.Duration

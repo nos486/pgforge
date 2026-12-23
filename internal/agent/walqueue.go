@@ -53,12 +53,8 @@ func (o *Ops) WALQueue(ctx context.Context, root string) (*WALQueue, error) {
 	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &w); err != nil {
 		return nil, fmt.Errorf("unexpected psql output: %w", err)
 	}
-	names, err := o.psql(ctx, "postgres", "SHOW synchronous_standby_names")
-	if err != nil {
-		return nil, err
-	}
 	conf, _ := os.ReadFile(appPath("/app/pgbackrest/config/pgbackrest.conf"))
-	q := &WALQueue{Archive: w.Archive, ArchiveMax: archiveQueueMax(conf), SlotLimit: w.Limit, Sync: w.Sync, Synchronous: strings.TrimSpace(names) != ""}
+	q := &WALQueue{Archive: w.Archive, ArchiveMax: archiveQueueMax(conf), SlotLimit: w.Limit, Sync: w.Sync, Synchronous: w.SyncReplica}
 	if u, err := walFS(root, statfs); err == nil {
 		q.Disk = u
 	}

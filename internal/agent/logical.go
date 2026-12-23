@@ -520,6 +520,8 @@ type op struct {
 	conn LogicalConn
 	// gate is closed while the brake holds the client container.
 	gate gate
+	// syncReplica: commits of the live cluster wait for a replica (brake).
+	syncReplica bool
 }
 
 func (o *op) step(name string, total int64) {

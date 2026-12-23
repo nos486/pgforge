@@ -165,6 +165,8 @@ type migrationWAL struct {
 	Limit  int64  `json:"limit"`
 	// Sync is how far the replica is behind that commits wait for.
 	Sync int64 `json:"sync"`
+	// SyncReplica: there is such a replica.
+	SyncReplica bool `json:"sync_replica"`
 }
 
 // syncLagSQL is how much WAL the replica lacks that commits wait for.
@@ -175,6 +177,7 @@ const migrationWALSQL = `SELECT json_build_object(
  'archive', CASE WHEN current_setting('archive_mode') = 'off' THEN 0 ELSE (SELECT count(*) FROM pg_ls_archive_statusdir() WHERE name ~ '^[0-9A-F]{24}\.ready$') * pg_size_bytes(current_setting('wal_segment_size')) END,
  'behind', coalesce(s.behind, 0), 'slot', coalesce(s.slot_name, ''),
  'sync', ` + syncLagSQL + `,
+ 'sync_replica', EXISTS (SELECT 1 FROM pg_stat_replication WHERE sync_state IN ('sync', 'quorum')),
  'limit', pg_size_bytes(current_setting('max_slot_wal_keep_size')))
 FROM (SELECT 1) o LEFT JOIN (SELECT slot_name, pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)::int8 AS behind FROM pg_replication_slots
  WHERE slot_type = 'physical' AND NOT temporary AND restart_lsn IS NOT NULL AND wal_status IS DISTINCT FROM 'lost' ORDER BY 2 DESC LIMIT 1) s ON true`
