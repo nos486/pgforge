@@ -156,7 +156,7 @@ func (e *Executor) writePools(ctx context.Context, c *spec.Cluster, phase poolPh
 			}
 		}
 		s, ok := c.Server(pc.Server)
-		if !ok {
+		if !ok || e.away(pc.Server) {
 			continue
 		}
 		if e.poolsDone == nil {
@@ -214,6 +214,12 @@ func (e *Executor) reserveHostMemory(ctx context.Context, changedOnly bool) erro
 			if before, _, err := kernelFor(e.Previous, o); err != nil || want.NrHugepages <= before.NrHugepages {
 				continue
 			}
+			if e.away(s.Name) && params["huge_pages"] == "on" {
+				return fmt.Errorf("%s does not answer. It has to reserve memory for shared_buffers %s first, or its PostgreSQL does not start with the new values: wait until the server is back, or set huge_pages to try on it", s.Name, params["shared_buffers"])
+			}
+		}
+		if e.away(s.Name) {
+			continue
 		}
 		f, err := e.Nodes[s.Name].Facts(ctx)
 		if err == nil && f.HugePagesTotal >= want.NrHugepages {

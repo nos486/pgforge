@@ -92,12 +92,24 @@ func newDrillServer(t *testing.T, nonProduction bool) (*httptest.Server, *drillE
 	return ts, env
 }
 
+// waitDrill waits for the end of a drill and of its job, so that the next one
+// can start.
 func waitDrill(t *testing.T, url, id string) map[string]any {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		_, rep := call(t, "t0ken", "GET", url+"/api/v1/clusters/main/drills/"+id, nil, nil)
-		if rep["status"] != chaos.StatusRunning {
+		resp, err := http.DefaultClient.Do(mustReq(t, url+"/api/v1/clusters/main/jobs?limit=1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var jobs []Job
+		err = json.NewDecoder(resp.Body).Decode(&jobs)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(jobs) == 1 && !jobs[0].Running {
+			_, rep := call(t, "t0ken", "GET", url+"/api/v1/clusters/main/drills/"+id, nil, nil)
 			return rep
 		}
 		time.Sleep(20 * time.Millisecond)

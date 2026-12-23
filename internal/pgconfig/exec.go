@@ -59,6 +59,9 @@ type Executor struct {
 	Options  Options
 	Emit     func(stage, node string, st orchestrator.Status, detail string)
 
+	// Left are the servers the change went on without.
+	Left map[string]orchestrator.Left
+
 	poolsDone map[string]bool // servers whose pgbouncer.ini was written
 	recreated string          // server whose new PostgreSQL container is not healthy yet
 }
@@ -106,8 +109,12 @@ func (e *Executor) Apply(ctx context.Context) error {
 	if e.Plan.Blocked() {
 		return errors.New("plan has problems: " + strings.Join(e.Plan.Problems, "; "))
 	}
-	if _, err := e.state(ctx); err != nil {
+	cl, err := e.state(ctx)
+	if err != nil {
 		// Plan §8b.8: no partial apply and no local edits while the DCS is unreachable.
+		return err
+	}
+	if err := e.reach(ctx, cl); err != nil {
 		return err
 	}
 	// Huge pages first: PostgreSQL may restart with the new shared_buffers at
@@ -236,6 +243,9 @@ func (e *Executor) desired(s spec.Server) map[string]string {
 func (e *Executor) converge(ctx context.Context) error {
 	db := e.Cluster.With(spec.RoleDB)
 	done := map[string]bool{}
+	for name := range e.Left {
+		done[name] = true
+	}
 	deadline := time.Now().Add(e.Options.ConvergeTimeout)
 	pending := map[string][]string{}
 	lastErr := map[string]string{}
@@ -302,9 +312,17 @@ func (e *Executor) converge(ctx context.Context) error {
 		if time.Now().After(deadline) {
 			var missing []string
 			for _, s := range db {
-				if !done[s.Name] {
-					missing = append(missing, s.Name+" ("+lastErr[s.Name]+")")
+				if done[s.Name] {
+					continue
 				}
+				if err := e.answers(ctx, s.Name); err != nil && !e.own(s.Name) && !e.leads(ctx, s.Name) {
+					e.holdAway(s.Name, err) // its link was cut meanwhile
+					continue
+				}
+				missing = append(missing, s.Name+" ("+lastErr[s.Name]+")")
+			}
+			if len(missing) == 0 {
+				return e.waitPending(ctx, pending)
 			}
 			// Plan §8b.8: an offline node picks the DCS value up when it returns.
 			return fmt.Errorf("%w: %d of %d nodes confirmed; not confirmed: %s", ErrIncomplete, len(done), len(db), strings.Join(missing, ", "))

@@ -520,8 +520,7 @@ func (s *Server) changeOwnPassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	u, err := s.Store.CheckLogin(r.Context(), p.User, req.Current)
-	if err != nil {
+	if _, err := s.Store.CheckLogin(r.Context(), p.User, req.Current); err != nil {
 		writeErr(w, http.StatusForbidden, errors.New("the current password is wrong (or the account is not local)"))
 		return
 	}
@@ -529,8 +528,8 @@ func (s *Server) changeOwnPassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	u.Clusters = nil // keep them
-	if err := s.Store.PutUser(r.Context(), *u, req.New, p.User); err != nil {
+	tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if err := s.Store.ChangePassword(r.Context(), p.User, req.New, tok); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}

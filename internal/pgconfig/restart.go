@@ -42,22 +42,27 @@ func canPromote(m patroni.Member) bool {
 // switchover to a restarted replica and finally the old primary. With
 // PrimaryFirst the primary restarts in place first (short outage).
 func (e *Executor) RollingRestart(ctx context.Context, r RestartRequest) error {
+	e.Options.defaults()
+	cl, err := e.state(ctx)
+	if err != nil {
+		return err
+	}
+	if e.Left == nil { // Apply looked already
+		if err := e.reach(ctx, cl); err != nil {
+			return err
+		}
+	}
 	if err := e.reserveHostMemory(ctx, false); err != nil {
 		return err
 	}
-	if err := e.rollingRestart(ctx, r); err != nil {
+	if err := e.rollingRestart(ctx, r, cl); err != nil {
 		return err
 	}
 	e.trimHostMemory(ctx)
 	return nil
 }
 
-func (e *Executor) rollingRestart(ctx context.Context, r RestartRequest) error {
-	e.Options.defaults()
-	cl, err := e.state(ctx)
-	if err != nil {
-		return err
-	}
+func (e *Executor) rollingRestart(ctx context.Context, r RestartRequest, cl *patroni.Cluster) error {
 	if cl.Pause {
 		return errors.New("Patroni is paused; leave maintenance mode before a rolling restart")
 	}
@@ -65,16 +70,23 @@ func (e *Executor) rollingRestart(ctx context.Context, r RestartRequest) error {
 	if !ok {
 		return errors.New("the cluster has no leader")
 	}
-	for _, m := range cl.Members {
-		if !m.Up() {
-			return fmt.Errorf("%s is %s; every member must be healthy before a rolling restart", m.Name, m.State)
-		}
-	}
 	var replicas []patroni.Member
 	for _, m := range cl.Members {
-		if !m.IsLeader() {
-			replicas = append(replicas, m)
+		if m.IsLeader() {
+			continue
 		}
+		if !m.Up() || e.away(m.Name) {
+			// A server behind a weak network is off now and then, and never takes over.
+			if s, ok := e.server(m.Name); ok && s.WeakNetwork {
+				e.emit("restart", m.Name, orchestrator.Skipped, "is off or does not answer; the others go on without it. If a restart is still pending there when it is back, start a rolling restart again")
+				continue
+			}
+			if !m.Up() {
+				return fmt.Errorf("%s is %s; every member must be healthy before a rolling restart", m.Name, m.State)
+			}
+			return fmt.Errorf("%s does not answer; every member must be healthy before a rolling restart: %s", m.Name, e.Left[m.Name].Detail)
+		}
+		replicas = append(replicas, m)
 	}
 	// Async replicas first: the canary should not be a synchronous standby.
 	rank := func(m patroni.Member) int {
@@ -265,16 +277,26 @@ func (e *Executor) waitQuorum(ctx context.Context, cand string) {
 // and would stand still while it restarts. It never fails, it only shortens
 // the write pause.
 func (e *Executor) waitSync(ctx context.Context, old string) {
-	if m := e.Cluster.Replication.SynchronousMode; m == "" || m == "off" || len(e.Cluster.With(spec.RoleDB)) < 3 {
+	if m := e.Cluster.Replication.SynchronousMode; m == "" || m == "off" {
 		return
 	}
 	deadline := time.Now().Add(e.Options.ConvergeTimeout)
 	for time.Now().Before(deadline) {
 		if cl, err := e.state(ctx); err == nil {
+			others, ready, back := 0, false, false
 			for _, m := range cl.Members {
-				if m.Name != old && m.Healthy() && (m.Role == "sync_standby" || m.Role == "quorum_standby") {
-					return
+				if s, ok := e.server(m.Name); m.IsLeader() || ok && s.WeakNetwork {
+					continue
 				}
+				if m.Name == old {
+					back = m.State == "streaming"
+					continue
+				}
+				others++
+				ready = ready || m.Healthy() && (m.Role == "sync_standby" || m.Role == "quorum_standby")
+			}
+			if ready || others == 0 && back { // without another strong server, old itself is the only one
+				return
 			}
 		}
 		select {

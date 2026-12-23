@@ -64,11 +64,9 @@ func loadOrCreateCA(dir string) (*ca.CA, error) {
 	if own := controllerCA(); own != "" {
 		return nil, fmt.Errorf("no CA in %q (%v). The controller on this machine keeps its CA in %s: run the command with -ca %s, or leave -ca out. A new CA is not created, because the controller would not trust its certificates", dir, err, own, own)
 	}
-	if root, err = ca.New("PGForge Internal CA"); err != nil {
-		return nil, err
-	}
-	if err := root.Save(dir); err != nil {
-		return nil, err
+	root, created, err := ca.LoadOrCreate(dir, "PGForge Internal CA")
+	if err != nil || !created {
+		return root, err
 	}
 	fmt.Fprintln(os.Stderr, "created a new internal CA in", dir, "- keep this directory: every later command for this cluster needs it")
 	return root, nil

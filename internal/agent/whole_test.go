@@ -20,7 +20,7 @@ type slowDocker struct {
 }
 
 func (d *slowDocker) Exec(ctx context.Context, name string, args ...string) (string, error) {
-	if !strings.Contains(strings.Join(args, " "), " up ") {
+	if l := strings.Join(args, " "); !strings.Contains(l, " up ") || strings.Contains(l, "--dry-run") {
 		return "", ctx.Err()
 	}
 	d.mu.Lock()

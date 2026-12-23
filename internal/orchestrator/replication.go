@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -16,9 +18,13 @@ import (
 // marks, slot retention, read lag, archive queue) without the full rollout:
 // only files that differ from Previous are written, no container restarts.
 // A server that does not answer does not stop the others, because the usual
-// moment for such a change is a bad network; it is named in the error and
-// gets its files with the next Apply.
-func (r *Rollout) RunReplication(ctx context.Context) error {
+// moment for such a change is a bad network; it is returned and finished later.
+func (r *Rollout) RunReplication(ctx context.Context) (map[string]Left, error) {
+	err := r.runReplication(ctx)
+	return r.left, err
+}
+
+func (r *Rollout) runReplication(ctx context.Context) error {
 	r.Options.defaults()
 	if r.Previous == nil {
 		return errors.New("no previous version to compare with")
@@ -30,6 +36,37 @@ func (r *Rollout) RunReplication(ctx context.Context) error {
 	after, err := render.Cluster(r.Cluster)
 	if err != nil {
 		return err
+	}
+	// As long as a server did not load a file, the next rollout has to, also when
+	// the file is already there because only the answer was lost.
+	open := map[string]map[string]bool{}
+	for n, l := range r.Unfinished {
+		open[n] = map[string]bool{}
+		for _, p := range l {
+			open[n][p] = true
+		}
+	}
+	keep := func() {
+		if r.KeepUnfinished == nil {
+			return
+		}
+		out := map[string][]string{}
+		for n, l := range open {
+			if len(l) > 0 {
+				out[n] = slices.Sorted(maps.Keys(l))
+			}
+		}
+		if len(out) == 0 {
+			out = nil
+		}
+		r.KeepUnfinished(out)
+	}
+	loaded := func(server string, set map[string]bool) {
+		for p := range set {
+			if !slices.Contains(r.Unfinished[server], p) {
+				delete(open[server], p)
+			}
+		}
 	}
 	changed := map[string]map[string]bool{}
 	var missed []string
@@ -49,6 +86,11 @@ func (r *Rollout) RunReplication(ctx context.Context) error {
 		if len(files) == 0 {
 			continue
 		}
+		if open[s.Name] == nil {
+			open[s.Name] = map[string]bool{}
+		}
+		maps.Copy(open[s.Name], set)
+		keep()
 		r.emit("files", s.Name, Started, "")
 		cctx, cancel := context.WithTimeout(ctx, time.Minute)
 		_, err := applyFiles(cctx, r.Nodes[s.Name], render.WithCloneScript(files, after[s.Name]), r.Secrets)
@@ -57,11 +99,22 @@ func (r *Rollout) RunReplication(ctx context.Context) error {
 		}
 		cancel()
 		if err != nil {
+			actx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			_, ferr := r.Nodes[s.Name].Facts(actx)
+			cancel()
+			if ferr != nil {
+				r.hold(s.Name, WaitAgent, ferr.Error())
+				r.emit("files", s.Name, Skipped, "does not answer: "+ferr.Error()+". PGForge finishes this server by itself when it is back")
+				continue
+			}
 			r.emit("files", s.Name, Failed, err.Error())
 			missed = append(missed, s.Name)
 			continue
 		}
 		changed[s.Name] = set
+		if !set[haproxyCFG] && !s.Has(spec.RoleController) { // those load below
+			loaded(s.Name, set)
+		}
 		r.emit("files", s.Name, OK, fmt.Sprintf("%d changed files written", len(files)))
 	}
 	if err := r.dcs(ctx); err != nil {
@@ -76,6 +129,11 @@ func (r *Rollout) RunReplication(ctx context.Context) error {
 		if err := r.loadBalancers(ctx, changed, true); err != nil {
 			return err
 		}
+		for _, s := range r.Cluster.With(spec.RoleLB) {
+			if r.left[s.Name].Wait == "" {
+				loaded(s.Name, changed[s.Name])
+			}
+		}
 	}
 	if ctrl := r.Cluster.With(spec.RoleController); len(ctrl) > 0 && len(changed[ctrl[0].Name]) > 0 {
 		if err := r.Nodes[ctrl[0].Name].ReloadMonitoring(ctx); err != nil {
@@ -83,10 +141,12 @@ func (r *Rollout) RunReplication(ctx context.Context) error {
 			return err
 		}
 		r.emit("monitoring", ctrl[0].Name, OK, "alert rules reloaded")
+		loaded(ctrl[0].Name, changed[ctrl[0].Name])
 	}
+	keep()
 	if len(missed) > 0 {
 		sort.Strings(missed)
-		return fmt.Errorf("incomplete: %s did not take the new files; run Apply when it answers again", strings.Join(missed, ", "))
+		return fmt.Errorf("incomplete: %s did not take the new files; run Apply when the reason is solved", strings.Join(missed, ", "))
 	}
 	return nil
 }

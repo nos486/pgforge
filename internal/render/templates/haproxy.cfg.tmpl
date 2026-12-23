@@ -102,11 +102,30 @@ listen pg_entry
 {{- end }}
 {{- end }}
 
+{{- if .Peers }}
+
+# ---------- does the other load balancer reach the primary? ----------
+backend other_lb
+    mode http
+    option httpchk
+    http-check send meth GET uri /primary-seen
+    http-check expect status 200
+    default-server inter {{ .C.HAProxy.CheckInterval }} fall 3 rise 2 check port {{ .P.HAStats }} check-ssl verify required ca-file /usr/local/etc/haproxy/certs/ca.crt crt /usr/local/etc/haproxy/certs/haproxy-client.pem
+{{- range .Peers }}
+    server {{ .Name }} {{ .IP }}:{{ $.P.HAStats }}
+{{- end }}
+{{- end }}
+
 # ---------- keepalived's check (this server only) ----------
 frontend health
     mode http
     bind 127.0.0.1:8405
     option dontlog-normal
+{{- if .Peers }}
+    # Gives the VIP to a load balancer that reaches the primary. Without a primary
+    # anywhere (a failover, a DR site) the VIP stays where it is.
+    http-request return status 503 content-type text/plain string "no primary from here" if { nbsrv(pg_rw) eq 0 } { nbsrv(other_lb) gt 0 }
+{{- end }}
     http-request return status 200 content-type text/plain string ok
 
 # ---------- stats + metrics ----------
@@ -114,6 +133,8 @@ frontend stats
     mode http
     bind {{ .S.IP }}:{{ .P.HAStats }} ssl crt /usr/local/etc/haproxy/certs/haproxy-server.pem
     http-request use-service prometheus-exporter if { path /metrics }
+    http-request return status 200 content-type text/plain string yes if { path /primary-seen } { nbsrv(pg_rw) gt 0 }
+    http-request return status 503 content-type text/plain string no if { path /primary-seen }
     stats enable
     stats uri /stats
     stats refresh 5s

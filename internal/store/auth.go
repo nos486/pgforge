@@ -134,8 +134,12 @@ func (s *Store) GetUser(ctx context.Context, name string) (*User, error) {
 
 // PutUser creates or changes a user. An empty password keeps the current
 // one; a new local user needs a password. Clusters replaces the roles on
-// single clusters; nil keeps them.
+// single clusters; nil keeps them. A new password ends the sessions of the user.
 func (s *Store) PutUser(ctx context.Context, u User, password, actor string) error {
+	return s.putUser(ctx, u, password, actor, "")
+}
+
+func (s *Store) putUser(ctx context.Context, u User, password, actor, keep string) error {
 	hash := ""
 	if password != "" {
 		var err error
@@ -182,6 +186,12 @@ func (s *Store) PutUser(ctx context.Context, u User, password, actor string) err
 		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user=?`, u.Name); err != nil {
 			return err
 		}
+	} else if exists > 0 && hash != "" {
+		// Whoever had the old password is signed out. API tokens are scripts'; they
+		// are in the list of the user.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user=? AND kind='session' AND hash<>?`, u.Name, tokenHash(keep)); err != nil {
+			return err
+		}
 	}
 	detail := fmt.Sprintf("role=%s disabled=%v password_changed=%v", u.Role, u.Disabled, hash != "")
 	if err := appendAudit(ctx, tx, actor, "user.put", u.Name, detail); err != nil {
@@ -219,6 +229,17 @@ func (s *Store) DeleteUser(ctx context.Context, name, actor string) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// ChangePassword sets the user's own new password and signs out every session
+// but the one of the bearer value session.
+func (s *Store) ChangePassword(ctx context.Context, name, password, session string) error {
+	u, err := s.GetUser(ctx, name)
+	if err != nil {
+		return err
+	}
+	u.Clusters = nil // keep them
+	return s.putUser(ctx, *u, password, name, session)
 }
 
 // CheckLogin verifies a local password and counts failures (lockout after

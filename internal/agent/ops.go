@@ -121,11 +121,37 @@ func (o *Ops) ComposeUp(ctx context.Context, r ComposeRequest) (string, error) {
 	defer done()
 	ctx, cancel := whole(ctx)
 	defer cancel()
-	out, err := o.X.Exec(ctx, "docker", composeArgs(r.Project, "up", "-d", "--remove-orphans")...)
+	args := composeArgs(r.Project, "up", "-d", "--remove-orphans")
+	if r.Project == "postgres" {
+		o.readyToStop(ctx)
+		args = append(args, "--timeout", fmt.Sprint(int(postgresStop.Seconds())))
+	}
+	out, err := o.X.Exec(ctx, "docker", args...)
 	if err != nil {
 		return out, err
 	}
 	return out, o.settled(ctx, r.Project)
+}
+
+// postgresStop is how long PostgreSQL may take to stop when its container is
+// replaced. It writes every changed page first; on a server with much memory and
+// a slow disk that is longer than the two minutes of the compose file, after
+// which it would be killed and have to replay WAL. Together with checkpointLimit
+// it stays below the 15 minutes the controller waits for an answer.
+const (
+	postgresStop    = 10 * time.Minute
+	checkpointLimit = 4 * time.Minute
+)
+
+// readyToStop writes the changed pages out while PostgreSQL still works, when
+// its container is about to be replaced: the stop then takes seconds.
+func (o *Ops) readyToStop(ctx context.Context) {
+	if names, err := o.ComposeRecreates(ctx, "postgres"); err != nil || len(names) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, checkpointLimit)
+	defer cancel()
+	_ = o.Checkpoint(ctx) // PostgreSQL may be down
 }
 
 var recreateRE = regexp.MustCompile(`Container (\S+)\s+Recreate`)
