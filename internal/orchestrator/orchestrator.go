@@ -323,6 +323,9 @@ func (r *Rollout) run(ctx context.Context) (string, error) {
 
 // forEach runs fn for every server with the role, in parallel, and joins the errors.
 func (r *Rollout) forEach(ctx context.Context, stage string, servers []spec.Server, fn func(context.Context, spec.Server) (string, error)) error {
+	if err := stopped(ctx); err != nil {
+		return err
+	}
 	var wg sync.WaitGroup
 	errs := make([]error, len(servers))
 	for i, s := range servers {
@@ -686,6 +689,9 @@ func (r *Rollout) postgres(ctx context.Context, changed map[string]map[string]bo
 		order = append(order, p)
 	}
 	for _, s := range r.here(order) {
+		if err := stopped(ctx); err != nil {
+			return primary, err
+		}
 		copying := existing && before[s.Name] == patroni.CreatingReplica
 		if copying && r.newContainer(ctx, s, changed[s.Name]) {
 			// A new container would end the copy, which may run for a day already.
@@ -999,10 +1005,8 @@ func (r *Rollout) waitCopy(ctx context.Context, timeout, patience time.Duration,
 		if time.Now().After(deadline) {
 			return fmt.Errorf("timed out after %s waiting for %s (last: %s)", timeout, url, last)
 		}
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("stopped waiting for %s: %w (last: %s)", url, ctx.Err(), last)
-		case <-time.After(r.Options.PollInterval):
+		if err := pause(ctx, r.Options.PollInterval); err != nil {
+			return fmt.Errorf("stopped waiting for %s: %w (last: %s)", url, err, last)
 		}
 	}
 }

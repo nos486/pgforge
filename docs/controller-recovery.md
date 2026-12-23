@@ -152,6 +152,23 @@ controller still runs. After the restore on that address, follow the last part
 of [controller-standby.md](controller-standby.md) for a controller that is gone
 for good.
 
+## When the controller restarts in the middle of an operation
+
+The page "Jobs and versions" of a cluster lists its last operations, also those
+from before a restart, with their steps. An operation that was cut off is
+listed as failed, and its text says how it goes on:
+
+- An Apply: press Apply again. It finishes what is left.
+- A change of servers: the Overview page offers to finish it or take it back.
+- A move, the change of a password, a restore in place and servers that were
+  off: PGForge goes on by itself where that is safe.
+- A backup and work on a table: the server finishes it without the controller.
+
+A stop of the controller gives running operations a few seconds to end between
+two steps. A rollout or a change of servers can also be stopped by hand, with
+**Stop at the next step** on the same page or `pgforge job stop`. The server
+that is being worked on is finished first.
+
 ## When every administrator is locked out
 
 On the controller's host, for example after a lost second factor or password:

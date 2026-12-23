@@ -50,6 +50,8 @@ var restCmds = []restCmd{
 	{Use: "member restart", Route: "POST /api/v1/clusters/{name}/members/{member}/restart"},
 	{Use: "member reinit", Route: "POST /api/v1/clusters/{name}/members/{member}/reinit"},
 	{Use: "job show", Route: "GET /api/v1/jobs/{id}"},
+	{Use: "job list", Route: "GET /api/v1/clusters/{name}/jobs"},
+	{Use: "job stop", Route: "POST /api/v1/clusters/{name}/jobs/{job}/stop"},
 	{Use: "scheduled list", Route: "GET /api/v1/clusters/{name}/scheduled"},
 	{Use: "scheduled cancel", Route: "DELETE /api/v1/clusters/{name}/scheduled/{id}"},
 	{Use: "hba simulate", Route: "POST /api/v1/clusters/{name}/hba/simulate"},
