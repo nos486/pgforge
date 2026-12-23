@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -496,7 +497,11 @@ func (b *Backup) do(ctx context.Context, j *render.BackupJobSpec, kind string, r
 	case KindStanzaUpgrade:
 		return pgbr("stanza-upgrade")
 	case KindCheck:
-		return pgbr("check")
+		out, err := pgbr("check")
+		if host := otherVersion(out); err != nil && host != "" && !b.onDB {
+			return b.checkWithout(ctx, j.Stanza, host)
+		}
+		return out, err
 	case KindFull, KindDiff, KindIncr:
 		if repo == 2 {
 			release, err := b.claimRepo2(ctx, j, kind)
@@ -526,6 +531,38 @@ func (b *Backup) do(ctx context.Context, j *render.BackupJobSpec, kind string, r
 		return b.repo2Init(ctx)
 	}
 	return "", fmt.Errorf("unknown operation %q", kind)
+}
+
+var otherVersionRe = regexp.MustCompile(`unable to check pg(\d+): \[ProtocolError\] expected value '[^']*' for greeting key 'version'`)
+
+// otherVersion returns the number of the database server whose pgBackRest has
+// another version than this one.
+func otherVersion(out string) string {
+	if m := otherVersionRe.FindStringSubmatch(out); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// checkWithout checks the archive without one database server. Between a major
+// upgrade and Finalize the kept replica runs the image of the old major, and
+// pgBackRest does not talk to another version of itself. A backup leaves such a
+// server out with a warning, but the check fails. pgBackRest always
+// needs a pg1, so the last server takes the place of the one left out.
+func (b *Backup) checkWithout(ctx context.Context, stanza, host string) (string, error) {
+	script := `set -e
+umask 077
+from=/etc/pgbackrest/pgbackrest.conf
+to=$(mktemp)
+trap 'rm -f "$to"' EXIT
+last=$(grep -o '^pg[0-9]*-' $from | sort -uV | tail -n 1)
+sed "/^pg$1-/d;s/^$last/pg$1-/" $from > "$to"
+pgbackrest --config="$to" --stanza="$2" check`
+	out, err := b.X.Exec(ctx, "docker", "exec", b.project(), "bash", "-c", script, "check", host, stanza)
+	if err != nil {
+		return out, withPgbackrestError(out, err)
+	}
+	return "checked without pg" + host + ", which runs another version of pgBackRest\n" + out, nil
 }
 
 // foreignStanza explains the refusal of a repository that holds the backups of

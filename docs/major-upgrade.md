@@ -46,7 +46,7 @@ there and never starts it, whatever you do with the cluster:
 | What you do | What happens to the kept replica |
 |---|---|
 | Change a password | It works, and does not wait for the kept replica. |
-| Change settings, replication or other servers, or **Apply** | Works. The kept replica gets the PostgreSQL files at **Finalize** or **Roll back**. |
+| Change settings, replication or other servers, or **Apply** | Works. The kept replica gets the PostgreSQL files at **Finalize** or **Roll back**. The backup check leaves it out when its image has another version of pgBackRest. |
 | Remove or replace the kept replica, update images, add an extension that needs another image, apply a version with the old major | Refused: finalize or roll back first. An update of the agents alone works. |
 
 **Roll back** gives the old data the passwords in use, so nothing has to log in with an older one. Users,
