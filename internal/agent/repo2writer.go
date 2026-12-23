@@ -182,6 +182,8 @@ func (b *Backup) claimRepo2(ctx context.Context, j *render.BackupJobSpec, kind s
 	if w.active() && w.ID != me.ID {
 		return nil, w.inUse()
 	}
+	// Our own mark that was not ended: this agent restarted, and pgBackRest may still run.
+	left := w != nil && !w.Done && w.ID == me.ID
 	if w == nil || !w.Done && w.ID != me.ID {
 		// An agent that restarted leaves pgBackRest running, and an older one says nothing.
 		if err := b.repo2Still(ctx, j.Stanza); err != nil {
@@ -250,6 +252,9 @@ func (b *Backup) claimRepo2(ctx context.Context, j *render.BackupJobSpec, kind s
 		w, err := r.readWriter(cctx, c, j.Stanza)
 		if err != nil || w == nil || w.ID != me.ID {
 			return
+		}
+		if left && b.repo2Still(cctx, j.Stanza) != nil {
+			return // the earlier backup goes on; the mark has to protect it
 		}
 		done := me
 		done.Done = true
