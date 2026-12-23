@@ -446,6 +446,7 @@ func cmdServe(args []string) error {
 		go srv.MigrationLoop(wctx, 30*time.Second)
 		go srv.MoveLoop(wctx, 30*time.Second)
 		go srv.SupersededLoop(wctx, 30*time.Second)
+		go srv.SiteSwitchLoop(wctx, 15*time.Second)
 		go srv.InPlaceLoop(wctx, 30*time.Second)
 		go srv.DirectBackupLoop(wctx, 5*time.Minute)
 		go srv.ReadinessLoop(wctx, *driftEvery+time.Minute, 15*time.Minute)

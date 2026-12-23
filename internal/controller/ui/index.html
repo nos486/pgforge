@@ -1314,6 +1314,10 @@
             <button id="drRelease" data-need="config.apply" title="Do not stop this site any more: it runs on its own, with its own data">Release this site</button>
           </div>
         </div>
+        <div id="drUnfinished" hidden>
+          <p id="drUnfinishedText" class="err"></p>
+          <div class="row"><button id="drFinish" data-need="config.apply" title="Look at both sites and end the role change now">End the role change now</button></div>
+        </div>
         <p id="drLag" class="muted"></p>
         <table id="drParams" hidden><thead><tr><th>Parameter</th><th>DR site</th><th>Primary site</th><th></th></tr></thead><tbody></tbody></table>
         <div class="row" id="drSyncRow" hidden>

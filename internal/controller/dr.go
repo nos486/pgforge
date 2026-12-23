@@ -355,6 +355,8 @@ type DRStatus struct {
 	Events   []DREvent      `json:"events"`
 	// Replaced: a DR site took this site's place.
 	Replaced *superseded `json:"replaced,omitempty"`
+	// Unfinished: a role change that stopped in between.
+	Unfinished *siteChange `json:"unfinished,omitempty"`
 }
 
 // DRLag is the DR site's distance to the primary site: what a promotion
@@ -458,6 +460,9 @@ func (s *Server) getDR(w http.ResponseWriter, r *http.Request) {
 	}
 	st := DRStatus{Cluster: c.Name, Role: "none", Events: s.drEvents(ctx, c.Name)}
 	st.Replaced, _ = s.supersededBy(ctx, c.Name)
+	if x, _ := s.siteChangeOf(ctx, c.Name); s.stopped(x) {
+		st.Unfinished = x
+	}
 	if c.DR.SiteSlot {
 		st.Role, st.Slot = "primary-site", c.DR.SlotName
 		for _, d := range s.drSitesOf(ctx, c.Name) {
@@ -468,6 +473,10 @@ func (s *Server) getDR(w http.ResponseWriter, r *http.Request) {
 		}
 		if sc, err := s.siteContext(ctx, c.Name, nil); err == nil {
 			st.SlotInfo = s.slotInfo(ctx, sc, c.DR.SlotName)
+			if m, ok := s.leaderRunning(ctx, sc); ok && m.Role == "standby_leader" && st.Unfinished == nil && !s.jobs.busy(c.Name) {
+				st.Findings = append(st.Findings, spec.Finding{Severity: spec.Blocker, Rule: "dr",
+					Message: "PGForge has this cluster as a primary site, but Patroni runs it as a standby. If the other site is the primary, run Failback here, which stores that"})
+			}
 		}
 	}
 	if so := c.DR.StandbyOf; so != nil {
@@ -493,6 +502,10 @@ func (s *Server) getDR(w http.ResponseWriter, r *http.Request) {
 				st.Members = cl.Members
 				if m, ok := cl.Leader(); ok {
 					st.StandbyLeader = m.Name
+					if m.Role == "leader" && st.Unfinished == nil && !s.jobs.busy(c.Name) {
+						st.Findings = append(st.Findings, spec.Finding{Severity: spec.Blocker, Rule: "dr",
+							Message: "PGForge has this cluster as a DR site, but Patroni runs it as a primary. Promote stores the role it has"})
+					}
 				}
 			}
 			if perr == nil {

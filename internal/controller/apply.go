@@ -275,7 +275,7 @@ func (s *Server) begin(w http.ResponseWriter, r *http.Request, j jobStart) {
 	case errors.As(err, &busy):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "job": busy.job})
 		return
-	case errors.As(err, &errSuperseded{}):
+	case errors.As(err, &errSuperseded{}), errors.As(err, &errSiteChange{}):
 		writeErr(w, http.StatusConflict, err)
 		return
 	case err != nil:
@@ -338,6 +338,9 @@ type jobStart struct {
 func (s *Server) launch(ctx context.Context, j jobStart) (*Job, error) {
 	slots, kind, name, version, reason, run := j.slots, j.kind, j.cluster, j.version, j.reason, j.run
 	if err := s.refuseSuperseded(ctx, j); err != nil {
+		return nil, err
+	}
+	if err := s.refuseSiteChange(ctx, j); err != nil {
 		return nil, err
 	}
 	s.jobs.mu.Lock()
