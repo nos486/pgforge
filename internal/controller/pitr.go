@@ -648,6 +648,9 @@ func runBackupAndWait(ctx context.Context, node backupRunner, host string, req a
 				continue
 			}
 			emit(orchestrator.Event{Stage: "backup", Node: host, Status: orchestrator.OK, Detail: strings.TrimSpace(r.run.Output)})
+			if r.run.Note != "" {
+				emit(orchestrator.Event{Stage: "backup", Node: host, Status: orchestrator.Skipped, Detail: r.run.Note})
+			}
 		}
 		if len(failed) > 0 {
 			return fmt.Errorf("%s failed: %s", kind, strings.Join(failed, "; "))

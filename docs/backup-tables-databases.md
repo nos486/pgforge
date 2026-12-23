@@ -105,6 +105,18 @@ inside a table (`overwrite`, for tables that views or foreign keys use) up to ha
 queue, because that is one transaction: for a larger table restore a copy and change the rows
 from there in parts.
 
+## Limits
+
+- A backup reads everything from one moment: it holds one snapshot on the primary until it ends. For
+  a table of 1 TB that is hours, in which dead rows are not cleaned up, and `ALTER` or `DROP` of
+  the chosen tables waits. When the link breaks for long the run fails and starts again from the
+  beginning; parts that are stored already are not stored twice. Large tables are better covered by the
+  whole-server backup, with single tables here for quick restores.
+- With a schedule the key `logical_cipher` is in a file (mode 0600) on the storing server, because
+  the agent works without the controller. The encryption protects copies of the backup files, not
+  against someone who has root on that server. A database backup is in clear text in the
+  work directory (mode 0700) until it is encrypted at the end of the run.
+
 ## Command line
 
 ```sh

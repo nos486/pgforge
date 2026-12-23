@@ -270,6 +270,17 @@ func (s *Server) getAlertRules(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"rules": l, "overrides": c.Monitoring.Alerts})
 }
 
+// quietJob: these jobs restart nothing and cause no alerts of their own, and the
+// ones that copy data take hours: a warning in that time is real. For alert-settings a
+// test alert follows.
+func quietJob(kind string) bool {
+	switch kind {
+	case "alert-settings", "backup", "logical-backup", "logical-test", "logical-restore", "pitr-side":
+		return true
+	}
+	return false
+}
+
 // jobSilenceFor is short and renewed while the job runs, so a controller that
 // dies during a job does not leave a cluster muted.
 const jobSilenceFor = 15 * time.Minute
