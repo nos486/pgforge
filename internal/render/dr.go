@@ -27,7 +27,7 @@ func restoreCommand(c *spec.Cluster) string {
 	if c.DRArchiveEnabled() {
 		return drArchiveGet(c)
 	}
-	return skipGaps(c.DR.ArchiveGaps) + fmt.Sprintf(`pgbackrest --stanza=%s archive-get %%f "%%p"`, c.Backup.Stanza)
+	return skipAfterOwn(c) + skipGaps(c.DR.ArchiveGaps) + fmt.Sprintf(`pgbackrest --stanza=%s archive-get %%f "%%p"`, c.Backup.Stanza)
 }
 
 // skipGaps keeps a standby from replaying WAL of a timeline that the archive has
@@ -44,6 +44,18 @@ func skipGaps(gaps []spec.TimelineRange) string {
 		return ""
 	}
 	return "case %f in " + strings.Join(l, "|") + ") exit 1;; esac; "
+}
+
+// skipAfterOwn is skipGaps for a gap that has no end yet: this site follows
+// another one now. When it came back after it had been replaced, its servers may
+// have elected a primary before PGForge stopped them. That one took the number of
+// the other site's timeline, and its WAL is in this site's archive.
+func skipAfterOwn(c *spec.Cluster) string {
+	if !c.IsStandbyCluster() || c.DR.OwnTimeline == 0 {
+		return ""
+	}
+	// Eight digits, then more of them or a dot: G sorts after both.
+	return fmt.Sprintf(`[ "%%f" ">" "%08XG" ] && exit 1; `, c.DR.OwnTimeline)
 }
 
 // StrictArchive: this cluster's archive, or the one it reads, belongs to a site

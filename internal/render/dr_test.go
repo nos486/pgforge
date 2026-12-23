@@ -166,4 +166,13 @@ func TestRestoreCommandSkipsGaps(t *testing.T) {
 			t.Errorf("%s: %q from %s", name, out, sh)
 		}
 	}
+	// It follows another site since: its own archive ends with its own timeline.
+	c.DR.OwnTimeline, c.DR.StandbyOf = 38, &spec.StandbyOf{Cluster: "other"}
+	cmd = restoreCommand(c)
+	for name, want := range map[string]string{"00000026000000020000000F": "get", "00000026.history": "get", "000000030000000000000004": "", "00000027.history": "", "00000027000000020000000F": "", "000000300000000200000001": ""} {
+		sh := strings.NewReplacer("%f", name, "%p", "x").Replace(cmd[:strings.Index(cmd, "pgbackrest")]) + "echo get"
+		if out, _ := exec.Command("sh", "-c", sh).Output(); strings.TrimSpace(string(out)) != want {
+			t.Errorf("%s: %q from %s", name, out, sh)
+		}
+	}
 }

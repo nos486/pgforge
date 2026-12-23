@@ -137,7 +137,11 @@ error. So:
   running server with `pg_basebackup`. PGForge starts a backup after every role change, and once that has
   ended new clones use it.
 - `restore_command` skips the timelines on which the other site was the primary. PGForge writes them down
-  at every promotion (`dr.archive_gaps`); a change of the configuration cannot remove them.
+  at every promotion (`dr.archive_gaps`); a change of the configuration cannot remove them. While a site
+  follows the other one, it takes nothing newer than its own last timeline from its own archive.
+- A server of the DR site that was off during the promotion starts with its old settings. When the lost
+  site came back before it and ran a primary for a moment, that server can take WAL of the second history
+  from there, and then stays behind (`record with incorrect prev-link` in its log). Reinit it.
 - Failback and Rebuild end well only when the site streams and has reached the position that the
   primary site had when the copy ended.
 
