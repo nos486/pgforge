@@ -32,6 +32,7 @@ type drSite struct {
 	lsn      uint64 // primary: current; standby: received
 	demoting int    // Position answers still as a primary after a demotion
 	down     bool
+	stuck    bool // a promotion fails and its answer says nothing
 }
 
 type drWorld struct {
@@ -86,7 +87,16 @@ func (w *drWorld) Cluster(_ context.Context, base string) (*patroni.Cluster, err
 	}
 	return cl, nil
 }
-func (w *drWorld) Config(context.Context, string) (map[string]any, error) {
+func (w *drWorld) Config(_ context.Context, base string) (map[string]any, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	st := w.site(base)
+	if st.down {
+		return nil, io.ErrUnexpectedEOF
+	}
+	if st.role == "standby_leader" {
+		return map[string]any{"standby_cluster": map[string]any{"host": "x"}}, nil
+	}
 	return map[string]any{}, nil
 }
 func (w *drWorld) PatchConfig(_ context.Context, base string, p map[string]any) error {
@@ -94,6 +104,12 @@ func (w *drWorld) PatchConfig(_ context.Context, base string, p map[string]any) 
 	defer w.mu.Unlock()
 	st := w.site(base)
 	if sc, ok := p["standby_cluster"]; ok {
+		if st.down {
+			return io.ErrUnexpectedEOF
+		}
+		if sc == nil && st.stuck {
+			return io.ErrUnexpectedEOF
+		}
 		if sc == nil {
 			st.role = "leader"
 			w.calls = append(w.calls, "promote "+st.nodes[0][:2])
@@ -172,6 +188,11 @@ func (n drNode) PITRStopPostgres(context.Context) error {
 func (n drNode) WAL(context.Context) (*agent.WALReport, error) {
 	r := int64(1 << 20)
 	return &agent.WALReport{Slots: []agent.WALSlot{{Name: "dr_site", Type: "physical", Active: true, WALStatus: "reserved", RetainedBytes: &r}}}, nil
+}
+
+func (n drNode) Checkpoint(context.Context) error {
+	n.w.log("checkpoint " + n.name)
+	return nil
 }
 
 func strconvHex(v uint64) string {
@@ -370,6 +391,9 @@ func TestDRSite(t *testing.T) {
 	} else if j := waitJob(t, ts.URL, out["job"].(string)); j["error"] != nil {
 		t.Fatalf("failback job: %v", j)
 	}
+	if x, _ := s.supersededBy(ctx, "main"); x != nil {
+		t.Fatalf("still marked as replaced: %+v", x)
+	}
 	mainSpec, _, _ := s.loadDRSpec(ctx, "main")
 	if !mainSpec.IsStandbyCluster() || mainSpec.DR.StandbyOf.Host != "10.60.0.100" {
 		t.Fatalf("main not a DR site of dr: %+v", mainSpec.DR)
@@ -397,7 +421,7 @@ func TestDRSite(t *testing.T) {
 	} else if j := waitJob(t, ts.URL, out["job"].(string)); j["error"] != nil {
 		t.Fatalf("switchover job: %v", j)
 	}
-	assertOrder(t, w.calls, []string{"demote dr to 10.50.0.100", "promote pg", "backup full repo"})
+	assertOrder(t, w.calls, []string{"checkpoint dr-node1", "demote dr to 10.50.0.100", "promote pg", "backup full repo"})
 	mainSpec, _, _ = s.loadDRSpec(ctx, "main")
 	dr, _, _ = s.loadDRSpec(ctx, "dr")
 	if mainSpec.IsStandbyCluster() || !dr.IsStandbyCluster() || dr.DR.StandbyOf.Cluster != "main" {
@@ -430,9 +454,153 @@ func TestPromoteWithoutPrimarySite(t *testing.T) {
 	if j := waitJob(t, ts.URL, out["job"].(string)); j["error"] != nil {
 		t.Fatalf("%v", j)
 	}
-	if c, _, _ := s.loadDRSpec(context.Background(), "dr"); c.IsStandbyCluster() {
+	ctx := context.Background()
+	if c, _, _ := s.loadDRSpec(ctx, "dr"); c.IsStandbyCluster() {
 		t.Error("still a DR site")
 	}
+
+	// It was only cut off, and comes back as a second primary.
+	running := func() bool {
+		x, err := s.supersededBy(ctx, "main")
+		if err != nil || x == nil || x.By != "dr" {
+			t.Fatalf("%+v %v", x, err)
+		}
+		return x.Running
+	}
+	old := w.sites["10.10."]
+	s.watchSuperseded(ctx)
+	if running() {
+		t.Error("a site that does not answer runs")
+	}
+	stuck <- struct{}{}
+	for s.jobs.busy("main") {
+		time.Sleep(time.Millisecond)
+	}
+	if _, err := s.launchJob(ctx, "t", "apply", "main", 1, "t", nil); err == nil || !strings.Contains(err.Error(), "replaced by its DR site dr") {
+		t.Errorf("an Apply can start a second primary: %v", err)
+	}
+	w.sites["10.30."].down, old.down, w.calls = true, false, nil
+	s.watchSuperseded(ctx)
+	if !running() || len(w.calls) != 0 {
+		t.Errorf("the only primary that answers was stopped: %v", w.calls)
+	}
+	var b strings.Builder
+	s.supersededMetrics(ctx, &b)
+	if !strings.Contains(b.String(), `pgforge_dr_replaced_site_running{cluster="main"} 1`) {
+		t.Error(b.String())
+	}
+	w.sites["10.30."].down = false
+	if _, err := s.holdCluster(ctx, "main", "t"); err != nil {
+		t.Fatal(err)
+	}
+	s.watchSuperseded(ctx)
+	if !running() || len(w.calls) != 0 {
+		t.Errorf("a restored controller stopped a site: %v", w.calls)
+	}
+	x, _ := s.supersededBy(ctx, "main")
+	x.Held = false
+	_ = s.putSuperseded(ctx, "main", x)
+	s.watchSuperseded(ctx)
+	for s.jobs.busy("main") {
+		time.Sleep(time.Millisecond)
+	}
+	assertOrder(t, w.calls, []string{"stop pg-node1", "stop pg-node3", "stop pg-node2"})
+	if running() {
+		t.Error("still running")
+	}
+	if resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/main/dr/replaced", []byte(`{"action":"release","confirm":"main"}`), map[string]string{"X-PGForge-Reason": "t"}); resp.StatusCode != 200 {
+		t.Fatal(out)
+	}
+	if x, _ := s.supersededBy(ctx, "main"); x != nil {
+		t.Error("not released")
+	}
+}
+
+// A switchover that stops in between leaves neither stored role wrong for
+// long: it is ended forward after the promotion and back before it.
+func TestInterruptedSwitchover(t *testing.T) {
+	reason := map[string]string{"X-PGForge-Reason": "dr test"}
+	setup := func(t *testing.T) (*Server, *drWorld, string) {
+		s, w, ts := drServer(t)
+		w.sites["10.30."].lsn = w.sites["10.10."].lsn
+		x := &siteChange{From: "main", To: "dr", At: time.Now(), Actor: "dana", Reason: "maintenance"}
+		if err := s.putSiteChange(context.Background(), x); err != nil {
+			t.Fatal(err)
+		}
+		w.sites["10.10."].role = "standby_leader"
+		return s, w, ts.URL
+	}
+	finished := func(t *testing.T, s *Server) {
+		t.Helper()
+		s.endSwitches(context.Background())
+		for i := 0; s.jobs.busy("dr") || s.jobs.busy("main"); i++ {
+			if i > 2000 {
+				t.Fatal("the job does not end")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	standby := func(t *testing.T, s *Server, name string) bool {
+		c, _, err := s.loadDRSpec(context.Background(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.IsStandbyCluster()
+	}
+
+	t.Run("after the promotion", func(t *testing.T) {
+		s, w, url := setup(t)
+		w.sites["10.30."].role = "leader"
+		// Nothing may write the stored roles meanwhile.
+		if resp, out := req(t, "POST", url+"/api/v1/clusters/main/apply", []byte(`{}`), reason); resp.StatusCode != 409 || !strings.Contains(stringify(out), "did not end") {
+			t.Fatalf("apply: %d %v", resp.StatusCode, out)
+		}
+		if _, out := req(t, "GET", url+"/api/v1/clusters/main/dr", nil, nil); out["unfinished"] == nil {
+			t.Fatalf("not shown: %v", out)
+		}
+		finished(t, s)
+		if !standby(t, s, "main") || standby(t, s, "dr") {
+			t.Fatal("the stored roles are not the real ones")
+		}
+		if x, _ := s.siteChangeOf(context.Background(), "main"); x != nil {
+			t.Fatalf("still open: %+v", x)
+		}
+		assertOrder(t, w.calls, []string{"backup full dr-repo"})
+		if ev := s.drEvents(context.Background(), "dr"); len(ev) != 1 || ev[0].Actor != "dana" {
+			t.Fatalf("events: %+v", ev)
+		}
+	})
+
+	t.Run("before the promotion", func(t *testing.T) {
+		s, w, _ := setup(t)
+		w.sites["10.10."].stuck = true
+		finished(t, s)
+		x, _ := s.siteChangeOf(context.Background(), "dr")
+		if x == nil || x.Tries != 1 || x.Error == "" {
+			t.Fatalf("a failed try: %+v", x)
+		}
+		w.sites["10.10."].stuck = false
+		x.Next = time.Time{}
+		if err := s.putSiteChange(context.Background(), x); err != nil {
+			t.Fatal(err)
+		}
+		finished(t, s)
+		if w.sites["10.10."].role != "leader" || standby(t, s, "main") || !standby(t, s, "dr") {
+			t.Fatal("main is not the primary site again")
+		}
+		if x, _ := s.siteChangeOf(context.Background(), "dr"); x != nil {
+			t.Fatalf("still open: %+v", x)
+		}
+	})
+
+	t.Run("two primaries", func(t *testing.T) {
+		s, w, _ := setup(t)
+		w.sites["10.10."].role, w.sites["10.30."].role = "leader", "leader"
+		finished(t, s)
+		if x, _ := s.siteChangeOf(context.Background(), "dr"); x == nil || !strings.Contains(x.Error, "both") || len(w.calls) != 0 {
+			t.Fatalf("a person decides: %+v %v", x, w.calls)
+		}
+	})
 }
 
 func assertOrder(t *testing.T, got, want []string) {

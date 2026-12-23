@@ -24,12 +24,14 @@ import (
 // Limits of the DR operations.
 var (
 	drPromoteLimit = 5 * time.Minute  // standby_leader -> leader
-	drDemoteLimit  = 2 * time.Minute  // leader -> standby_leader
-	drCatchUpLimit = 60 * time.Second // DR site receives the demoted primary's last WAL
+	drStallLimit   = 60 * time.Second // the DR site receives no more of the last WAL
 	drReturnLimit  = 30 * time.Minute // a failback waits for the lost site's servers
 	drStartLimit   = 3 * time.Minute  // their etcd and repository
 	drCloneLimit   = 12 * time.Hour   // a rebuild clones the whole database
 	drFollowLimit  = 2 * time.Minute  // the old site follows the new timeline
+	// leader -> standby_leader. PostgreSQL stops with a checkpoint, and nothing
+	// makes that shorter: an undo waits for the same stop.
+	drDemoteLimit = 15 * time.Minute
 )
 
 // siteCtx is one site (cluster) with agent connections.
@@ -127,6 +129,18 @@ func (s *Server) leaderRunning(ctx context.Context, sc *siteCtx) (patroni.Member
 	}
 	m, ok := cl.Leader()
 	return m, ok && m.Up()
+}
+
+// sitePrimary tells whether a site answers and runs a primary.
+func (s *Server) sitePrimary(ctx context.Context, sc *siteCtx) (m patroni.Member, known, primary bool) {
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	cl, err := sc.ex.State(cctx)
+	if err != nil {
+		return m, false, false
+	}
+	m, ok := cl.Leader()
+	return m, true, ok && m.Role == "leader" && m.Healthy()
 }
 
 // reconfigure writes every database and repository server's files for the
@@ -365,11 +379,10 @@ func (s *Server) drPromote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	psc, perr := s.siteContext(ctx, pname, nil)
-	plead, alive := patroni.Member{}, false
+	plead, reachable, alivePrimary := patroni.Member{}, false, false
 	if perr == nil {
-		plead, alive = s.leaderRunning(ctx, psc)
+		plead, reachable, alivePrimary = s.sitePrimary(ctx, psc)
 	}
-	alivePrimary := alive && plead.Role == "leader"
 	if alivePrimary && !b.FencePrimary {
 		writeErr(w, http.StatusConflict, fmt.Errorf("%s still runs a primary (%s): promoting now would give two primaries. Fence it (fence_primary) or use a planned switchover", pname, plead.Name))
 		return
@@ -391,6 +404,9 @@ func (s *Server) drPromote(w http.ResponseWriter, r *http.Request) {
 	if b.FencePrimary && alivePrimary {
 		steps = append(steps, "stop PostgreSQL on every database server of "+pname+" (replicas first, then "+plead.Name+")")
 	}
+	if perr == nil && !alivePrimary {
+		steps = append(steps, "mark "+pname+" as replaced: when it answers and runs a primary, PGForge stops PostgreSQL there")
+	}
 	steps = append(steps, "remove standby_cluster from "+name+"'s DCS: its standby_leader is promoted",
 		"store "+name+" as a primary site with the permanent slot for "+pname,
 		"write "+name+"'s files, create its stanza and start a full backup")
@@ -400,7 +416,7 @@ func (s *Server) drPromote(w http.ResponseWriter, r *http.Request) {
 		steps = append(steps, after()...)
 	}
 	if r.URL.Query().Get("dry_run") == "1" {
-		writeJSON(w, http.StatusOK, map[string]any{"dry_run": true, "primary_reachable": alive, "primary_running": alivePrimary,
+		writeJSON(w, http.StatusOK, map[string]any{"dry_run": true, "primary_reachable": reachable, "primary_running": alivePrimary,
 			"lag": lag, "steps": steps, "checklist": promoteChecklist})
 		return
 	}
@@ -419,9 +435,20 @@ func (s *Server) drPromote(w http.ResponseWriter, r *http.Request) {
 			if pa, err := psc.agentOf(plead.Name); err == nil {
 				before, _ = pa.Position(ctx)
 			}
-			if err := s.fence(ctx, psc, plead.Name, ev); err != nil {
-				return fail("fence", err)
+			if stopped, err := s.fence(ctx, psc, plead.Name, ev); err != nil {
+				if !stopped {
+					return fail("fence", err)
+				}
+				ev("fence", "", orchestrator.Skipped, "the primary is stopped, but not every other server answered; if one of them takes over, it is stopped when it answers")
 			}
+		} else if !reachable {
+			ev("fence", "", orchestrator.Skipped, "%s does not answer, so nothing was stopped there. It may still take writes in its own network; it is stopped as soon as it answers", pname)
+		}
+		if err := s.putSuperseded(ctx, pname, &superseded{By: name, At: time.Now().UTC()}); err != nil {
+			return fail("mark", err)
+		}
+		if err := s.putSuperseded(ctx, name, nil); err != nil {
+			return fail("mark", err)
 		}
 		_, dag, err := s.siteLeader(ctx, dsc)
 		if err != nil {
@@ -429,7 +456,7 @@ func (s *Server) drPromote(w http.ResponseWriter, r *http.Request) {
 		}
 		// Give the DR site a moment to receive the fenced primary's last WAL.
 		var after *agent.Position
-		deadline := time.Now().Add(drCatchUpLimit)
+		deadline := time.Now().Add(drStallLimit)
 		for {
 			after, err = dag.Position(ctx)
 			if err != nil || before == nil || caughtUp(before.CurrentLSN, after) || time.Now().After(deadline) {
@@ -470,6 +497,9 @@ func (s *Server) drPromote(w http.ResponseWriter, r *http.Request) {
 			return fail("store", err)
 		}
 		ev("store", "", orchestrator.OK, "version %d: %s is a primary site", dsc.version, name)
+		if err := s.endSwitch(ctx, name); err != nil {
+			return fail("store", err)
+		}
 		if err := s.reconfigure(ctx, dsc, ev); err != nil {
 			return "", err
 		}
@@ -487,37 +517,16 @@ func (s *Server) drPromote(w http.ResponseWriter, r *http.Request) {
 
 // caughtUp reports whether a standby received everything up to lsn.
 func caughtUp(lsn string, p *agent.Position) bool {
-	want, ok1 := agent.LSN(lsn)
-	got, ok2 := agent.LSN(p.ReceiveLSN)
-	if !ok2 {
-		got, ok2 = agent.LSN(p.ReplayLSN)
-	}
-	return ok1 && ok2 && got >= want
+	want, ok := agent.LSN(lsn)
+	return ok && received(p) >= want
 }
 
-// fence stops PostgreSQL on every database server of a site, replicas
-// first so none of them takes over. docker stop keeps the container
-// stopped across reboots (restart: unless-stopped).
-func (s *Server) fence(ctx context.Context, sc *siteCtx, leader string, ev func(string, string, orchestrator.Status, string, ...any)) error {
-	var order []string
-	for _, sv := range sc.c.With(spec.RoleDB) {
-		if sv.Name != leader {
-			order = append(order, sv.Name)
-		}
-	}
-	order = append(order, leader)
-	for _, n := range order {
-		ag, err := sc.agentOf(n)
-		if err != nil {
-			return err
-		}
-		if err := ag.PITRStopPostgres(ctx); err != nil {
-			ev("fence", n, orchestrator.Failed, "%v", err)
-			return fmt.Errorf("%s: %w", n, err)
-		}
-		ev("fence", n, orchestrator.OK, "PostgreSQL stopped")
-	}
-	return nil
+// received is how far a standby has the WAL. After a broken stream the
+// archive may have brought it further than the stream did.
+func received(p *agent.Position) uint64 {
+	a, _ := agent.LSN(p.ReceiveLSN)
+	b, _ := agent.LSN(p.ReplayLSN)
+	return max(a, b)
 }
 
 // ---- rebuild and failback ----------------------------------------------------
@@ -705,6 +714,9 @@ func (s *Server) drRebuild(w http.ResponseWriter, r *http.Request) {
 		}
 		leader, err := s.rebuildSite(ctx, sc, ev)
 		if err == nil {
+			if err := s.putSuperseded(ctx, sc.c.Name, nil); err != nil {
+				return leader, err
+			}
 			s.addDREvent(context.Background(), sc.c.Name, who, DREvent{Kind: "rebuild", At: time.Now().UTC().Format(time.RFC3339), Actor: who, Reason: reason, To: sc.c.DR.StandbyOf.Cluster})
 		}
 		return leader, err
@@ -742,7 +754,14 @@ func (s *Server) drFailback(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("%s is not a primary site with a DR slot (promote it first)", np.Name))
 		return
 	}
-	if m, ok := s.leaderRunning(ctx, osc); ok && m.Role == "leader" {
+	old, err := s.supersededBy(ctx, osc.c.Name)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	// The primary of a replaced site is stopped below, like that of a site
+	// that starts in the middle of a failback.
+	if m, ok := s.leaderRunning(ctx, osc); ok && m.Role == "leader" && (old == nil || old.By != np.Name) {
 		writeErr(w, http.StatusConflict, fmt.Errorf("%s still runs a primary (%s); for two healthy sites use a planned switchover", osc.c.Name, m.Name))
 		return
 	}
@@ -788,6 +807,9 @@ func (s *Server) drFailback(w http.ResponseWriter, r *http.Request) {
 		}
 		leader, err := s.rebuildSite(ctx, osc, ev)
 		if err != nil {
+			return "", err
+		}
+		if err := s.putSuperseded(ctx, osc.c.Name, nil); err != nil {
 			return "", err
 		}
 		e := DREvent{Kind: "failback", At: time.Now().UTC().Format(time.RFC3339), Actor: who, Reason: reason, From: osc.c.Name, To: np.Name}
@@ -863,7 +885,7 @@ func (s *Server) switchChecks(ctx context.Context, d, p *siteCtx, maxLag int64) 
 // role before PostgreSQL has restarted as a standby, so it waits until the
 // server is in recovery and has replayed its own WAL (the same position twice).
 func (s *Server) finalPosition(ctx context.Context, ag drAgent) (*agent.Position, error) {
-	deadline := time.Now().Add(drCatchUpLimit)
+	deadline := time.Now().Add(drStallLimit)
 	last := ""
 	for {
 		pos, err := ag.Position(ctx)
@@ -879,123 +901,10 @@ func (s *Server) finalPosition(ctx context.Context, ag drAgent) (*agent.Position
 			if err != nil {
 				return nil, fmt.Errorf("no WAL position after the demotion: %w", err)
 			}
-			return nil, fmt.Errorf("no final WAL position within %s of the demotion", drCatchUpLimit)
+			return nil, fmt.Errorf("no final WAL position within %s of the demotion", drStallLimit)
 		}
 		time.Sleep(s.pitrPoll())
 	}
-}
-
-// siteSwitch moves the primary from site p to its DR site d without losing
-// data: p is demoted into a standby cluster of d (Patroni demote-cluster),
-// d receives p's last WAL, then d is promoted and p follows it.
-func (s *Server) siteSwitch(ctx context.Context, d, p *siteCtx, who, reason string, ev func(string, string, orchestrator.Status, string, ...any)) (*switchResult, error) {
-	res := &switchResult{From: p.c.Name, To: d.c.Name}
-	newD := asPrimarySite(d.c, p.c)
-	newP := asStandbySite(p.c, newD)
-	slot := newD.DR.SlotName
-	if err := d.patch(ctx, map[string]any{"slots": map[string]any{slot: map[string]any{"type": "physical"}}}); err != nil {
-		ev("prepare", "", orchestrator.Failed, "slot %s on %s: %v", slot, d.c.Name, err)
-		return nil, err
-	}
-	ev("prepare", "", orchestrator.OK, "permanent slot %s on %s", slot, d.c.Name)
-	t0 := time.Now()
-	if err := p.patch(ctx, map[string]any{"standby_cluster": render.StandbyClusterConfig(newP)}); err != nil {
-		ev("demote", "", orchestrator.Failed, "%v", err)
-		return nil, err
-	}
-	undo := func(why error) (*switchResult, error) {
-		ev("undo", "", orchestrator.Started, "%v: promoting %s again", why, p.c.Name)
-		if err := p.patch(context.Background(), map[string]any{"standby_cluster": nil}); err != nil {
-			ev("undo", "", orchestrator.Failed, "%v: remove standby_cluster from %s by hand (patronictl edit-config)", err, p.c.Name)
-			return nil, fmt.Errorf("%v; undo failed: %w", why, err)
-		}
-		if _, err := s.waitLeaderRole(context.Background(), p, "leader", drPromoteLimit); err != nil {
-			ev("undo", "", orchestrator.Failed, "%v", err)
-			return nil, fmt.Errorf("%v; undo: %w", why, err)
-		}
-		ev("undo", "", orchestrator.OK, "%s is the primary site again; nothing was lost", p.c.Name)
-		return nil, why
-	}
-	old, err := s.waitLeaderRole(ctx, p, "standby_leader", drDemoteLimit)
-	if err != nil {
-		return undo(err)
-	}
-	ev("demote", old.Name, orchestrator.OK, "%s is read-only (standby_leader)", p.c.Name)
-	oag, err := p.agentOf(old.Name)
-	if err != nil {
-		return undo(err)
-	}
-	fin, err := s.finalPosition(ctx, oag)
-	if err != nil {
-		return undo(fmt.Errorf("%s: %w", old.Name, err))
-	}
-	res.FinalLSN = fin.ReplayLSN
-	_, dag, err := s.siteLeader(ctx, d)
-	if err != nil {
-		return undo(err)
-	}
-	deadline := time.Now().Add(drCatchUpLimit)
-	for {
-		pos, err := dag.Position(ctx)
-		if err == nil && caughtUp(fin.ReplayLSN, pos) {
-			break
-		}
-		if time.Now().After(deadline) {
-			return undo(fmt.Errorf("%s did not receive %s's last WAL (%s) within %s", d.c.Name, p.c.Name, fin.ReplayLSN, drCatchUpLimit))
-		}
-		time.Sleep(s.pitrPoll())
-	}
-	ev("catch-up", "", orchestrator.OK, "%s received everything up to %s", d.c.Name, fin.ReplayLSN)
-	if err := d.patch(ctx, map[string]any{"standby_cluster": nil}); err != nil {
-		return undo(err)
-	}
-	m, err := s.waitLeaderRole(ctx, d, "leader", drPromoteLimit)
-	if err != nil {
-		// Both sites are read-only now: the DR site's promotion may still
-		// finish; do not demote anything automatically.
-		ev("promote", "", orchestrator.Failed, "%v: check %s and remove standby_cluster by hand if needed", err, d.c.Name)
-		return nil, err
-	}
-	res.RTO, res.NewPrimary = time.Since(t0), m.Name
-	ev("promote", m.Name, orchestrator.OK, "%s is the primary of %s after %s", m.Name, d.c.Name, res.RTO.Round(time.Second))
-	if err := s.storeSpec(ctx, d, newD, who, "planned DR switchover from "+p.c.Name+": "+reason); err != nil {
-		return res, err
-	}
-	if err := s.storeSpec(ctx, p, newP, who, "planned DR switchover to "+d.c.Name+": "+reason); err != nil {
-		return res, err
-	}
-	if _, err := s.copyDRSecrets(ctx, p.c, d.c.Name); err != nil {
-		return res, err
-	}
-	if p.secrets, err = s.Store.Secrets(ctx, p.c.Name); err != nil {
-		return res, err
-	}
-	if err := s.reconfigure(ctx, d, ev); err != nil {
-		return res, err
-	}
-	if err := s.reconfigure(ctx, p, ev); err != nil {
-		return res, err
-	}
-	deadline = time.Now().Add(drFollowLimit)
-	for {
-		pos, err := oag.Position(ctx)
-		if err == nil && pos.WALReceiver == "streaming" {
-			res.Followed = true
-			break
-		}
-		if time.Now().After(deadline) {
-			res.FollowError = fmt.Sprintf("%s does not stream from %s yet: check its standby_leader (Rebuild if its timeline diverged)", p.c.Name, d.c.Name)
-			break
-		}
-		time.Sleep(s.pitrPoll())
-	}
-	if res.Followed {
-		ev("follow", old.Name, orchestrator.OK, "%s streams from %s", p.c.Name, d.c.Name)
-	} else {
-		ev("follow", old.Name, orchestrator.Failed, "%s", res.FollowError)
-	}
-	s.startBackups(ctx, d, ev)
-	return res, nil
 }
 
 func (s *Server) drSwitchover(w http.ResponseWriter, r *http.Request) {
@@ -1043,7 +952,7 @@ func (s *Server) drSwitchover(w http.ResponseWriter, r *http.Request) {
 	todo := s.afterRoleChange(ctx, p.c, name)
 	if r.URL.Query().Get("dry_run") == "1" {
 		writeJSON(w, http.StatusOK, map[string]any{"dry_run": true, "lag": lag, "steps": append([]string{
-			"create the permanent slot on " + name,
+			"create the permanent slot on " + name + "; checkpoint on " + p.c.Name + " so that it stops quickly",
 			"demote " + p.c.Name + " to a standby cluster of " + name + " (writes stop here)",
 			"wait until " + name + " has received " + p.c.Name + "'s last WAL (otherwise undo)",
 			"promote " + name + "; " + p.c.Name + " follows it",

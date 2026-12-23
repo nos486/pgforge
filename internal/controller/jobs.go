@@ -116,6 +116,9 @@ func (s *Server) begin(w http.ResponseWriter, r *http.Request, j jobStart) {
 	case errors.As(err, &busy):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "job": busy.job})
 		return
+	case errors.As(err, &errSuperseded{}), errors.As(err, &errSiteChange{}):
+		writeErr(w, http.StatusConflict, err)
+		return
 	case err != nil:
 		writeStoreErr(w, err)
 		return
@@ -179,6 +182,12 @@ var stoppable = map[string]bool{"apply": true, "finish-servers": true, "node-add
 
 func (s *Server) launch(ctx context.Context, j jobStart) (*Job, error) {
 	kind, name := j.kind, j.cluster
+	if err := s.refuseSuperseded(ctx, j); err != nil {
+		return nil, err
+	}
+	if err := s.refuseSiteChange(ctx, j); err != nil {
+		return nil, err
+	}
 	s.jobs.mu.Lock()
 	if s.jobs.byID == nil {
 		s.jobs.byID, s.jobs.active = map[string]*Job{}, map[string]string{}

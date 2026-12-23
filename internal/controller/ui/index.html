@@ -36,7 +36,10 @@
 
 <div id="app" hidden>
   <aside class="side">
-    <a class="brand" href="#/clusters"><span class="logo" aria-hidden="true"></span>PGForge <span id="ver"></span></a>
+    <div class="side-head">
+      <a class="brand" href="#/clusters"><span class="logo" aria-hidden="true"></span>PGForge <span id="ver"></span></a>
+      <button id="menuBtn" type="button" aria-expanded="false" title="Show or hide the menu">Menu</button>
+    </div>
 
     <nav id="navFleet" aria-label="All clusters">
       <div class="cap">Fleet</div>
@@ -1307,6 +1310,17 @@
       <p class="help">A second copy of the cluster in another location that follows this one. It takes over when the whole primary site is lost.</p>
         <p class="muted">A DR site is a separate cluster with its own etcd that follows this one as a Patroni standby cluster (dr.standby_of), streaming from the primary site's VIP through the permanent slot dr_site and, with repo2, replaying its WAL archive. Promotion is always manual: two sites cannot tell a dead site from a cut link.</p>
         <ul id="drFindings"></ul>
+        <div id="drReplaced" hidden>
+          <p id="drReplacedText"></p>
+          <div class="row">
+            <button id="drStopOld" data-need="config.apply" title="Stop PostgreSQL on every database server of this site">Stop this site now</button>
+            <button id="drRelease" data-need="config.apply" title="Do not stop this site any more: it runs on its own, with its own data">Release this site</button>
+          </div>
+        </div>
+        <div id="drUnfinished" hidden>
+          <p id="drUnfinishedText" class="err"></p>
+          <div class="row"><button id="drFinish" data-need="config.apply" title="Look at both sites and end the role change now">End the role change now</button></div>
+        </div>
         <p id="drLag" class="muted"></p>
         <table id="drParams" hidden><thead><tr><th>Parameter</th><th>DR site</th><th>Primary site</th><th></th></tr></thead><tbody></tbody></table>
         <div class="row" id="drSyncRow" hidden>
@@ -1319,7 +1333,7 @@
           <ol id="drChecklist" class="muted"></ol>
           <label><input type="checkbox" id="drDown"> The primary site is dead</label><br>
           <label><input type="checkbox" id="drFenced"> The primary site is fenced (PostgreSQL stopped and cannot restart)</label><br>
-          <label><input type="checkbox" id="drFence"> Fence it now (stop PostgreSQL on every server of the primary site)</label><br>
+          <label><input type="checkbox" id="drFence"> Fence it: stop PostgreSQL on every server of the primary site now, or as soon as it answers</label><br>
           <label>Accepted data loss (bytes) <input id="drRPO" type="number" min="0" size="14"></label><br>
           <label><input type="checkbox" id="drRedirect"> Clients will be redirected to this site's VIP</label><br>
           <label>Type the cluster name <input id="drConfirm" size="12"></label>
