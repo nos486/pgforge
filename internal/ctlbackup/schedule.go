@@ -319,9 +319,15 @@ func ValidateAt(at string) error {
 	return err
 }
 
+// missed reports whether a scheduled time passed since the archive from t.
+func (s *Scheduler) missed(t time.Time) bool {
+	n, err := next(t, s.At, s.Location)
+	return err == nil && s.now().Sub(n) > time.Minute
+}
+
 // Loop runs a backup every day at At until ctx ends. If the newest archive is
-// older than a day (the controller was down at the scheduled time), one runs
-// a minute after start.
+// older than the last scheduled time (the controller was down then), one runs a
+// minute after start.
 func (s *Scheduler) Loop(ctx context.Context) {
 	for s.Key() == nil {
 		select {
@@ -333,7 +339,7 @@ func (s *Scheduler) Loop(ctx context.Context) {
 	if files, err := List(s.Dir); err == nil {
 		stale := len(files) == 0
 		if !stale {
-			if t, err := time.Parse(time.RFC3339, files[0].ModTime); err == nil && s.now().Sub(t) > 25*time.Hour {
+			if t, err := time.Parse(time.RFC3339, files[0].ModTime); err == nil && s.missed(t) {
 				stale = true
 			}
 		}
@@ -343,7 +349,7 @@ func (s *Scheduler) Loop(ctx context.Context) {
 				return
 			case <-time.After(time.Minute):
 			}
-			_, _ = s.RunOnce(ctx, "scheduler", "catch-up: no archive in the last day")
+			_, _ = s.RunOnce(ctx, "scheduler", "catch-up: the last scheduled backup did not run")
 		}
 	}
 	for {
@@ -352,12 +358,14 @@ func (s *Scheduler) Loop(ctx context.Context) {
 			s.log().Error("controller backup schedule", "err", err)
 			return
 		}
-		t := time.NewTimer(time.Until(n))
-		select {
-		case <-ctx.Done():
-			t.Stop()
-			return
-		case <-t.C:
+		// In short steps: a timer does not count the time in which the virtual
+		// machine was paused.
+		for wait := n.Sub(s.now()); wait > 0; wait = n.Sub(s.now()) {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(min(wait, time.Minute)):
+			}
 		}
 		_, _ = s.RunOnce(ctx, "scheduler", "nightly")
 	}
