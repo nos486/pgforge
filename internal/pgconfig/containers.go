@@ -20,7 +20,7 @@ const postgresCompose = "/app/postgres/docker-compose.yml"
 func (e *Executor) writeContainers(ctx context.Context, c *spec.Cluster) error {
 	for _, name := range e.Plan.Containers {
 		s, ok := c.Server(name)
-		if !ok {
+		if !ok || name == e.Kept {
 			continue
 		}
 		if err := e.writeFile(ctx, c, s, postgresCompose); err != nil {

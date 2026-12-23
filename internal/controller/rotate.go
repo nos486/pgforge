@@ -273,8 +273,13 @@ func (s *Server) finishThese(ctx context.Context, c *spec.Cluster, conn *orchest
 	return err
 }
 
-// settle finishes the unfinished rotations before a rollout.
+// settle finishes the unfinished rotations before a rollout, and tells it which
+// server a major upgrade keeps stopped.
 func (s *Server) settle(ctx context.Context, ro *orchestrator.Rollout, conn *orchestrator.Conn, next jobAhead, emit func(orchestrator.Event)) error {
+	var err error
+	if ro.Kept, err = s.keptServer(ctx, ro.Cluster.Name); err != nil {
+		return err
+	}
 	if err := s.finishRotations(ctx, ro.Cluster, conn, next, ro.Secrets, emit); err != nil {
 		return err
 	}
@@ -450,10 +455,14 @@ func (s *Server) rotateOne(ctx context.Context, c *spec.Cluster, conn *orchestra
 	if err != nil {
 		return err
 	}
+	kept, err := s.keptServer(ctx, c.Name)
+	if err != nil {
+		return err
+	}
 	x := &orchestrator.SecretRotation{
 		Cluster: c, Nodes: conn.Nodes, Probe: conn.Probe, HTTP: conn.HTTP, Secrets: secrets,
 		Secret: m, Old: old, New: value, Patroni: patroniFor(conn), Options: s.ApplyOptions, OnEvent: emit,
-		Replicated: replicated, Leaving: next.leaving,
+		Replicated: replicated, Leaving: next.leaving, Kept: kept,
 	}
 	res := x.Run(ctx)
 	target := c.Name + "/" + m.Name

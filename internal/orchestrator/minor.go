@@ -377,6 +377,7 @@ func (u *MinorUpdate) preflight(ctx context.Context, changes []ImageChange) erro
 	for _, s := range u.Cluster.With(spec.RoleDB) {
 		mem, ok := cl.Member(s.Name)
 		switch {
+		case !ok && s.Name == u.Kept && len(changes) == 0: // only the agents change
 		case !ok:
 			return fail(s.Name, "%s is not a Patroni member; add or replace the node first", s.Name)
 		case s.WeakNetwork && !mem.IsLeader() && mem.Up():

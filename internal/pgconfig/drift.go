@@ -167,7 +167,9 @@ func (e *Executor) nodeDrift(ctx context.Context, name string, want map[string]s
 		return out
 	}
 	sv, _ := e.server(name)
-	if sv.Has(spec.RoleDB) {
+	if name == e.Kept {
+		files = orchestrator.WithoutPostgres(files)
+	} else if sv.Has(spec.RoleDB) {
 		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		got, err := n.PGSettings(cctx, nil)
 		cancel()
@@ -384,9 +386,13 @@ func (e *Executor) rewriteFiles(ctx context.Context, name string, paths map[stri
 	}
 	var mine []render.File
 	for _, f := range files {
-		if paths[f.Path] {
-			mine = append(mine, f)
+		if !paths[f.Path] {
+			continue
 		}
+		if name == e.Kept && orchestrator.PostgresFile(f.Path) {
+			return fmt.Errorf("PostgreSQL waits there on the previous major: finalize the upgrade, or roll it back, first")
+		}
+		mine = append(mine, f)
 	}
 	req := agent.ApplyRequest{Secrets: map[string]string{}}
 	for _, f := range render.WithCloneScript(mine, files) {

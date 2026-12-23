@@ -2,6 +2,8 @@ package controller
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -66,13 +68,27 @@ func (s *Server) stillBehind(ctx context.Context, name string, list []orchestrat
 // its files have. The primary site may have been lost in the middle of a
 // rotation, or after one that did not get here.
 func (s *Server) ownPasswords(ctx context.Context, sc *siteCtx, leader string, ev func(string, string, orchestrator.Status, string, ...any)) {
-	n, ok := sc.conn.Nodes[leader].(orchestrator.RotateNode)
-	if !ok {
+	n := sc.conn.Nodes[leader]
+	if _, ok := n.(orchestrator.RotateNode); !ok {
 		ev("passwords", leader, orchestrator.Skipped, "the agent cannot set service passwords (upgrade it)")
 		return
 	}
+	if err := s.setServicePasswords(ctx, sc.c.Name, n, sc.secrets, "ended by the promotion"); err != nil {
+		ev("passwords", leader, orchestrator.Failed, "%v (rotate it on %s)", err, sc.c.Name)
+		return
+	}
+	ev("passwords", leader, orchestrator.OK, "the service roles have this site's passwords")
+}
+
+// setServicePasswords gives the service roles on the primary the passwords
+// that the files have, and ends rotations that did not finish.
+func (s *Server) setServicePasswords(ctx context.Context, cluster string, primary orchestrator.Node, secrets map[string]string, why string) error {
+	n, ok := primary.(orchestrator.RotateNode)
+	if !ok {
+		return errors.New("the agent cannot set service passwords (upgrade it)")
+	}
 	for _, m := range orchestrator.ManagedSecrets {
-		pw := sc.secrets[m.Name]
+		pw := secrets[m.Name]
 		if m.Role == "" || pw == "" || !slices.Contains(spec.DRSharedSecrets, m.Name) {
 			continue
 		}
@@ -81,12 +97,11 @@ func (s *Server) ownPasswords(ctx context.Context, sc *siteCtx, leader string, e
 			err = n.SetServicePassword(ctx, m.Role, v)
 		}
 		if err == nil {
-			err = s.Store.AbortRotation(ctx, sc.c.Name, m.Name, "ended by the promotion")
+			err = s.Store.AbortRotation(ctx, cluster, m.Name, why)
 		}
 		if err != nil {
-			ev("passwords", leader, orchestrator.Failed, "%s: %v (rotate %s on %s)", m.Role, err, m.Name, sc.c.Name)
-			return
+			return fmt.Errorf("%s: %w", m.Name, err)
 		}
 	}
-	ev("passwords", leader, orchestrator.OK, "the service roles have this site's passwords")
+	return nil
 }
