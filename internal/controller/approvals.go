@@ -169,11 +169,17 @@ var fourEyesRules = map[string]fourEyesRule{
 				return false, ""
 			}
 		}
-		if v <= 1 {
+		// What runs decides, not the version before: a dangerous setting may
+		// have been saved several versions ago.
+		from, err := s.appliedVersion(r.Context(), name)
+		if err != nil || from == 0 {
+			from = v - 1
+		}
+		if from < 1 {
 			return false, ""
 		}
 		cv, err1 := s.Store.GetVersion(r.Context(), name, v)
-		pv, err2 := s.Store.GetVersion(r.Context(), name, v-1)
+		pv, err2 := s.Store.GetVersion(r.Context(), name, from)
 		if err1 != nil || err2 != nil {
 			return false, ""
 		}
@@ -182,8 +188,29 @@ var fourEyesRules = map[string]fourEyesRule{
 		if err1 != nil || err2 != nil {
 			return false, ""
 		}
-		return dangerous(pgconfig.Diff(prev, cur, s.Catalogs[cur.PGMajor]), name)
+		need, what := dangerous(pgconfig.Diff(prev, cur, s.Catalogs[cur.PGMajor]), name)
+		if x, err := s.serverChangeTo(r.Context(), name, cur); err == nil && x != nil && !x.change.OnlyAdds() {
+			what = strings.TrimPrefix(what+"; change the servers of "+name+": "+x.change.String(), "; ")
+			need = true
+		}
+		return need, what
 	},
+}
+
+// dryRunRoutes answer dry_run=1 without changing anything, so those requests
+// need no second person. Every other route ignores the parameter.
+var dryRunRoutes = map[string]bool{
+	"DELETE /api/v1/clusters/{name}/nodes/{node}":       true,
+	"POST /api/v1/clusters/{name}/nodes/{node}/replace": true,
+	"PUT /api/v1/clusters/{name}/etcd":                  true,
+	"POST /api/v1/clusters/{name}/drills":               true,
+	"POST /api/v1/clusters/{name}/dr/promote":           true,
+	"POST /api/v1/clusters/{name}/dr/failback":          true,
+	"POST /api/v1/clusters/{name}/dr/rebuild":           true,
+	"POST /api/v1/clusters/{name}/dr/switchover":        true,
+	"POST /api/v1/clusters/{name}/dr/drills":            true,
+	"POST /api/v1/clusters/{name}/extensions":           true,
+	"POST /api/v1/clusters/{name}/apply":                true,
 }
 
 // dangerous reports four-eyes settings in a configuration plan.
@@ -225,7 +252,7 @@ var keptHeaders = []string{"Content-Type", "If-Match", "X-PGForge-Reason"}
 // 202. It returns false when the request may run now.
 func (s *Server) holdForApproval(w http.ResponseWriter, r *http.Request, p *Principal, pattern string) bool {
 	rule, ok := fourEyesRules[pattern]
-	if !ok || r.Context().Value(approvedKey{}) != nil || r.URL.Query().Get("dry_run") == "1" {
+	if !ok || r.Context().Value(approvedKey{}) != nil || dryRunRoutes[pattern] && r.URL.Query().Get("dry_run") == "1" {
 		return false
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20+1))
@@ -408,12 +435,23 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request) {
 	rec := &recorder{header: http.Header{}, code: http.StatusOK}
 	s.api.ServeHTTP(rec, req.WithContext(ctx))
 	res := strconv.Itoa(rec.code) + " " + strings.TrimSpace(truncate(rec.body.String(), 2000))
-	_ = s.Store.SetApprovalResult(ctx, a.ID, res)
+	if notNow(rec) {
+		_ = s.Store.ReopenApproval(ctx, a.ID, res)
+	} else {
+		_ = s.Store.SetApprovalResult(ctx, a.ID, res)
+	}
 	for k, v := range rec.header {
 		w.Header()[k] = v
 	}
 	w.WriteHeader(rec.code)
 	_, _ = w.Write(rec.body.Bytes())
+}
+
+// notNow reports whether an approved request did not start because another
+// operation runs or the servers do not answer. The approval is not used up.
+func notNow(rec *recorder) bool {
+	return rec.code == http.StatusServiceUnavailable ||
+		rec.code == http.StatusConflict && strings.Contains(rec.body.String(), errBusy{}.Error())
 }
 
 // kindKey keeps the requester's principal kind with a held request; it is
