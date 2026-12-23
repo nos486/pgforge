@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,9 +11,15 @@ import (
 )
 
 func TestComposeDown(t *testing.T) {
-	x := &fakeExec{}
+	x := &fakeExec{fail: map[string]error{"docker compose --project-directory /app/postgres": errors.New("still running")}}
 	o := &Ops{X: x, Root: t.TempDir()}
 	data := filepath.Join(o.Root, "app/postgres/data")
+	there := func(when string) {
+		t.Helper()
+		if _, err := os.Stat(filepath.Join(data, "pgdata/PG_VERSION")); err != nil {
+			t.Fatalf("the data is gone %s", when)
+		}
+	}
 	for _, d := range []string{"pgdata/base/1", "wal/pg18", "lost+found"} {
 		if err := os.MkdirAll(filepath.Join(data, d), 0o755); err != nil {
 			t.Fatal(err)
@@ -21,6 +28,16 @@ func TestComposeDown(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(data, "pgdata/PG_VERSION"), []byte("18"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// Data goes only after the stop, and only when asked.
+	if err := o.ComposeDown(context.Background(), ComposeDownRequest{Project: "postgres", RemoveData: true}); err == nil {
+		t.Fatal("no error although the container did not stop")
+	}
+	there("before the stop")
+	x.fail = nil
+	if err := o.ComposeDown(context.Background(), ComposeDownRequest{Project: "postgres"}); err != nil {
+		t.Fatal(err)
+	}
+	there("although nobody asked for it")
 	// What an agent that restarted left behind.
 	if err := os.MkdirAll(filepath.Join(o.Root, "app/etcd/data", trashName, "x-member"), 0o755); err != nil {
 		t.Fatal(err)

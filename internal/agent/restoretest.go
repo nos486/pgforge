@@ -265,7 +265,7 @@ func (b *Backup) restoreTest(ctx context.Context, j *render.BackupJobSpec, mode 
 
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	go b.watchRestoreDisk(ctx, cancel)
+	go b.watchRestoreDisk(ctx, cancel, time.NewTicker(restoreTestWatch))
 	err = b.runRestoreTest(ctx, j, plan, repo, dir, restoreDir, container, cleanup, step)
 	if cause := context.Cause(ctx); err != nil && cause != nil {
 		err = cause
@@ -277,8 +277,7 @@ func (b *Backup) restoreTest(ctx context.Context, j *render.BackupJobSpec, mode 
 }
 
 // watchRestoreDisk cancels the test before the disk of the repository is full.
-func (b *Backup) watchRestoreDisk(ctx context.Context, cancel context.CancelCauseFunc) {
-	t := time.NewTicker(restoreTestWatch)
+func (b *Backup) watchRestoreDisk(ctx context.Context, cancel context.CancelCauseFunc, t *time.Ticker) {
 	defer t.Stop()
 	for {
 		select {
@@ -372,8 +371,8 @@ func (b *Backup) runRestoreTest(ctx context.Context, j *render.BackupJobSpec, pl
 		if line, _ := b.X.Exec(ctx, "sh", "-c", containerLog, "sh", container, "1"); line != last {
 			last, moved = line, time.Now()
 		}
-		running, _ := b.X.Exec(ctx, "docker", "inspect", "-f", "{{.State.Running}}", container)
-		if strings.TrimSpace(running) == "false" || time.Since(moved) > restoreTestStill {
+		running, err := b.X.Exec(ctx, "docker", "inspect", "-f", "{{.State.Running}}", container)
+		if strings.TrimSpace(running) == "false" || noContainer(err) || time.Since(moved) > restoreTestStill {
 			logs, _ := b.X.Exec(ctx, "docker", "logs", "--tail", "40", container)
 			step("postgres log:\n%s", logs)
 			return errors.New("restored PostgreSQL did not finish recovery")
