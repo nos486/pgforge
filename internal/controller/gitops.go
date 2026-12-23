@@ -413,6 +413,11 @@ func (s *Server) storeGitOpsVersion(ctx context.Context, cp ClusterPlan, reason 
 			return 0, errors.New(f.Message)
 		}
 	}
+	if prev, err := s.loadSpec(ctx, c.Name); err == nil {
+		if err := s.majorChange(ctx, prev, c); err != nil {
+			return 0, err
+		}
+	}
 	v, err := s.Store.PutCluster(ctx, c.Name, text, cp.BaseVersion, "gitops", reason)
 	if err != nil {
 		return 0, err

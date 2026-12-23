@@ -178,6 +178,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/clusters/{name}/upgrade", s.getUpgrade)
 	api.HandleFunc("POST /api/v1/clusters/{name}/upgrade/rehearse", s.upgradeRehearse)
 	api.HandleFunc("POST /api/v1/clusters/{name}/upgrade", s.upgradeRun)
+	api.HandleFunc("DELETE /api/v1/clusters/{name}/upgrade", s.upgradeDrop)
+	api.HandleFunc("POST /api/v1/clusters/{name}/upgrade/continue", s.upgradeContinue)
+	api.HandleFunc("POST /api/v1/clusters/{name}/upgrade/undo", s.upgradeUndo)
 	api.HandleFunc("POST /api/v1/clusters/{name}/upgrade/finalize", s.upgradeFinalize)
 	api.HandleFunc("POST /api/v1/clusters/{name}/upgrade/rollback", s.upgradeRollback)
 	api.HandleFunc("GET /api/v1/clusters/{name}/dr", s.getDR)
@@ -511,6 +514,12 @@ func (s *Server) putCluster(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("spec name %q does not match URL %q", c.Name, name))
 		return
 	}
+	if prev, err := s.loadSpec(r.Context(), name); err == nil {
+		if err := s.majorChange(r.Context(), prev, c); err != nil {
+			writeErr(w, http.StatusConflict, err)
+			return
+		}
+	}
 	base, err := strconv.Atoi(strings.Trim(r.Header.Get("If-Match"), `"`))
 	if err != nil {
 		writeErr(w, http.StatusPreconditionRequired, errors.New("If-Match with the base version is required"))
@@ -703,7 +712,7 @@ func writeStoreErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, http.StatusNotFound, err)
-	case errors.Is(err, store.ErrConflict):
+	case errors.Is(err, store.ErrConflict), errors.Is(err, errUpgradeOpen):
 		writeErr(w, http.StatusConflict, err)
 	default:
 		writeErr(w, http.StatusBadRequest, err)

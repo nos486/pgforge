@@ -56,6 +56,14 @@ func (s *Server) holdCluster(ctx context.Context, name, why string) (held []stri
 		note("in-place restore", s.putInPlace(ctx, run))
 	}
 
+	up, err := s.upgradeState(ctx, name)
+	if err != nil {
+		errs = append(errs, err)
+	} else if up.open() && up.Error == "" {
+		up.Error = why
+		note("major upgrade", s.putUpgradeState(ctx, name, "controller", up))
+	}
+
 	moves, err := s.moves(ctx, name)
 	if err != nil {
 		errs = append(errs, err)

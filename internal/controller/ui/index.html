@@ -1407,12 +1407,13 @@
 
     <section data-detail data-page="c:updates" data-tab="Major upgrade" id="upgradeBox">
       <div class="row"><h2>Major upgrade</h2> <span id="upgState" class="muted"></span></div>
-        <p class="help">pg_upgrade with a bridge image that holds both majors and the same TimescaleDB version. The rehearsal restores the newest backup on the repository host and upgrades that copy; it is required within 14 days before the upgrade. One replica stays stopped on the old major until Finalize, so Rollback can return to it (writes since the upgrade are lost).</p>
+        <p class="help">pg_upgrade with a bridge image that holds both majors and the same TimescaleDB version. The rehearsal restores the newest backup on the repository host and upgrades that copy; it is required within 14 days before the upgrade. One replica stays stopped on the old major until Finalize, so Rollback can return to it (writes since the upgrade are lost). Every step is stored: after an error, Continue goes on, and Undo brings the old version back while the new one never started. Type "none" as the kept replica to go without a way back.</p>
         <div class="row">
           <label for="upgTo">Target major</label><input id="upgTo" type="number" min="14" max="99" size="4">
           <label for="upgBridge">Bridge image</label><input id="upgBridge" size="30" placeholder="pgforge/postgres:18-to-19">
           <label for="upgImage">New image</label><input id="upgImage" size="24" placeholder="pgforge/postgres:19">
           <label for="upgKeep">Kept replica</label><input id="upgKeep" size="12" placeholder="automatic">
+          <label><input id="upgAck" type="checkbox"> Reindex plan is ready (text sort order changes)</label>
           <button id="upgPlan">Plan</button>
         </div>
         <ul id="upgFindings"></ul>
@@ -1420,9 +1421,15 @@
         <div class="row">
           <button id="upgRehearse">Rehearse on a backup copy</button>
           <button id="upgRun">Upgrade</button>
+          <button id="upgContinue" hidden>Continue</button>
+          <button id="upgUndo" hidden>Undo</button>
+          <button id="upgDrop" hidden>Drop</button>
           <span class="spacer"></span>
           <button id="upgFinalize">Finalize</button>
           <button id="upgRollback">Roll back to the kept replica</button>
+        </div>
+        <div class="row" id="upgWithoutRow" hidden>
+          <label for="upgWithout">Go on without (dead servers)</label><input id="upgWithout" size="24" placeholder="none">
         </div>
         <p id="upgMsg" class="muted"></p>
     </section>

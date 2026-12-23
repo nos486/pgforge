@@ -101,7 +101,13 @@ func lastError(log string) string {
 // runFiles runs pgBackRest's restore in its own container, or with resume waits
 // for the one that is there.
 func (p *PITR) runFiles(ctx context.Context, name string, resume bool, args []string) (string, error) {
-	x := p.B.X
+	return runDetached(ctx, p.B.X, name, resume, args)
+}
+
+// runDetached runs a container that does not end with the agent and waits for
+// it; with resume it waits for the one that is there. The container is gone
+// afterwards, also when ctx ended first.
+func runDetached(ctx context.Context, x Executor, name string, resume bool, args []string) (string, error) {
 	if !resume {
 		_, _ = x.Exec(context.Background(), "docker", "rm", "-f", name)
 		if _, err := x.Exec(ctx, "docker", append([]string{"run", "-d", "--name", name, "--restart", "no"}, args...)...); err != nil {

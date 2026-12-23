@@ -9,8 +9,19 @@ function upgBody() {
   if ($("upgBridge").value.trim()) b.bridge_image = $("upgBridge").value.trim();
   if ($("upgImage").value.trim()) b.image = $("upgImage").value.trim();
   if ($("upgKeep").value.trim()) b.keep_replica = $("upgKeep").value.trim();
+  if ($("upgAck").checked) b.ack_collation = true;
   return b;
 }
+
+function upgWithout() {
+  const l = $("upgWithout").value.split(",").map((s) => s.trim()).filter(Boolean);
+  return l.length ? { without: l } : undefined;
+}
+
+const upgPhases = {
+  upgrading: "the database is down for the upgrade", reverting: "the old version is being brought back", "rolling-back": "going back to the kept replica",
+  finalizing: "removing the old version; there is no way back any more", upgraded: "the new version runs; backups and replicas are being made",
+};
 
 async function loadUpgrade() {
   try {
@@ -18,11 +29,18 @@ async function loadUpgrade() {
     const st = r.state || {};
     if (!$("upgTo").value) $("upgTo").value = r.pg_major + 1;
     let s = "PostgreSQL " + r.pg_major;
-    if (st.phase === "upgraded") s += ": upgraded from " + st.from + ", waiting for finalize (" + st.kept_replica + " kept on " + st.from + ")";
+    const can = r.can || {};
+    if (st.phase in upgPhases && (st.phase !== "upgraded" || st.step)) s += ": " + upgPhases[st.phase] + " (step " + st.step + ")";
+    else if (st.phase === "upgraded") s += ": upgraded from " + st.from + ", waiting for finalize (" +
+      (st.kept_replica ? st.kept_replica + " kept on " + st.from : "no server kept on " + st.from) + ")";
     else if (st.phase) s += ": last upgrade " + st.phase;
     if (st.rehearsal) s += "; rehearsal for " + st.rehearsal.to + " passed " + st.rehearsal.at.slice(0, 16).replace("T", " ");
     $("upgState").textContent = s;
-    $("upgFinalize").disabled = $("upgRollback").disabled = st.phase !== "upgraded";
+    for (const [id, ok] of [["upgContinue", can.continue], ["upgUndo", can.undo], ["upgDrop", can.drop]]) $(id).hidden = !ok;
+    $("upgWithoutRow").hidden = !(can.continue || can.rollback);
+    $("upgFinalize").disabled = !can.finalize;
+    $("upgRollback").disabled = !can.rollback;
+    if (st.error) upgMsg((st.phase === "reverted" ? "The last upgrade was undone: " : "It stopped and waits for you: ") + st.error, "err");
     if (r.rehearsal_run && r.rehearsal_run.status === "failed") upgMsg("Last rehearsal failed: " + r.rehearsal_run.error, "err");
   } catch (e) { upgMsg(e.message, "err"); }
 }
@@ -30,7 +48,8 @@ async function loadUpgrade() {
 $("upgPlan").addEventListener("click", async () => {
   try {
     const b = upgBody();
-    const q = "?to=" + b.to + (b.bridge_image ? "&bridge_image=" + encodeURIComponent(b.bridge_image) : "") + (b.image ? "&image=" + encodeURIComponent(b.image) : "");
+    const q = "?to=" + b.to + (b.keep_replica ? "&keep_replica=" + encodeURIComponent(b.keep_replica) : "") + (b.ack_collation ? "&ack_collation=1" : "") +
+      (b.bridge_image ? "&bridge_image=" + encodeURIComponent(b.bridge_image) : "") + (b.image ? "&image=" + encodeURIComponent(b.image) : "");
     const p = (await api("GET", base("/upgrade" + q))).plan;
     $("upgBridge").placeholder = p.bridge_image;
     $("upgImage").placeholder = p.image;
@@ -58,4 +77,17 @@ $("upgRun").addEventListener("click", () =>
 $("upgFinalize").addEventListener("click", () =>
   run("POST", base("/upgrade/finalize"), "Remove the old major's data on every node and rebuild the kept replica? Rollback is no longer possible afterwards."));
 $("upgRollback").addEventListener("click", () =>
-  run("POST", base("/upgrade/rollback"), "Go back to the kept replica on the old major? Everything written since the upgrade is lost."));
+  run("POST", base("/upgrade/rollback"), "Go back to the kept replica on the old major? Everything written since the upgrade is lost.", upgWithout()));
+$("upgContinue").addEventListener("click", () =>
+  run("POST", base("/upgrade/continue"), "Continue from the step that stopped?", upgWithout()));
+$("upgUndo").addEventListener("click", () =>
+  run("POST", base("/upgrade/undo"), "Bring the old version back? The new one never started, so nothing is lost.", upgWithout()));
+$("upgDrop").addEventListener("click", async () => {
+  try {
+    const h = { "X-PGForge-Reason": reason() };
+    if (!window.confirm("Forget this upgrade? PGForge touches no server: do this only after you repaired the cluster by hand.")) return;
+    await api("DELETE", base("/upgrade"), undefined, h);
+    upgMsg("The upgrade was dropped.", "ok");
+    loadUpgrade();
+  } catch (e) { upgMsg(e.message, "err"); }
+});

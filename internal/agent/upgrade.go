@@ -42,9 +42,14 @@ type UpgradeRequest struct {
 	// InitDB are the options the cluster was created with (checksums,
 	// encoding, locale provider), e.g. ["--data-checksums", "--encoding=UTF8"].
 	InitDB []string `json:"initdb,omitempty"`
-	// Rehearsal only: the stanza and an optional backup set.
+	// Rehearsal only: the stanza, an optional backup set, and the image that
+	// runs after the upgrade: the upgraded copy starts with it.
 	Stanza string `json:"stanza,omitempty"`
 	Set    string `json:"set,omitempty"`
+	Target string `json:"target,omitempty"`
+	// Drop lets set-aside delete the old data when the disk has no room to
+	// keep it next to the new copy.
+	Drop bool `json:"drop,omitempty"`
 }
 
 // UpgradeRun is the state of the node's last upgrade step.
@@ -63,6 +68,7 @@ type UpgradeRun struct {
 
 // Data phases on a database node.
 const (
+	PhaseStarted   = "started"   // the container that changes the data was started
 	PhaseUpgraded  = "upgraded"  // pg_upgrade finished; the new major never started
 	PhaseCommitted = "committed" // the new major started; revert is no longer possible
 	PhaseReverted  = "reverted"
@@ -105,6 +111,9 @@ func (q *UpgradeRequest) validate(rehearsal bool) error {
 		if q.Set != "" && !backupLabelRE.MatchString(q.Set) {
 			return fmt.Errorf("invalid backup set label %q", q.Set)
 		}
+		if q.Target != "" && !imageRefRE.MatchString(q.Target) {
+			return fmt.Errorf("invalid image %q", q.Target)
+		}
 	}
 	return nil
 }
@@ -121,9 +130,14 @@ type Upgrade struct {
 const (
 	upgradeStatePath  = "/app/pgforge-agent/data/upgrade-state.json"
 	upgradeRecover    = "pgforge-upgrade-recover"
+	upgradeRestore    = "pgforge-upgrade-restore"
+	upgradeCopy       = "pgforge-upgrade-copy"
 	upgradeContainer  = "pgforge-upgrade"
 	pgDataParentHost  = "/app/postgres/data"
-	upgradeRunTimeout = 24 * time.Hour
+	upgradeScratchDir = "/data/upgrade-rehearsal"
+	// upgradeRunTimeout limits each step: a restore of terabytes over a slow
+	// disk takes days.
+	upgradeRunTimeout = 72 * time.Hour
 )
 
 func (u *Upgrade) load() {
@@ -137,11 +151,58 @@ func (u *Upgrade) load() {
 	}
 	var r UpgradeRun
 	if json.Unmarshal(raw, &r) == nil {
-		u.run = &r
-		if r.Status == PITRRunning {
-			now := time.Now().UTC()
-			r.Status, r.Finished, r.Error = PITRFailed, &now, "the agent restarted during the step"
+		if r.Timings == nil {
+			r.Timings = map[string]string{}
 		}
+		u.run = &r
+	}
+}
+
+// Resume takes up what ran when the agent stopped. The server calls it once
+// at its start. pg_upgrade goes on in its container; a rehearsal ends, and
+// what it left is removed.
+func (u *Upgrade) Resume() {
+	u.mu.Lock()
+	u.load()
+	run := u.run
+	u.mu.Unlock()
+	u.emptyTrash()
+	if run == nil || run.Status != PITRRunning {
+		return
+	}
+	switch {
+	case run.Kind != "data":
+		u.dropRehearsal()
+		u.finish(run, "", errors.New("the agent restarted during the step; start it again"))
+	case run.Phase != PhaseStarted:
+		u.finish(run, "", errors.New("the agent restarted before pg_upgrade began; nothing was changed"))
+	default:
+		go u.data(run, true)
+	}
+}
+
+// trashed names a directory that is being deleted.
+const trashed = "pgdata.trash."
+
+// discard deletes a data directory in the background: terabytes take longer
+// than a call may. It has another name at once, also after a restart.
+func (u *Upgrade) discard(dir string) error {
+	if err := os.Rename(dir, u.B.path(filepath.Join(pgDataParentHost, trashed+strconv.FormatInt(time.Now().UnixNano(), 36)))); err != nil {
+		return err
+	}
+	u.emptyTrash()
+	return nil
+}
+
+func (u *Upgrade) emptyTrash() {
+	l, _ := filepath.Glob(u.B.path(filepath.Join(pgDataParentHost, trashed+"*")))
+	for _, d := range l {
+		go func() {
+			defer working("delete of old data")()
+			if err := os.RemoveAll(d); err != nil && u.B.Log != nil {
+				u.B.Log.Warn("old data was not deleted", "dir", d, "err", err)
+			}
+		}()
 	}
 }
 
@@ -205,9 +266,11 @@ test "$(cat "$D/pgdata/PG_VERSION")" = "$OLD" || { echo "pgdata is not PostgreSQ
 test ! -e "$D/pgdata.pg$OLD" || { echo "$D/pgdata.pg$OLD exists from an earlier attempt"; exit 3; }
 test ! -e "$D/pgdata/global/pg_control.old" || { echo "pgdata was already linked by pg_upgrade"; exit 3; }
 mv "$D/pgdata" "$D/pgdata.pg$OLD"
-rm -rf "$W/pg$NEW"
+# WAL that is there belongs to data that a rollback set aside.
+WALDIR="$W/pg$NEW"
+if [ -e "$WALDIR" ]; then WALDIR="$W/pg$NEW.$(date +%s)"; fi
 echo "== initdb $NEW"
-"$NEWB/initdb" -D "$D/pgdata" --waldir="$W/pg$NEW" -U postgres $INITDB >/dev/null
+"$NEWB/initdb" -D "$D/pgdata" --waldir="$WALDIR" -U postgres $INITDB >/dev/null
 printf 'local all all trust\n' > /tmp/pgu_hba.conf
 cd /tmp
 # The old server reads the cluster's postgresql.conf. That is sized for the
@@ -215,7 +278,8 @@ cd /tmp
 # synchronous replica that does not run now.
 SMALL="-c huge_pages=off -c shared_buffers=256MB"
 OPTS="$SMALL -c hba_file=/tmp/pgu_hba.conf -c ssl=off -c archive_mode=off -c listen_addresses= -c logging_collector=off -c synchronous_standby_names= ${PRELOAD:+-c shared_preload_libraries=$PRELOAD}"
-NOPTS="$SMALL -c hba_file=/tmp/pgu_hba.conf ${PRELOAD:+-c shared_preload_libraries=$PRELOAD}"
+# Logical replication slots move only to a server that could hold them.
+NOPTS="$SMALL -c wal_level=logical -c max_replication_slots=100 -c hba_file=/tmp/pgu_hba.conf ${PRELOAD:+-c shared_preload_libraries=$PRELOAD}"
 # pg_upgrade only names the files that have the reason.
 why() {
   for f in "$D"/pgdata/pg_upgrade_output.d/*/log/pg_upgrade_server.log "$D"/pgdata/pg_upgrade_output.d/*/*.txt; do
@@ -234,6 +298,8 @@ echo "== pg_upgrade took $(( $(date +%s) - start ))s"
 // smokeScript starts the new major on the upgraded copy and checks it.
 const smokeScript = `
 NEWB=/usr/lib/postgresql/$NEW/bin
+SMALL="-c huge_pages=off -c shared_buffers=256MB"
+printf 'local all all trust\n' > /tmp/pgu_hba.conf
 "$NEWB/pg_ctl" -D "$D/pgdata" -w -t 600 -o "$SMALL -c hba_file=/tmp/pgu_hba.conf -c listen_addresses= -c unix_socket_directories=/tmp -c archive_mode=off ${PRELOAD:+-c shared_preload_libraries=$PRELOAD}" start >/dev/null
 q() { "$NEWB/psql" -h /tmp -U postgres -d "$1" -X -A -t -c "$2"; }
 echo "== server: $(q postgres 'SHOW server_version')"
@@ -262,14 +328,28 @@ func (u *Upgrade) StartData(ctx context.Context, q UpgradeRequest, stopped func(
 		return nil, err
 	}
 	started := *run
-	go func() {
-		defer working("pg_upgrade")()
-		t0 := time.Now()
+	go u.data(run, false)
+	return &started, nil
+}
+
+func (u *Upgrade) setPhase(run *UpgradeRun, phase string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	run.Phase = phase
+	u.save()
+}
+
+// data runs pg_upgrade in a container that does not end with the agent; with
+// resume it waits for the one that an earlier agent started.
+func (u *Upgrade) data(run *UpgradeRun, resume bool) {
+	defer working("pg_upgrade")()
+	q := run.Request
+	if !resume {
 		// revertFiles puts pgdata.pg<old> back after a failure: it must be
 		// this run's directory, never one left by a rolled back upgrade.
-		ver, err := os.ReadFile(filepath.Join(u.B.path(pgDataHost), "PG_VERSION"))
-		if err == nil && strings.TrimSpace(string(ver)) != strconv.Itoa(q.OldMajor) {
-			err = fmt.Errorf("pgdata is PostgreSQL %s, not %d", strings.TrimSpace(string(ver)), q.OldMajor)
+		ver, err := u.dataMajor()
+		if err == nil && ver != q.OldMajor {
+			err = fmt.Errorf("pgdata is PostgreSQL %d, not %d", ver, q.OldMajor)
 		}
 		if err == nil {
 			err = u.clearAside(q.OldMajor)
@@ -278,56 +358,81 @@ func (u *Upgrade) StartData(ctx context.Context, q UpgradeRequest, stopped func(
 			u.finish(run, "", err)
 			return
 		}
-		// The script renames pgdata, so uid 999 has to own the directory above
-		// it (Standards creates it as root).
-		_ = os.Chown(u.B.path(pgDataParentHost), 999, 999)
-		args := []string{"run", "--rm", "--name", upgradeContainer, "--network", "none", "--user", "999:999",
-			"-v", u.B.path(pgDataParentHost) + ":/var/lib/postgresql/data", "-v", u.B.path(pgWALHost) + ":/var/lib/postgresql/wal"}
-		args = append(args, q.env("/var/lib/postgresql/data", "/var/lib/postgresql/wal")...)
-		args = append(args, q.Image, "sh", "-ec", upgradeScript)
-		out, err := u.B.X.Exec(context.Background(), "docker", args...)
-		if err != nil {
-			// The whole script is in the command line; keep what it printed.
-			msg := err.Error()
-			if i := strings.LastIndex(msg, ": exit status "); i >= 0 {
-				msg = msg[i+2:]
-			}
-			err = fmt.Errorf("pg_upgrade failed: %s", tail(msg, 2000))
-			out += "\n" + u.revertFiles(q)
+		u.setPhase(run, PhaseStarted)
+	}
+	// The script renames pgdata, so uid 999 has to own the directory above
+	// it (Standards creates it as root).
+	_ = os.Chown(u.B.path(pgDataParentHost), 999, 999)
+	args := []string{"--network", "none", "--user", "999:999",
+		"-v", u.B.path(pgDataParentHost) + ":/var/lib/postgresql/data", "-v", u.B.path(pgWALHost) + ":/var/lib/postgresql/wal"}
+	args = append(args, q.env("/var/lib/postgresql/data", "/var/lib/postgresql/wal")...)
+	args = append(args, q.Image, "sh", "-ec", upgradeScript)
+	ctx, cancel := context.WithTimeout(context.Background(), upgradeRunTimeout)
+	defer cancel()
+	out, err := runDetached(ctx, u.B.X, upgradeContainer, resume, args)
+	phase := PhaseUpgraded
+	if err != nil {
+		// The whole script is in the command line; keep what it printed.
+		msg := err.Error()
+		if i := strings.LastIndex(msg, ": exit status "); i >= 0 {
+			msg = msg[i+2:]
 		}
-		u.mu.Lock()
-		run.Timings["pg_upgrade"] = time.Since(t0).Round(time.Second).String()
-		if err == nil {
-			run.Phase = PhaseUpgraded
+		err = fmt.Errorf("pg_upgrade failed: %s", tail(msg, 2000))
+		back, rerr := u.revertFiles(q)
+		if rerr != nil {
+			phase, back = PhaseStarted, "revert failed: "+rerr.Error()
+		} else {
+			phase = PhaseReverted
 		}
-		u.mu.Unlock()
-		u.finish(run, out, err)
-	}()
-	return &started, nil
+		out += "\n" + back
+	}
+	u.mu.Lock()
+	run.Timings["pg_upgrade"] = time.Since(run.Started).Round(time.Second).String()
+	run.Phase = phase
+	u.mu.Unlock()
+	u.finish(run, out, err)
+}
+
+// dataMajor is the major version of the data directory.
+func (u *Upgrade) dataMajor() (int, error) {
+	raw, err := os.ReadFile(filepath.Join(u.B.path(pgDataHost), "PG_VERSION"))
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(strings.TrimSpace(string(raw)))
 }
 
 // revertFiles puts the old data directory back (only before the new major
-// started; with --link the old cluster is unusable afterwards).
-func (u *Upgrade) revertFiles(q UpgradeRequest) string {
+// started; with --link the old cluster is unusable afterwards). It can run
+// again after an interruption.
+func (u *Upgrade) revertFiles(q UpgradeRequest) (string, error) {
 	old := u.B.path(filepath.Join(pgDataParentHost, "pgdata.pg"+strconv.Itoa(q.OldMajor)))
 	cur := u.B.path(pgDataHost)
 	if _, err := os.Stat(old); err != nil {
-		return "revert: nothing to put back (" + old + " is missing)"
+		if v, verr := u.dataMajor(); verr != nil || v != q.OldMajor {
+			return "", fmt.Errorf("%s is missing, and pgdata is not PostgreSQL %d", old, q.OldMajor)
+		}
+		return "the PostgreSQL " + strconv.Itoa(q.OldMajor) + " data directory is in place", nil
 	}
-	if err := os.RemoveAll(cur); err != nil {
-		return "revert failed: " + err.Error()
-	}
-	_ = os.RemoveAll(u.B.path(filepath.Join(pgWALHost, "pg"+strconv.Itoa(q.NewMajor))))
-	if err := os.Rename(old, cur); err != nil {
-		return "revert failed: " + err.Error()
-	}
-	ctl := filepath.Join(cur, "global", "pg_control")
+	// pg_upgrade gives this file another name before it links the first one.
+	ctl := filepath.Join(old, "global", "pg_control")
 	if _, err := os.Stat(ctl + ".old"); err == nil {
 		if err := os.Rename(ctl+".old", ctl); err != nil {
-			return "revert failed: " + err.Error()
+			return "", err
 		}
 	}
-	return "reverted: the PostgreSQL " + strconv.Itoa(q.OldMajor) + " data directory is back in place"
+	if link, _ := os.Readlink(filepath.Join(cur, "pg_wal")); strings.HasPrefix(link, walMountContainer+"/pg"+strconv.Itoa(q.NewMajor)) {
+		_ = os.RemoveAll(u.B.path(filepath.Join(pgWALHost, filepath.Base(link))))
+	}
+	if _, err := os.Stat(cur); err == nil {
+		if err := u.discard(cur); err != nil {
+			return "", err
+		}
+	}
+	if err := os.Rename(old, cur); err != nil {
+		return "", err
+	}
+	return "reverted: the PostgreSQL " + strconv.Itoa(q.OldMajor) + " data directory is back in place", nil
 }
 
 // Revert undoes a finished data step whose new major never started.
@@ -342,20 +447,27 @@ func (u *Upgrade) Revert(ctx context.Context, stopped func(context.Context) erro
 	if r.Phase == PhaseCommitted {
 		return "", errors.New("the new major has started; its data can no longer be reverted (use the kept replica)")
 	}
-	if r.Phase == PhaseReverted {
+	switch r.Phase {
+	case PhaseReverted:
 		return "already reverted", nil
+	case "":
+		return "pg_upgrade did not begin; nothing was changed", nil
 	}
 	if err := stopped(ctx); err != nil {
 		return "", err
 	}
-	msg := u.revertFiles(r.Request)
-	if strings.HasPrefix(msg, "revert failed") {
-		return "", errors.New(msg)
+	// Two programs on the same files would destroy them.
+	_, _ = u.B.X.Exec(ctx, "docker", "rm", "-f", upgradeContainer)
+	if out, err := u.B.X.Exec(ctx, "docker", "ps", "--filter", "name=^/"+upgradeContainer+"$", "--format", "{{.Names}}"); err != nil {
+		return "", err
+	} else if strings.TrimSpace(out) != "" {
+		return "", errors.New("the container of pg_upgrade still runs on the data; stop it on the server first")
 	}
-	u.mu.Lock()
-	r.Phase = PhaseReverted
-	u.save()
-	u.mu.Unlock()
+	msg, err := u.revertFiles(r.Request)
+	if err != nil {
+		return "", err
+	}
+	u.setPhase(r, PhaseReverted)
 	return msg, nil
 }
 
@@ -364,15 +476,27 @@ func (u *Upgrade) Commit() {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.load()
-	if u.run != nil && u.run.Kind == "data" && u.run.Phase == PhaseUpgraded {
-		u.run.Phase = PhaseCommitted
-		u.save()
+	if u.run == nil || u.run.Kind != "data" || u.run.Phase != PhaseUpgraded {
+		return
+	}
+	u.run.Phase = PhaseCommitted
+	u.save()
+	// pg_upgrade takes most planner statistics along from PostgreSQL 18 on, and none before.
+	// The rest is made in the container, which this call does not wait for.
+	major := u.run.Request.NewMajor
+	args := []string{"exec", "-d", "-u", "postgres", "postgres", bin(major) + "/vacuumdb", "--all", "--analyze-in-stages"}
+	if major >= 18 {
+		args = append(args, "--missing-stats-only")
+	}
+	if _, err := u.B.X.Exec(context.Background(), "docker", args...); err != nil && u.B.Log != nil {
+		u.B.Log.Warn("analyze after the upgrade did not start", "err", err)
 	}
 }
 
 // SetAside moves a stopped replica's data out of the way so Patroni
-// rebuilds it on the new major.
-func (u *Upgrade) SetAside(ctx context.Context, oldMajor int, stopped func(context.Context) error) (string, error) {
+// rebuilds it on the new major. The new copy needs as much room again: with
+// drop the old data is deleted when that is not there.
+func (u *Upgrade) SetAside(ctx context.Context, oldMajor int, drop bool, stopped func(context.Context) error) (string, error) {
 	if oldMajor < 13 || oldMajor > 99 {
 		return "", fmt.Errorf("invalid major %d", oldMajor)
 	}
@@ -380,12 +504,33 @@ func (u *Upgrade) SetAside(ctx context.Context, oldMajor int, stopped func(conte
 		return "", err
 	}
 	cur := u.B.path(pgDataHost)
-	ver, err := os.ReadFile(filepath.Join(cur, "PG_VERSION"))
-	if err != nil {
+	ver, err := u.dataMajor()
+	switch entries, derr := os.ReadDir(cur); {
+	case err == nil:
+	case errors.Is(derr, fs.ErrNotExist) || derr == nil && len(entries) == 0:
+		// An earlier call ended between the two steps below.
+		return "the data directory is empty", u.emptyData()
+	default:
 		return "", fmt.Errorf("no data directory to set aside: %w", err)
 	}
-	if strings.TrimSpace(string(ver)) != strconv.Itoa(oldMajor) {
-		return "already on PostgreSQL " + strings.TrimSpace(string(ver)), nil
+	if ver != oldMajor {
+		return "already on PostgreSQL " + strconv.Itoa(ver), nil
+	}
+	size, err := treeSize(cur)
+	if err != nil {
+		return "", err
+	}
+	if fsu, err := u.B.statfs(u.B.path(pgDataParentHost)); err != nil {
+		return "", fmt.Errorf("could not read the free disk space: %w", err)
+	} else if need := size + size/10; int64(fsu.AvailBytes) < need {
+		if !drop {
+			return "", fmt.Errorf("the disk has no room for a new copy next to the old data: it needs %s and %s is free. The old data may hold rows that exist nowhere else, so PGForge does not delete it: free disk space, or move %s away by hand",
+				sizeText(need), sizeText(int64(fsu.AvailBytes)), cur)
+		}
+		if err := u.discard(cur); err != nil {
+			return "", err
+		}
+		return "the disk has no room for two copies: the PostgreSQL " + strconv.Itoa(oldMajor) + " data is being deleted", u.emptyData()
 	}
 	old := u.B.path(filepath.Join(pgDataParentHost, "pgdata.pg"+strconv.Itoa(oldMajor)))
 	if err := u.clearAside(oldMajor); err != nil {
@@ -394,11 +539,32 @@ func (u *Upgrade) SetAside(ctx context.Context, oldMajor int, stopped func(conte
 	if err := os.Rename(cur, old); err != nil {
 		return "", err
 	}
-	if err := os.Mkdir(cur, 0o700); err != nil {
-		return "", err
+	return "moved the PostgreSQL " + strconv.Itoa(oldMajor) + " data to " + old, u.emptyData()
+}
+
+func (u *Upgrade) emptyData() error {
+	cur := u.B.path(pgDataHost)
+	if err := os.Mkdir(cur, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
 	}
 	_ = os.Chown(cur, 999, 999)
-	return "moved the PostgreSQL " + strconv.Itoa(oldMajor) + " data to " + old, nil
+	return nil
+}
+
+// treeSize is what the files below dir use on the disk.
+func treeSize(dir string) (int64, error) {
+	var n int64
+	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		fi, err := d.Info()
+		if err == nil {
+			n += fi.Size()
+		}
+		return err
+	})
+	return n, err
 }
 
 // clearAside gives a pgdata.pg<major> left by an upgrade that was rolled back
@@ -439,17 +605,17 @@ func (u *Upgrade) Finalize(ctx context.Context, oldMajor, newMajor int) (string,
 	var done []string
 	old := u.B.path(filepath.Join(pgDataParentHost, "pgdata.pg"+strconv.Itoa(oldMajor)))
 	if _, err := os.Stat(old); err == nil {
-		if err := os.RemoveAll(old); err != nil {
+		if err := u.discard(old); err != nil {
 			return "", err
 		}
-		done = append(done, "removed "+old)
+		done = append(done, "deleting "+old)
 	}
 	dated, _ := filepath.Glob(old + ".2*")
 	for _, d := range dated {
-		if err := os.RemoveAll(d); err != nil {
+		if err := u.discard(d); err != nil {
 			return "", err
 		}
-		done = append(done, "removed "+d)
+		done = append(done, "deleting "+d)
 	}
 	// Data a rollback set aside may hold writes that exist nowhere else.
 	if rb, _ := filepath.Glob(u.B.path(filepath.Join(pgDataParentHost, "pgdata.pg"+strconv.Itoa(newMajor)+"*"))); len(rb) > 0 {
@@ -504,9 +670,7 @@ func (u *Upgrade) StartRehearsal(q UpgradeRequest) (*UpgradeRun, error) {
 	started := *run
 	go func() {
 		defer working("rehearsal of a major upgrade")()
-		ctx, cancel := context.WithTimeout(context.Background(), upgradeRunTimeout)
-		defer cancel()
-		ctx, stop := context.WithCancelCause(ctx)
+		ctx, stop := context.WithCancelCause(context.Background())
 		defer stop(nil)
 		go u.B.watchRestoreDisk(ctx, stop)
 		log, summary, err := u.rehearse(ctx, q, j.RepoPath, run)
@@ -521,6 +685,14 @@ func (u *Upgrade) StartRehearsal(q UpgradeRequest) (*UpgradeRun, error) {
 	return &started, nil
 }
 
+// dropRehearsal removes the containers and the copy of a rehearsal.
+func (u *Upgrade) dropRehearsal() {
+	for _, n := range []string{upgradeRestore, upgradeRecover, upgradeCopy} {
+		_, _ = u.B.X.Exec(context.Background(), "docker", "rm", "-f", u.B.own(n))
+	}
+	_ = os.RemoveAll(u.B.path(u.B.dir() + upgradeScratchDir))
+}
+
 func (u *Upgrade) rehearse(ctx context.Context, q UpgradeRequest, repoPath string, run *UpgradeRun) (string, string, error) {
 	var log strings.Builder
 	step := func(format string, a ...any) { fmt.Fprintf(&log, format+"\n", a...) }
@@ -530,14 +702,15 @@ func (u *Upgrade) rehearse(ctx context.Context, q UpgradeRequest, repoPath strin
 		u.mu.Unlock()
 	}
 	x := u.B.X
-	upgradeScratch, upgradeRecover := u.B.dir()+"/data/upgrade-rehearsal", u.B.own(upgradeRecover)
+	upgradeScratch, upgradeRecover := u.B.dir()+upgradeScratchDir, u.B.own(upgradeRecover)
 	dir := u.B.path(upgradeScratch)
-	cleanup := func() {
-		_, _ = x.Exec(context.Background(), "docker", "rm", "-f", upgradeRecover)
-		_ = os.RemoveAll(dir)
+	u.dropRehearsal()
+	defer u.dropRehearsal()
+	run1 := func(name string, args []string) (string, error) {
+		ctx, cancel := context.WithTimeout(ctx, upgradeRunTimeout)
+		defer cancel()
+		return runDetached(ctx, x, u.B.own(name), false, args)
 	}
-	cleanup()
-	defer cleanup()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return log.String(), "", err
 	}
@@ -555,11 +728,11 @@ func (u *Upgrade) rehearse(ctx context.Context, q UpgradeRequest, repoPath strin
 
 	// 1. restore the newest (or the chosen) backup
 	t0 := time.Now()
-	args := append([]string{"run", "--rm", "--network", "none", "--user", "999:999"}, mounts...)
+	args := append([]string{"--network", "none", "--user", "999:999"}, mounts...)
 	args = append(args, q.Image, "pgbackrest", "--stanza="+q.Stanza, "--link-map=pg_wal=/restore/wal", "--log-level-console=warn")
 	args = append(args, PITRTarget{Type: TargetLatest}.restoreArgs(q.Set)...)
 	args = append(args, "restore")
-	out, err := x.Exec(ctx, "docker", args...)
+	out, err := run1(upgradeRestore, args)
 	if err != nil {
 		step("restore: %s", strings.TrimSpace(tail(out, 1500)))
 		return log.String(), "", fmt.Errorf("pgbackrest restore failed: %w", err)
@@ -598,12 +771,23 @@ func (u *Upgrade) rehearse(ctx context.Context, q UpgradeRequest, repoPath strin
 
 	// 3. pg_upgrade --check and pg_upgrade on the copy, then smoke tests
 	t0 = time.Now()
-	args = append([]string{"run", "--rm", "--network", "none", "--user", "999:999", "-v", upgradeScratch + ":/restore"}, q.env("/restore", "/restore/wal")...)
-	args = append(args, q.Image, "sh", "-ec", upgradeScript+smokeScript)
-	out, err = x.Exec(ctx, "docker", args...)
-	step("%s", strings.TrimSpace(tail(out, 6000)))
-	if err != nil {
-		return log.String(), "", fmt.Errorf("pg_upgrade on the copy failed: %w", err)
+	target := q.Target
+	if target == "" {
+		target = q.Image
+	}
+	common := append([]string{"--network", "none", "--user", "999:999", "-v", upgradeScratch + ":/restore"}, q.env("/restore", "/restore/wal")...)
+	out = ""
+	for _, st := range []struct{ image, script, what string }{
+		{q.Image, upgradeScript, "pg_upgrade on the copy failed"},
+		// The image that runs afterwards: here is the last chance to see that it cannot.
+		{target, smokeScript, "the upgraded copy does not work with " + target},
+	} {
+		o, err := run1(upgradeCopy, append(append([]string(nil), common...), st.image, "sh", "-ec", st.script))
+		step("%s", strings.TrimSpace(tail(o, 6000)))
+		if err != nil {
+			return log.String(), "", fmt.Errorf("%s: %w", st.what, err)
+		}
+		out += o + "\n"
 	}
 	timing("pg_upgrade", t0)
 	var summary []string

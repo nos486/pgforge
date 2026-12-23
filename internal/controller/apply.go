@@ -334,6 +334,9 @@ type jobStart struct {
 
 func (s *Server) launch(ctx context.Context, j jobStart) (*Job, error) {
 	slots, kind, name, version, reason, run := j.slots, j.kind, j.cluster, j.version, j.reason, j.run
+	if err := s.notDuringUpgrade(ctx, kind, name); err != nil {
+		return nil, err
+	}
 	s.jobs.mu.Lock()
 	if s.jobs.byID == nil {
 		s.jobs.byID, s.jobs.active = map[string]*Job{}, map[string]string{}

@@ -49,7 +49,7 @@ func TestUpgradeAfterRollback(t *testing.T) {
 
 	// A replica sets its data aside next to an older copy.
 	put(aside, "17", "stale2")
-	if _, err := u.SetAside(ctx, 17, stopped); err != nil || mark(aside) != "live" {
+	if _, err := u.SetAside(ctx, 17, false, stopped); err != nil || mark(aside) != "live" {
 		t.Fatalf("set aside: %v %q", err, mark(aside))
 	}
 
