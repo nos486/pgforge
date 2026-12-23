@@ -1,0 +1,254 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nos486/pgforge/internal/orchestrator"
+	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgforge/internal/store"
+)
+
+const promoteBody = `{"confirm":"dr","fence_primary":true,"accept_rpo_bytes":16777216,"clients_redirect_planned":true}`
+
+// drBreak is a drNode with a hook that runs before a step.
+type drBreak struct {
+	drNode
+	hook func(step, node string) error
+}
+
+func (n drBreak) StopForRebuild(ctx context.Context) error {
+	if err := n.hook("stop", n.name); err != nil {
+		return err
+	}
+	return n.drNode.StopForRebuild(ctx)
+}
+
+func (n drBreak) ComposeUp(ctx context.Context, project string, recreate bool) error {
+	if err := n.hook("up", n.name); err != nil {
+		return err
+	}
+	return n.drNode.ComposeUp(ctx, project, recreate)
+}
+
+type drCalls struct {
+	t    *testing.T
+	s    *Server
+	w    *drWorld
+	base string
+	hook func(step, node string) error
+}
+
+func newDRCalls(t *testing.T) *drCalls {
+	s, w, ts := drServer(t)
+	c := &drCalls{t: t, s: s, w: w, base: ts.URL}
+	orig := s.Connect
+	s.Connect = func(x *spec.Cluster) (*orchestrator.Conn, error) {
+		conn, err := orig(x)
+		if err != nil {
+			return nil, err
+		}
+		for name, n := range conn.Nodes {
+			conn.Nodes[name] = drBreak{n.(drNode), func(step, node string) error {
+				if c.hook == nil {
+					return nil
+				}
+				return c.hook(step, node)
+			}}
+		}
+		return conn, nil
+	}
+	now := time.Now().Add(-time.Hour)
+	for _, n := range []string{"main", "dr"} {
+		_, _, v, err := s.storedCluster(context.Background(), n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Store.AddApply(context.Background(), store.Apply{Job: "first-" + n, Cluster: n, Version: v, Kind: "apply", Actor: "t", Started: now, Finished: now, OK: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return c
+}
+
+// post returns the refusal, or the job's error.
+func (c *drCalls) post(path, body string) (code int, msg string) {
+	c.t.Helper()
+	resp, out := req(c.t, "POST", c.base+"/api/v1/clusters/"+path, []byte(body), map[string]string{"X-PGForge-Reason": "t"})
+	if resp.StatusCode != 202 {
+		return resp.StatusCode, stringify(out)
+	}
+	if e := waitJob(c.t, c.base, out["job"].(string))["error"]; e != nil {
+		msg = e.(string)
+	}
+	return 202, msg
+}
+
+func (c *drCalls) marked(name string) bool {
+	c.t.Helper()
+	x, err := c.s.supersededBy(context.Background(), name)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return x != nil
+}
+
+// applied checks that the newest version counts as applied.
+func (c *drCalls) applied(name string) {
+	c.t.Helper()
+	_, _, v, _ := c.s.storedCluster(context.Background(), name)
+	if a, err := c.s.appliedVersion(context.Background(), name); err != nil || a != v {
+		c.t.Errorf("%s: version %d is stored, %d counts as applied (%v)", name, v, a, err)
+	}
+}
+
+func (c *drCalls) set(f func()) {
+	c.w.mu.Lock()
+	defer c.w.mu.Unlock()
+	f()
+}
+
+func (c *drCalls) calls() string {
+	c.w.mu.Lock()
+	defer c.w.mu.Unlock()
+	return strings.Join(c.w.calls, ", ")
+}
+
+func TestFailbackGoesOn(t *testing.T) {
+	limit := drStartLimit
+	drStartLimit = 50 * time.Millisecond
+	defer func() { drStartLimit = limit }()
+	const back = `{"confirm":"main","primary":"dr"}`
+	broken := func(t *testing.T) *drCalls {
+		c := newDRCalls(t)
+		if code, e := c.post("dr/dr/promote", promoteBody); code != 202 || e != "" {
+			t.Fatal(code, e)
+		}
+		// The new primary site goes away while the old one stops.
+		c.hook = func(step, node string) error {
+			if step == "stop" {
+				c.set(func() { c.w.sites["10.30."].down = true })
+			}
+			return nil
+		}
+		if code, e := c.post("main/dr/failback", back); code != 202 || !strings.Contains(e, "nothing to copy") {
+			t.Fatal(code, e)
+		}
+		c.applied("main") // its role has changed, whatever became of the job
+		c.hook = nil
+		c.set(func() { c.w.sites["10.30."].down, c.w.calls = false, nil })
+		if !c.marked("main") {
+			t.Fatal("the old primary could start")
+		}
+		if code, e := c.post("main/apply", `{}`); code != 409 || !strings.Contains(e, "Run Failback again") {
+			t.Error(code, e)
+		}
+		if code, e := c.post("main/dr/drop-copy", `{"confirm":"main","server":"pg-node1","copy":"pgdata.dr-rebuild-20260101T000000"}`); code != 202 || e != "" {
+			t.Error(code, e)
+		}
+		if code, e := c.post("main/dr/failback", `{"confirm":"main","primary":"third"}`); code != 400 {
+			t.Error(code, e)
+		}
+		return c
+	}
+
+	t.Run("nothing was copied", func(t *testing.T) {
+		c := broken(t)
+		if code, e := c.post("main/dr/failback", back); code != 202 || e != "" {
+			t.Fatal(code, e)
+		}
+		if c.marked("main") || !strings.Contains(c.calls(), "set-aside pg-node1") {
+			t.Error(c.calls())
+		}
+		if code, e := c.post("main/dr/failback", back); code != 400 || !strings.Contains(e, "use Rebuild") {
+			t.Error(code, e)
+		}
+	})
+	t.Run("it follows already", func(t *testing.T) {
+		c := broken(t)
+		c.set(func() {
+			st := c.w.sites["10.10."]
+			st.leader, st.role, st.down = "pg-node1", "standby_leader", false
+		})
+		if code, e := c.post("main/dr/rebuild", `{"confirm":"main"}`); code != 409 || !strings.Contains(e, "Run Failback again") {
+			t.Error(code, e)
+		}
+		c.set(func() { c.w.calls = nil })
+		if code, e := c.post("main/dr/failback", back); code != 202 || e != "" {
+			t.Fatal(code, e)
+		}
+		if got := c.calls(); c.marked("main") || strings.Contains(got, "stop") || strings.Contains(got, "set-aside") {
+			t.Error(got)
+		}
+	})
+	t.Run("a replica fails", func(t *testing.T) {
+		c := broken(t)
+		c.hook = func(step, node string) error {
+			if step == "up" && node == "pg-node2" {
+				return errors.New("no space left on device")
+			}
+			return nil
+		}
+		if code, e := c.post("main/dr/failback", back); code != 202 || !strings.Contains(e, "no space left") {
+			t.Fatal(code, e)
+		}
+		if c.marked("main") {
+			t.Error("a DR site that follows is still marked as replaced")
+		}
+	})
+}
+
+func TestPromoteThatFailsTakesTheMarkBack(t *testing.T) {
+	c := newDRCalls(t)
+	c.w.sites["10.30."].stuck = true
+	if code, e := c.post("dr/dr/promote", promoteBody); code != 202 || e == "" {
+		t.Fatal(code, e)
+	}
+	if c.marked("main") {
+		t.Error("main is marked as replaced by a site that is still its DR site")
+	}
+
+	// The mark stays when nobody knows; then the only primary is not stopped.
+	ctx := context.Background()
+	if err := c.s.putSuperseded(ctx, "main", &superseded{By: "dr", At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	c.set(func() { c.w.sites["10.10."].down, c.w.calls = false, nil })
+	c.s.watchSuperseded(ctx)
+	if x, _ := c.s.supersededBy(ctx, "main"); x == nil || !x.Running || !x.Alone {
+		t.Errorf("%+v", x)
+	}
+	var b strings.Builder
+	c.s.supersededMetrics(ctx, &b)
+	if !strings.Contains(b.String(), `{cluster="main"} 0`) {
+		t.Error(b.String())
+	}
+	if code, e := c.post("main/dr/replaced", `{"action":"stop","confirm":"main"}`); code != 409 || !strings.Contains(e, "would leave none") {
+		t.Error(code, e)
+	}
+	if got := c.calls(); got != "" {
+		t.Error(got)
+	}
+}
+
+func TestSwitchoverGivesUpALostPrimarySite(t *testing.T) {
+	limit := drGoneLimit
+	drGoneLimit = 50 * time.Millisecond
+	defer func() { drGoneLimit = limit }()
+	c := newDRCalls(t)
+	d, err := c.s.siteContext(context.Background(), "main", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.set(func() { c.w.sites["10.10."].down = true })
+	t0 := time.Now()
+	if _, err := c.s.waitOwnRole(context.Background(), d, "standby_leader"); err == nil || !strings.Contains(err.Error(), "no database server of main") {
+		t.Error(err)
+	}
+	if time.Since(t0) > 5*time.Second {
+		t.Error("it waited for the demotion")
+	}
+}

@@ -78,7 +78,7 @@ All of them are under **DR site** in the panel and need `config.apply` and a sec
 | Operation | Where | What happens |
 | --- | --- | --- |
 | Promote | DR site | Checklist: the primary site is dead, fenced, or to be fenced now (`fence_primary` stops PostgreSQL on its servers, replicas first); the shown lag is accepted as the real RPO; clients will be redirected. Refused while the primary still runs a primary and is not fenced. Then `standby_cluster` is removed from the DCS, the time to a running leader is the RTO, the site is stored as a primary site with the slot for the old one, its files are rewritten, its stanza created and a backup started. |
-| Failback | old primary site | After a promotion: the old site is stored as a standby of the new primary site, PostgreSQL stops, and it is copied again. See [Terabytes](#terabytes) for how. A site that follows the new one already, for example after a role change by hand, keeps its data and is only stored as the DR site. |
+| Failback | old primary site | After a promotion: the old site is stored as a standby of the new primary site, PostgreSQL stops, and it is copied again. See [Terabytes](#terabytes) for how. A site that follows the new one already, for example after a role change by hand, keeps its data and is only stored as the DR site. A failback that did not end goes on when you run it again; a copy that still runs is not started again. |
 | Planned switchover | DR site | Both sites healthy and the DR site streaming within 16MB: the primary site is demoted to a standby cluster of the DR site (writes stop), the DR site must receive its last WAL (otherwise the primary site is promoted again and nothing changes), then the DR site is promoted and the old site follows it. No data is lost. Use it after a failback to move the primary home. |
 | Rebuild | DR site | Re-clone a DR site (its slot was invalidated and it has no archive, or its data is damaged). |
 
@@ -105,7 +105,8 @@ The old data of a server that is cloned is set aside as `/app/postgres/data/pgda
 needs the disk space of a second copy. PGForge refuses when it does not fit, and can delete the old data
 instead. **Show disk space and old copies** lists the copies, each with a button to delete it: nothing
 else removes them. A clone may take up to 7 days. Meanwhile the primary site works as usual, except
-for an in-place restore, a major upgrade and another role change.
+for a major upgrade and another role change. An in-place restore is possible, because it cannot wait;
+rebuild the DR site after it.
 
 A new primary site starts with an incremental backup, which is a full one if its repository is empty.
 A drill takes a backup only at its end. The site can be restored to times after that backup ends.
@@ -132,7 +133,7 @@ change is written down before its first step, and PGForge ends it by itself: for
 is already promoted, back to the old primary site when it is not. Until then other operations on both
 sites are refused, and the DR site page has **End the role change now**. When it does not get on,
 [DrRoleChangeUnfinished](runbooks/DrRoleChangeUnfinished.md) fires. If the old primary site is lost
-in the middle, use Promote.
+in the middle, use Promote: the switchover gives up when no server there answers for 90 seconds.
 
 ### When the old site comes back
 
@@ -140,7 +141,8 @@ A site that does not answer is often only cut off, and still takes writes from a
 network. A promotion therefore marks the old site as replaced. When it answers and runs a primary, and
 the new site has one too, PGForge stops PostgreSQL there. Until then the alert
 [DrTwoPrimaries](runbooks/DrTwoPrimaries.md) fires. Apply and other operations on the old site are
-refused, because they could start it again. Then:
+refused, because they could start it again. A promotion that fails while the DR site keeps its role
+takes the mark away again. When the old site has the only primary, PGForge does not stop it. Then:
 
 - **Failback** makes it the DR site. It may run while the old primary still runs.
 - **Release this site** ends all this: both sites run on their own.

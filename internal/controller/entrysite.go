@@ -353,6 +353,7 @@ func (s *Server) followEntry(ctx context.Context, name string, emit func(orchest
 			return err
 		}
 		noteStored(ctx, name, version, v)
+		s.roleStored(ctx, name, version, v) // entryLeft has the servers that lack it
 		if applied == version {
 			applied = v
 		}

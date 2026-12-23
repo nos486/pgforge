@@ -203,6 +203,25 @@ func TestSharedAddressFollowsDR(t *testing.T) {
 	if got := strings.Join(w.ops, ", "); got != "main: "+spec.EntryRole("maindr")+", second: "+spec.EntryRole("second") {
 		t.Error(got)
 	}
+	// An Apply of the DR site does not need the primary site; that one's own
+	// Apply makes the role as well.
+	reach := s.Connect
+	s.Connect = func(c *spec.Cluster) (*orchestrator.Conn, error) {
+		if c.Name == "main" {
+			return nil, errors.New("i/o timeout")
+		}
+		return reach(c)
+	}
+	if err := s.syncEntry(ctx, load("maindr"), func(orchestrator.Event) {}); err != nil {
+		t.Error(err)
+	}
+	s.Connect, w.ops = reach, nil
+	if err := s.syncEntry(ctx, load("main"), func(orchestrator.Event) {}); err != nil {
+		t.Error(err)
+	}
+	if got := strings.Join(w.ops, ", "); !strings.Contains(got, "main: "+spec.EntryRole("maindr")) {
+		t.Error(got)
+	}
 	applied("main", "maindr")
 	follow()
 	if len(w.runs) != 0 {
