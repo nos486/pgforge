@@ -155,6 +155,15 @@ func (n pitrNode) PITRSideStatus(context.Context) (*agent.PITRRun, error) {
 
 func (n pitrNode) PITRSideDrop(context.Context) error { n.w.log("drop side"); return nil }
 
+func (n pitrNode) PITRReady(context.Context) error {
+	n.w.mu.Lock()
+	defer n.w.mu.Unlock()
+	if n.w.fail == "ready "+n.name {
+		return errors.New("the container x still works on the data directory")
+	}
+	return nil
+}
+
 func (n pitrNode) PITRStopPostgres(context.Context) error {
 	n.w.log("stop " + n.name)
 	n.w.mu.Lock()
@@ -491,6 +500,11 @@ func TestPITROneOperator(t *testing.T) {
 	if st, _ := s.inPlaceState(context.Background(), "main"); st != nil {
 		t.Fatalf("%+v", st)
 	}
+	w.fail = "ready pg-node1"
+	if msg := ask(`,"no_undo":true`); !strings.Contains(msg, "still works on the data") || strings.Contains(strings.Join(w.calls, ","), "stop") {
+		t.Fatal(msg, w.calls)
+	}
+	w.fail = ""
 	if msg := ask(`,"no_undo":true`); msg != "" {
 		t.Fatal(msg)
 	}

@@ -172,14 +172,28 @@ func (p *PITR) progress(run *PITRRun, files, recovery string) string {
 }
 
 // dataUsers are the running containers that have the data directory mounted,
-// apart from the permanent pgBackRest server: it only answers the repository
-// server and changes nothing by itself.
+// apart from the permanent ones: PostgreSQL, which is stopped before, and the
+// pgBackRest server, which only answers the repository server and changes
+// nothing by itself.
 func (p *PITR) dataUsers(ctx context.Context) ([]string, error) {
 	out, err := p.B.X.Exec(ctx, "docker", "ps", "--filter", "volume="+pgDataHost, "--format", "{{.Names}}")
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(strings.Fields(out), func(name string) bool { return name == "pgbackrest-server" }), nil
+	return slices.DeleteFunc(strings.Fields(out), func(name string) bool { return name == "pgbackrest-server" || name == pgContainer }), nil
+}
+
+// Ready reports what else than PostgreSQL works on the data directory. The
+// controller asks before it stops the servers for an in-place restore.
+func (p *PITR) Ready(ctx context.Context) error {
+	users, err := p.dataUsers(ctx)
+	if err != nil {
+		return err
+	}
+	if len(users) > 0 {
+		return fmt.Errorf("the container %s still works on the data directory: an earlier restore may still run. Wait until it ends, or stop it on the server with docker stop", strings.Join(users, ", "))
+	}
+	return nil
 }
 
 // freeData makes sure that nothing uses the data directory and removes the
@@ -188,12 +202,8 @@ func (p *PITR) freeData(ctx context.Context) error {
 	if err := p.postgresDown(ctx); err != nil {
 		return err
 	}
-	users, err := p.dataUsers(ctx)
-	if err != nil {
+	if err := p.Ready(ctx); err != nil {
 		return err
-	}
-	if len(users) > 0 {
-		return fmt.Errorf("the container %s still works on the data directory: an earlier restore may still run. Wait until it ends, or stop it on the server with docker stop", strings.Join(users, ", "))
 	}
 	if err := os.Remove(p.B.path(filepath.Join(pgDataHost, "postmaster.pid"))); err != nil && !os.IsNotExist(err) {
 		return err
