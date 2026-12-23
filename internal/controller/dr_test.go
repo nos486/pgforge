@@ -623,7 +623,9 @@ func TestRebuildNeedsItsSource(t *testing.T) {
 	if resp.StatusCode != 202 {
 		t.Fatalf("%d %v", resp.StatusCode, out)
 	}
-	waitJob(t, ts.URL, out["job"].(string))
+	if j := waitJob(t, ts.URL, out["job"].(string)); j["error"] != nil || !strings.Contains(stringify(j), "Apply dr: only the database and backup servers have version") {
+		t.Fatalf("%v", j)
+	}
 	if !slices.ContainsFunc(w.calls, func(c string) bool { return strings.HasPrefix(c, "discard ") }) {
 		t.Fatalf("%v", w.calls)
 	}

@@ -689,6 +689,10 @@ func (s *Server) drRebuild(w http.ResponseWriter, r *http.Request) {
 				return leader, err
 			}
 			s.addDREvent(context.Background(), sc.c.Name, who, DREvent{Kind: "rebuild", At: time.Now().UTC().Format(time.RFC3339), Actor: who, Reason: reason, To: sc.c.DR.StandbyOf.Cluster})
+			// The applied version decides what a password change writes here.
+			if v, err := s.appliedVersion(ctx, sc.c.Name); err == nil && v != sc.version {
+				ev("next", "", orchestrator.OK, "Apply %s: only the database and backup servers have version %d now", sc.c.Name, sc.version)
+			}
 		}
 		return leader, err
 	})
