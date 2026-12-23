@@ -476,3 +476,27 @@ func TestProposeTimezone(t *testing.T) {
 		t.Fatalf("an unknown time zone: %v", err)
 	}
 }
+
+// The proposal says where the backups go and how much room is there: the
+// place is chosen by memory size, so the disk has to be shown (final review, D4).
+func TestProposeSaysTheDiskRoom(t *testing.T) {
+	servers := setupServers(6)
+	for i := range servers {
+		servers[i].DiskFreeGB = 100 + 50*i
+	}
+	p, err := Propose(SetupRequest{Name: "c1", Servers: servers, VIP: "10.10.0.100"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	notes := strings.Join(p.Notes, "\n")
+	repo := p.Spec.With(spec.RoleRepo)
+	if len(repo) != 1 || !strings.Contains(notes, repo[0].Name+" keeps the backups and has ") || !strings.Contains(notes, "the limit for the database") {
+		t.Fatalf("notes:\n%s", notes)
+	}
+	if got := dfFreeGB("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 515928320 20971520 494956800 5% /\n"); got != 472 {
+		t.Fatalf("df: %d GB", got)
+	}
+	if dfFreeGB("") != 0 || dfFreeGB("df: no such file") != 0 {
+		t.Fatal("df output without numbers")
+	}
+}
