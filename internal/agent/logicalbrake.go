@@ -132,6 +132,7 @@ func (o *op) brake(ctx context.Context, b *LogicalBrake) (stop func(), err error
 		return nil, fmt.Errorf("the WAL that waits on the primary cannot be read: %w", err)
 	}
 	o.syncReplica = w.SyncReplica
+	o.drain = make(chan chan struct{})
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -168,12 +169,21 @@ func (o *op) brake(ctx context.Context, b *LogicalBrake) (stop func(), err error
 		}()
 		var total time.Duration
 		slice := brakeSlice
+		var drained chan struct{} // a chunk waits to be compressed
 		for {
 			w, err := b.wal(ctx, db)
 			why := ""
 			if err == nil { // the restore itself tells when the server is down
 				if why = w.why(b.queueMax()); why == "" && w.Sync > brakeSync {
 					why = fmt.Sprintf("the synchronous replica is %d MB behind, and every commit on this cluster waits for it", w.Sync>>20)
+				}
+			}
+			if drained != nil {
+				if err != nil || !w.SyncReplica || w.Sync <= convertSyncLag {
+					close(drained)
+					drained = nil
+				} else if why == "" {
+					why = fmt.Sprintf("the synchronous replica is %d MB behind; the next chunk is compressed when it has caught up", w.Sync>>20)
 				}
 			}
 			if ctx.Err() == nil && err == nil {
@@ -188,7 +198,7 @@ func (o *op) brake(ctx context.Context, b *LogicalBrake) (stop func(), err error
 			}
 			next := brakeEvery
 			if err == nil && w.SyncReplica {
-				if held {
+				if held || drained != nil {
 					slice = brakeSlice
 				} else {
 					slice = min(2*slice, brakeSliceMax)
@@ -204,6 +214,7 @@ func (o *op) brake(ctx context.Context, b *LogicalBrake) (stop func(), err error
 					o.logf("waited %s for the backup repository or a replica", total.Round(time.Minute))
 				}
 				return
+			case drained = <-o.drain: // one at a time (compressTurn)
 			case <-time.After(next):
 			}
 		}
@@ -221,6 +232,30 @@ func (o *op) indexWorkers(workers int) int {
 		return 1
 	}
 	return workers
+}
+
+// compressTurn waits until a chunk may be compressed: nothing can hold back
+// its WAL once it is on its way, so the synchronous replica catches up first,
+// and one chunk goes at a time.
+func (o *op) compressTurn(ctx context.Context) (done func(), err error) {
+	if !o.syncReplica {
+		return func() {}, ctx.Err()
+	}
+	o.chunk.Lock()
+	ch := make(chan struct{})
+	select {
+	case o.drain <- ch:
+		select {
+		case <-ch:
+		case <-ctx.Done():
+		}
+	case <-ctx.Done():
+	}
+	if err := ctx.Err(); err != nil {
+		o.chunk.Unlock()
+		return nil, err
+	}
+	return o.chunk.Unlock, nil
 }
 
 func (o *op) setWaiting(why string) {

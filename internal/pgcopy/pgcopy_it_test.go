@@ -132,7 +132,9 @@ SELECT public.add_retention_policy('public.metrics', interval '10 years');`)
 				t.Fatal(err)
 			}
 			if p.Compressed {
-				must(t, dst, p.CompressRangeSQL("public", into)+";")
+				if err := dst.CompressRange(ctx, "public", into, p, func(context.Context) (func(), error) { return func() {}, nil }); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
 		back := *x

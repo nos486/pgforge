@@ -233,6 +233,21 @@ func (o *Ops) migrationPause(ctx context.Context) string {
 	return w.why(archiveQueueMax(conf))
 }
 
+// syncLag is how much WAL the synchronous replica lacks, and whether there is
+// one. An error counts as none: the copy itself tells when the server is down.
+func (o *Ops) syncLag(ctx context.Context) (int64, bool) {
+	out, err := o.psql(ctx, "postgres", "SELECT "+syncLagSQL+", EXISTS (SELECT 1 FROM pg_stat_replication WHERE sync_state IN ('sync', 'quorum'))")
+	if err != nil {
+		return 0, false
+	}
+	var lag int64
+	var sync string
+	if _, err := fmt.Sscanf(strings.ReplaceAll(strings.TrimSpace(out), "|", " "), "%d %s", &lag, &sync); err != nil {
+		return 0, false
+	}
+	return lag, sync == "t"
+}
+
 // MigrationCopyStart starts a copy, or continues the one in the database.
 func (o *Ops) MigrationCopyStart(r MigrationCopyRequest) error {
 	if err := r.Validate(); err != nil {
@@ -251,7 +266,7 @@ func (o *Ops) MigrationCopyStart(r MigrationCopyRequest) error {
 		Src:      pgcopy.DB{Tool: sourceTool(r.Source), Name: r.Source.Database},
 		Dst:      pgcopy.DB{Tool: targetTool, Name: r.Database},
 		Admin:    pgcopy.DB{Tool: targetTool, Name: "postgres"},
-		SourceID: r.Source.ID(), SubConn: r.Source.conninfo() + " password=" + conninfoValue(r.Source.Password) + migrationPatience, Opt: r.Options, Pause: o.migrationPause,
+		SourceID: r.Source.ID(), SubConn: r.Source.conninfo() + " password=" + conninfoValue(r.Source.Password) + migrationPatience, Opt: r.Options, Pause: o.migrationPause, SyncLag: o.syncLag,
 	}
 	e.Init()
 	ctx, cancel := context.WithCancel(context.Background())
