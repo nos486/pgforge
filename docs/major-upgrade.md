@@ -59,7 +59,10 @@ The state line names the step, and the message says what the servers do now.
 - While the servers are stopped for the upgrade, PGForge refuses other operations on the cluster. A
   change of the etcd members and the switch to a DR site stay open.
 - **A server is dead:** write its name in "Go on without" and continue, or roll back without it.
-  Replace it from the Servers page when it is back.
+  Replace it from the Servers page when it is back. A rollback notices such a server within about half
+  a minute, before it stops anything, and says whether you may leave it out. PGForge then waits some
+  20 seconds after the other servers have stopped, to be sure that no primary runs there. If its Patroni
+  answers or it holds the leader key, the rollback stops: turn the server off or start its agent.
 - **Finalize has started:** there is no way back any more, also when it stopped with an error. Continue.
 - **The kept replica is behind:** look at the replication, or choose another kept replica. With `none`
   the upgrade goes without a way back; then only a restore of the backup leads back.
