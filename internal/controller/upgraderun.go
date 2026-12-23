@@ -688,6 +688,10 @@ func (x *upgradeRunner) appliedBack(ctx context.Context) {
 }
 
 func (x *upgradeRunner) lead(ctx context.Context, node string) error {
+	// The check before the upgrade did it; since then the servers may have restarted.
+	if err := x.ex.ReserveHostMemory(ctx); err != nil {
+		x.ev("start", node, orchestrator.Skipped, "%v", err)
+	}
 	if err := x.patiently(ctx, func() error { return x.node(node).ComposeUp(ctx, "postgres", false) }); err != nil {
 		return x.fail("start", node, err)
 	}
