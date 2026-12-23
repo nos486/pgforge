@@ -71,12 +71,19 @@ func tokenSHA(tok string) string {
 	return hex.EncodeToString(h[:])
 }
 
+// registryRecheck is how old the list of servers may be for an address that is
+// not in it.
+var registryRecheck = time.Second
+
 // nodeOf maps a source IP to a server of a stored cluster.
 func (s *Server) nodeOf(ctx context.Context, ip string) (string, bool) {
 	rs := &s.registry
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
-	if rs.nodes == nil || time.Since(rs.nodesAt) > time.Minute {
+	// A server that joined a moment ago is not in the list yet, and its first
+	// pull must not fail.
+	_, known := rs.nodes[ip]
+	if age := time.Since(rs.nodesAt); rs.nodes == nil || age > time.Minute || !known && age > registryRecheck {
 		rs.nodes = map[string]string{}
 		rows, _ := s.Store.ListClusters(ctx)
 		for _, row := range rows {
