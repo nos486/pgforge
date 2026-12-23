@@ -672,7 +672,7 @@ func (u *Upgrade) StartRehearsal(q UpgradeRequest) (*UpgradeRun, error) {
 		defer working("rehearsal of a major upgrade")()
 		ctx, stop := context.WithCancelCause(context.Background())
 		defer stop(nil)
-		go u.B.watchRestoreDisk(ctx, stop)
+		go u.B.watchRestoreDisk(ctx, stop, time.NewTicker(restoreTestWatch))
 		log, summary, err := u.rehearse(ctx, q, j.RepoPath, run)
 		if cause := context.Cause(ctx); err != nil && cause != nil {
 			err = cause

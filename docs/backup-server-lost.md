@@ -13,6 +13,11 @@ Nothing has to be done for these; PGForge does them by itself:
 - **Backups**: 30 minutes after the server stopped answering, the controller starts the scheduled
   full, diff and incr backups from the primary to repo2. They read from the primary. Nothing in
   repo2 expires meanwhile. This needs the controller; the agents alone do not do it.
+- **Never two at once**: whoever writes a backup into repo2 marks that there
+  (`pgforge-writer/<stanza>.json` under the repository's path) and renews the mark. While the mark is
+  fresh, the other server's backup ends with "another server is writing a backup into repo2" and is
+  tried again later. After a server died during a backup, its unfinished backup is taken over once
+  nothing arrived in it for an hour.
 - **The Backups page** shows what repo2 holds. The buttons Full, Diff and Incr back up to repo2.
 
 To restore, open the restore wizard, choose **repo2** as the repository, and restore **in place**. A
@@ -29,7 +34,8 @@ wait long. Do not delete or rebuild database servers: they hold the only copy.
 
 ## The server comes back
 
-Start it. Its agent makes up for the missed backup, and WAL that waited arrives. When WAL was
+Start it. Its agent makes up for the missed backup (for repo2 after a backup that the primary still
+writes), and WAL that waited arrives. When WAL was
 dropped, the Backups page says what is missing on repo1, and the next backup closes it.
 
 ## The server does not come back

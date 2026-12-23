@@ -27,6 +27,8 @@ type directAgent interface {
 	DirectInfo(ctx context.Context) (json.RawMessage, error)
 	DirectCheck(ctx context.Context, t agent.PITRTarget) (*agent.PITRCheck, error)
 	DirectRun(ctx context.Context, kind string) (*agent.BackupRun, error)
+	DirectWriter(ctx context.Context) (*agent.Repo2Writer, error)
+	DirectRepo1(ctx context.Context) error
 }
 
 const (
@@ -42,6 +44,17 @@ const (
 )
 
 var errOldDirect = errors.New("update the agents of the database servers to use the second repository without the backup server")
+
+// repo1AgentWait is how long an in-place restore waits for the backup server's
+// agent while its repository answers.
+const repo1AgentWait = 15 * time.Minute
+
+// repo1Read reports whether a database server reads the first repository.
+func repo1Read(ctx context.Context, ag directAgent) bool {
+	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	return ag.DirectRepo1(cctx) == nil
+}
 
 // backupRunner is the part of a node that takes backups.
 type backupRunner interface {
@@ -121,14 +134,28 @@ func (pc *pitrCtx) check(ctx context.Context, t agent.PITRTarget) (*agent.PITRCh
 
 // backups is who takes the backups of the restored data: the backup server, or
 // the restored node itself when that is down. repo limits them (0: all).
-func (x *inPlaceJob) backups(ctx context.Context) (name string, n backupRunner, repo int) {
+// The backup for the replicas must be in the repository they read: pgBackRest takes
+// repo1 as long as it answers, also when only the agent there is silent.
+func (x *inPlaceJob) backups(ctx context.Context, replicas bool) (name string, n backupRunner, repo int) {
 	host := x.pc.conn.Nodes[x.pc.repo.Name]
 	if !x.pc.c.Backup.Repo2.Enabled() {
 		return x.pc.repo.Name, host, 0
 	}
-	for range 3 {
+	ag, direct := x.pc.conn.Nodes[x.run.Node].(directAgent)
+	told, begin := false, time.Now()
+	for i := 0; ; i++ {
 		if repoAnswers(ctx, host) {
 			return x.pc.repo.Name, host, 0
+		}
+		if i >= 2 && (!replicas || !direct || !repo1Read(ctx, ag)) {
+			break
+		}
+		if time.Since(begin) > repo1AgentWait {
+			return x.pc.repo.Name, host, 0 // the backup there says what is wrong
+		}
+		if i >= 2 && !told {
+			told = true
+			x.ev("backup", x.pc.repo.Name, orchestrator.Started, "the agent of the backup server does not answer, but its repository does, and the replicas read from there: waiting for the agent")
 		}
 		select {
 		case <-ctx.Done():
@@ -136,7 +163,7 @@ func (x *inPlaceJob) backups(ctx context.Context) (name string, n backupRunner, 
 		case <-time.After(x.poll):
 		}
 	}
-	if ag, ok := x.pc.conn.Nodes[x.run.Node].(directAgent); ok {
+	if direct {
 		x.ev("backup", x.pc.repo.Name, orchestrator.Skipped, "the backup server does not answer; %s works with repo2 itself", x.run.Node)
 		return x.run.Node, directRunner{ag}, 2
 	}
@@ -177,7 +204,7 @@ func directDue(c *spec.Cluster, info json.RawMessage, now time.Time) (string, er
 		Backup []struct {
 			Type      string `json:"type"`
 			Timestamp struct {
-				Start int64 `json:"start"`
+				Stop int64 `json:"stop"` // the backup serves the times that passed while it ran
 			} `json:"timestamp"`
 		} `json:"backup"`
 	}
@@ -196,7 +223,7 @@ func directDue(c *spec.Cluster, info json.RawMessage, now time.Time) (string, er
 				continue
 			}
 			for i := max(slices.Index(kinds, b.Type), 0); i < 3; i++ {
-				if at := time.Unix(b.Timestamp.Start, 0); at.After(last[i]) {
+				if at := time.Unix(b.Timestamp.Stop, 0); at.After(last[i]) {
 					last[i] = at
 				}
 			}
@@ -291,14 +318,29 @@ func (s *Server) directBackup(ctx context.Context, c *spec.Cluster, version int,
 	if err != nil || kind == "" {
 		return err
 	}
-	st.tried = now
 	name, n, err := s.directPrimary(ctx, c, conn, repo)
 	if err != nil {
+		st.tried = now
 		return err
 	}
 	if cur, err := n.BackupStatus(ctx); err != nil || cur.RunningRepo2 != "" {
 		return err
 	}
+	// Silence of its agent does not mean that the backup server is down: it may be
+	// writing this very backup.
+	w, err := n.(directRunner).ag.DirectWriter(ctx)
+	if err != nil {
+		st.tried = now
+		if strings.Contains(err.Error(), ": 404 ") {
+			err = errOldDirect
+		}
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	if w != nil {
+		s.Log.Info("no backup from the primary: another server writes into repo2", "cluster", c.Name, "who", w.Who, "kind", w.Kind)
+		return nil
+	}
+	st.tried = now
 	_, err = s.launchJobIn(ctx, c.Name+"/backup", "scheduler", "backup", c.Name, version, "scheduled "+kind+" backup on repo2 from "+name+": the backup server "+repo+" does not answer", func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		return "", runBackupAndWait(ctx, n, name, agent.BackupRequest{Kind: kind, Repo: 2}, s.pitrPoll(), emit)
 	})
