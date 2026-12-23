@@ -39,6 +39,6 @@ Depends on the roles of the node:
 
 ## Prevent
 
-- For planned reboots, switch over first (panel **Failover and DR**) so the node is not the primary,
-  and reboot one node at a time.
+- Before a planned stop use **Overview → Turn a server off for a while** ([how it works](../planned-stop.md)):
+  it moves the primary role away and keeps the alerts of that server quiet. One server at a time.
 - Spread nodes over separate hosts, racks and power feeds.

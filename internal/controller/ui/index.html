@@ -447,6 +447,30 @@
       <p id="rotationNote" class="warn" hidden></p>
     </section>
 
+    <section data-page="c:overview" id="plannedStop">
+      <div class="row">
+        <h2>Turn a server off for a while</h2>
+        <span class="spacer"></span>
+        <button id="psOpen" data-need="ops">A server will be off&hellip;</button>
+      </div>
+      <p class="help">Use this before you turn a server off for some hours, for example for a repair or a power cut that was announced. PGForge checks that the database keeps working without it, moves the primary role away if it has it, keeps the alerts of that server quiet and checks at the end that it caught up. It does not turn the server off or on; you do.</p>
+      <div id="psForm" hidden>
+        <div class="row"><b>Which server?</b> <span id="psServers" class="row"></span></div>
+        <div class="row">
+          <label for="psHours">For how many hours?</label> <input id="psHours" type="number" min="0.5" max="336" step="0.5" value="6">
+          <button id="psCheck" class="primary">Check</button>
+          <button id="psClose">Close</button>
+        </div>
+        <ul id="psItems" class="ps-items"></ul>
+        <div id="psGo" hidden>
+          <label id="psAcceptBox" hidden><input id="psAccept" type="checkbox"> I know these risks and go on</label>
+          <button id="psStart" class="primary">Prepare the server</button>
+        </div>
+      </div>
+      <div id="psNow" class="notice" hidden></div>
+      <p id="psMsg" class="muted" aria-live="polite"></p>
+    </section>
+
     <section data-page="c:overview" id="connectBox">
       <div class="row"><h2>How to connect</h2></div>
       <p class="help">The addresses an application or a tool such as psql uses. Writing goes to the leading server; reading is spread over the replicas and may be slightly behind. Both follow a failover by themselves, so an application never needs the address of a single server. The password is not shown here: the application supplies it.</p>
@@ -1626,6 +1650,7 @@
 <script src="correlate.js"></script>
 <script src="rotate.js"></script>
 <script src="maintenance.js"></script>
+<script src="plannedstop.js"></script>
 <script src="audit.js"></script>
 <script src="queries.js"></script>
 <script src="update.js"></script>

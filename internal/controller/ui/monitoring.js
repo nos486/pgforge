@@ -141,7 +141,7 @@ async function monServices() {
   out.push(el("h3", "Alerts"));
   if (alerts instanceof Error) out.push(el("p", "The alerts cannot be read: " + alerts.message, "err"));
   else {
-    for (const a of alerts) a.silence = silences.find((s) => s.alert === a.name && (!s.node || s.node === a.node));
+    for (const a of alerts) a.silence = silences.find((s) => (s.alert === a.name || (!s.alert && !s.severity)) && (!s.node || s.node === a.node) && !s.slot && !s.replica);
     out.push(monAlerts(alerts, false, "No alert is firing."));
   }
 

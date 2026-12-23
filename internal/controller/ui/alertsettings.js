@@ -67,7 +67,7 @@ async function drawSilences() {
       }
     });
     end.dataset.need = "ops";
-    return [s.alert || (s.severity ? "Warnings and notes" : "Every alert"), s.node || "every server", new Date(s.until).toLocaleString(), s.by, s.reason, end];
+    return [s.alert || (s.severity ? "Warnings and notes" : "Every alert"), s.node || s.replica || (s.slot ? "slot " + s.slot : "every server"), new Date(s.until).toLocaleString(), s.by, s.reason, end];
   }), "Nothing is silenced."));
 }
 

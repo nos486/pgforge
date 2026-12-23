@@ -28,6 +28,8 @@ type Silence struct {
 	Alert    string    `json:"alert,omitempty"` // empty: every alert
 	Node     string    `json:"node,omitempty"`  // empty: every server
 	Severity string    `json:"severity,omitempty"`
+	Slot     string    `json:"slot,omitempty"`    // empty: every replication slot
+	Replica  string    `json:"replica,omitempty"` // empty: every replica
 	Until    time.Time `json:"until"`
 	By       string    `json:"by"`
 	Reason   string    `json:"reason"`
@@ -110,6 +112,10 @@ func (s *Server) silences(ctx context.Context, cluster string) ([]Silence, error
 				x.Node = m.Value
 			case "severity":
 				x.Severity = m.Value
+			case "slot":
+				x.Slot = m.Value
+			case "replica":
+				x.Replica = m.Value
 			}
 		}
 		if mine {
@@ -130,6 +136,11 @@ func (s *Server) addSilence(ctx context.Context, cluster string, x Silence) (str
 	}
 	if x.Severity != "" {
 		m = append(m, amMatcher{Name: "severity", Value: x.Severity, IsRegex: true, IsEqual: true})
+	}
+	for name, v := range map[string]string{"slot": x.Slot, "replica": x.Replica} {
+		if v != "" {
+			m = append(m, amMatcher{Name: name, Value: v, IsEqual: true})
+		}
 	}
 	var res struct {
 		SilenceID string `json:"silenceID"`

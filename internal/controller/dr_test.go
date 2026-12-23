@@ -227,7 +227,8 @@ func (n drNode) PITRStopPostgres(context.Context) error {
 }
 func (n drNode) WAL(context.Context) (*agent.WALReport, error) {
 	r := int64(1 << 20)
-	return &agent.WALReport{Slots: []agent.WALSlot{{Name: "dr_site", Type: "physical", Active: true, WALStatus: "reserved", RetainedBytes: &r}}}, nil
+	return &agent.WALReport{Slots: []agent.WALSlot{{Name: "dr_site", Type: "physical", Active: true, WALStatus: "reserved", RetainedBytes: &r}},
+		Replicas: &agent.ReplicaWALReport{Primary: true, Limit: 50 << 30, RateBytes: 1 << 20, PeakRate: 1 << 20, Replicas: []agent.ReplicaWAL{{Slot: "dr_site", Streaming: true, Streamable: true}}}}, nil
 }
 
 func (n drNode) SetServicePassword(_ context.Context, role, _ string) error {

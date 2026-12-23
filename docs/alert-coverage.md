@@ -42,6 +42,7 @@ also the controller has nobody to watch it; the alert settings say so.
 
 ## What stays quiet on purpose
 
+- A server in a [planned stop](planned-stop.md), until its planned end.
 - A server marked `weak_network`: see [Replicas on a weak network](weak-network.md).
 - PGForge's own table backups, migrations and table conversions do not count as long transactions
   for the first day.

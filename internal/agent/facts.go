@@ -38,6 +38,8 @@ type Facts struct {
 	// Addresses are the host's IP addresses (the agent uses host networking),
 	// so the controller can tell which load balancer holds the VIP.
 	Addresses []string `json:"addresses,omitempty"`
+	// BootID changes when the machine restarts.
+	BootID string `json:"boot_id,omitempty"`
 	// Work is long work that a restart of the agent or of a container cuts.
 	Work []Work `json:"work,omitempty"`
 }
@@ -68,6 +70,9 @@ func Gather(version string) Facts {
 	}
 	if b, err := os.ReadFile(rp("/proc/sys/kernel/osrelease")); err == nil {
 		f.Kernel = strings.TrimSpace(string(b))
+	}
+	if b, err := os.ReadFile(rp("/proc/sys/kernel/random/boot_id")); err == nil {
+		f.BootID = strings.TrimSpace(string(b))
 	}
 	mem := meminfo(rp("/proc/meminfo"))
 	f.MemTotalMB, f.MemAvailableMB = mem["MemTotal"]/1024, mem["MemAvailable"]/1024
