@@ -244,6 +244,9 @@ func (s *Server) inUse(ctx context.Context) (map[string][]string, error) {
 				return nil, fmt.Errorf("cluster %s version %d: %w", row.Name, v.Version, err)
 			}
 			refs, err := images(old.Spec)
+			if err != nil && v.Version == applied[row.Name].Version {
+				return nil, fmt.Errorf("cluster %s version %d, which runs: %w", row.Name, v.Version, err)
+			}
 			if err != nil {
 				continue // from before a change of the format: nothing can go back to it
 			}
