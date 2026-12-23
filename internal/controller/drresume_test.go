@@ -3,9 +3,13 @@ package controller
 import (
 	"context"
 	"errors"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/nos486/pgforge/internal/agent"
 	"github.com/nos486/pgforge/internal/orchestrator"
@@ -356,5 +360,71 @@ func TestFailbackOfASiteThatCameBackCopies(t *testing.T) {
 	}
 	if got := c.calls(); !strings.Contains(got, "discard pg-node1") {
 		t.Error(got)
+	}
+}
+
+// Every promotion writes down which timelines the site's own archive does not
+// have, or has from the time after another site took its place.
+func TestPromotionsRecordTheGapsOfTheArchive(t *testing.T) {
+	ctx := context.Background()
+	c := newDRCalls(t)
+	dr := func(name string) spec.DR {
+		x, _, err := c.s.loadDRSpec(ctx, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return x.DR
+	}
+	c.w.sites["10.30."].history = "00000001.history"
+	if code, e := c.post("dr/dr/promote", promoteBody); code != 202 || e != "" {
+		t.Fatal(code, e)
+	}
+	if g := dr("dr").ArchiveGaps; !slices.Equal(g, []spec.TimelineRange{{From: 1, To: 1}}) {
+		t.Errorf("dr: %+v", g)
+	}
+	const back = `{"confirm":"main","primary":"dr"}`
+	// The copy leads to a standby that does not get on.
+	limit := drCatchUpLimit
+	drCatchUpLimit = 30 * time.Millisecond
+	c.hook = func(step, _ string) error {
+		if step == "up" {
+			c.set(func() {
+				c.w.sites["10.10."].stale, c.w.sites["10.10."].lsn, c.w.sites["10.30."].lsn = true, 0x1000000, 0x5000000
+			})
+		}
+		return nil
+	}
+	if code, e := c.post("main/dr/failback", back); code != 202 || !strings.Contains(e, "stands still") {
+		t.Fatal(code, e)
+	}
+	drCatchUpLimit, c.hook = limit, nil
+	if d := dr("main"); d.OwnTimeline != 1 {
+		t.Errorf("main: %+v", d)
+	}
+	c.set(func() { c.w.sites["10.10."].stale = false })
+	if code, e := c.post("main/dr/rebuild", `{"confirm":"main"}`); code != 202 || e != "" {
+		t.Fatal(code, e)
+	}
+	// The way back: main followed timeline 2 of dr.
+	c.set(func() { c.w.sites["10.10."].history = "00000002.history\n1\t0/5000000" })
+	if code, e := c.post("main/dr/switchover", `{"confirm":"main"}`); code != 202 || e != "" {
+		t.Fatal(code, e)
+	}
+	if d := dr("main"); d.OwnTimeline != 0 || !slices.Equal(d.ArchiveGaps, []spec.TimelineRange{{From: 2, To: 2}}) {
+		t.Errorf("main: %+v", d)
+	}
+	if d := dr("dr"); d.OwnTimeline != 2 || len(d.ArchiveGaps) != 1 {
+		t.Errorf("dr: %+v", d)
+	}
+
+	// A text from before the role change does not take them away.
+	x, v, _ := c.s.loadDRSpec(ctx, "main")
+	x.DR.ArchiveGaps = nil
+	text, _ := yaml.Marshal(x)
+	if resp, out := req(t, "PUT", c.base+"/api/v1/clusters/main", text, map[string]string{"If-Match": strconv.Itoa(v), "X-PGForge-Reason": "t"}); resp.StatusCode != 200 {
+		t.Fatal(resp.StatusCode, out)
+	}
+	if g := dr("main").ArchiveGaps; len(g) != 1 {
+		t.Errorf("main: %+v", g)
 	}
 }

@@ -260,7 +260,6 @@ func Patroni(c *spec.Cluster, s spec.Server) ([]byte, error) {
 			{"pgbackrest", omap{
 				{"command", fmt.Sprintf("%s restore%s --stanza=%s --delta --process-max=%d", cloneScript, keep, c.Backup.Stanza, c.Backup.ProcessMax)},
 				{"keep_data", true},
-				{"no_params", true},
 				{"no_leader", true},
 			}},
 			{CloneMethod, omap{{"command", cloneScript + " basebackup"}, {"keep_data", true}}},

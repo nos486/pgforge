@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,9 +30,11 @@ type siteChange struct {
 	At     time.Time `json:"at"`
 	Actor  string    `json:"actor"`
 	Reason string    `json:"reason"`
-	Tries  int       `json:"tries,omitempty"`
-	Next   time.Time `json:"next,omitzero"`
-	Error  string    `json:"error,omitempty"`
+	// Timeline is the one that both sites had before the change.
+	Timeline int       `json:"timeline,omitempty"`
+	Tries    int       `json:"tries,omitempty"`
+	Next     time.Time `json:"next,omitzero"`
+	Error    string    `json:"error,omitempty"`
 	// Held: this controller's record may be old, so a person decides
 	// (HoldOperations).
 	Held bool `json:"held,omitempty"`
@@ -172,7 +175,13 @@ func (s *Server) checkpoints(ctx context.Context, p *siteCtx, ev func(string, st
 // the primary site and starts with a backup.
 func (s *Server) siteSwitch(ctx context.Context, d, p *siteCtx, who, reason string, backups bool, ev func(string, string, orchestrator.Status, string, ...any)) (*switchResult, error) {
 	res := &switchResult{From: p.c.Name, To: d.c.Name}
-	newD := asPrimarySite(d.c, p.c)
+	last := s.lastFollowed(ctx, d)
+	if last == 0 {
+		err := fmt.Errorf("the timeline of %s cannot be read, and without it its archive could not be used safely later: update the agents there", d.c.Name)
+		ev("prepare", "", orchestrator.Failed, "%v", err)
+		return nil, err
+	}
+	newD := promotedAfter(last, d.c, p.c)
 	newP := asStandbySite(p.c, newD)
 	slot := newD.DR.SlotName
 	if err := d.patch(ctx, map[string]any{"slots": map[string]any{slot: map[string]any{"type": "physical"}}}); err != nil {
@@ -181,7 +190,7 @@ func (s *Server) siteSwitch(ctx context.Context, d, p *siteCtx, who, reason stri
 	}
 	ev("prepare", "", orchestrator.OK, "permanent slot %s on %s", slot, d.c.Name)
 	s.checkpoints(ctx, p, ev)
-	if err := s.putSiteChange(ctx, &siteChange{From: p.c.Name, To: d.c.Name, At: time.Now().UTC(), Actor: who, Reason: reason}); err != nil {
+	if err := s.putSiteChange(ctx, &siteChange{From: p.c.Name, To: d.c.Name, At: time.Now().UTC(), Actor: who, Reason: reason, Timeline: last}); err != nil {
 		return nil, err
 	}
 	undo := func(why error) (*switchResult, error) {
@@ -237,7 +246,7 @@ func (s *Server) siteSwitch(ctx context.Context, d, p *siteCtx, who, reason stri
 	}
 	res.RTO, res.NewPrimary = time.Since(t0), m.Name
 	ev("promote", m.Name, orchestrator.OK, "%s is the primary of %s after %s", m.Name, d.c.Name, res.RTO.Round(time.Second))
-	return res, s.completeSwitch(ctx, d, p, who, reason, res, backups, ev)
+	return res, s.completeSwitch(ctx, d, p, last, who, reason, res, backups, ev)
 }
 
 // receiveAll waits until a standby has the WAL up to lsn. It gives up only
@@ -289,14 +298,16 @@ func (s *Server) undoSwitch(ctx context.Context, d, p *siteCtx, why error, ev fu
 
 // completeSwitch stores the new roles after d was promoted and writes the
 // files of both sites.
-func (s *Server) completeSwitch(ctx context.Context, d, p *siteCtx, who, reason string, res *switchResult, backups bool, ev func(string, string, orchestrator.Status, string, ...any)) error {
+func (s *Server) completeSwitch(ctx context.Context, d, p *siteCtx, last int, who, reason string, res *switchResult, backups bool, ev func(string, string, orchestrator.Status, string, ...any)) error {
 	if d.c.IsStandbyCluster() {
-		if err := s.storeSpec(ctx, d, asPrimarySite(d.c, p.c), who, "planned DR switchover from "+p.c.Name+": "+reason); err != nil {
+		if err := s.storeSpec(ctx, d, promotedAfter(last, d.c, p.c), who, "planned DR switchover from "+p.c.Name+": "+reason); err != nil {
 			return err
 		}
 	}
 	if !p.c.IsStandbyCluster() {
-		if err := s.storeSpec(ctx, p, asStandbySite(p.c, d.c), who, "planned DR switchover to "+d.c.Name+": "+reason); err != nil {
+		next := asStandbySite(p.c, d.c)
+		next.DR.OwnTimeline = last
+		if err := s.storeSpec(ctx, p, next, who, "planned DR switchover to "+d.c.Name+": "+reason); err != nil {
 			return err
 		}
 	}
@@ -382,7 +393,7 @@ func (s *Server) finishSwitch(ctx context.Context, x *siteChange, emit func(orch
 	}
 	ev("promote", m.Name, orchestrator.OK, "%s is the primary of %s", m.Name, x.To)
 	res := &switchResult{From: x.From, To: x.To, NewPrimary: m.Name}
-	err = s.completeSwitch(ctx, d, p, x.Actor, x.Reason, res, true, ev)
+	err = s.completeSwitch(ctx, d, p, cmp.Or(x.Timeline, s.lastFollowed(ctx, d)), x.Actor, x.Reason, res, true, ev)
 	if left, lerr := s.siteChangeOf(ctx, x.To); lerr != nil || left != nil {
 		return errors.Join(err, lerr)
 	}

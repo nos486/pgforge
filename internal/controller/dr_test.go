@@ -30,6 +30,7 @@ import (
 
 // drSite is one site of the fake two-site world.
 type drSite struct {
+	stale    bool   // a clone does not reach the other site's position
 	off      string // a server that Patroni does not have
 	history  string // newest timeline history, "" for the same as the other site
 	nodes    []string
@@ -157,6 +158,11 @@ func (n drNode) ComposeUp(_ context.Context, project string, _ bool) error {
 	}
 	if st.off == n.name {
 		st.off = ""
+	}
+	for _, o := range n.w.sites { // the copy brings what the other site has
+		if o != st && project == "postgres" && st.role == "standby_leader" && !st.stale {
+			st.lsn = max(st.lsn, o.lsn)
+		}
 	}
 	n.w.calls = append(n.w.calls, "up "+n.name)
 	return nil

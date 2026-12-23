@@ -125,6 +125,25 @@ restored to a time before it lost the role, and to times after its first backup 
 time in between, use the backups of the other site. This is read from the stored versions and the audit log,
 so it also holds for role changes made with an older version of PGForge.
 
+### Backups and archives after a role change
+
+Each site has an archive of its own, and it only has the WAL of the time in which that site was the
+primary. A site that went on alone after its DR site had been promoted wrote more: a second history,
+often under the same timeline number. A standby that replays it gets wrong rows, sometimes without an
+error. So:
+
+- A server is cloned from a backup only when that backup began on the timeline that the source runs
+  now, and the archive has the same timeline history as the source. Otherwise it is copied from the
+  running server with `pg_basebackup`. PGForge starts a backup after every role change, and once that has
+  ended new clones use it.
+- `restore_command` skips the timelines on which the other site was the primary. PGForge writes them down
+  at every promotion (`dr.archive_gaps`); a change of the configuration cannot remove them.
+- Failback and Rebuild end well only when the site streams and has reached the position that the
+  primary site had when the copy ended.
+
+Apply both sites once after an update from a version before this. For role changes made before it only
+the check for clones works; the next role change adds the rest.
+
 ### Large primaries
 
 PostgreSQL stops with a checkpoint, and writes stand still until it is done. The planned switchover

@@ -30,6 +30,7 @@ var (
 	drCloneLimit   = 7 * 24 * time.Hour // terabytes over the link between the sites
 	drRewindLimit  = 5 * time.Minute    // a server that Patroni could not rewind keeps failing to start
 	drFollowLimit  = 2 * time.Minute    // the old site follows the new timeline
+	drCatchUpLimit = time.Hour          // a copied site replays nothing more
 	// leader -> standby_leader. PostgreSQL stops with a checkpoint, and nothing
 	// makes that shorter: an undo waits for the same stop.
 	drDemoteLimit = 15 * time.Minute
@@ -296,6 +297,35 @@ func asPrimarySite(dr *spec.Cluster, old *spec.Cluster) *spec.Cluster {
 	c.Network.EnableRWDirect = true
 	c.ApplyDefaults()
 	return &c
+}
+
+// promotedAfter is asPrimarySite with what the site's archive lacks. last is the
+// timeline that the site followed until its promotion.
+func promotedAfter(last int, dr, old *spec.Cluster) *spec.Cluster {
+	c := asPrimarySite(dr, old)
+	c.DR.EndGap(last)
+	return c
+}
+
+// lastFollowed is the newest timeline that a DR site knows, or the one before
+// its own when it is promoted already. 0: it is not known.
+func (s *Server) lastFollowed(ctx context.Context, sc *siteCtx) int {
+	_, ag, err := s.siteLeader(ctx, sc)
+	if err != nil {
+		return 0
+	}
+	last, promoted := 0, false
+	if pos, err := ag.Position(ctx); err == nil {
+		last, promoted = pos.Timeline, !pos.InRecovery
+	}
+	if x, err := ag.DRSpace(ctx); err == nil && x.History != "" {
+		h := parseHistory(x.History)
+		last = max(last, h[len(h)-1].id)
+	}
+	if promoted {
+		last--
+	}
+	return max(last, 0)
 }
 
 // asStandbySite is a primary site's spec as a DR site of primary.
@@ -571,6 +601,7 @@ func (s *Server) drPromote(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		ev("rpo", "", orchestrator.OK, "%s", e.RPONote)
+		last := s.lastFollowed(ctx, dsc)
 		t0 := time.Now()
 		if err := dsc.patch(ctx, map[string]any{"standby_cluster": nil}); err != nil {
 			return notPromoted("promote", err)
@@ -585,7 +616,10 @@ func (s *Server) drPromote(w http.ResponseWriter, r *http.Request) {
 		if psc != nil {
 			old = psc.c
 		}
-		if err := s.storeSpec(ctx, dsc, asPrimarySite(dsc.c, old), who, "DR promotion (primary site "+pname+" lost): "+reason); err != nil {
+		if last == 0 {
+			last = s.lastFollowed(ctx, dsc)
+		}
+		if err := s.storeSpec(ctx, dsc, promotedAfter(last, dsc.c, old), who, "DR promotion (primary site "+pname+" lost): "+reason); err != nil {
 			return fail("store", err)
 		}
 		ev("store", "", orchestrator.OK, "version %d: %s is a primary site", dsc.version, name)
@@ -825,6 +859,9 @@ func (s *Server) drFailback(w http.ResponseWriter, r *http.Request) {
 	next := osc.c
 	if !again {
 		next = asStandbySite(osc.c, np)
+		if old != nil {
+			next.DR.OwnTimeline = old.Timeline
+		}
 	}
 	// A site that ran a primary of its own and was made a standby by hand may
 	// stream over rows that the other site never had.
@@ -899,6 +936,9 @@ func (s *Server) drFailback(w http.ResponseWriter, r *http.Request) {
 			}
 			if err == nil {
 				err = s.reconfigure(ctx, osc, ev)
+			}
+			if err == nil {
+				err = s.waitCaughtUp(ctx, osc, ev)
 			}
 		case copying:
 			ev("clone", "", orchestrator.Started, "the copy that was started before goes on")
