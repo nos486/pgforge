@@ -153,7 +153,11 @@ func TestDirectRepo2(t *testing.T) {
 	}
 
 	// By itself, half an hour after the server went away, and once.
+	// A restore whose last backup failed waits for a person; the cluster runs.
 	w.calls = nil
+	if err := s.putInPlace(t.Context(), &inPlaceRun{PITRRequest: PITRRequest{Cluster: "main"}, Phase: inPlaceBackup, Error: "full failed", By: "alice"}); err != nil {
+		t.Fatal(err)
+	}
 	seen := map[string]*directState{}
 	for range 9 {
 		s.directBackups(t.Context(), seen)
@@ -167,6 +171,10 @@ func TestDirectRepo2(t *testing.T) {
 	}
 	if got := strings.Join(w.calls, ","); got != "direct pg-node2,backup full" {
 		t.Fatal(got)
+	}
+
+	if err := s.Store.PutSetting(t.Context(), inPlaceKey("main"), "", "alice"); err != nil {
+		t.Fatal(err)
 	}
 
 	// In place from the second repository.

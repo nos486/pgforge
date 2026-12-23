@@ -277,8 +277,10 @@ func (s *Server) directBackup(ctx context.Context, c *spec.Cluster, version int,
 	if now.Sub(st.down) < repoDownFor || now.Sub(st.tried) < directRetry || s.jobs.busy(c.Name) {
 		return nil
 	}
-	if run, err := s.inPlaceState(ctx, c.Name); err != nil || run != nil {
-		return err // it takes its own backups
+	// An in-place restore takes its own backups. One that failed with only its last
+	// backup missing waits for a person, while the cluster runs and needs backups.
+	if run, err := s.inPlaceState(ctx, c.Name); err != nil || run != nil && (run.Phase != inPlaceBackup || run.Error == "") {
+		return err
 	}
 	info, _, err := directCheck(ctx, c, conn, func(ctx context.Context, ag directAgent) (json.RawMessage, error) { return ag.DirectInfo(ctx) })
 	if err != nil {
