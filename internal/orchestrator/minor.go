@@ -392,6 +392,15 @@ func (u *MinorUpdate) preflight(ctx context.Context, changes []ImageChange) erro
 	return nil
 }
 
+// Busy names work that the update would cut now ("" when there is none).
+func (u *MinorUpdate) Busy(ctx context.Context) (string, error) {
+	u.Options.defaults()
+	if _, err := u.setup(); err != nil {
+		return "", err
+	}
+	return u.busy(ctx, false)
+}
+
 // busy names long work on a server that the update restarts something of, or
 // on a backup server: restarts of the backup container or of a database end a
 // backup, and a new agent ends what the old one was doing.

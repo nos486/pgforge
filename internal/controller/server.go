@@ -350,6 +350,9 @@ func parseSpec(r io.Reader) (*spec.Cluster, string, error) {
 	dec := yaml.NewDecoder(strings.NewReader(string(b)))
 	dec.KnownFields(true)
 	if err := dec.Decode(&c); err != nil {
+		if strings.Contains(err.Error(), "not found in type") {
+			return nil, "", fmt.Errorf("spec: %w (either a typing error, or the spec comes from a newer PGForge: start that version again, or go back with its data by pgforge undo-update)", err)
+		}
 		return nil, "", fmt.Errorf("spec: %w", err)
 	}
 	c.ApplyDefaults()
