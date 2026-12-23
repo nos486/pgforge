@@ -102,7 +102,7 @@ func (p *PITR) SetAsideData(ctx context.Context, suffix string, now time.Time) (
 	}
 	cur := p.B.path(pgDataHost)
 	if _, err := os.Stat(filepath.Join(cur, "PG_VERSION")); err != nil {
-		return "no data directory: nothing to set aside", nil
+		return "no data directory: nothing to set aside", p.newDataDir(ctx)
 	}
 	old := p.B.path(filepath.Join(pgDataParentHost, "pgdata."+suffix+"-"+now.UTC().Format("20060102T150405")))
 	if _, err := os.Stat(old); err == nil {
@@ -115,7 +115,18 @@ func (p *PITR) SetAsideData(ctx context.Context, suffix string, now time.Time) (
 		return "", err
 	}
 	_ = os.Chown(cur, 999, 999)
-	return movedTo + old, nil
+	return movedTo + old, p.newDataDir(ctx)
+}
+
+// newDataDir gives pgBackRest's server the directory that took the place of
+// the old one. Its container goes on running and has the old one mounted, and
+// every backup of this server would then fail or read the old data.
+func (p *PITR) newDataDir(ctx context.Context) error {
+	_, err := p.B.X.Exec(ctx, "docker", "restart", "--time", "30", "pgbackrest-server")
+	if err != nil && !strings.Contains(err.Error(), "No such container") {
+		return fmt.Errorf("pgbackrest-server did not restart and cannot see the new data directory: %w", err)
+	}
+	return nil
 }
 
 const movedTo = "moved the data directory to "

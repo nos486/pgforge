@@ -50,6 +50,9 @@ func TestSetAsideData(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(kept, "PG_VERSION")); err != nil || !strings.Contains(msg, kept) {
 		t.Fatalf("%s: %v", msg, err)
 	}
+	if !strings.Contains(strings.Join(x.lines(), "\n"), "docker restart --time 30 pgbackrest-server") {
+		t.Fatal("pgbackrest-server still has the old directory")
+	}
 	if ents, _ := os.ReadDir(data); len(ents) != 0 {
 		t.Fatal("the new data directory must be empty")
 	}
