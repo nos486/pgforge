@@ -211,7 +211,13 @@ func (s *Server) versionDiff(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if v := r.URL.Query().Get("from"); v != "" {
+	if v := r.URL.Query().Get("from"); v == "applied" {
+		// From what the servers run now: everything the next Apply changes.
+		if from, err = s.appliedVersion(r.Context(), name); err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+	} else if v != "" {
 		if from, err = strconv.Atoi(v); err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return
