@@ -103,7 +103,10 @@ after some minutes; run Rebuild without the rewind then.
 
 An old primary site that elects a leader when it comes back often takes the same timeline number as the DR
 site took at its promotion. A rewind cannot tell the two apart, so PGForge refuses it before anything changes.
-Switch over once inside the new primary site and run Rebuild with the rewind, or rebuild without it.
+Switch over once inside the new primary site and rewind then, or go on without the rewind.
+When both sites were promoted at the same position, as after a clean stop, or when PGForge does not know
+the timeline from before the promotion, only the way without the rewind is left. So that a rewind stays
+possible, do not start the old site's servers before you run Failback.
 
 The old data of a server that is cloned is set aside as `/app/postgres/data/pgdata.dr-rebuild-<time>`, which
 needs the disk space of a second copy. PGForge refuses when it does not fit, and can delete the old data

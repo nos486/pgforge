@@ -168,7 +168,8 @@ type DRSpace struct {
 	// Copies were set aside before.
 	Copies []DataCopy `json:"copies"`
 	// History is the newest timeline history file of the data, its name in the
-	// first line. Empty: the server was never promoted.
+	// first line. A server on timeline 1 has no such file and gets only the
+	// name; empty is an agent that does not look.
 	History string `json:"history,omitempty"`
 }
 
@@ -214,8 +215,11 @@ func (p *PITR) newestHistory() (string, error) {
 		dir = p.B.path(pgDataHost + "/pg_wal")
 	}
 	files, err := filepath.Glob(dir + "/[0-9A-F]*.history") // sorted, and all names have the same length
-	if err != nil || len(files) == 0 {
+	if err != nil {
 		return "", err
+	}
+	if len(files) == 0 {
+		return "00000001.history", nil
 	}
 	f := files[len(files)-1]
 	b, err := os.ReadFile(f)

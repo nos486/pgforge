@@ -234,10 +234,10 @@ func (s *Server) rebuildSite(ctx context.Context, sc *siteCtx, how rebuildHow, e
 	return s.endCopy(ctx, sc, how, true, ev)
 }
 
-// partedClearly refuses a rewind that pg_rewind would skip. PostgreSQL numbers
-// its timelines, and an old primary site that elects a leader when it comes back
-// takes the same number as the DR site took at its promotion. pg_rewind sees the
-// same timeline on both sides, says that there is nothing to do, and the old
+// partedClearly refuses a rewind that pg_rewind would get wrong without an
+// error. PostgreSQL numbers its timelines, and an old primary site that elects a
+// leader when it comes back takes the same number as the DR site took at its
+// promotion. pg_rewind then sees one timeline where there are two, and the old
 // site would go on with rows of its own under the WAL of the new one.
 func (s *Server) partedClearly(ctx context.Context, sc *siteCtx, first string) error {
 	ag, err := sc.agentOf(first)
@@ -261,15 +261,61 @@ func (s *Server) partedClearly(ctx context.Context, sc *siteCtx, first string) e
 	if err != nil {
 		return err
 	}
-	if now.History == "" {
-		return fmt.Errorf("the agent on %s cannot tell the history of its data, which a rewind has to compare: update the agents, or run Rebuild without the rewind", m.Name)
+	for _, x := range []struct{ server, history string }{{first, old.History}, {m.Name, now.History}} {
+		if x.history == "" {
+			return fmt.Errorf("the agent on %s cannot tell the history of its data, which a rewind has to compare: update the agents, or run Rebuild without the rewind", x.server)
+		}
 	}
-	a, _, _ := strings.Cut(old.History, "\n")
-	b, _, _ := strings.Cut(now.History, "\n")
-	if a == b && old.History != now.History {
-		n, _ := strconv.ParseUint(strings.TrimSuffix(a, ".history"), 16, 32)
-		return fmt.Errorf("both sites were promoted to timeline %d after they parted, and pg_rewind cannot tell the two apart. Switch over once inside %s (its page Nodes and components), which gives it a new timeline, and run Rebuild with the rewind then; or run Rebuild without the rewind",
-			n, name)
+	mark, err := s.supersededBy(ctx, sc.c.Name)
+	if err != nil {
+		return err
+	}
+	return rewindable(parseHistory(old.History), parseHistory(now.History), mark, name)
+}
+
+// timeline is one timeline in the history of a server's data.
+type timeline struct {
+	id    int
+	begin string // where it left the one before it
+}
+
+// parseHistory reads DRSpace.History, oldest timeline first.
+func parseHistory(h string) []timeline {
+	file, lines, _ := strings.Cut(h, "\n")
+	var out []timeline
+	begin := ""
+	for l := range strings.Lines(lines) {
+		f := strings.Fields(l)
+		if len(f) < 2 {
+			continue
+		}
+		id, err := strconv.Atoi(f[0])
+		if err != nil {
+			continue // a comment
+		}
+		out, begin = append(out, timeline{id, begin}), f[1]
+	}
+	id, _ := strconv.ParseInt(strings.TrimSuffix(file, ".history"), 16, 64)
+	return append(out, timeline{int(id), begin})
+}
+
+// rewindable compares the histories of the site to rewind and of the site name,
+// which it is to follow. mark is nil for a site that was a DR site all the time:
+// it takes its timelines from the other one.
+func rewindable(old, now []timeline, mark *superseded, name string) error {
+	common := 0
+	for i := 0; i < len(old) && i < len(now) && old[i] == now[i]; i++ {
+		common = old[i].id
+	}
+	last := old[len(old)-1].id
+	if last == now[len(now)-1].id && common != last {
+		return fmt.Errorf("both sites were promoted to timeline %d after they parted, and pg_rewind cannot tell the two apart. Switch over once inside %s (its page Nodes and components), which gives it a new timeline, and run it with the rewind again; or run it without the rewind", last, name)
+	}
+	// Timeline 1 is from the creation of the database. A later one can be in
+	// both histories because both sites were promoted at the same position: a
+	// primary that was stopped cleanly and started again does that.
+	if mark != nil && common > max(mark.Timeline, 1) {
+		return fmt.Errorf("both sites have timeline %d from the same position, and it is not certain that this one got it from %s: it may have been promoted by itself. pg_rewind would then keep its rows without an error. Run it without the rewind", common, name)
 	}
 	return nil
 }
