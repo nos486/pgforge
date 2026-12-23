@@ -53,6 +53,11 @@ If a firewall is active on the server, open port 443 for your own network; `sudo
 setup` shows the command for firewalld. The setup of a cluster that includes this server then manages
 its firewall.
 
+That firewall lets SSH and the panel in only from the servers' own network and from the networks you
+enter under "Networks you manage from" in the setup. The address your browser uses is always kept, and
+the new rules on this server are confirmed only after your browser reached the panel through them;
+otherwise the server puts the old rules back by itself within a minute.
+
 ## Update
 
 1. With internet: `git pull && KIT=docker make offline`, with the same `pgforge-signing.key`.

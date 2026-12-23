@@ -56,13 +56,13 @@ function hasLogin() { const l = login(); return !!(l.key.trim() || l.password); 
 function addresses() { return $("suIPs").value.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean); }
 
 function saveForm() {
-  localStorage.setItem(formKey, JSON.stringify({ name: $("suName").value, ips: $("suIPs").value, user: $("suUser").value, auth: $("suAuth").value, port: $("suPort").value, vip: $("suVIP").value }));
+  localStorage.setItem(formKey, JSON.stringify({ name: $("suName").value, ips: $("suIPs").value, user: $("suUser").value, auth: $("suAuth").value, port: $("suPort").value, vip: $("suVIP").value, admin: $("suAdmin").value }));
 }
 function loadForm() {
   try {
     const f = JSON.parse(localStorage.getItem(formKey)) || {};
     $("suName").value = f.name || ""; $("suIPs").value = f.ips || ""; $("suUser").value = f.user || "root";
-    $("suAuth").value = f.auth || "password"; $("suPort").value = f.port || 22; $("suVIP").value = f.vip || "";
+    $("suAuth").value = f.auth || "password"; $("suPort").value = f.port || 22; $("suVIP").value = f.vip || ""; $("suAdmin").value = f.admin || "";
   } catch (e) { /* a broken draft is dropped */ }
 }
 function authFields() {
@@ -146,7 +146,8 @@ async function propose(open) {
       const r = await api("POST", "/api/v1/preview", edited);
       proposal = { yaml: r.yaml, spec: r.spec, report: r.report, needs: [], notes: ["This layout was changed in the detailed wizard."] };
     } else {
-      proposal = await api("POST", "/api/v1/setup/propose", { name: $("suName").value.trim(), vip: $("suVIP").value.trim(), servers: probed.filter((p) => p.ok) });
+      proposal = await api("POST", "/api/v1/setup/propose", { name: $("suName").value.trim(), vip: $("suVIP").value.trim(),
+        admin_nets: $("suAdmin").value.split(/[\s,]+/).filter(Boolean), servers: probed.filter((p) => p.ok) });
     }
     showProposal();
     if (open) show(2);
@@ -161,6 +162,9 @@ function showProposal() {
   const p = proposal;
   const lab = p.spec.profile === "lab";
   $("vipBox").hidden = lab || !!localStorage.getItem(yamlKey);
+  $("adminBox").hidden = !!localStorage.getItem(yamlKey);
+  const nets = (p.spec.network && p.spec.network.admin_nets) || [];
+  $("suFrom").textContent = (p.from ? "You are at " + p.from + ". " : "") + (nets.length ? "Allowed after the install: " + nets.join(", ") + "." : "");
   $("layout").querySelector("tbody").replaceChildren(...p.spec.servers.map((s) => {
     const tr = el("tr");
     tr.appendChild(el("td", s.name));
@@ -237,7 +241,17 @@ function follow() {
   const tick = async () => {
     let j;
     try { j = await api("GET", "/api/v1/jobs/" + st.job); }
-    catch (e) { $("instMsg").className = "err"; $("instMsg").textContent = e.message + ". The job is no longer known; look at the cluster in the panel."; $("back2").hidden = false; return; }
+    catch (e) {
+      $("instMsg").className = "err";
+      if (!e.status) {
+        // No answer at all. A new firewall that shuts this browser out is put
+        // back by the server itself, so keep asking.
+        $("instMsg").textContent = "The panel does not answer right now. If the new firewall shut this browser out, the server puts the old rules back by itself within a minute. This page keeps trying.";
+        timer = setTimeout(tick, 3000);
+        return;
+      }
+      $("instMsg").textContent = e.message + ". The job is no longer known; look at the cluster in the panel."; $("back2").hidden = false; return;
+    }
     const per = {};
     const later = [];
     for (const e of j.events) {
@@ -303,7 +317,7 @@ $("retryBtn").addEventListener("click", () => {
   if (!proposal || !hasLogin()) { sessionStorage.removeItem(jobKey); show(1); $("probeMsg").className = "err"; $("probeMsg").textContent = "Enter the login again and check the servers; then Install continues the setup."; return; }
   install();
 });
-$("suVIP").addEventListener("input", () => { saveForm(); clearTimeout(timer); timer = setTimeout(() => propose(false), 500); });
+for (const id of ["suVIP", "suAdmin"]) $(id).addEventListener("input", () => { saveForm(); clearTimeout(timer); timer = setTimeout(() => propose(false), 500); });
 $("dropEdited").addEventListener("click", () => { localStorage.removeItem(yamlKey); $("editedBox").hidden = true; });
 $("toWizard").addEventListener("click", () => {
   if (!proposal) return;
