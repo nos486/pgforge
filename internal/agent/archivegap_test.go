@@ -29,6 +29,9 @@ func TestArchiveGap(t *testing.T) {
 		!gap.Until.Equal(diff.Add(0xF7*time.Second)) || !gap.Newest.Equal(now.Add(-time.Minute)) {
 		t.Fatalf("%+v %v %v", gap, ok, err)
 	}
+	if len(gap.Older) != 1 || !gap.Older[0].To.After(gap.Older[0].From) || gap.Older[0].To.After(diff.Add(time.Hour)) {
+		t.Fatalf("the hole before the newest backup is not told: %+v", gap.Older)
+	}
 	if gap, _, _ = archiveGap("pgf-main", pitrInfo(), now.Add(time.Hour), p.listWAL, p.history(context.Background(), 1, "pgf-main")); gap.Missing != 3 {
 		t.Fatalf("0x111 never came: %+v", gap)
 	}
@@ -185,5 +188,26 @@ func TestGapInRepo2(t *testing.T) {
 	}
 	if l := backups(x); len(l) != 1 || !strings.Contains(l[0], "--repo=2 --type=incr") {
 		t.Fatalf("%v", l)
+	}
+}
+
+func TestArchiveHoleBetweenBackups(t *testing.T) {
+	backup := func(seg uint64, hour int) infoBackup {
+		var b infoBackup
+		b.Archive.Start, b.Timestamp.Stop = segName("", seg), t0.Add(time.Duration(hour)*time.Hour).Unix()
+		return b
+	}
+	l := []infoBackup{backup(30, 3), backup(10, 1), backup(20, 2)}
+	var segs []walSeg
+	for i := uint64(10); i < 40; i++ {
+		if i != 25 && i != 26 && i != 35 {
+			segs = append(segs, walSeg{index: i, mtime: t0.Add(time.Duration(i) * 6 * time.Minute)})
+		}
+	}
+	var g ArchiveGap
+	g.older(l, l[0], segs)
+	// 35 is after the newest backup: that is what Missing counts.
+	if want := (ArchiveHole{t0.Add(24 * 6 * time.Minute), t0.Add(3 * time.Hour)}); len(g.Older) != 1 || !g.Older[0].From.Equal(want.From) || !g.Older[0].To.Equal(want.To) {
+		t.Fatalf("%+v", g.Older)
 	}
 }

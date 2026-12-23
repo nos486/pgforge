@@ -438,7 +438,7 @@ func (o *op) loadDatabase(ctx context.Context, m *LogicalManifest, d pgcopy.DB, 
 	if err != nil {
 		return 0, err
 	}
-	if err := restore("indexes and constraints", "post-data", post.String(), workers); err != nil {
+	if err := restore("indexes and constraints", "post-data", post.String(), o.indexWorkers(workers)); err != nil {
 		return 0, fmt.Errorf("indexes and constraints: %w", err)
 	}
 	if ts != "" {

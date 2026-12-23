@@ -82,6 +82,8 @@ type BackupRun struct {
 	Output   string     `json:"output,omitempty"`
 	// Mode is how a restore test ran: full or sample.
 	Mode string `json:"mode,omitempty"`
+	// Note says what the run left out.
+	Note string `json:"note,omitempty"`
 }
 
 // BackupState is what /v1/backup/status reports.
@@ -400,6 +402,10 @@ func (b *Backup) Start(ctx context.Context, r BackupRequest, trigger string) (*B
 		}
 		b.mu.Lock()
 		defer b.mu.Unlock()
+		if skipped != "" {
+			runs[0].Note = skipped
+			b.saveState()
+		}
 		c := *runs[0]
 		return &c
 	}

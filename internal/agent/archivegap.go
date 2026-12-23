@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -23,9 +24,57 @@ type ArchiveGap struct {
 	Until *time.Time `json:"until,omitempty"`
 	// Newest is when the newest WAL file arrived.
 	Newest *time.Time `json:"newest,omitempty"`
+	// Older are holes before the newest backup: moments in them cannot be restored,
+	// and nothing closes them. The oldest hole is first; at most maxOlder.
+	Older []ArchiveHole `json:"older,omitempty"`
 	// BytesPerDay is what the archive grew per day over the last week, as
 	// stored; 0 while there is less than a day of it.
 	BytesPerDay int64 `json:"bytes_per_day,omitempty"`
+}
+
+// ArchiveHole is WAL that is missing between two backups. A restore reaches
+// moments up to From, and again from To on, when the next backup ended.
+type ArchiveHole struct {
+	From time.Time `json:"from"`
+	To   time.Time `json:"to"`
+}
+
+const maxOlder = 10
+
+// older finds, for each backup but the newest one, where the WAL after it breaks
+// off before the next backup.
+func (g *ArchiveGap) older(backups []infoBackup, newest infoBackup, segs []walSeg) {
+	type point struct {
+		from uint64
+		end  time.Time
+	}
+	var l []point
+	for _, b := range backups {
+		_, i, ok := parseSegName(b.Archive.Start)
+		if ok && b.Database.ID == newest.Database.ID && b.Timestamp.Stop <= newest.Timestamp.Stop {
+			l = append(l, point{i, time.Unix(b.Timestamp.Stop, 0).UTC()})
+		}
+	}
+	slices.SortFunc(l, func(a, b point) int { return cmp.Compare(a.from, b.from) })
+	arrived := map[uint64]time.Time{}
+	for _, s := range segs {
+		if t, ok := arrived[s.index]; !ok || s.mtime.Before(t) {
+			arrived[s.index] = s.mtime
+		}
+	}
+	for n := 0; n+1 < len(l) && len(g.Older) < maxOlder; n++ {
+		for i := l[n].from; i < l[n+1].from; i++ {
+			if _, ok := arrived[i]; ok {
+				continue
+			}
+			from := l[n].end
+			if t, ok := arrived[i-1]; ok && t.After(from) && t.Before(l[n+1].end) {
+				from = t // not when it waited for the repository and arrived late
+			}
+			g.Older = append(g.Older, ArchiveHole{from, l[n+1].end})
+			break
+		}
+	}
 }
 
 // archiveStatus is the last check of one repository.
@@ -59,7 +108,7 @@ func archiveGap(stanza string, info []infoStanza, now time.Time, listWAL func(st
 		if st.Name != stanza || len(st.Backup) == 0 {
 			continue
 		}
-		last := st.newest()
+		last, chain := st.newest(), st.Backup
 		archive := ""
 		for _, a := range st.Archive {
 			if a.Database.ID == last.Database.ID {
@@ -80,11 +129,17 @@ func archiveGap(stanza string, info []infoStanza, now time.Time, listWAL func(st
 			tl := all[len(all)-1]
 			segs = tl.only(segs)
 			found := false
+			var on []infoBackup
 			for _, b := range st.Backup {
-				if b.Database.ID == last.Database.ID && tl.holdsBackup(b.Archive.Start, b.LSN.Stop) && (!found || b.Timestamp.Stop > last.Timestamp.Stop) {
+				if b.Database.ID != last.Database.ID || !tl.holdsBackup(b.Archive.Start, b.LSN.Stop) {
+					continue
+				}
+				on = append(on, b)
+				if !found || b.Timestamp.Stop > last.Timestamp.Stop {
 					last, found = b, true
 				}
 			}
+			chain = on
 			if !found {
 				return gap, false, nil
 			}
@@ -103,6 +158,7 @@ func archiveGap(stanza string, info []infoStanza, now time.Time, listWAL func(st
 				to = s.index
 			}
 		}
+		gap.older(chain, last, segs)
 		for i := from; i <= to; i++ {
 			if _, ok := arrived[i]; ok {
 				continue
