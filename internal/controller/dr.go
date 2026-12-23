@@ -39,7 +39,9 @@ import (
 // *agent.Client implements it.
 type drAgent interface {
 	Position(ctx context.Context) (*agent.Position, error)
-	SetAsideData(ctx context.Context, suffix string) (string, error)
+	SetAsideData(ctx context.Context, suffix string, discard bool) (string, error)
+	DRSpace(ctx context.Context) (*agent.DRSpace, error)
+	DropCopy(ctx context.Context, name string) error
 	PITRStopPostgres(ctx context.Context) error
 	StopForRebuild(ctx context.Context) error
 }

@@ -194,6 +194,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/v1/clusters/{name}/dr/finish", s.drFinish)
 	api.HandleFunc("POST /api/v1/clusters/{name}/dr/rebuild", s.drRebuild)
 	api.HandleFunc("POST /api/v1/clusters/{name}/dr/switchover", s.drSwitchover)
+	api.HandleFunc("GET /api/v1/clusters/{name}/dr/space", s.drSpace)
+	api.HandleFunc("POST /api/v1/clusters/{name}/dr/drop-copy", s.drDropCopy)
 	api.HandleFunc("GET /api/v1/clusters/{name}/dr/drills", s.drillList)
 	api.HandleFunc("POST /api/v1/clusters/{name}/dr/drills", s.drillStart)
 	api.HandleFunc("GET /api/v1/clusters/{name}/dr/drills/{id}", s.drillGet)

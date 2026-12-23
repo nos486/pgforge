@@ -116,7 +116,7 @@ func (s *Server) begin(w http.ResponseWriter, r *http.Request, j jobStart) {
 	case errors.As(err, &busy):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "job": busy.job})
 		return
-	case errors.As(err, &errSuperseded{}), errors.As(err, &errSiteChange{}):
+	case errors.As(err, &errSuperseded{}), errors.As(err, &errSiteChange{}), errors.As(err, &errCopied{}):
 		writeErr(w, http.StatusConflict, err)
 		return
 	case err != nil:
@@ -189,6 +189,9 @@ func (s *Server) launch(ctx context.Context, j jobStart) (*Job, error) {
 		return nil, err
 	}
 	if err := s.refuseDuringUpgrade(ctx, j); err != nil {
+		return nil, err
+	}
+	if err := s.refuseWhileCopied(ctx, j); err != nil {
 		return nil, err
 	}
 	s.jobs.mu.Lock()

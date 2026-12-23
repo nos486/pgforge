@@ -23,12 +23,13 @@ import (
 
 // Limits of the DR operations.
 var (
-	drPromoteLimit = 5 * time.Minute  // standby_leader -> leader
-	drStallLimit   = 60 * time.Second // the DR site receives no more of the last WAL
-	drReturnLimit  = 30 * time.Minute // a failback waits for the lost site's servers
-	drStartLimit   = 3 * time.Minute  // their etcd and repository
-	drCloneLimit   = 12 * time.Hour   // a rebuild clones the whole database
-	drFollowLimit  = 2 * time.Minute  // the old site follows the new timeline
+	drPromoteLimit = 5 * time.Minute    // standby_leader -> leader
+	drStallLimit   = 60 * time.Second   // the DR site receives no more of the last WAL
+	drReturnLimit  = 30 * time.Minute   // a failback waits for the lost site's servers
+	drStartLimit   = 3 * time.Minute    // their etcd and repository
+	drCloneLimit   = 7 * 24 * time.Hour // terabytes over the link between the sites
+	drRewindLimit  = 5 * time.Minute    // a server that Patroni could not rewind keeps failing to start
+	drFollowLimit  = 2 * time.Minute    // the old site follows the new timeline
 	// leader -> standby_leader. PostgreSQL stops with a checkpoint, and nothing
 	// makes that shorter: an undo waits for the same stop.
 	drDemoteLimit = 15 * time.Minute
@@ -179,7 +180,7 @@ func (s *Server) reconfigure(ctx context.Context, sc *siteCtx, ev func(string, s
 }
 
 // startBackups creates the stanza of a newly promoted site, checks
-// archiving and starts its first full backup.
+// archiving and starts a backup.
 func (s *Server) startBackups(ctx context.Context, sc *siteCtx, ev func(string, string, orchestrator.Status, string, ...any)) {
 	repos := sc.c.With(spec.RoleRepo)
 	if len(repos) == 0 {
@@ -197,11 +198,14 @@ func (s *Server) startBackups(ctx context.Context, sc *siteCtx, ev func(string, 
 			return
 		}
 	}
-	if _, err := node.BackupRun(ctx, agent.BackupRequest{Kind: agent.KindFull}); err != nil {
-		ev("backup", repos[0].Name, orchestrator.Failed, "full backup: %v", err)
+	// The WAL from before the role change is in the other site's repository, so
+	// a restore needs a new backup. pgBackRest makes it a full one when the
+	// repository has none, and compares checksums after a change of timeline.
+	if _, err := node.BackupRun(ctx, agent.BackupRequest{Kind: agent.KindIncr}); err != nil {
+		ev("backup", repos[0].Name, orchestrator.Failed, "backup: %v", err)
 		return
 	}
-	ev("backup", repos[0].Name, orchestrator.Started, "stanza %s ready; first full backup running", sc.c.Backup.Stanza)
+	ev("backup", repos[0].Name, orchestrator.Started, "stanza %s ready; a backup runs (a full one if this repository has none). %s can be restored to a time after it ends", sc.c.Backup.Stanza, sc.c.Name)
 }
 
 // storeSpec stores a new version written by a DR operation.
@@ -409,7 +413,7 @@ func (s *Server) drPromote(w http.ResponseWriter, r *http.Request) {
 	}
 	steps = append(steps, "remove standby_cluster from "+name+"'s DCS: its standby_leader is promoted",
 		"store "+name+" as a primary site with the permanent slot for "+pname,
-		"write "+name+"'s files, create its stanza and start a full backup")
+		"write "+name+"'s files, create its stanza and start a backup")
 	after := func() []string { return nil } // what is left to do with the shared address and a move
 	if perr == nil {
 		after = func() []string { return s.afterRoleChange(ctx, psc.c, name) }
@@ -586,80 +590,11 @@ func (s *Server) stopReturning(ctx context.Context, sc *siteCtx, ev func(string,
 	return node, failed
 }
 
-// rebuildSite re-clones a DR site from its primary site: PostgreSQL stops
-// everywhere, the data is set aside (kept), the site's DCS state is
-// removed and Patroni bootstraps the standby cluster again.
-func (s *Server) rebuildSite(ctx context.Context, sc *siteCtx, ev func(string, string, orchestrator.Status, string, ...any)) (string, error) {
-	fail := func(stage, node string, err error) (string, error) {
-		ev(stage, node, orchestrator.Failed, "%v", err)
-		return "", err
-	}
-	dbs := sc.c.With(spec.RoleDB)
-	if node, err := s.stopReturning(ctx, sc, ev); err != nil {
-		return fail("stop", node, err)
-	}
-	for _, sv := range dbs {
-		ag, err := sc.agentOf(sv.Name)
-		if err != nil {
-			return fail("stop", sv.Name, err)
-		}
-		msg, err := ag.SetAsideData(ctx, "dr-rebuild")
-		if err != nil {
-			return fail("set-aside", sv.Name, err)
-		}
-		ev("set-aside", sv.Name, orchestrator.OK, "%s", msg)
-	}
-	// etcd and the repository server may still be starting.
-	if err := s.retry(ctx, drStartLimit, func() error {
-		return dcsDeletePrefix(ctx, sc.conn, sc.c, "/pgforge/"+sc.c.Scope()+"/")
-	}); err != nil {
-		return fail("dcs", "", err)
-	}
-	ev("dcs", "", orchestrator.OK, "removed %s's state from etcd", sc.c.Scope())
-	for _, sv := range sc.c.Servers {
-		if sv.Has(spec.RoleDB) || sv.Has(spec.RoleRepo) {
-			if err := s.retry(ctx, drStartLimit, func() error {
-				_, err := orchestrator.WriteServerFiles(ctx, sc.c, sc.conn.Nodes[sv.Name], sv.Name, sc.secrets)
-				return err
-			}); err != nil {
-				return fail("files", sv.Name, err)
-			}
-		}
-	}
-	first, err := orchestrator.BootstrapNode(sc.c)
-	if err != nil {
-		return fail("clone", "", err)
-	}
-	ev("clone", first.Name, orchestrator.Started, "cloning %s from the primary site", sc.c.Name)
-	if err := sc.conn.Nodes[first.Name].ComposeUp(ctx, "postgres", false); err != nil {
-		return fail("clone", first.Name, err)
-	}
-	if _, err := s.waitLeaderRole(ctx, sc, "standby_leader", drCloneLimit); err != nil {
-		return fail("clone", first.Name, err)
-	}
-	ev("clone", first.Name, orchestrator.OK, "standby_leader")
-	for _, sv := range dbs {
-		if sv.Name == first.Name {
-			continue
-		}
-		if err := sc.conn.Nodes[sv.Name].ComposeUp(ctx, "postgres", false); err != nil {
-			return fail("replica", sv.Name, err)
-		}
-		if err := waitState(ctx, sc.ex, s.pitrPoll(), drCloneLimit, func(cl *patroni.Cluster) bool {
-			m, ok := cl.Member(sv.Name)
-			return ok && m.Up()
-		}, sv.Name+" did not become a healthy replica"); err != nil {
-			return fail("replica", sv.Name, err)
-		}
-		ev("replica", sv.Name, orchestrator.OK, "following the standby_leader")
-	}
-	return first.Name, nil
-}
-
 type drConfirmBody struct {
 	Confirm string `json:"confirm"`
 	// Primary is the new primary site (failback only).
 	Primary string `json:"primary,omitempty"`
+	rebuildHow
 }
 
 func decodeConfirm(w http.ResponseWriter, r *http.Request) (drConfirmBody, bool) {
@@ -682,7 +617,8 @@ func (s *Server) drRebuild(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if _, ok := decodeConfirm(w, r); !ok {
+	b, ok := decodeConfirm(w, r)
+	if !ok {
 		return
 	}
 	ctx := r.Context()
@@ -695,11 +631,14 @@ func (s *Server) drRebuild(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("only a DR site is rebuilt from its primary site; a primary site is restored from a backup (PITR)"))
 		return
 	}
+	space := s.siteSpace(ctx, sc)
+	if err := b.room(sc.c, space); err != nil {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "space": space})
+		return
+	}
 	if r.URL.Query().Get("dry_run") == "1" {
-		writeJSON(w, http.StatusOK, map[string]any{"dry_run": true, "steps": []string{
-			"copy the shared secrets from " + sc.c.DR.StandbyOf.Cluster,
-			"stop PostgreSQL and set the data aside on every database server (kept as pgdata.dr-rebuild-<time>)",
-			"remove the site's state from etcd and clone it again from the primary site"}})
+		writeJSON(w, http.StatusOK, map[string]any{"dry_run": true, "space": space, "steps": append([]string{
+			"copy the shared secrets from " + sc.c.DR.StandbyOf.Cluster}, b.steps(sc.c, sc.c.DR.StandbyOf.Cluster)...)})
 		return
 	}
 	who := actor(r)
@@ -713,7 +652,7 @@ func (s *Server) drRebuild(w http.ResponseWriter, r *http.Request) {
 		if sc.secrets, err = s.Store.Secrets(ctx, sc.c.Name); err != nil {
 			return "", err
 		}
-		leader, err := s.rebuildSite(ctx, sc, ev)
+		leader, err := s.rebuildSite(ctx, sc, b.rebuildHow, ev)
 		if err == nil {
 			if err := s.putSuperseded(ctx, sc.c.Name, nil); err != nil {
 				return leader, err
@@ -725,8 +664,9 @@ func (s *Server) drRebuild(w http.ResponseWriter, r *http.Request) {
 }
 
 // drFailback turns the old primary site {name} into a DR site of the new
-// primary site after a promotion. Its data diverged (it may hold writes
-// the new site never received), so it is set aside and cloned again.
+// primary site after a promotion. Its data diverged: it may hold writes the
+// new site never received (see rebuildHow). A site that follows the new one
+// already keeps its data.
 func (s *Server) drFailback(w http.ResponseWriter, r *http.Request) {
 	reason, ok := requireReason(w, r)
 	if !ok {
@@ -762,7 +702,8 @@ func (s *Server) drFailback(w http.ResponseWriter, r *http.Request) {
 	}
 	// The primary of a replaced site is stopped below, like that of a site
 	// that starts in the middle of a failback.
-	if m, ok := s.leaderRunning(ctx, osc); ok && m.Role == "leader" && (old == nil || old.By != np.Name) {
+	m, up := s.leaderRunning(ctx, osc)
+	if up && m.Role == "leader" && (old == nil || old.By != np.Name) {
 		writeErr(w, http.StatusConflict, fmt.Errorf("%s still runs a primary (%s); for two healthy sites use a planned switchover", osc.c.Name, m.Name))
 		return
 	}
@@ -774,6 +715,7 @@ func (s *Server) drFailback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	next := asStandbySite(osc.c, np)
+	follows := up && m.Role == "standby_leader" && s.follows(ctx, osc, next)
 	fs := drFindings(next, np)
 	for _, f := range append(s.report(r.Context(), next).Findings, fs...) {
 		if f.Severity == spec.Blocker {
@@ -781,12 +723,20 @@ func (s *Server) drFailback(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	steps := b.steps(osc.c, np.Name)
+	space := s.siteSpace(ctx, osc)
+	if err := b.room(osc.c, space); err != nil && !follows {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "space": space})
+		return
+	}
+	if follows {
+		steps = []string{"it follows " + np.Name + " already: write its files, and copy nothing"}
+	}
 	if r.URL.Query().Get("dry_run") == "1" {
-		writeJSON(w, http.StatusOK, map[string]any{"dry_run": true, "standby_of": next.DR.StandbyOf, "findings": fs, "steps": []string{
+		writeJSON(w, http.StatusOK, map[string]any{"dry_run": true, "standby_of": next.DR.StandbyOf, "findings": fs, "follows_already": follows, "space": space, "steps": append(append([]string{
 			"store " + osc.c.Name + " as a DR site of " + np.Name,
-			"copy the shared secrets from " + np.Name,
-			"stop PostgreSQL and set the data aside on every database server (kept, never deleted)",
-			"clone " + osc.c.Name + " from " + np.Name + "; then use a planned switchover to move the primary back"}})
+			"copy the shared secrets from " + np.Name}, steps...),
+			"then use a planned switchover to move the primary back")})
 		return
 	}
 	who := actor(r)
@@ -806,7 +756,12 @@ func (s *Server) drFailback(w http.ResponseWriter, r *http.Request) {
 		if osc.secrets, err = s.Store.Secrets(ctx, osc.c.Name); err != nil {
 			return "", err
 		}
-		leader, err := s.rebuildSite(ctx, osc, ev)
+		leader := m.Name
+		if follows {
+			err = s.reconfigure(ctx, osc, ev)
+		} else {
+			leader, err = s.rebuildSite(ctx, osc, b.rebuildHow, ev)
+		}
 		if err != nil {
 			return "", err
 		}
@@ -969,14 +924,14 @@ func (s *Server) drSwitchover(w http.ResponseWriter, r *http.Request) {
 			"demote " + p.c.Name + " to a standby cluster of " + name + " (writes stop here)",
 			"wait until " + name + " has received " + p.c.Name + "'s last WAL (otherwise undo)",
 			"promote " + name + "; " + p.c.Name + " follows it",
-			"store both sites, write their files, create " + name + "'s stanza and start a full backup"}, todo...)})
+			"store both sites, write their files, create " + name + "'s stanza and start a backup"}, todo...)})
 		return
 	}
 	who := actor(r)
 	s.startJobOn(w, r, []string{name, p.c.Name}, "dr-switchover", name, d.version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		withEmit(d, emit)
 		withEmit(p, emit)
-		res, err := s.siteSwitch(ctx, d, p, who, reason, evFunc(emit))
+		res, err := s.siteSwitch(ctx, d, p, who, reason, true, evFunc(emit))
 		if res == nil {
 			return "", err
 		}

@@ -168,8 +168,9 @@ func (s *Server) checkpoints(ctx context.Context, p *siteCtx, ev func(string, st
 
 // siteSwitch moves the primary from site p to its DR site d without losing
 // data: p is demoted into a standby cluster of d (Patroni demote-cluster),
-// d receives p's last WAL, then d is promoted and p follows it.
-func (s *Server) siteSwitch(ctx context.Context, d, p *siteCtx, who, reason string, ev func(string, string, orchestrator.Status, string, ...any)) (*switchResult, error) {
+// d receives p's last WAL, then d is promoted and p follows it. backups: d stays
+// the primary site and starts with a backup.
+func (s *Server) siteSwitch(ctx context.Context, d, p *siteCtx, who, reason string, backups bool, ev func(string, string, orchestrator.Status, string, ...any)) (*switchResult, error) {
 	res := &switchResult{From: p.c.Name, To: d.c.Name}
 	newD := asPrimarySite(d.c, p.c)
 	newP := asStandbySite(p.c, newD)
@@ -236,7 +237,7 @@ func (s *Server) siteSwitch(ctx context.Context, d, p *siteCtx, who, reason stri
 	}
 	res.RTO, res.NewPrimary = time.Since(t0), m.Name
 	ev("promote", m.Name, orchestrator.OK, "%s is the primary of %s after %s", m.Name, d.c.Name, res.RTO.Round(time.Second))
-	return res, s.completeSwitch(ctx, d, p, who, reason, res, ev)
+	return res, s.completeSwitch(ctx, d, p, who, reason, res, backups, ev)
 }
 
 // receiveAll waits until a standby has the WAL up to lsn. It gives up only
@@ -284,7 +285,7 @@ func (s *Server) undoSwitch(ctx context.Context, p *siteCtx, why error, ev func(
 
 // completeSwitch stores the new roles after d was promoted and writes the
 // files of both sites.
-func (s *Server) completeSwitch(ctx context.Context, d, p *siteCtx, who, reason string, res *switchResult, ev func(string, string, orchestrator.Status, string, ...any)) error {
+func (s *Server) completeSwitch(ctx context.Context, d, p *siteCtx, who, reason string, res *switchResult, backups bool, ev func(string, string, orchestrator.Status, string, ...any)) error {
 	if d.c.IsStandbyCluster() {
 		if err := s.storeSpec(ctx, d, asPrimarySite(d.c, p.c), who, "planned DR switchover from "+p.c.Name+": "+reason); err != nil {
 			return err
@@ -309,7 +310,9 @@ func (s *Server) completeSwitch(ctx context.Context, d, p *siteCtx, who, reason 
 	derr := s.reconfigure(ctx, d, ev)
 	perr := s.reconfigure(ctx, p, ev)
 	s.waitFollow(ctx, d, p, res, ev)
-	s.startBackups(ctx, d, ev)
+	if backups {
+		s.startBackups(ctx, d, ev)
+	}
 	if err := errors.Join(derr, perr); err != nil {
 		return fmt.Errorf("the roles have changed, but not every server has its new files; Apply that site: %w", err)
 	}
@@ -369,7 +372,7 @@ func (s *Server) finishSwitch(ctx context.Context, x *siteChange, emit func(orch
 	}
 	ev("promote", m.Name, orchestrator.OK, "%s is the primary of %s", m.Name, x.To)
 	res := &switchResult{From: x.From, To: x.To, NewPrimary: m.Name}
-	err = s.completeSwitch(ctx, d, p, x.Actor, x.Reason, res, ev)
+	err = s.completeSwitch(ctx, d, p, x.Actor, x.Reason, res, true, ev)
 	if left, lerr := s.siteChangeOf(ctx, x.To); lerr != nil || left != nil {
 		return errors.Join(err, lerr)
 	}

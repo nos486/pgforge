@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -37,6 +39,7 @@ type drSite struct {
 }
 
 type drWorld struct {
+	free  int64
 	mu    sync.Mutex
 	calls []string
 	late  bool               // new passwords have not reached the DR site
@@ -97,7 +100,7 @@ func (w *drWorld) Config(_ context.Context, base string) (map[string]any, error)
 		return nil, io.ErrUnexpectedEOF
 	}
 	if st.role == "standby_leader" {
-		return map[string]any{"standby_cluster": map[string]any{"host": "x"}}, nil
+		return map[string]any{"standby_cluster": map[string]any{"host": map[bool]string{true: "10.60.0.100", false: "10.50.0.100"}[strings.Contains(base, "10.10.")], "port": 5434}}, nil
 	}
 	return map[string]any{}, nil
 }
@@ -167,7 +170,18 @@ func (n drNode) Position(context.Context) (*agent.Position, error) {
 	}
 	return &agent.Position{Now: time.Now(), InRecovery: true, ReceiveLSN: lsn, ReplayLSN: lsn, WALReceiver: "streaming"}, nil
 }
-func (n drNode) SetAsideData(context.Context, string) (string, error) {
+func (n drNode) DRSpace(context.Context) (*agent.DRSpace, error) {
+	return &agent.DRSpace{DataBytes: 4 << 40, FreeBytes: n.w.free}, nil
+}
+func (n drNode) DropCopy(_ context.Context, name string) error {
+	n.w.log("drop " + n.name + " " + name)
+	return nil
+}
+func (n drNode) SetAsideData(_ context.Context, _ string, discard bool) (string, error) {
+	if discard {
+		n.w.log("discard " + n.name)
+		return "deleted", nil
+	}
 	n.w.log("set-aside " + n.name)
 	return "moved", nil
 }
@@ -264,11 +278,15 @@ func drServer(t *testing.T) (*Server, *drWorld, *httptest.Server) {
 	st, _ := store.Open(t.TempDir())
 	t.Cleanup(func() { st.Close() })
 	cf, _ := compat.Load("../../compat.yaml")
-	w := &drWorld{sites: map[string]*drSite{
+	w := &drWorld{free: 5 << 40, sites: map[string]*drSite{
 		"10.10.": {nodes: []string{"pg-node1", "pg-node2", "pg-node3"}, leader: "pg-node2", role: "leader", lsn: 0x5000000},
 		"10.30.": {nodes: []string{"dr-node1", "dr-node2", "dr-node3"}, leader: "dr-node1", role: "standby_leader", lsn: 0x4000000},
 	}}
-	saved := dcsDeletePrefix
+	saved, savedPut := dcsDeletePrefix, dcsPutConfig
+	dcsPutConfig = func(_ context.Context, _ *orchestrator.Conn, c *spec.Cluster) error {
+		w.log("dcs standby=" + strconv.FormatBool(c.IsStandbyCluster()))
+		return nil
+	}
 	dcsDeletePrefix = func(_ context.Context, _ *orchestrator.Conn, c *spec.Cluster, prefix string) error {
 		w.mu.Lock()
 		defer w.mu.Unlock()
@@ -277,7 +295,7 @@ func drServer(t *testing.T) (*Server, *drWorld, *httptest.Server) {
 		st.leader, st.role = "", ""
 		return nil
 	}
-	t.Cleanup(func() { dcsDeletePrefix = saved })
+	t.Cleanup(func() { dcsDeletePrefix, dcsPutConfig = saved, savedPut })
 	s := &Server{Store: st, Compat: cf, Token: "t0ken", Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)), BackupPoll: time.Millisecond,
 		ApplyOptions:  orchestrator.Options{PollInterval: time.Millisecond, EtcdTimeout: 50 * time.Millisecond},
 		ConfigOptions: pgconfig.Options{PollInterval: time.Millisecond, ConvergeTimeout: time.Second},
@@ -393,7 +411,7 @@ func TestDRSite(t *testing.T) {
 	if dr.IsStandbyCluster() || !dr.DR.SiteSlot || dr.DR.SlotName != "dr_site" {
 		t.Fatalf("dr not stored as a primary site: %+v", dr.DR)
 	}
-	want := []string{"stop pg-node1", "stop pg-node3", "stop pg-node2", "promote dr", "alter dr-node1 replicator", "backup stanza-create dr-repo", "backup check dr-repo", "backup full dr-repo"}
+	want := []string{"stop pg-node1", "stop pg-node3", "stop pg-node2", "promote dr", "alter dr-node1 replicator", "backup stanza-create dr-repo", "backup check dr-repo", "backup incr dr-repo"}
 	assertOrder(t, w.calls, want)
 	if ev := s.drEvents(ctx, "main"); len(ev) != 1 || ev[0].Kind != "promote" || ev[0].RTO == "" {
 		t.Fatalf("events: %+v", ev)
@@ -413,7 +431,7 @@ func TestDRSite(t *testing.T) {
 	if !mainSpec.IsStandbyCluster() || mainSpec.DR.StandbyOf.Host != "10.60.0.100" {
 		t.Fatalf("main not a DR site of dr: %+v", mainSpec.DR)
 	}
-	assertOrder(t, w.calls, []string{"stop pg-node1", "set-aside pg-node1", "dcs /pgforge/pgf-main/", "up pg-node1", "up pg-node2"})
+	assertOrder(t, w.calls, []string{"stop pg-node1", "set-aside pg-node1", "dcs /pgforge/pgf-main/", "dcs standby=true", "up pg-node1", "up pg-node2"})
 
 	// A move that needs one of the sites is finished first.
 	if err := s.putMove(ctx, "main", "app", &dbMove{Database: "app", From: "dr", To: "main", Phase: moveCopy}); err != nil {
@@ -436,7 +454,7 @@ func TestDRSite(t *testing.T) {
 	} else if j := waitJob(t, ts.URL, out["job"].(string)); j["error"] != nil {
 		t.Fatalf("switchover job: %v", j)
 	}
-	assertOrder(t, w.calls, []string{"checkpoint dr-node1", "demote dr to 10.50.0.100", "promote pg", "backup full repo"})
+	assertOrder(t, w.calls, []string{"checkpoint dr-node1", "demote dr to 10.50.0.100", "promote pg", "backup incr repo"})
 	mainSpec, _, _ = s.loadDRSpec(ctx, "main")
 	dr, _, _ = s.loadDRSpec(ctx, "dr")
 	if mainSpec.IsStandbyCluster() || !dr.IsStandbyCluster() || dr.DR.StandbyOf.Cluster != "main" {
@@ -528,6 +546,63 @@ func TestPromoteWithoutPrimarySite(t *testing.T) {
 	}
 	if x, _ := s.supersededBy(ctx, "main"); x != nil {
 		t.Error("not released")
+	}
+}
+
+// A failback without a second copy of 4 TB: the first server is rewound, and
+// its Patroni finds the standby configuration before it starts.
+func TestFailbackRewindAndSpace(t *testing.T) {
+	s, w, ts := drServer(t)
+	reason := map[string]string{"X-PGForge-Reason": "dr test"}
+	u := ts.URL + "/api/v1/clusters/main/dr/failback"
+	ctx := context.Background()
+	dr, v, _ := s.loadDRSpec(ctx, "dr")
+	sc := &siteCtx{c: dr, version: v, ex: &pgconfig.Executor{}}
+	mainSpec, _, _ := s.loadDRSpec(ctx, "main")
+	if err := s.storeSpec(ctx, sc, asPrimarySite(dr, mainSpec), "t", "promoted"); err != nil {
+		t.Fatal(err)
+	}
+	w.sites["10.30."].role, w.sites["10.10."].down = "leader", true
+	w.free = 1 << 40
+	if resp, out := req(t, "POST", u, []byte(`{"confirm":"main","primary":"dr"}`), reason); resp.StatusCode != 409 || !strings.Contains(stringify(out), "does not fit") {
+		t.Fatalf("no room: %d %v", resp.StatusCode, out)
+	}
+	resp, out := req(t, "POST", u, []byte(`{"confirm":"main","primary":"dr","rewind":true,"discard_old_data":true}`), reason)
+	if resp.StatusCode != 202 {
+		t.Fatalf("%d %v", resp.StatusCode, out)
+	}
+	if j := waitJob(t, ts.URL, out["job"].(string)); j["error"] != nil {
+		t.Fatalf("%v", j)
+	}
+	assertOrder(t, w.calls, []string{"stop pg-node1", "dcs /pgforge/pgf-main/", "dcs standby=true", "up pg-node1", "discard pg-node2", "up pg-node2"})
+	if slices.Contains(w.calls, "discard pg-node1") || slices.Contains(w.calls, "set-aside pg-node1") {
+		t.Fatal("the server to rewind lost its data")
+	}
+	if c, _, _ := s.loadDRSpec(ctx, "main"); !c.IsStandbyCluster() {
+		t.Fatal("not stored")
+	}
+}
+
+// A role change by hand: the old site follows already, so nothing is copied.
+func TestFailbackAdoptsFollower(t *testing.T) {
+	s, w, ts := drServer(t)
+	ctx := context.Background()
+	dr, v, _ := s.loadDRSpec(ctx, "dr")
+	mainSpec, _, _ := s.loadDRSpec(ctx, "main")
+	if err := s.storeSpec(ctx, &siteCtx{c: dr, version: v, ex: &pgconfig.Executor{}}, asPrimarySite(dr, mainSpec), "t", "promoted"); err != nil {
+		t.Fatal(err)
+	}
+	w.sites["10.30."].role, w.sites["10.10."].role = "leader", "standby_leader"
+	w.free = 0
+	resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/main/dr/failback", []byte(`{"confirm":"main","primary":"dr"}`), map[string]string{"X-PGForge-Reason": "x"})
+	if resp.StatusCode != 202 {
+		t.Fatalf("%d %v", resp.StatusCode, out)
+	}
+	if j := waitJob(t, ts.URL, out["job"].(string)); j["error"] != nil {
+		t.Fatalf("%v", j)
+	}
+	if c, _, _ := s.loadDRSpec(ctx, "main"); !c.IsStandbyCluster() || slices.ContainsFunc(w.calls, func(c string) bool { return !strings.HasPrefix(c, "demote pg") }) {
+		t.Fatalf("%v", w.calls)
 	}
 }
 
@@ -636,7 +711,7 @@ func TestInterruptedSwitchover(t *testing.T) {
 		if x, _ := s.siteChangeOf(context.Background(), "main"); x != nil {
 			t.Fatalf("still open: %+v", x)
 		}
-		assertOrder(t, w.calls, []string{"backup full dr-repo"})
+		assertOrder(t, w.calls, []string{"backup incr dr-repo"})
 		if ev := s.drEvents(context.Background(), "dr"); len(ev) != 1 || ev[0].Actor != "dana" {
 			t.Fatalf("events: %+v", ev)
 		}

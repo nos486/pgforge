@@ -1389,6 +1389,12 @@
             <button id="drRebuild" title="Set the local data aside and clone this site again from the primary site">Rebuild from the primary site</button>
           </div>
         </fieldset>
+        <div class="row" id="drHowRow">
+          <label><input type="checkbox" id="drRewind"> Rewind the first server instead of copying the whole database (writes that only this site has are lost)</label>
+          <label><input type="checkbox" id="drDiscard"> Delete the old data of servers that are cloned again, do not keep it</label>
+          <button id="drSpace">Show disk space and old copies</button>
+        </div>
+        <table id="drSpaceTable" hidden><thead><tr><th>Server</th><th>Data</th><th>Free</th><th>Second copy</th><th>Copies set aside</th></tr></thead><tbody></tbody></table>
         <div class="row" id="drFailbackRow" hidden>
           <label>Follow the new primary site <input id="drNewPrimary" size="12" placeholder="cluster"></label>
           <button id="drFailback" title="Set this site's data aside and rebuild it as a standby of the new primary site">Failback</button>

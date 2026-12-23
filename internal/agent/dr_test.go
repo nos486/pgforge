@@ -53,6 +53,27 @@ func TestSetAsideData(t *testing.T) {
 	if ents, _ := os.ReadDir(data); len(ents) != 0 {
 		t.Fatal("the new data directory must be empty")
 	}
+	// Its WAL is on the WAL disk, and goes with it.
+	wal := filepath.Join(p.B.Root, pgWALHost, "pg18")
+	_ = os.MkdirAll(wal, 0o700)
+	_ = os.Symlink(walMountContainer+"/pg18", filepath.Join(kept, "pg_wal"))
+	sp, err := p.Space(context.Background())
+	if err != nil || len(sp.Copies) != 1 || sp.Copies[0].Name != filepath.Base(kept) || !sp.Copies[0].At.Equal(now) || sp.FreeBytes == 0 {
+		t.Fatalf("%+v %v", sp, err)
+	}
+	for _, bad := range []string{"pgdata", "pgdata.dr-rebuild-/../wal", "../pgdata.dr-rebuild-1"} {
+		if err := p.DropCopy(bad); err == nil {
+			t.Fatal("deleted " + bad)
+		}
+	}
+	if err := p.DropCopy(sp.Copies[0].Name); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{kept, wal} {
+		if _, err := os.Stat(d); err == nil {
+			t.Fatal(d + " is still there")
+		}
+	}
 	if msg, err := p.SetAsideData(context.Background(), "dr-rebuild", now); err != nil || !strings.Contains(msg, "nothing to set aside") {
 		t.Fatalf("%s %v", msg, err)
 	}
