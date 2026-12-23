@@ -148,6 +148,7 @@ async function propose(open) {
     } else {
       proposal = await api("POST", "/api/v1/setup/propose", { name: $("suName").value.trim(), vip: $("suVIP").value.trim(),
         admin_nets: $("suAdmin").value.split(/[\s,]+/).filter(Boolean), servers: probed.filter((p) => p.ok) });
+      proposal.seen = proposal.exists ? proposal.version : 0; // the version Install may continue from
     }
     showProposal();
     if (open) show(2);
@@ -194,7 +195,8 @@ function showProposal() {
   m.className = "muted";
   if (needsVIP) m.textContent = "Enter the address for applications to continue.";
   else if ((p.needs || []).length) { m.className = "err"; m.textContent = "The servers are not in one network. Use Change the details to finish the layout by hand."; }
-  else if (p.exists) m.textContent = "A cluster with this name exists already; Install continues its setup.";
+  else if (p.installed) { m.className = "err"; m.textContent = "A cluster with this name is installed and in use. A first setup would replace its description, so it is not offered here. Go back and choose another name, or open that cluster and use Nodes and components to add or replace a server."; }
+  else if (p.exists) m.textContent = "A setup of a cluster with this name was started before and did not finish; Install continues it.";
   else m.textContent = "";
   installState();
 }
@@ -205,7 +207,7 @@ function showSmall(list) {
   $("smallList").replaceChildren(...(list || []).map((t) => el("li", t, "warn")));
 }
 function installState() {
-  $("installBtn").disabled = !proposal || proposal.report.blocked || (proposal.needs || []).length > 0 || (!$("smallBox").hidden && !$("smallOK").checked);
+  $("installBtn").disabled = !proposal || proposal.installed || proposal.report.blocked || (proposal.needs || []).length > 0 || (!$("smallBox").hidden && !$("smallOK").checked);
 }
 
 // ---- step 3: install -----------------------------------------------------------
@@ -217,7 +219,8 @@ async function install() {
   for (const p of probed) if (p.host_key) keys[p.ip] = p.host_key;
   try {
     $("installBtn").disabled = true;
-    const r = await api("POST", "/api/v1/setup/install", { yaml: proposal.yaml, ssh: login(), host_keys: keys, small: $("smallOK").checked });
+    const r = await api("POST", "/api/v1/setup/install", { yaml: proposal.yaml, ssh: login(), host_keys: keys, small: $("smallOK").checked, seen: proposal.seen });
+    proposal.seen = r.version; // Try again continues from the version this stored
     sessionStorage.setItem(jobKey, JSON.stringify({ job: r.job, name: proposal.spec.name, servers: proposal.spec.servers.map((s) => s.name) }));
     follow();
   } catch (e) {

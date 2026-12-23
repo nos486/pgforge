@@ -647,8 +647,16 @@ func (s *Server) setupPropose(w http.ResponseWriter, r *http.Request) {
 	}
 	out := map[string]any{"spec": p.Spec, "yaml": string(text), "notes": p.Notes, "needs": p.Needs, "small": tooSmall(p.Spec), "report": s.report(r.Context(), p.Spec),
 		"from": in.From, "admin_nets": p.Spec.Network.AdminNets}
-	if _, err := s.Store.GetCluster(r.Context(), in.Name); err == nil {
-		out["exists"] = true
+	// A name that is taken: an unfinished first setup may go on, a cluster
+	// that was rolled out once is never replaced from here.
+	if row, err := s.Store.GetCluster(r.Context(), in.Name); err == nil {
+		out["exists"], out["version"] = true, row.Version
+		applied, err := s.appliedVersion(r.Context(), in.Name)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		out["installed"] = applied > 0
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -687,6 +695,16 @@ type installRequest struct {
 	Force bool `json:"force,omitempty"`
 	// Small accepts servers below the size their roles need, for a test setup.
 	Small bool `json:"small,omitempty"`
+	// Seen is the version of a cluster with this name that the review
+	// showed (0: none). Another version by now refuses the install.
+	Seen *int `json:"seen,omitempty"`
+}
+
+// errInstalled refuses a first setup over a cluster that is in use.
+type errInstalled struct{ name string }
+
+func (e errInstalled) Error() string {
+	return fmt.Sprintf("a cluster named %q is installed and in use. A first setup would replace its description with a fresh one, without its users, databases and later changes. Choose another name for a new cluster, or open %s and use Nodes and components to add or replace a server", e.name, e.name)
 }
 
 // tooSmall lists the servers below the size their roles need.
@@ -756,6 +774,26 @@ func (s *Server) setupInstall(w http.ResponseWriter, r *http.Request) {
 	// description becomes the next version.
 	version := 0
 	row, err := s.Store.GetCluster(ctx, c.Name)
+	if err == nil {
+		applied, aerr := s.appliedVersion(ctx, c.Name)
+		if aerr != nil {
+			writeErr(w, http.StatusInternalServerError, aerr)
+			return
+		}
+		if applied > 0 {
+			writeErr(w, http.StatusConflict, errInstalled{c.Name})
+			return
+		}
+	}
+	if seen := 0; in.Seen != nil {
+		if err == nil {
+			seen = row.Version
+		}
+		if seen != *in.Seen {
+			writeErr(w, http.StatusConflict, fmt.Errorf("the cluster %q changed since this page showed it (version %d then, %d now). Check the servers again and review the layout", c.Name, *in.Seen, seen))
+			return
+		}
+	}
 	switch {
 	case err == nil && row.Spec == text:
 		version = row.Version
