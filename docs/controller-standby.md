@@ -74,7 +74,10 @@ pgforge controller promote -data /app/pgforge/data -reason "site A lost" \
    a final archive, so **nothing is lost** (this is also how a planned
    switchover works). If the old controller cannot be reached, add
    `-skip-demote` to skip the wait; it is fenced by every agent once the new
-   controller contacts it.
+   controller contacts it. An old controller that is in the middle of an
+   operation, such as an Apply, refuses to step down and names the operation:
+   wait for it, stop it on the page "Jobs and versions" of the cluster, or add
+   `-interrupt` to cut it off.
 2. **The controller name/address moves to this host**: the panel URL, the
    registry name the nodes pull from (`registry.pgforge.local`), the NTP
    source. Move the DNS records or the VIP.

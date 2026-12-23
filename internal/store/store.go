@@ -200,7 +200,7 @@ func openWithKeys(dir string, key, sig []byte) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(schema + rotationSchema + accessSchema); err != nil {
+	if _, err := db.Exec(schema + rotationSchema + accessSchema + jobsSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("store: schema: %w", err)
 	}

@@ -156,6 +156,7 @@ func cmdControllerPromote(args []string) error {
 	moved := fs.Bool("confirm-address-moved", false, "the controller name/address (panel, registry name, NTP) moves to this host")
 	loss := fs.Bool("confirm-loss", false, "changes after the newest archive may be lost when the old controller cannot be demoted")
 	skipDemote := fs.Bool("skip-demote", false, "do not try to demote the old controller (it is gone)")
+	interrupt := fs.Bool("interrupt", false, "take over although the old controller is in the middle of an operation, which is cut off")
 	dry := fs.Bool("dry-run", false, "check and show what would happen")
 	fs.Parse(args)
 	defer keepOwner(*data)()
@@ -189,7 +190,7 @@ func cmdControllerPromote(args []string) error {
 	defer stop()
 	res, err := sb.Promote(ctx, ctlha.PromoteOptions{
 		Checklist: ctlha.Checklist{OldStopped: *oldStopped, AddressMoved: *moved, LossAccepted: *loss},
-		Reason:    *reason, Actor: *actorName, ConfigDir: *cfg, SkipDemote: *skipDemote, DryRun: *dry})
+		Reason:    *reason, Actor: *actorName, ConfigDir: *cfg, SkipDemote: *skipDemote, Interrupt: *interrupt, DryRun: *dry})
 	if err != nil {
 		return err
 	}

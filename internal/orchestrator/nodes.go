@@ -729,10 +729,8 @@ func (m *Membership) removeEtcdMember(ctx context.Context, stage string, s spec.
 			m.emit(stage, s.Name, Failed, err.Error())
 			return fmt.Errorf("etcd member remove %s: %w", s.Name, err)
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(m.Options.PollInterval):
+		if err := pause(ctx, m.Options.PollInterval); err != nil {
+			return err
 		}
 	}
 	m.emit(stage, s.Name, OK, "etcd member "+mem.ID.String()+" removed")
@@ -884,10 +882,8 @@ func (m *Membership) promote(ctx context.Context, ep, name string, id EtcdID) er
 			m.emit("etcd-add", name, Failed, "learner was not promoted: "+err.Error())
 			return fmt.Errorf("etcd learner %s was not promoted in %s: %w", name, m.Options.EtcdTimeout, err)
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(m.Options.PollInterval):
+		if err := pause(ctx, m.Options.PollInterval); err != nil {
+			return err
 		}
 	}
 }
@@ -1030,10 +1026,8 @@ func (m *Membership) waitLag(ctx context.Context, name string, patience time.Dur
 			m.emit("catch-up", name, Failed, "did not catch up: "+last)
 			return fmt.Errorf("%s did not catch up in %s (%s)", name, time.Since(start).Round(time.Second), last)
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(m.Options.PollInterval):
+		if err := pause(ctx, m.Options.PollInterval); err != nil {
+			return err
 		}
 	}
 }
@@ -1170,7 +1164,7 @@ func (m *Membership) waitQuorum(ctx context.Context, cand string) {
 		if cl, _, err := m.patroniCluster(ctx, m.cur, ""); err == nil && !cl.SyncPending(cand, weak) {
 			return
 		}
-		select {
+		select { // a stop must not skip this wait: what follows it relies on it
 		case <-ctx.Done():
 			return
 		case <-time.After(m.Options.PollInterval):
@@ -1210,7 +1204,7 @@ func (m *Membership) waitSync(ctx context.Context, old string) {
 				return
 			}
 		}
-		select {
+		select { // a stop must not skip this wait: what follows it relies on it
 		case <-ctx.Done():
 			return
 		case <-time.After(m.Options.PollInterval):
@@ -1232,10 +1226,8 @@ func (m *Membership) waitGone(ctx context.Context, name string) error {
 			m.emit("retire", name, Failed, "the member is still listed by Patroni")
 			return fmt.Errorf("%s is still a Patroni member %s after the stop", name, m.Member.MemberGoneTimeout)
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(m.Options.PollInterval):
+		if err := pause(ctx, m.Options.PollInterval); err != nil {
+			return err
 		}
 	}
 }

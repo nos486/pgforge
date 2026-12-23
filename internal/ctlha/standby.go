@@ -72,6 +72,9 @@ type DemoteRequest struct {
 	Standby string `json:"standby"`
 	Epoch   int64  `json:"epoch"`
 	Reason  string `json:"reason"`
+	// Interrupt cuts off the operations that run; without it a controller
+	// that works answers 409.
+	Interrupt bool `json:"interrupt,omitempty"`
 }
 
 // State is standby-state.json: the last pull and the newest verified archive.
