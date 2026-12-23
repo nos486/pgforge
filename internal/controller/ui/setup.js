@@ -88,7 +88,7 @@ function showProbe() {
     tr.appendChild(el("td", (p.name || "") + (p.controller ? " (this panel)" : "")));
     tr.appendChild(el("td", p.os || ""));
     tr.appendChild(el("td", p.cpus || ""));
-    tr.appendChild(el("td", ramText(p.ram_mb)));
+    tr.appendChild(el("td", [ramText(p.ram_mb), p.disk_free_gb ? p.disk_free_gb + " GB disk free" : ""].filter(Boolean).join(", ")));
     const res = el("td");
     if (!p.ok) {
       res.append(el("span", "cannot log in", "badge sev-critical"), el("div", p.error, "err small"));
@@ -178,7 +178,8 @@ function showProposal() {
     const tr = el("tr");
     tr.appendChild(el("td", s.name));
     tr.appendChild(el("td", s.ip));
-    tr.appendChild(el("td", [s.cpus ? s.cpus + " CPUs" : "", ramText(s.ram_mb)].filter(Boolean).join(", ")));
+    const seen = probed.find((x) => x.ip === s.ip);
+    tr.appendChild(el("td", [s.cpus ? s.cpus + " CPUs" : "", ramText(s.ram_mb), seen && seen.disk_free_gb ? seen.disk_free_gb + " GB disk free" : ""].filter(Boolean).join(", ")));
     const td = el("td");
     for (const r of s.roles) {
       const b = el("span", RUNS[r] || r, "badge " + (r === "db" ? "leader" : ""));
