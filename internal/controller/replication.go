@@ -427,7 +427,7 @@ func (s *Server) putReplication(w http.ResponseWriter, r *http.Request) {
 		version, err = s.Store.PutCluster(ctx, name, string(text), base, who, reason)
 		return version, err
 	}, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
-		if err := s.finishRotations(ctx, old, conn, 0, secrets, emit); err != nil {
+		if err := s.finishRotations(ctx, old, conn, jobAhead{}, secrets, emit); err != nil {
 			return "", err
 		}
 		ex := s.executor(old, cur, plan, conn, secrets, emit)

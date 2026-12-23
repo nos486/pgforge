@@ -232,7 +232,7 @@ func (x *upgradeRunner) prepare(ctx context.Context) error {
 		return unchanged("pre-check", "", err)
 	}
 	ro := orchestrator.Rollout{Cluster: c, Secrets: x.uc.secrets}
-	if err := x.s.settle(ctx, &ro, x.uc.conn, 0, x.emit); err != nil {
+	if err := x.s.settle(ctx, &ro, x.uc.conn, jobAhead{}, x.emit); err != nil {
 		return unchanged("pre-check", "", fmt.Errorf("an earlier change of a password is not finished: %w", err))
 	}
 	next, _, err := x.next(c)

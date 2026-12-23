@@ -351,7 +351,7 @@ func TestRotationRefusesFilesOfAnotherMajor(t *testing.T) {
 	if _, err := s.Store.PutCluster(context.Background(), "main", text, 1, "ops", "x"); err != nil {
 		t.Fatal(err)
 	}
-	err = s.rotateOne(context.Background(), c, nil, 0, orchestrator.ManagedSecret{Name: "patroni_rest"}, "ops", "x", func(orchestrator.Event) {})
+	err = s.rotateOne(context.Background(), c, nil, jobAhead{}, orchestrator.ManagedSecret{Name: "patroni_rest"}, "ops", "x", func(orchestrator.Event) {})
 	if err == nil || !strings.Contains(err.Error(), "PostgreSQL 18") {
 		t.Fatalf("%v (%s)", err, url)
 	}

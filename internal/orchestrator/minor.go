@@ -213,6 +213,7 @@ type MinorUpdate struct {
 	m      *Membership // its helpers: per-node writes, lag wait, switchover
 	change map[string]map[string]bool
 	pulled bool
+	stored bool                       // the new version is stored, so it is too late to refuse
 	work   map[string]map[string]bool // DB projects still to update, per server
 	want   map[string][]string        // server/project -> image refs of the target
 }
@@ -246,7 +247,8 @@ func (u *MinorUpdate) Prepare(ctx context.Context) error {
 		return err
 	}
 	u.pulled = true
-	return nil
+	// The images may take hours, and a backup may have started meanwhile.
+	return u.quiet(ctx, "preflight")
 }
 
 func (u *MinorUpdate) setup() ([]ImageChange, error) {
@@ -278,6 +280,7 @@ func (u *MinorUpdate) setup() ([]ImageChange, error) {
 }
 
 func (u *MinorUpdate) run(ctx context.Context) (string, error) {
+	u.stored = true
 	changes, err := u.setup()
 	if err != nil {
 		return "", err
@@ -339,7 +342,11 @@ func (u *MinorUpdate) preflight(ctx context.Context, changes []ImageChange) erro
 			return fail(s.Name, "%s is %s; the images are built for %s", s.Name, f.Arch, u.Update.Arch)
 		}
 	}
-	if busy, err := u.busy(ctx, false); err != nil {
+	if u.stored && u.pulled {
+		if err := u.quiet(ctx, stage); err != nil {
+			return err
+		}
+	} else if busy, err := u.busy(ctx, false); err != nil {
 		return fail("", "%v", err)
 	} else if busy != "" {
 		return fail("", "a restart would cut this: %s; start the update after it", busy)
@@ -455,6 +462,10 @@ func (u *MinorUpdate) quiet(ctx context.Context, stage string) error {
 	if wait <= 0 {
 		wait = time.Hour
 	}
+	again := "start"
+	if u.stored {
+		again = "resume"
+	}
 	deadline, said := time.Now().Add(wait), ""
 	for {
 		busy, err := u.busy(ctx, true)
@@ -469,7 +480,7 @@ func (u *MinorUpdate) quiet(ctx context.Context, stage string) error {
 		}
 		said = busy
 		if time.Now().After(deadline) {
-			err := fmt.Errorf("stopped before the next restart, which would cut this: %s; resume the update after it", busy)
+			err := fmt.Errorf("stopped before the next restart, which would cut this: %s; %s the update after it", busy, again)
 			u.emit(stage, "", Failed, err.Error())
 			return err
 		}
