@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -141,45 +142,68 @@ func (s *Server) rolloutJobWith(ctx context.Context, c *spec.Cluster, name strin
 		ro.Options.BeforeFirewallConfirm = nil
 	}
 	return func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
-		if err := s.settle(ctx, ro, conn, emit); err != nil {
+		if err := s.settle(ctx, ro, conn, version, emit); err != nil {
 			return "", err
-		}
-		if len(only) == 0 {
-			x, err := s.serverChangeTo(ctx, name, c)
-			if err != nil {
-				return "", err
-			}
-			if x != nil && !x.change.OnlyAdds() {
-				if rep, err := s.changeServers(ctx, x, ro, conn, name, version, orchestrator.MemberOptions{}, emit); err != nil {
-					return rep.Primary, err
-				}
-			}
-		}
-		if err := s.rememberUnfinished(ctx, ro); err != nil {
-			return "", err
-		}
-		ro.OnEvent = emit
-		rep := ro.Run(ctx)
-		if rep.Error != "" {
-			return rep.Primary, errors.New(rep.Error)
 		}
 		if len(only) > 0 {
-			err = s.finishedLate(ctx, name, only, rep.Left)
-		} else {
-			err = errors.Join(s.serversIn(ctx, name, version), s.keepLate(ctx, c, version, from, rep.Left, true))
+			primary, err := s.rollout(ctx, ro, emit, func(rep orchestrator.Report) error { return s.finishedLate(ctx, name, only, rep.Left) })
+			if err == nil {
+				err = s.vipCerts(ctx, c, conn, ro.Patroni, emit)
+			}
+			return primary, err
 		}
+		x, err := s.serverChangeTo(ctx, name, c)
 		if err != nil {
-			return rep.Primary, err
+			return "", err
 		}
-		if err := s.vipCerts(ctx, c, conn, ro.Patroni, emit); err != nil {
-			return rep.Primary, err
+		// changed: this Apply took servers out, or takes a version back that
+		// did. It counts as done only at its end, see changeServers.
+		changed := false
+		if x != nil && !x.change.OnlyAdds() {
+			if rep, err := s.changeServers(ctx, x, ro, conn, name, version, orchestrator.MemberOptions{}, emit); err != nil {
+				return rep.Primary, err
+			}
+			changed = true
 		}
-		if len(only) > 0 {
-			return rep.Primary, nil
+		primary, err := s.rollout(ctx, ro, emit, func(rep orchestrator.Report) error {
+			if x != nil && !x.change.Empty() && version < from {
+				changed = true
+				x.state.Open = append(slices.DeleteFunc(slices.Clone(x.state.Open), func(v int) bool { return v == version }), version)
+			}
+			if err := s.keepLate(ctx, c, version, from, rep.Left, true); err != nil || changed {
+				return err
+			}
+			return s.serversIn(ctx, name, version)
+		})
+		if err == nil {
+			err = s.vipCerts(ctx, c, conn, ro.Patroni, emit)
 		}
-		if err := s.syncEntry(ctx, c, emit); err != nil {
-			return rep.Primary, err
+		if err == nil {
+			err = s.syncEntry(ctx, c, emit)
 		}
-		return rep.Primary, s.syncObjects(ctx, c, emit)
+		if err == nil {
+			err = s.syncObjects(ctx, c, emit)
+		}
+		switch {
+		case !changed:
+		case err == nil:
+			err = s.serversIn(ctx, name, version)
+		default:
+			err = s.serversOpen(ctx, name, version, x, err)
+		}
+		return primary, err
 	}, nil
+}
+
+// rollout runs ro and then done with its result.
+func (s *Server) rollout(ctx context.Context, ro *orchestrator.Rollout, emit func(orchestrator.Event), done func(orchestrator.Report) error) (primary string, err error) {
+	if err := s.rememberUnfinished(ctx, ro); err != nil {
+		return "", err
+	}
+	ro.OnEvent = emit
+	rep := ro.Run(ctx)
+	if rep.Error != "" {
+		return rep.Primary, errors.New(rep.Error)
+	}
+	return rep.Primary, done(rep)
 }

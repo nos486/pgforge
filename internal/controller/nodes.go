@@ -240,7 +240,7 @@ func (s *Server) membership(w http.ResponseWriter, r *http.Request, kind string,
 	}
 	ro := &orchestrator.Rollout{Cluster: after, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets, Options: s.ApplyOptions, HTTP: conn.HTTP, Patroni: patroniOf(conn, secrets), Certs: conn.Certs}
 	s.startJobStoring(w, r, kind, name, reason, store, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
-		if err := s.settle(ctx, ro, conn, emit); err != nil {
+		if err := s.settle(ctx, ro, conn, 0, emit); err != nil {
 			return "", fmt.Errorf("%w (no server was changed; the new version is stored, and Apply makes the change)", err)
 		}
 		noteStored(ctx, name, row.Version, version)
@@ -248,7 +248,7 @@ func (s *Server) membership(w http.ResponseWriter, r *http.Request, kind string,
 		if err != nil {
 			return rep.Primary, err
 		}
-		return rep.Primary, s.keepLate(ctx, after, version, row.Version, rep.Left, false)
+		return rep.Primary, errors.Join(s.serversIn(ctx, name, version), s.keepLate(ctx, after, version, row.Version, rep.Left, false))
 	})
 }
 

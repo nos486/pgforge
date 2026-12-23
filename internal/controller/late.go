@@ -26,7 +26,10 @@ type lateServers struct {
 	Version int `json:"version"`
 	// From is the version they ran before, 0 when it is not known. It decides
 	// whether a service restarts or only reloads.
-	From    int                          `json:"from,omitempty"`
+	From int `json:"from,omitempty"`
+	// Applied is the applied version when this was written. The job that wrote
+	// it may have failed after its rollout.
+	Applied int                          `json:"applied,omitempty"`
 	Since   time.Time                    `json:"since"`
 	Servers map[string]orchestrator.Left `json:"servers"`
 	// Tries, Next and Error are about the last attempt to finish them.
@@ -35,6 +38,8 @@ type lateServers struct {
 	Error string    `json:"error,omitempty"`
 	// Held: only an Apply by a person goes on with them (HoldOperations).
 	Held bool `json:"held,omitempty"`
+	// Stopped is the same after a person stopped the job that finished them.
+	Stopped bool `json:"stopped,omitempty"`
 }
 
 func lateKey(cluster string) string { return "late_servers/" + cluster }
@@ -68,7 +73,8 @@ func (s *Server) setLate(ctx context.Context, cluster string, l *lateServers) er
 }
 
 // keepLate records what a finished change left out. all is an apply, which
-// worked on every other server; a membership change adds to the list.
+// worked on every other server; a membership change adds to the list, and
+// does not release servers that wait for a person.
 func (s *Server) keepLate(ctx context.Context, c *spec.Cluster, version, from int, left map[string]orchestrator.Left, all bool) error {
 	old, err := s.late(ctx, c.Name)
 	if err != nil {
@@ -77,7 +83,11 @@ func (s *Server) keepLate(ctx context.Context, c *spec.Cluster, version, from in
 	if old == nil && len(left) == 0 {
 		return nil
 	}
-	l := &lateServers{Version: version, From: from, Since: s.now().UTC(), Servers: maps.Clone(left)}
+	applied, err := s.appliedVersion(ctx, c.Name)
+	if err != nil {
+		return err
+	}
+	l := &lateServers{Version: version, From: from, Applied: applied, Since: s.now().UTC(), Servers: maps.Clone(left)}
 	if l.Servers == nil {
 		l.Servers = map[string]orchestrator.Left{}
 	}
@@ -95,9 +105,34 @@ func (s *Server) keepLate(ctx context.Context, c *spec.Cluster, version, from in
 		}
 		if keeps {
 			l.Since, l.From = old.Since, old.From
+			if !all {
+				l.Held, l.Stopped = old.Held, old.Stopped
+			}
 		}
 	}
 	return s.setLate(ctx, c.Name, l)
+}
+
+// keepLateSettings is keepLate for a change of settings, version, that was made
+// on top of base. Finishing a server writes every file of a version, so this
+// is only for a base that the servers run: anything else would bring saved
+// changes that nobody applied. The next Apply then brings the files.
+func (s *Server) keepLateSettings(ctx context.Context, c *spec.Cluster, version, base int, left map[string]orchestrator.Left, emit func(orchestrator.Event)) error {
+	if len(left) == 0 {
+		return nil
+	}
+	runs, err := s.runsNow(ctx, c.Name)
+	if err != nil {
+		return err
+	}
+	who := strings.Join(slices.Sorted(maps.Keys(left)), ", ")
+	if runs == base {
+		emit(orchestrator.Event{Stage: "later", Status: orchestrator.Skipped, Detail: who + ": PGForge finishes this by itself when the server is ready"})
+		return s.keepLate(ctx, c, version, base, left, false)
+	}
+	emit(orchestrator.Event{Stage: "later", Status: orchestrator.Skipped, Detail: fmt.Sprintf(
+		"%s: gets the cluster's parameters when it starts, and its files with the next Apply. PGForge does not finish this by itself, because version %d also has saved changes that no Apply brought to the servers", who, version)})
+	return nil
 }
 
 // finishedLate takes the servers a finishing rollout worked on off the list,
@@ -157,15 +192,24 @@ func (s *Server) finishLate(ctx context.Context) {
 
 func (s *Server) finishLateOf(ctx context.Context, name string) error {
 	l, err := s.late(ctx, name)
-	if err != nil || l == nil || l.Held || s.Connect == nil || s.jobs.busy(name) || s.now().Before(l.Next) {
+	if err != nil || l == nil || l.Held || l.Stopped || s.Connect == nil || s.jobs.busy(name) || s.now().Before(l.Next) {
 		return err
 	}
-	// A job in between, such as a changed parameter, brought the others further.
+	st, err := s.serverState(ctx, name)
+	if err != nil || len(st.Open) > 0 {
+		return err // a person decides which version it will be
+	}
 	version, err := s.appliedVersion(ctx, name)
 	if err != nil {
 		return err
 	}
-	version = max(version, l.Version)
+	switch l.Applied {
+	case version: // the change that left them out ended with an error at its end
+		version = l.Version
+	case 0:
+		version = max(version, l.Version)
+	default: // that one, or a job in between such as a changed parameter
+	}
 	v, err := s.Store.GetVersion(ctx, name, version)
 	if err != nil {
 		return err
@@ -173,6 +217,9 @@ func (s *Server) finishLateOf(ctx context.Context, name string) error {
 	c, _, err := parseSpec(strings.NewReader(v.Spec))
 	if err != nil {
 		return err
+	}
+	if err := s.sameMajor(ctx, c, version); err != nil {
+		return s.retryLate(ctx, name, err)
 	}
 	conn, secrets, err := s.connect(ctx, c)
 	if err != nil {
@@ -201,7 +248,8 @@ func (s *Server) finishLateOf(ctx context.Context, name string) error {
 	return err
 }
 
-// retryLate notes a failed attempt; the next one comes later each time.
+// retryLate notes a failed attempt; the next one comes later each time, and
+// none comes after a person stopped it.
 func (s *Server) retryLate(ctx context.Context, name string, cause error) error {
 	l, err := s.late(ctx, name)
 	if err != nil || l == nil {
@@ -209,6 +257,9 @@ func (s *Server) retryLate(ctx context.Context, name string, cause error) error 
 	}
 	l.Tries++
 	l.Next, l.Error = s.now().Add(min(time.Hour, time.Minute<<min(l.Tries, 6))).UTC(), cause.Error()
+	if s.jobs.stoppedByHand(name) {
+		l.Stopped, l.Next, l.Error = true, time.Time{}, ""
+	}
 	return s.setLate(ctx, name, l)
 }
 
@@ -274,13 +325,14 @@ type LateView struct {
 	Servers []LateServer `json:"servers"`
 	Error   string       `json:"error,omitempty"`
 	Held    bool         `json:"held,omitempty"`
+	Stopped bool         `json:"stopped,omitempty"`
 }
 
 func (l *lateServers) view() *LateView {
 	if l == nil {
 		return nil
 	}
-	v := &LateView{Version: l.Version, Since: l.Since, Error: l.Error, Held: l.Held}
+	v := &LateView{Version: l.Version, Since: l.Since, Error: l.Error, Held: l.Held, Stopped: l.Stopped}
 	for n, x := range l.Servers {
 		v.Servers = append(v.Servers, LateServer{n, x})
 	}

@@ -61,6 +61,9 @@ type Executor struct {
 
 	// Left are the servers the change went on without.
 	Left map[string]orchestrator.Left
+	// InForce: the cluster has the new values, also when Apply ended with an
+	// error after that. ErrReverted takes them back.
+	InForce bool
 
 	poolsDone map[string]bool // servers whose pgbouncer.ini was written
 	recreated string          // server whose new PostgreSQL container is not healthy yet
@@ -148,6 +151,7 @@ func (e *Executor) Apply(ctx context.Context) error {
 		}
 		e.emit("dcs", "", orchestrator.OK, fmt.Sprintf("%d cluster-wide changes written", e.clusterChanges()))
 	}
+	e.InForce = true
 	if err := e.converge(ctx); err != nil {
 		return err
 	}

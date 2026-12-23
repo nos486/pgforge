@@ -102,6 +102,16 @@ func TestJobsSurviveARestart(t *testing.T) {
 	}
 }
 
+// A controller that holds everything does not say that it goes on by itself.
+func TestAfterInterruption(t *testing.T) {
+	if x := afterInterruption("finish-servers", true); !strings.Contains(x, "press Apply") {
+		t.Error(x)
+	}
+	if x := afterInterruption("finish-servers", false); strings.Contains(x, "Apply") {
+		t.Error(x)
+	}
+}
+
 func TestStopAJob(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.Open(t.TempDir())

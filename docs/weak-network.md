@@ -169,8 +169,9 @@ takes a server away waits for the copy, so that the cluster is not left with too
 A rolling restart goes on without a server marked **weak network** that is off, and waits for every
 other one, because that one may have to take over. A server that was off during a change of a
 parameter starts with the new value; when it was only cut off, the panel shows a restart that is
-pending there. More `shared_buffers` with `huge_pages=on` needs the server: it reserves the memory
-first.
+pending there. PGForge brings its files up to date as well, unless the change was made on top of
+saved changes that nobody applied: then the next Apply does it, for every server at once. More
+`shared_buffers` with `huge_pages=on` needs the server: it reserves the memory first.
 
 ## etcd
 

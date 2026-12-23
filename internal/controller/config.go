@@ -354,8 +354,8 @@ func (s *Server) changeJob(old, cur *spec.Cluster, plan pgconfig.Plan, conn *orc
 		} else if err == nil && plan.Restart {
 			emit(orchestrator.Event{Stage: "restart", Status: orchestrator.Skipped, Detail: "a restart is pending; run a rolling restart to finish this change"})
 		}
-		if len(ex.Left) > 0 && !errors.Is(err, pgconfig.ErrReverted) {
-			err = errors.Join(err, s.keepLate(ctx, cur, newVersion, newVersion-1, ex.Left, false))
+		if ex.InForce && !errors.Is(err, pgconfig.ErrReverted) {
+			err = errors.Join(err, s.keepLateSettings(ctx, cur, newVersion, newVersion-1, ex.Left, emit))
 		}
 		noteStored(ctx, name, newVersion-1, newVersion) // counts only when the job succeeds
 		if errors.Is(err, pgconfig.ErrReverted) {
