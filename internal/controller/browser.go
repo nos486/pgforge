@@ -764,6 +764,15 @@ func (t *browserTarget) compression(ctx context.Context, ts timescaleNode, req B
 	}
 	todo := pickChunks(all, req)
 	every := len(todo)/100 + 1
+	var largest uint64
+	for _, k := range todo {
+		largest = max(largest, k.needBytes())
+	}
+	if n, ok := t.conn.Nodes[t.primary].(brakeNode); ok && largest > 1<<30 {
+		if q, err := n.WALQueue(ctx); err == nil && q.Synchronous {
+			ev(orchestrator.Started, "TimescaleDB rewrites a chunk in one transaction, and the largest has %s. Commits of applications can wait while the synchronous replica receives it: on a slow link do this at a quiet time", gib(largest))
+		}
+	}
 	for i, k := range todo {
 		if stopped() {
 			return fmt.Errorf("stopped on request after %d of %d chunks", i, len(todo))
