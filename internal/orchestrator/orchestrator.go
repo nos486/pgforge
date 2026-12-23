@@ -730,7 +730,7 @@ func (r *Rollout) postgres(ctx context.Context, changed map[string]map[string]bo
 			if down {
 				timeout = min(timeout, r.Options.DownTimeout)
 			}
-			err := r.waitCopy(ctx, timeout, r.Options.CopyPatience, r.patroniURL(s, path), statusOK)
+			err := r.waitCopy(ctx, timeout, r.Options.CopyPatience, r.patroniURL(s, path), nil, statusOK)
 			switch {
 			case errors.Is(err, errCopying):
 				detail = "copies the database and joins by itself"
@@ -963,13 +963,13 @@ func patroniState(body []byte) string {
 // waitFor polls url until ok returns true or the timeout passes. It gives up
 // early when PostgreSQL behind that url keeps failing to start.
 func (r *Rollout) waitFor(ctx context.Context, timeout time.Duration, url string, ok func(int, []byte) bool) error {
-	return r.waitCopy(ctx, timeout, 0, url, ok)
+	return r.waitCopy(ctx, timeout, 0, url, nil, ok)
 }
 
 // waitCopy is waitFor, and the time a server needs to copy the database does
 // not count: with a patience it returns errCopying after that, without one it
-// waits as long as the copy runs.
-func (r *Rollout) waitCopy(ctx context.Context, timeout, patience time.Duration, url string, ok func(int, []byte) bool) error {
+// waits as long as the copy runs. w, if any, reads the reason of a failed start.
+func (r *Rollout) waitCopy(ctx context.Context, timeout, patience time.Duration, url string, w *StartWatch, ok func(int, []byte) bool) error {
 	deadline := time.Now().Add(timeout)
 	var last string
 	var failing time.Time // when Patroni first said that PostgreSQL does not start
@@ -982,6 +982,9 @@ func (r *Rollout) waitCopy(ctx context.Context, timeout, patience time.Duration,
 		if err == nil && ok(code, body) {
 			return nil
 		}
+		if err := w.Look(ctx); err != nil {
+			return err
+		}
 		if err == nil {
 			switch st := patroniState(body); st {
 			case "start failed":
@@ -989,7 +992,7 @@ func (r *Rollout) waitCopy(ctx context.Context, timeout, patience time.Duration,
 					failing = time.Now()
 				}
 				if d := time.Since(failing); d >= r.Options.StartFailedTimeout {
-					return fmt.Errorf("PostgreSQL does not start (Patroni has retried for %s); the reason is in the postgres container's log on this server", d.Round(time.Second))
+					return fmt.Errorf("PostgreSQL does not start (Patroni has retried for %s); the reason is in the postgres container's log on this server%s", d.Round(time.Second), w.Said())
 				}
 			case "", "starting": // between two attempts
 			default:
@@ -1016,7 +1019,7 @@ func (r *Rollout) waitCopy(ctx context.Context, timeout, patience time.Duration,
 			last = fmt.Sprintf("HTTP %d %s", code, strings.TrimSpace(string(body)))
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("timed out after %s waiting for %s (last: %s)", timeout, url, last)
+			return fmt.Errorf("timed out after %s waiting for %s (last: %s)%s", timeout, url, last, w.Said())
 		}
 		if err := pause(ctx, r.Options.PollInterval); err != nil {
 			return fmt.Errorf("stopped waiting for %s: %w (last: %s)", url, err, last)

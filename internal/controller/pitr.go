@@ -574,7 +574,7 @@ func otherNodes(dbs []spec.Server, except string) string {
 	return strings.Join(n, ", ")
 }
 
-func waitLeader(ctx context.Context, ex *pgconfig.Executor, name string, poll, limit time.Duration, w *startWatch) error {
+func waitLeader(ctx context.Context, ex *pgconfig.Executor, name string, poll, limit time.Duration, w *orchestrator.StartWatch) error {
 	return waitStart(ctx, ex, poll, limit, w, func(cl *patroni.Cluster) bool {
 		m, ok := cl.Leader()
 		return ok && m.Name == name && m.State == "running"
@@ -594,17 +594,17 @@ func waitState(ctx context.Context, ex *pgconfig.Executor, poll, limit time.Dura
 
 // waitStart is waitState for a server that was just started. It ends early
 // when the log says that PostgreSQL fails again and again.
-func waitStart(ctx context.Context, ex *pgconfig.Executor, poll, limit time.Duration, w *startWatch, done func(*patroni.Cluster) bool, msg string) error {
+func waitStart(ctx context.Context, ex *pgconfig.Executor, poll, limit time.Duration, w *orchestrator.StartWatch, done func(*patroni.Cluster) bool, msg string) error {
 	deadline := time.Now().Add(limit)
 	for {
 		if cl, err := ex.State(ctx); err == nil && done(cl) {
 			return nil
 		}
-		if err := w.look(ctx); err != nil {
+		if err := w.Look(ctx); err != nil {
 			return err
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("%s within %s%s", msg, limit, w.said())
+			return fmt.Errorf("%s within %s%s", msg, limit, w.Said())
 		}
 		select {
 		case <-ctx.Done():

@@ -712,13 +712,13 @@ func (x *upgradeRunner) reserve(ctx context.Context) {
 	}
 }
 
-func (x *upgradeRunner) watch(ctx context.Context, node string, after time.Duration) *startWatch {
-	return watchStart(ctx, x.node(node), node, after, x.ev)
+func (x *upgradeRunner) watch(ctx context.Context, node string, after time.Duration) *orchestrator.StartWatch {
+	return orchestrator.WatchStart(ctx, x.node(node), node, after, x.ev)
 }
 
 func (x *upgradeRunner) lead(ctx context.Context, node string) error {
 	x.reserve(ctx)
-	w := x.watch(ctx, node, startFailsFor)
+	w := x.watch(ctx, node, orchestrator.StartFailsFor)
 	if err := x.patiently(ctx, func() error { return x.node(node).ComposeUp(ctx, "postgres", false) }); err != nil {
 		return x.fail("start", node, err)
 	}
@@ -762,7 +762,7 @@ func (x *upgradeRunner) undo(ctx context.Context) error {
 	}
 	order := slices.DeleteFunc(slices.Clone(x.dbs), func(sv spec.Server) bool { return x.without(sv.Name) })
 	sort.SliceStable(order, func(i, j int) bool { return order[i].Name == st.Primary && order[j].Name != st.Primary })
-	led := func(w *startWatch) error {
+	led := func(w *orchestrator.StartWatch) error {
 		return waitStart(ctx, x.ex, x.poll, upgradeStartLimit, w, func(cl *patroni.Cluster) bool {
 			m, ok := cl.Leader()
 			return ok && m.State == "running"
@@ -771,7 +771,7 @@ func (x *upgradeRunner) undo(ctx context.Context) error {
 	x.reserve(ctx)
 	var bad []error
 	for _, sv := range order {
-		w := x.watch(ctx, sv.Name, startFailsFor)
+		w := x.watch(ctx, sv.Name, orchestrator.StartFailsFor)
 		err := x.write(ctx, x.uc.c, sv.Name)
 		if err == nil {
 			err = x.patiently(ctx, func() error { return x.node(sv.Name).ComposeUp(ctx, "postgres", false) })
@@ -1001,7 +1001,7 @@ func (x *upgradeRunner) rebuild(ctx context.Context, node string, drop bool) err
 	if err := x.write(ctx, x.uc.c, node); err != nil {
 		return err
 	}
-	w := x.watch(ctx, node, replicaFailsFor)
+	w := x.watch(ctx, node, orchestrator.ReplicaFailsFor)
 	if err := x.patiently(ctx, func() error { return x.node(node).ComposeUp(ctx, "postgres", false) }); err != nil {
 		return err
 	}
