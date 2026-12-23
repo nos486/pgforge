@@ -1001,27 +1001,71 @@
 
     <section data-page="c:nodes" data-tab="Nodes and etcd">
       <h2>Nodes and etcd members</h2>
-      <p class="help">Add, remove or replace a server of this cluster. etcd is the small store the cluster uses to agree on who the leader is; it needs an odd number of members.</p>
+      <p class="help">Add, remove or rebuild a server of this cluster, all from here. etcd is the small store the cluster uses to agree on who the leader is; it needs an odd number of members.</p>
       <div class="row">
         <button id="nodesRefresh">Refresh</button>
         <label><input id="nodeWipe" type="checkbox"> Remove also deletes PostgreSQL data</label>
       </div>
       <p id="nodesMsg" class="muted"></p>
       <table id="nodesTable"><thead><tr><th>Server</th><th>IP</th><th>Roles</th><th>Agent</th><th>Patroni</th><th>etcd</th><th></th></tr></thead><tbody></tbody></table>
-      <h3>Add a node</h3>
-      <p class="muted">Bootstrap the machine first (pgforge bootstrap, or pgforge node add -ssh-key): Standards, pre-flight checks, certificates and the agent.</p>
-      <div class="row">
-        <input id="nodeName" placeholder="name, e.g. pg-node4" size="16">
-        <input id="nodeIP" placeholder="IP" size="14">
-        <label><input id="nodeRole_db" type="checkbox" checked> db</label>
-        <label><input id="nodeRole_etcd" type="checkbox"> etcd</label>
-        <label><input id="nodeRole_lb" type="checkbox"> lb</label>
-        <input id="nodeRAM" type="number" placeholder="RAM MB" min="0" step="1024">
-        <input id="nodeCPUs" type="number" placeholder="CPUs" min="0">
-        <input id="nodeIface" placeholder="VIP interface (lb)" size="14">
-        <label><input id="nodeNoFailover" type="checkbox"> nofailover until synced</label>
-        <button id="nodeAdd">Plan</button>
+      <h3 id="nodeNewTitle">Add a server</h3>
+      <p class="help">Give the address of the new machine and how to log in to it. PGForge looks at it first and changes nothing. After your confirmation it installs what is missing there (Docker, time sync, the agent) and then brings the machine into the cluster. The machine may be blank. To rebuild a server that broke on a new machine, press Rebuild in its row above.</p>
+      <p id="nodeNewFor" class="notice" hidden></p>
+      <div class="grid2">
+        <label for="nodeNewIP">Address of the machine</label>
+        <input id="nodeNewIP" placeholder="10.10.0.14" autocomplete="off">
+        <label for="nodeSSHUser">SSH user</label>
+        <input id="nodeSSHUser" value="root" autocomplete="off">
+        <label for="nodeSSHAuth">Log in with</label>
+        <select id="nodeSSHAuth"><option value="password">a password</option><option value="key">a private key</option></select>
+        <label for="nodeSSHPass" data-nodeauth="password">Password</label>
+        <input id="nodeSSHPass" data-nodeauth="password" type="password" autocomplete="off">
+        <label for="nodeSSHKey" data-nodeauth="key">Private key</label>
+        <textarea id="nodeSSHKey" data-nodeauth="key" rows="4" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" autocomplete="off" spellcheck="false"></textarea>
+        <label for="nodeSSHPort" data-detail>SSH port</label>
+        <input id="nodeSSHPort" data-detail class="short" type="number" value="22" min="1" max="65535">
       </div>
+      <p class="muted">The login is used for this one operation. It is kept in memory until the machine is prepared and is never stored.</p>
+      <div class="row">
+        <button id="nodeCheck" class="primary">Check the machine</button>
+        <button id="nodeNewCancel" hidden>Cancel the rebuild</button>
+        <span id="nodeNewMsg" class="muted"></span>
+      </div>
+      <div id="nodeFound" hidden>
+        <p id="nodeFacts"></p>
+        <ul id="nodeProblems" class="findings"></ul>
+        <div class="grid2" id="nodeAs">
+          <label for="nodeNewName">Name in the cluster</label>
+          <input id="nodeNewName" autocomplete="off">
+          <span>What it runs</span>
+          <span class="row">
+            <label><input id="nodeNewRole_db" type="checkbox" checked> Database (a full copy of the data)</label>
+            <label><input id="nodeNewRole_lb" type="checkbox"> Load balancer</label>
+            <label data-detail><input id="nodeNewRole_etcd" type="checkbox"> Leader vote (etcd)</label>
+          </span>
+          <label for="nodeNewIface" data-detail>Network interface (load balancer)</label>
+          <input id="nodeNewIface" data-detail autocomplete="off">
+        </div>
+        <p id="nodeSmallBox" hidden><label><input id="nodeSmallOK" type="checkbox"> This machine is smaller than its work needs; use it anyway (test setup)</label></p>
+        <div class="row"><button id="nodeNewPlan">Show what will happen</button></div>
+      </div>
+      <details data-detail>
+        <summary>The machine already runs the agent</summary>
+        <p class="muted">For a machine prepared on the command line (pgforge bootstrap). No login is needed.</p>
+        <div class="row">
+          <input id="nodeName" placeholder="name, e.g. pg-node4" size="16">
+          <input id="nodeIP" placeholder="IP" size="14">
+          <label><input id="nodeRole_db" type="checkbox" checked> db</label>
+          <label><input id="nodeRole_etcd" type="checkbox"> etcd</label>
+          <label><input id="nodeRole_lb" type="checkbox"> lb</label>
+          <input id="nodeRAM" type="number" placeholder="RAM MB" min="0" step="1024">
+          <input id="nodeCPUs" type="number" placeholder="CPUs" min="0">
+          <input id="nodeIface" placeholder="VIP interface (lb)" size="14">
+          <label><input id="nodeNoFailover" type="checkbox"> nofailover until synced</label>
+          <button id="nodeAdd">Plan</button>
+        </div>
+      </details>
+      <div id="nodeNewPlanBox"></div>
       <h3>etcd members</h3>
       <p class="muted">Pick 3 or 5 servers. PGForge adds new members first (as learners, promoted once in sync) and removes old ones last, one at a time. A member that does not work leaves first.</p>
       <div class="row" id="etcdMembers"></div>

@@ -37,6 +37,8 @@ type registryState struct {
 	mu      sync.Mutex
 	nodes   map[string]string // node IP -> "cluster/node", refreshed every minute
 	nodesAt time.Time
+	// joining are machines a job is preparing right now (nodeprep.go).
+	joining map[string]string
 }
 
 // Consumer is a server outside the clusters that may pull (plan §13b.1).
@@ -96,6 +98,9 @@ func (s *Server) nodeOf(ctx context.Context, ip string) (string, bool) {
 		rs.nodesAt = time.Now()
 	}
 	n, ok := rs.nodes[ip]
+	if !ok {
+		n, ok = rs.joining[ip]
+	}
 	return n, ok
 }
 

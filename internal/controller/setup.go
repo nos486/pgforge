@@ -932,6 +932,12 @@ func (s *Server) openShared(ctx context.Context, c *spec.Cluster, conn *orchestr
 	if render.SameController == nil || len(render.SameController(c)) == 0 {
 		return nil
 	}
+	return s.openController(ctx, c, conn, emit)
+}
+
+// openController writes the firewall of the controller server of c, so that
+// servers that are new in c reach its registry.
+func (s *Server) openController(ctx context.Context, c *spec.Cluster, conn *orchestrator.Conn, emit func(orchestrator.Event)) error {
 	for _, sv := range c.With(spec.RoleController) {
 		n := conn.Nodes[sv.Name]
 		if n == nil {
