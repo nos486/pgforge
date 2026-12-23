@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nos486/pgforge/internal/agent"
+	"github.com/nos486/pgforge/internal/doctor"
 	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/render"
 	"github.com/nos486/pgforge/internal/spec"
@@ -284,6 +285,61 @@ func TestStrangers(t *testing.T) {
 	}
 	if l, _ := s.notedServers(ctx, "main"); len(l) > 0 {
 		t.Fatal(l)
+	}
+}
+
+// A cluster that ran before this controller knew it is not refused, also when
+// a server of it kept no settings: the command to move its data away would hit
+// live data.
+func TestClusterThatRanBefore(t *testing.T) {
+	w, s, api := newDiskWorld(t)
+	ctx := t.Context()
+	c, _, _, err := s.storedCluster(ctx, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := yaml.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, _ := s.Connect(c)
+	look := func(states ...string) map[string]*doctor.Check {
+		t.Helper()
+		w.states = map[string]map[string]agent.ControllerState{}
+		for _, sv := range c.With(spec.RoleDB) {
+			ip := addr(sv.IP)
+			w.db[ip], w.etcd[ip] = true, sv.Has(spec.RoleEtcd)
+			if slices.Contains(states, sv.Name) {
+				w.states[ip] = map[string]agent.ControllerState{"main": {Cluster: "main", Version: 7, UpdatedAt: "2020-01-01T00:00:00Z", PushedAt: "2020-01-01T00:01:00Z", Spec: string(text)}}
+			}
+		}
+		if err := s.Store.SetState(ctx, ownServersKey("main"), ""); err != nil {
+			t.Fatal(err)
+		}
+		bad, err := s.strangers(ctx, c, conn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bad
+	}
+	if bad := look("pg-node1"); len(bad) > 0 { // imported by hand
+		t.Fatalf("%+v", bad)
+	}
+	if bad := look(); len(bad) != 3 { // nothing says that it is this cluster
+		t.Fatalf("%+v", bad)
+	}
+
+	// pgforge adopt, on a controller that removed the cluster before.
+	if resp, out := req(t, "POST", api+"/clusters/main/remove", []byte(`{"confirm":"main","accept_running":true}`), retireWhy); resp.StatusCode != 200 {
+		t.Fatal(resp.StatusCode, out)
+	}
+	if _, err := s.Store.PutCluster(ctx, "main", string(text), 0, "adopt", "controller lost (adopted from nodes: version 7 of 2020-01-01T00:00:00Z, from pg-node1)"); err != nil {
+		t.Fatal(err)
+	}
+	for _, states := range [][]string{{"pg-node1"}, nil} {
+		if bad := look(states...); len(bad) > 0 {
+			t.Fatalf("%v: %+v", states, bad)
+		}
 	}
 }
 
