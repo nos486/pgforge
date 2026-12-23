@@ -307,6 +307,14 @@ func (x *inPlaceJob) check(ctx context.Context) error {
 		return x.fail("pre-check", x.pc.repo.Name, errors.New(strings.Join(chk.Problems, "; ")), "")
 	}
 	x.ev("pre-check", x.pc.repo.Name, orchestrator.OK, "backup %s, %d WAL segment(s) to replay", x.run.Set, chk.WAL.Segments)
+	// What would refuse the restore later, with every server down.
+	if ag, ok := x.agents[x.run.Node].(interface {
+		PITRReady(ctx context.Context) error
+	}); ok {
+		if err := ag.PITRReady(ctx); err != nil && !strings.Contains(err.Error(), ": 404 ") { // 404: an older agent
+			return x.fail("pre-check", x.run.Node, err, "nothing was changed")
+		}
+	}
 
 	if cl, err := x.ex.State(ctx); err == nil {
 		if m, ok := cl.Leader(); ok {

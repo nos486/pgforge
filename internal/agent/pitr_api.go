@@ -47,6 +47,9 @@ func (s *Server) pitrRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /v1/pitr/side", func(w http.ResponseWriter, r *http.Request) {
 		busy(w, r, "side instance dropped", map[string]bool{"dropped": true}, p.DropSide(r.Context()))
 	})
+	mux.HandleFunc("GET /v1/pitr/ready", func(w http.ResponseWriter, r *http.Request) {
+		s.reply(w, r, "", map[string]bool{"ready": true}, p.Ready(r.Context()))
+	})
 	mux.HandleFunc("POST /v1/pitr/postgres/stop", func(w http.ResponseWriter, r *http.Request) {
 		s.reply(w, r, "postgres stopped for a restore", map[string]bool{"stopped": true}, p.StopPostgres(r.Context()))
 	})
@@ -91,6 +94,11 @@ type RestorePointRequest struct {
 func (c *Client) PITRCheck(ctx context.Context, t PITRTarget) (*PITRCheck, error) {
 	var out PITRCheck
 	return &out, c.do(ctx, http.MethodPost, "/v1/pitr/check", t, &out)
+}
+
+// PITRReady fails when something else than PostgreSQL works on the data directory.
+func (c *Client) PITRReady(ctx context.Context) error {
+	return c.do(ctx, http.MethodGet, "/v1/pitr/ready", nil, nil)
 }
 
 // PITRSideStart starts a side restore on the repository host.
