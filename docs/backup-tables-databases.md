@@ -97,6 +97,14 @@ second person:
 
 The kept copies use disk until you drop them.
 
+A restore is held back so that it does not hurt the live cluster. It pauses while the WAL it
+wrote waits for the backup repository or for a replica, and goes on by itself; the Backups page
+says what it waits for. It does not start unless every database server has room for the data and
+10 GB more, and it stops itself when one of them falls below 5 GB. Rows can only be replaced
+inside a table (`overwrite`, for tables that views or foreign keys use) up to half of the archive
+queue, because that is one transaction: for a larger table restore a copy and change the rows
+from there in parts.
+
 ## Command line
 
 ```sh

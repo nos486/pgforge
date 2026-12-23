@@ -209,6 +209,8 @@ type LogicalRestoreRequest struct {
 	// swapped, so its current rows are not kept.
 	Overwrite bool `json:"overwrite,omitempty"`
 	Workers   int  `json:"workers,omitempty"`
+	// Brake holds the limits for the WAL, nil for the usual ones.
+	Brake *LogicalBrake `json:"brake,omitempty"`
 }
 
 // Validate checks the request and fills the defaults.
@@ -361,6 +363,8 @@ type LogicalRun struct {
 	Step  string `json:"step,omitempty"`
 	Done  int64  `json:"done,omitempty"`
 	Total int64  `json:"total,omitempty"`
+	// Waiting says why a restore is held back now.
+	Waiting string `json:"waiting,omitempty"`
 	// Log is one line per finished step, Warnings what needs attention.
 	Log      []string `json:"log,omitempty"`
 	Warnings []string `json:"warnings,omitempty"`
@@ -514,6 +518,8 @@ type op struct {
 	l    *Logical
 	run  *LogicalRun
 	conn LogicalConn
+	// gate is closed while the brake holds the client container.
+	gate gate
 }
 
 func (o *op) step(name string, total int64) {
@@ -563,7 +569,7 @@ func (l *Logical) start(run *LogicalRun, conn LogicalConn, fn func(ctx context.C
 		err := o.guarded(ctx, cancel, fn)
 		l.mu.Lock()
 		now := time.Now().UTC()
-		run.Finished, run.Status, run.Step, run.Done, run.Total = &now, PITRDone, "", 0, 0
+		run.Finished, run.Status, run.Step, run.Waiting, run.Done, run.Total = &now, PITRDone, "", "", 0, 0
 		if err != nil {
 			run.Status, run.Error = PITRFailed, tail(err.Error(), 4096)
 		}
@@ -585,7 +591,8 @@ func (o *op) guarded(ctx context.Context, cancel context.CancelCauseFunc, fn fun
 	l := o.l
 	work := l.B.path(l.work())
 	clean := func() {
-		for _, c := range []string{l.B.own(logicalContainer), l.B.own(logicalScratch)} {
+		_ = l.docker(context.Background(), "unpause", l.B.own(logicalContainer)).Run() // left by the brake
+		for _, c := range []string{l.B.own(logicalContainer), l.B.own(logicalScratch), l.B.own(logicalContainer) + "-brake"} {
 			_ = l.docker(context.Background(), "rm", "-f", c).Run()
 		}
 		_ = os.RemoveAll(work)
@@ -933,7 +940,17 @@ const textOptions = "-c lc_monetary=C -c bytea_output=hex -c extra_float_digits=
 // password is in a file only uid 999 can read, never in an argument.
 func (o *op) startClient(ctx context.Context) error {
 	o.step("connect", 0)
-	args := []string{"run", "-d", "--name", o.l.B.own(logicalContainer), "--user", "999:999", "--restart", "no",
+	if err := o.runClient(ctx, o.l.B.own(logicalContainer)); err != nil {
+		return err
+	}
+	if _, err := o.db("postgres").Query(ctx, "SELECT 1;"); err != nil {
+		return fmt.Errorf("cannot connect to PostgreSQL: %w", err)
+	}
+	return nil
+}
+
+func (o *op) runClient(ctx context.Context, name string) error {
+	args := []string{"run", "-d", "--name", name, "--user", "999:999", "--restart", "no",
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
 		"-v", o.l.B.path(o.l.work()) + ":/work", "-e", "PGUSER=postgres", "-e", "PGAPPNAME=pgforge-backup", "-e", "PGTZ=UTC", "-e", "PGOPTIONS=" + textOptions}
 	if o.conn.Side {
@@ -961,13 +978,8 @@ func (o *op) startClient(ctx context.Context) error {
 			"-e", "PGPASSFILE=/work/pgpass", "-e", "PGSSLMODE=verify-full", "-e", "PGSSLROOTCERT=/work/ca.crt",
 			"-e", "PGTARGETSESSIONATTRS=read-write", "-e", "PGCONNECT_TIMEOUT=10")
 	}
-	if _, err := o.l.dockerRun(ctx, append(args, o.conn.Image, "sleep", "infinity")...); err != nil {
-		return err
-	}
-	if _, err := o.db("postgres").Query(ctx, "SELECT 1;"); err != nil {
-		return fmt.Errorf("cannot connect to PostgreSQL: %w", err)
-	}
-	return nil
+	_, err := o.l.dockerRun(ctx, append(args, o.conn.Image, "sleep", "infinity")...)
+	return err
 }
 
 func (o *op) sidePort() (string, error) {
@@ -990,6 +1002,9 @@ func (o *op) workFile(name string, b []byte) error {
 
 func (o *op) tool(container string) func(context.Context, string, string, ...string) *exec.Cmd {
 	return func(ctx context.Context, db, program string, args ...string) *exec.Cmd {
+		if container == o.l.B.own(logicalContainer) {
+			o.gate.wait(ctx)
+		}
 		return o.l.docker(ctx, append([]string{"exec", "-i", "-e", "PGDATABASE=" + db, container, program}, args...)...)
 	}
 }

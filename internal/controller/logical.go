@@ -436,7 +436,7 @@ func (s *Server) logicalRestore(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	req := agent.LogicalRestoreRequest{Conn: conn, ID: r.PathValue("id"), Mode: b.Mode, Database: b.Database, Tables: tables, Overwrite: b.Overwrite, Workers: b.Workers}
+	req := agent.LogicalRestoreRequest{Conn: conn, ID: r.PathValue("id"), Mode: b.Mode, Database: b.Database, Tables: tables, Overwrite: b.Overwrite, Workers: b.Workers, Brake: restoreBrake(lc.c)}
 	if err := req.Validate(); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -454,10 +454,24 @@ func (s *Server) logicalRestore(w http.ResponseWriter, r *http.Request) {
 	if !logicalIdle(w, r, sv.Name, ag) {
 		return
 	}
+	if err := lc.restoreFits(r.Context(), ag, req); err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, err)
+		return
+	}
+	job := s.logicalJob(sv.Name, ag, func(ctx context.Context, _ func(orchestrator.Event)) (*agent.LogicalRun, error) {
+		return ag.LogicalRestore(ctx, req)
+	})
 	s.startJobIn(w, r, slot, "logical-restore", lc.c.Name, lc.version, reason+" (backup "+req.ID+" on "+sv.Name+", "+b.Mode+")",
-		s.logicalJob(sv.Name, ag, func(ctx context.Context, _ func(orchestrator.Event)) (*agent.LogicalRun, error) {
-			return ag.LogicalRestore(ctx, req)
-		}))
+		func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+			watch, stop := context.WithCancel(ctx)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				lc.watchSpace(watch, ag, restoreSpaceEvery, emit)
+			}()
+			defer func() { stop(); <-done }()
+			return job(ctx, emit)
+		})
 }
 
 func (s *Server) logicalDelete(w http.ResponseWriter, r *http.Request) {
@@ -514,7 +528,7 @@ func (s *Server) logicalJob(server string, ag logicalAgent, start func(context.C
 		}
 		kind, id, started := run.Kind, run.ID, run.Started
 		ev(orchestrator.Started, kind, "backup "+id)
-		step, logged, warned, heard := "", 0, 0, time.Now()
+		step, waiting, logged, warned, heard := "", false, 0, 0, time.Now()
 		for {
 			select {
 			case <-ctx.Done():
@@ -552,6 +566,10 @@ func (s *Server) logicalJob(server string, ag logicalAgent, start func(context.C
 					step = run.Step
 					ev(orchestrator.Started, step, "")
 				}
+				if run.Waiting != "" && !waiting {
+					ev(orchestrator.Started, kind, "waiting: "+run.Waiting)
+				}
+				waiting = run.Waiting != ""
 				continue
 			case agent.PITRFailed:
 				ev(orchestrator.Failed, kind, run.Error)

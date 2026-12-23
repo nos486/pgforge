@@ -47,10 +47,9 @@ func walHeld(c *spec.Cluster, q *agent.WALQueue, rs []agent.ReplicaState) (strin
 	return "", 0
 }
 
-// weakSlot: Patroni names the slot of pg-node3 pg_node3.
 func weakSlot(c *spec.Cluster, slot string) bool {
 	for _, sv := range c.Servers {
-		if sv.WeakNetwork && strings.NewReplacer("-", "_", ".", "_").Replace(strings.ToLower(sv.Name)) == slot {
+		if sv.WeakNetwork && slotName(sv.Name) == slot {
 			return true
 		}
 	}
