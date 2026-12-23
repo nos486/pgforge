@@ -99,6 +99,9 @@ type SecretRotation struct {
 	Patroni func(password string) PatroniAPI
 	Options Options
 	OnEvent func(Event)
+	// Replicated: this is a DR site, and its roles have the new password from
+	// the primary site. Only the files change.
+	Replicated bool
 
 	before map[string]bool // the replicas that streamed at the start
 }
@@ -159,6 +162,11 @@ func (x *SecretRotation) Run(ctx context.Context) (res RotateResult) {
 		return RotateResult{RolledBack: true, Untouched: true, Err: err}
 	}
 	defer func() { res.Left = r.left }()
+	if x.Replicated {
+		if err := x.arrived(ctx, r, primary); err != nil {
+			return RotateResult{RolledBack: true, Untouched: true, Err: err}
+		}
+	}
 	x.before = x.streaming(ctx, r, primary)
 	err = x.forward(ctx, r, files, primary)
 	if err == nil {
@@ -208,7 +216,7 @@ func (x *SecretRotation) files() (map[string][]render.File, error) {
 // apply sets value in PostgreSQL and on every node. prev is the value the
 // services may still be running with (Patroni REST authentication).
 func (x *SecretRotation) apply(ctx context.Context, r *Rollout, files map[string][]render.File, primary, value, prev string) error {
-	if x.Secret.Role != "" {
+	if x.Secret.Role != "" && !x.Replicated {
 		if err := x.setPassword(ctx, r, primary, value); err != nil {
 			return err
 		}
@@ -374,6 +382,36 @@ func (x *SecretRotation) patroniReload(ctx context.Context, r *Rollout, s spec.S
 		return err
 	}
 	return r.waitFor(ctx, time.Minute, r.patroniURL(s, "/health"), statusOK)
+}
+
+// arrived waits until the new password came with the primary site's WAL.
+func (x *SecretRotation) arrived(ctx context.Context, r *Rollout, leader string) error {
+	s, _ := x.Cluster.Server(leader)
+	n, ok := r.Nodes[leader].(RotateNode)
+	if !ok {
+		return errors.New("the agent on " + leader + " cannot run login checks (upgrade the agent)")
+	}
+	stage := "password " + x.Secret.Role
+	r.emit(stage, leader, Started, "wait for the change from the primary site")
+	deadline := time.Now().Add(r.Options.EtcdTimeout)
+	for {
+		err := n.LoginCheck(ctx, agent.LoginCheckRequest{Host: s.IP, Port: x.Cluster.Network.Ports.Postgres, User: x.Secret.Role,
+			Replication: x.Secret.Replication, Password: x.New})
+		if err == nil {
+			r.emit(stage, leader, OK, "")
+			return nil
+		}
+		if time.Now().After(deadline) {
+			err = fmt.Errorf("the new password has not arrived from the primary site: %w", err)
+			r.emit(stage, leader, Failed, err.Error())
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(r.Options.PollInterval):
+		}
+	}
 }
 
 // verify checks the new value from every node.
