@@ -121,6 +121,9 @@ func (o *Ops) ComposeUp(ctx context.Context, r ComposeRequest) (string, error) {
 	defer done()
 	ctx, cancel := whole(ctx)
 	defer cancel()
+	if err := o.makeMounts(r.Project); err != nil {
+		return "", err
+	}
 	args := composeArgs(r.Project, "up", "-d", "--remove-orphans")
 	if r.Project == "postgres" {
 		o.readyToStop(ctx)
