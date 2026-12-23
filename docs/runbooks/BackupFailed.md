@@ -2,7 +2,7 @@
 
 > The last backup of a given type failed.
 
-**Severity:** warning · **Fires when:** `pgforge_backup_last_run_ok == 0` for kind full, diff or incr, per repository (`repo` label); not on a DR standby site · **Plan:** §11.17
+**Severity:** warning · **Fires when:** `pgforge_backup_last_run_ok == 0` for kind full, diff or incr, per repository (`repo` label; a restore test has its own alert, [RestoreTestFailed](RestoreTestFailed.md)); not on a DR standby site · **Plan:** §11.17
 
 ## What it means
 

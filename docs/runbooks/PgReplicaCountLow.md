@@ -20,7 +20,7 @@ Less redundancy, and less capacity for read-only clients. The missing replica's 
    ```
 2. On the missing replica:
    ```sh
-   docker logs --since 30m postgres | tail -50
+   tail -50 /app/postgres/logs/patroni/patroni.log
    tail -50 /app/postgres/logs/postgresql/*.log
    ```
 

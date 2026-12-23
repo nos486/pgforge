@@ -14,7 +14,7 @@ The hypertable takes much more disk than planned.
 
 ## Diagnose
 
-1. Panel, TimescaleDB page: the compression job, its last run and error.
+1. Panel **Storage and data lifetime**: the compression job, its last run and error.
 2. The disk guard pauses compression above 90% disk use: check [DiskGuardEngaged](DiskGuardEngaged.md).
 
 ## Fix

@@ -211,7 +211,20 @@ func collectCertificates(ctx context.Context, r *readinessRun) {
 }
 
 func collectAlerts(ctx context.Context, r *readinessRun) {
-	r.ev.Alerts = readiness.From(r.s.countAlerts(ctx, r.c.Name))
+	a, err := r.s.countAlerts(ctx, r.c.Name)
+	if err == nil {
+		// Trouble of the controller (nobody gets the alerts, its disk is
+		// full) is trouble of every cluster.
+		var l []Alert
+		if l, err = r.s.alerts(ctx, ""); err == nil {
+			for _, x := range l {
+				if x.Cluster == "" && x.State == "firing" && x.Severity == "critical" {
+					a.Controller++
+				}
+			}
+		}
+	}
+	r.ev.Alerts = readiness.From(a, err)
 }
 
 // collectStored reads what the controller already knows: the last drift

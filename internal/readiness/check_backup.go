@@ -8,13 +8,10 @@ import (
 	"github.com/nos486/pgforge/internal/spec"
 )
 
-// Limits shared with the alert rules (BackupAnyTooOld, BackupFullTooOld,
-// RestoreTestStale), so that the page and the alerts agree.
+// The ages come from spec.BackupAges, which the alert rules (BackupAnyTooOld,
+// BackupFullTooOld, RestoreTestStale) use too, so the page and the alerts agree.
 const (
-	backupMaxAge      = 26 * time.Hour
-	fullBackupMaxAge  = 8 * 24 * time.Hour
-	restoreTestMaxAge = 14 * 24 * time.Hour
-	archiveBacklog    = 16 // segments
+	archiveBacklog = 16 // segments
 	// archiveNotReceived: the agent looks at the archive every 5 minutes.
 	archiveNotReceived = 30 * time.Minute
 )
@@ -108,13 +105,14 @@ func repoFresh(e *Evidence, repo int, where string) Result {
 		return unknown("the backup list of %s (%s).", where, e.Backups.Err())
 	}
 	last, full := newest(l, repo, false), newest(l, repo, true)
+	limit := e.Cluster.BackupAges()
 	switch {
 	case full.IsZero():
 		return fail("There is no usable full backup on %s.", where)
-	case e.Now.Sub(last) > backupMaxAge:
+	case e.Now.Sub(last) > limit.Any:
 		return fail("The last backup on %s finished %s.", where, ago(e.Now, last))
-	case e.Now.Sub(full) > fullBackupMaxAge:
-		return fail("The last full backup on %s finished %s; it should be at most 8 days old.", where, ago(e.Now, full))
+	case e.Now.Sub(full) > limit.Full:
+		return fail("The last full backup on %s finished %s; it should be at most %d days old.", where, ago(e.Now, full), int(limit.Full.Hours()/24))
 	}
 	return pass("The last backup on %s finished %s.", where, ago(e.Now, last))
 }
@@ -213,14 +211,14 @@ func restoreTested(e *Evidence) Result {
 	if !ok {
 		return unknown("the last restore test (%s).", e.BackupState.Err())
 	}
-	run := st.Last[agent.KindRestoreTest]
+	run, limit := st.Last[agent.KindRestoreTest], e.Cluster.BackupAges().RestoreTest
 	switch {
 	case run == nil || run.Finished == nil:
 		return fail("No restore was ever tested.")
 	case !run.OK:
 		return fail("The last restore test, %s, failed.", ago(e.Now, *run.Finished))
-	case e.Now.Sub(*run.Finished) > restoreTestMaxAge:
-		return fail("The last restore test was %s; it should be at most 14 days old.", ago(e.Now, *run.Finished))
+	case e.Now.Sub(*run.Finished) > limit:
+		return fail("The last restore test was %s; it should be at most %d days old.", ago(e.Now, *run.Finished), int(limit.Hours()/24))
 	}
 	if run.Mode == spec.RestoreTestSample {
 		return pass("A sample of a backup was restored %s: it recovered and started, and every file of the backup was read and its checksum compared.", ago(e.Now, *run.Finished))

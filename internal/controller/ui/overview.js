@@ -65,9 +65,11 @@ function driftCell(d) {
 function alertsCell(a) {
   if (!a) return ovCell(el("span", "-", "muted"));
   if (a.error) return ovCell(badge("unknown", "h-unknown", a.error));
-  if (a.firing === 0) return ovCell(badge("none", "ok"));
+  const broken = a.broken ? a.broken + (a.broken === 1 ? " alert rule is" : " alert rules are") + " not running" : "";
+  if (a.firing === 0) return ovCell(broken ? badge("unknown", "h-unknown", broken) : badge("none", "ok"));
   const td = ovCell(badge(a.firing + " firing", a.critical ? "sev-critical" : "sev-warning"));
   if (a.critical) td.appendChild(el("div", a.critical + " critical", "err small"));
+  if (broken) td.appendChild(el("div", broken, "muted small"));
   return td;
 }
 

@@ -177,6 +177,18 @@ func TestChecks(t *testing.T) {
 			e.Cluster.Servers[1].NoFailover, e.Cluster.Servers[2].NoFailover = true, true
 		}, Fail, "pg-node1 (no other database server"},
 		{"two etcd", "ha.any_server", func(e *Evidence) { e.Cluster.Servers[2].Roles = []spec.Role{spec.RoleDB} }, Fail, "too few etcd"},
+		{"only a weak replica is left", "ha.any_server", func(e *Evidence) {
+			e.Cluster.Servers[1].NoFailover, e.Cluster.Servers[2].WeakNetwork = true, true
+		}, Fail, "pg-node1 (no other database server"},
+		{"only a weak replica is ready", "ha.standby_ready", func(e *Evidence) {
+			e.Cluster.Servers[2].WeakNetwork = true
+			pat(e).Members[1].State = "stopped"
+		}, Fail, "If pg-node1 fails, no replica"},
+		{"weak replica reads the archive", "ha.members", func(e *Evidence) {
+			e.Cluster.Servers[2].WeakNetwork = true
+			pat(e).Members[2].State = "in archive recovery"
+		}, Pass, "pg-node3 catches up"},
+		{"replica reads the archive", "ha.members", func(e *Evidence) { pat(e).Members[2].State = "in archive recovery" }, Fail, "pg-node3 (it catches up"},
 		{"no drill", "ha.failover_tested", func(e *Evidence) { e.Drills = Got([]chaos.Report{}) }, Fail, "No failover drill"},
 		{"failed drill", "ha.failover_tested", func(e *Evidence) { l, _ := e.Drills.Get(); l[1].Status = chaos.StatusFailed }, Fail, "failed"},
 		{"async", "ha.no_data_loss", func(e *Evidence) { e.Cluster.Replication.SynchronousMode = "off" }, Fail, "asynchronous"},
@@ -187,6 +199,7 @@ func TestChecks(t *testing.T) {
 		}, Fail, "pg-node2"},
 		{"no delivery", "monitoring.delivery", func(e *Evidence) { e.Cluster.Monitoring = spec.Monitoring{EmailTo: []string{"a@b"}} }, Fail, "not sent"},
 		{"critical alert", "monitoring.critical", func(e *Evidence) { e.Alerts = Got(Alerts{Firing: 2, Critical: 1}) }, Fail, "1 critical alert is"},
+		{"controller alert", "monitoring.critical", func(e *Evidence) { e.Alerts = Got(Alerts{Controller: 1}) }, Fail, "about the controller"},
 		{"full disk", "capacity.disk", func(e *Evidence) {
 			e.Disks["repo"] = Got(&agent.DiskGuardState{Paths: []agent.FSUsage{{Path: "/a", UsedRatio: .2}, {Path: "/b", UsedRatio: .9}}})
 		}, Fail, "repo (/b, 90% used)"},

@@ -81,7 +81,9 @@ services:
     user: "1004:1004"
     network_mode: host
     command: ["-rule=/rules/*.yml", "-datasource.url=http://127.0.0.1:8428",
-              "-remoteWrite.url=http://127.0.0.1:8428", "-notifier.url=http://127.0.0.1:9093",
+              "-remoteWrite.url=http://127.0.0.1:8428",
+              # Alerts keep their waiting time over a restart.
+              "-remoteRead.url=http://127.0.0.1:8428", "-notifier.url=http://127.0.0.1:9093",
               "-httpListenAddr=127.0.0.1:8880", "-configCheckInterval=1m"]
     volumes:
       - /app/vmalert/config/rules:/rules:ro

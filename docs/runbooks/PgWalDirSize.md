@@ -14,7 +14,7 @@ When the disk is full PostgreSQL stops, and a failover moves the same problem to
 
 ## Diagnose
 
-1. Panel, WAL section: it names what keeps the WAL and how to release it.
+1. Panel **Activity and locks**, section WAL and disk: it names what keeps the WAL and how to release it.
 2. The same section says where the WAL is. "inside the data directory" means that it fills the data
    disk, and that the WAL disk is unused.
 

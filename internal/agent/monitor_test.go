@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -149,11 +150,20 @@ func TestMonitorIT(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	time.Sleep(2 * time.Second)
+	// A table backup of PGForge itself.
+	own := exec.Command("docker", "exec", "-i", "-e", "PGAPPNAME=pgforge-backup", itContainer, "psql", "-U", "postgres", "-X")
+	own.Stdin = strings.NewReader("BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1; \\! sleep 12\n")
+	if err := own.Start(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(6 * time.Second)
+	if x := monitorText(m, m.postgres); !regexp.MustCompile(`idle_in_transaction_seconds [5-9]`).MatchString(x) || !regexp.MustCompile(`longest_transaction_seconds [5-9]`).MatchString(x) {
+		t.Errorf("a client's open transaction:\n%s", x)
+	}
 	sess := monitorText(m, m.sessions)
 	for _, want := range []string{
 		`pgforge_pg_sessions{datname="postgres",usename="postgres",state="active"} 1`,
-		`pgforge_pg_sessions{datname="postgres",usename="postgres",state="idle in transaction"} 1`,
+		`pgforge_pg_sessions{datname="postgres",usename="postgres",state="idle in transaction"} 2`,
 		`pgforge_pg_session_age_max_seconds{datname="postgres",usename="postgres"} `,
 		`pgforge_pg_connected_users{datname="postgres"} 1`, `pgforge_pg_database_sessions_total{datname="postgres"} `,
 		`pgforge_pg_database_sessions_lost_total{datname="postgres",reason="killed"} 0`,
@@ -171,6 +181,8 @@ func TestMonitorIT(t *testing.T) {
 			"CREATE TABLE h (at timestamptz NOT NULL, v int)", "SELECT create_hypertable('h', 'at')",
 			"INSERT INTO h SELECT now() - g * interval '1 day', g FROM generate_series(0, 60) g",
 			"ALTER TABLE h SET (timescaledb.compress)", "SELECT add_compression_policy('h', interval '7 days')",
+			"CREATE TABLE h2 (at timestamptz NOT NULL, v int)", "SELECT create_hypertable('h2', 'at')",
+			"SELECT alter_job(add_retention_policy('h2', interval '7 days'), scheduled => false)",
 		} {
 			if _, err := o.psql(ctx, "postgres", q); err != nil {
 				t.Fatal(err)
@@ -180,6 +192,9 @@ func TestMonitorIT(t *testing.T) {
 	out = monitorText(m, m.databases)
 	if !strings.Contains(out, `pgforge_pg_table_dead_rows{datname="postgres",table="public.t"} 20000`) {
 		t.Errorf("dead rows:\n%s", out)
+	}
+	if ts && !regexp.MustCompile(`pgforge_tsdb_job_paused\{datname="postgres",job_id="\d+",proc="policy_retention",hypertable="public.h2"\} 1`).MatchString(out) {
+		t.Errorf("a paused policy is not reported:\n%s", out)
 	}
 	if ts && (!strings.Contains(out, "pgforge_tsdb_job_late_seconds") || !strings.Contains(out, `pgforge_tsdb_uncompressed_chunks{datname="postgres",hypertable="public.h"}`)) {
 		t.Errorf("TimescaleDB:\n%s", out)

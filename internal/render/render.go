@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"text/template"
+	"time"
 
 	"github.com/nos486/pgforge/internal/spec"
 )
@@ -252,6 +253,7 @@ var funcs = template.FuncMap{
 		return strings.Join(out, "|")
 	},
 	// slots are the replication slot names Patroni gives these members.
+	"secs": func(d time.Duration) int64 { return int64(d.Seconds()) },
 	"slots": func(ss []spec.Server) string {
 		var out []string
 		for _, s := range ss {
@@ -466,12 +468,11 @@ func Server(c *spec.Cluster, s spec.Server) ([]File, error) {
 	if err != nil {
 		return nil, err
 	}
-	wj, err := watchJob(d)
+	wf, err := watchFiles(d)
 	if err != nil {
 		return nil, err
 	}
-	// The webhook address may hold a token.
-	files = append(files, File{Path: MonitorJobPath, Mode: 0o600, Content: mj}, File{Path: WatchJobPath, Mode: 0o600, Content: wj})
+	files = append(append(files, File{Path: MonitorJobPath, Mode: 0o600, Content: mj}), wf...)
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	return files, nil
 }

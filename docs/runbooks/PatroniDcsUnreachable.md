@@ -25,7 +25,7 @@ still see every member through their REST APIs.
    docker exec etcd etcdctl --endpoints=https://127.0.0.1:2379 \
      --cacert=/etc/etcd/certs/ca.crt --cert=/etc/etcd/certs/server.crt --key=/etc/etcd/certs/server.key \
      endpoint health --cluster
-   docker logs --since 15m postgres | grep -iE 'etcd|dcs|failsafe'
+   grep -iE 'etcd|dcs|failsafe' /app/postgres/logs/patroni/patroni.log | tail -50
    ```
 3. Look for `EtcdNoLeader`, `EtcdMemberDown`, `EtcdDbSize`, `NodeClockSkew` and `CertExpiresSoon`
    (an expired etcd client certificate looks the same).

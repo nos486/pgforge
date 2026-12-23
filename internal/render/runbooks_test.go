@@ -3,7 +3,9 @@ package render
 import (
 	"os"
 	"regexp"
+	"slices"
 	"sort"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -92,8 +94,13 @@ func TestEveryAlertHasRunbook(t *testing.T) {
 		}
 	}
 	sort.Strings(rendered)
-	if len(rendered) != len(alerts)-1 {
-		t.Errorf("standard example renders %d of %d alerts: %v", len(rendered), len(alerts), rendered)
+	for a := range alerts {
+		if strings.HasPrefix(a, "Weak") || a == "ControllerUnreachable" {
+			continue // needs a server behind a weak network; is not a rule
+		}
+		if !slices.Contains(rendered, a) {
+			t.Errorf("the standard example does not render %s", a)
+		}
 	}
 }
 

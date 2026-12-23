@@ -2,7 +2,7 @@
 
 > One HAProxy instance does not answer its metrics scrape.
 
-**Severity:** warning · **Fires when:** the HAProxy scrape target is down for 30s · **Plan:** §11.13
+**Severity:** warning · **Fires when:** the HAProxy scrape target is down for 30s; not for a server behind a weak network that is unreachable as a whole · **Plan:** §11.13
 
 ## What it means
 

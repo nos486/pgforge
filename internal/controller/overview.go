@@ -56,9 +56,12 @@ type ClusterDrift struct {
 
 // ClusterAlerts counts the alerts firing now.
 type ClusterAlerts struct {
-	Firing   int    `json:"firing"`
-	Critical int    `json:"critical"`
-	Error    string `json:"error,omitempty"`
+	Firing   int `json:"firing"`
+	Critical int `json:"critical"`
+	// Broken counts the rules that are not evaluated: what they watch is
+	// unknown, not healthy.
+	Broken int    `json:"broken,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
 
 // JobBrief is a job on the overview.
@@ -168,7 +171,7 @@ func (s *Server) liveAlerts(ctx context.Context, c *spec.Cluster) *ClusterAlerts
 	if err != nil {
 		return &ClusterAlerts{Error: err.Error()}
 	}
-	return &ClusterAlerts{Firing: a.Firing, Critical: a.Critical}
+	return &ClusterAlerts{Firing: a.Firing, Critical: a.Critical, Broken: a.Broken}
 }
 
 // liveHealth reads Patroni through the cluster's agents.
