@@ -311,6 +311,8 @@ func (s *Server) completeSwitch(ctx context.Context, d, p *siteCtx, who, reason 
 	if err := s.endSwitch(ctx, d.c.Name); err != nil {
 		return err
 	}
+	s.followSite(ctx, d, ev)
+	s.followSite(ctx, p, ev)
 	derr := s.reconfigure(ctx, d, ev)
 	perr := s.reconfigure(ctx, p, ev)
 	s.waitFollow(ctx, d, p, res, ev)

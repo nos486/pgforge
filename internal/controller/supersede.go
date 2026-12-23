@@ -67,7 +67,7 @@ func (s *Server) putSuperseded(ctx context.Context, name string, x *superseded) 
 
 // supersededJobs may run on a site that was replaced. Everything else could
 // start its PostgreSQL again.
-var supersededJobs = []string{"dr-failback", "dr-rebuild", "dr-promote", "dr-finish", "dr-fence", "move.abandon"}
+var supersededJobs = []string{"dr-failback", "dr-rebuild", "dr-promote", "dr-finish", "dr-fence", "move.abandon", "entry-follow"}
 
 // errSuperseded refuses a job on such a site.
 type errSuperseded struct{ name, by string }

@@ -24,6 +24,11 @@ type Entry struct {
 	// for example while its cluster fails over.
 	QueryWaitTimeout int          `yaml:"query_wait_timeout,omitempty" json:"query_wait_timeout,omitempty"`
 	Routes           []EntryRoute `yaml:"routes,omitempty" json:"routes,omitempty"`
+	// OwnHost and OwnPort are where this cluster's own databases are while its
+	// other DR site has them. The controller fills them in; empty is this
+	// cluster's own VIP.
+	OwnHost string `yaml:"own_host,omitempty" json:"own_host,omitempty"`
+	OwnPort int    `yaml:"own_port,omitempty" json:"own_port,omitempty"`
 }
 
 // EntryRoute sends one database to another cluster. The controller fills in
@@ -31,7 +36,7 @@ type Entry struct {
 type EntryRoute struct {
 	Database string `yaml:"database" json:"database"`
 	Cluster  string `yaml:"cluster" json:"cluster"`
-	Host     string `yaml:"host" json:"host"` // that cluster's VIP
+	Host     string `yaml:"host" json:"host"` // the VIP of that cluster, or of its other DR site while that one takes the writes
 	Port     int    `yaml:"port" json:"port"` // and its read-write port
 	PoolMode string `yaml:"pool_mode,omitempty" json:"pool_mode,omitempty"`
 	PoolSize int    `yaml:"pool_size,omitempty" json:"pool_size,omitempty"`
@@ -139,12 +144,12 @@ func (c *Cluster) validateEntry() []Finding {
 	if len(c.With(RoleLB)) == 0 || c.Network.VIP == "" {
 		add("the shared address needs a load balancer and a VIP")
 	}
-	if c.IsStandbyCluster() {
-		// A DR operation made it one. The routes to other clusters still work.
-		fs = append(fs, Finding{Warning, "entry", "this is a DR standby site now, so its own databases are read-only behind the shared address: send them to the primary site"})
-	}
-	if len(c.Network.EntrySources) > 0 {
-		add("the shared address of another cluster already leads to this cluster; a cluster cannot have both")
+	if e.OwnHost != "" || e.OwnPort != 0 {
+		if _, err := netip.ParseAddr(e.OwnHost); err != nil || e.OwnPort < 1 || e.OwnPort > 65535 {
+			add("own_host and own_port: %s:%d is not an address; PGForge fills them in", e.OwnHost, e.OwnPort)
+		}
+	} else if c.IsStandbyCluster() {
+		fs = append(fs, Finding{Warning, "entry", "this is a DR standby site, and its own databases cannot be reached behind the shared address until PGForge has the address of the primary site"})
 	}
 	p := c.Network.Ports
 	for what, used := range map[string]int{"read-write": p.RW, "read-only": p.RO, "direct": p.RWDirect, "PostgreSQL": p.Postgres,

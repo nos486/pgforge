@@ -1,6 +1,7 @@
 package render
 
 import (
+	"fmt"
 	"slices"
 
 	"github.com/nos486/pgforge/internal/spec"
@@ -10,9 +11,17 @@ import (
 // cluster's VIP: another cluster's, or its own.
 func (d data) EntryFrom() []string {
 	if d.C.Entry.Enabled {
-		return d.C.EntryAddresses()
+		return append(d.C.EntryAddresses(), d.C.Network.EntrySources...) // those are of its other DR site
 	}
 	return d.C.Network.EntrySources
+}
+
+// EntryHome is where the shared address finds this cluster's own databases.
+func (d data) EntryHome() string {
+	if e := d.C.Entry; e.OwnHost != "" {
+		return fmt.Sprintf("host=%s port=%d", e.OwnHost, e.OwnPort)
+	}
+	return fmt.Sprintf("host=%s port=%d", d.C.Network.VIP, d.P.RW)
 }
 
 // EntryOwn are the pool settings of this cluster's own databases that the

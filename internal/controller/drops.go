@@ -308,11 +308,24 @@ func moveInTheWay(m *dbMove) string {
 // over from old: the shared address and a move do not follow by themselves.
 func (s *Server) afterRoleChange(ctx context.Context, old *spec.Cluster, next string) []string {
 	var out []string
+	n, _, err := s.loadDRSpec(ctx, next)
 	switch {
+	case err != nil:
 	case old.Entry.Enabled:
-		out = append(out, "the shared address stays on "+old.Name+": while that site works, send its own databases to "+next+" (Write distribution, Shared address); if the site is lost, turn it off there and on at "+next)
+		if n.Entry.Enabled {
+			out = append(out, fmt.Sprintf("the shared address works on both sites and follows by itself; an application that names only %s needs %s:%d as its second host in case %s is lost", old.Network.VIP, n.Network.VIP, n.Entry.Port, old.Name))
+		} else {
+			out = append(out, "the shared address stays on "+old.Name+" and sends its databases to "+next+" by itself; if the site is lost, turn it on at "+next+" (Write distribution, Shared address)")
+		}
+		if !agrees(old, n) {
+			out = append(out, next+" does not accept the shared address yet: save it again and apply "+next)
+		}
 	case len(old.Network.EntrySources) > 0:
-		out = append(out, "a shared address leads to "+old.Name+", which cannot take writes then: send those databases to "+next+" (Write distribution, Shared address)")
+		if slices.ContainsFunc(old.Network.EntrySources, func(ip string) bool {
+			return !slices.Contains(n.Network.EntrySources, ip) && !slices.Contains(n.EntryAddresses(), ip)
+		}) {
+			out = append(out, "a shared address leads to "+old.Name+", and "+next+" does not accept it yet: save it again (Write distribution, Shared address) and apply "+next)
+		}
 	}
 	if m, err := s.moveOn(ctx, old.Name); err == nil && m != nil {
 		out = append(out, "database "+m.Database+" was moving to another cluster: abandon that move (Write distribution)")
@@ -517,6 +530,7 @@ func (s *Server) drPromote(w http.ResponseWriter, r *http.Request) {
 		if err := s.endSwitch(ctx, name); err != nil {
 			return fail("store", err)
 		}
+		s.followSite(ctx, dsc, ev)
 		s.ownPasswords(ctx, dsc, m.Name, ev)
 		if err := s.reconfigure(ctx, dsc, ev); err != nil {
 			return "", err

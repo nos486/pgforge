@@ -2,7 +2,7 @@
 ; database to the VIP of its cluster and asks that cluster for the password
 ; verifier of the user, so no application password is stored here. The pool
 ; modes are those of the clusters: session stays session.
-{{- $home := printf "host=%s port=%d" .C.Network.VIP .P.RW }}
+{{- $home := .EntryHome }}
 [databases]
 {{ entryAlias .C.Name }} = {{ $home }} dbname=postgres auth_user={{ entryRole .C.Name }} auth_dbname={{ entryAlias .C.Name }} pool_mode=transaction
 {{- range .C.EntryTargets }}

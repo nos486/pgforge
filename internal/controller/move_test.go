@@ -293,29 +293,37 @@ func TestMoveAndEntryAfterDR(t *testing.T) {
 		t.Errorf("%+v %+v", h.Network.MoveReaders, h.Entry)
 	}
 
+	// A route to an old copy.
+	put := func(name, body string) (int, string) {
+		resp, out := req(t, "PUT", url+"/api/v1/clusters/"+name+"/entry", []byte(body), reason)
+		return resp.StatusCode, stringify(out)
+	}
 	f.db.obj.Databases = []agent.PGDatabase{{Name: "app", AllowConn: false}}
-	if resp, out := req(t, "PUT", url+"/api/v1/clusters/main/entry", []byte(`{"enabled":true,"routes":[{"database":"app","cluster":"third"}]}`), reason); resp.StatusCode != 422 || !strings.Contains(stringify(out), "refuses connections") {
-		t.Errorf("a route to an old copy: %d %v", resp.StatusCode, out)
+	if code, out := put("main", `{"enabled":true,"routes":[{"database":"app","cluster":"second"}]}`); code != 422 || !strings.Contains(out, "refuses connections") {
+		t.Errorf("%d %s", code, out)
 	}
 	f.db.obj.Databases[0].AllowConn = true
 
-	// The home keeps its address; its own databases can go to the new site.
-	body := `{"enabled":true,"routes":[{"database":"app","cluster":"third"}]}`
-	if resp, out := req(t, "PUT", url+"/api/v1/clusters/main/entry", []byte(body), reason); resp.StatusCode != 200 {
-		t.Errorf("%d %v", resp.StatusCode, out)
+	// The home keeps its address, and its own databases are at the new site.
+	if code, out := put("main", `{"enabled":true,"routes":[{"database":"app","cluster":"third"}]}`); code != 422 || !strings.Contains(out, "need no route") {
+		t.Errorf("%d %s", code, out)
+	}
+	if code, out := put("main", `{"enabled":true,"routes":[{"database":"app","cluster":"second"}]}`); code != 200 {
+		t.Errorf("%d %s", code, out)
 	}
 	h, _ = s.loadSpec(ctx, "main")
+	third, _ := s.loadSpec(ctx, "third")
+	if h.Entry.OwnHost != third.Network.VIP || !agrees(h, third) {
+		t.Errorf("%+v %v", h.Entry, third.Network.EntrySources)
+	}
 	if err := s.syncEntry(ctx, h, func(orchestrator.Event) {}); err != nil {
 		t.Errorf("a standby home: %v", err)
 	}
-	third, _ := s.loadSpec(ctx, "third")
-	if todo := s.afterRoleChange(ctx, third, "x"); len(todo) != 1 || strings.Contains(todo[0], "main") {
+	if todo := s.afterRoleChange(ctx, third, "main"); len(todo) != 0 {
 		t.Errorf("%q", todo)
 	}
 	standby("third", "second")
-	if err := s.syncEntry(ctx, h, func(orchestrator.Event) {}); err != nil {
-		t.Errorf("a route to a standby site fails every apply: %v", err)
-	}
+	third, _ = s.loadSpec(ctx, "third")
 	// Turned on anew it would have no writable database of its own.
 	if resp, _ := req(t, "PUT", url+"/api/v1/clusters/third/entry", []byte(`{"enabled":true,"routes":[]}`), reason); resp.StatusCode != 422 {
 		t.Errorf("on at a standby site: %d", resp.StatusCode)
