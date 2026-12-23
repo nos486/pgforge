@@ -52,8 +52,13 @@ type Server struct {
 	Version string
 	Log     *slog.Logger
 	// Connect opens agent connections for Apply; nil disables Apply.
-	Connect       Connector
-	ApplyOptions  orchestrator.Options
+	Connect      Connector
+	ApplyOptions orchestrator.Options
+	// OperatorCheck says the http.Server uses ConnContext, so a new firewall
+	// on the controller's server is confirmed only after the browser that
+	// started the change got through it (reach.go).
+	OperatorCheck bool
+	reach         reach
 	ConfigOptions pgconfig.Options
 	// BackupPoll is how often a backup job polls the repository host.
 	BackupPoll time.Duration
@@ -324,7 +329,7 @@ func (s *Server) Handler() http.Handler {
 	root.Handle("/api/", s.auth(api))
 	sub, _ := fs.Sub(uiFS, "ui")
 	root.Handle("/", http.FileServerFS(sub))
-	return securityHeaders(root)
+	return s.seen(securityHeaders(root))
 }
 
 func securityHeaders(next http.Handler) http.Handler {

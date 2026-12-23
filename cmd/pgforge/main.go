@@ -376,7 +376,7 @@ func cmdServe(args []string) error {
 			ConnectRescue: func(c *spec.Cluster) (*orchestrator.Conn, error) {
 				return orchestrator.ConnectRescue(c, root)
 			},
-			ServedCert: servedCert}
+			ServedCert: servedCert, OperatorCheck: true}
 		srv.Restart = stop // docker starts it again
 		render.SameController = srv.SameController
 		if *gitopsRepo != "" {
@@ -473,7 +473,7 @@ func cmdServe(args []string) error {
 	default:
 		return err
 	}
-	hs := &http.Server{Addr: *listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
+	hs := &http.Server{Addr: *listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, ConnContext: controller.ConnContext}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
