@@ -16,7 +16,7 @@ func TestLifetimeIT(t *testing.T) {
 	o := &Ops{X: x}
 	sql := func(q string) string {
 		t.Helper()
-		out, err := o.psql(ctx, "metrics", q)
+		out, err := o.psqlInput(ctx, "metrics", inPublic+q+";")
 		if err != nil {
 			t.Fatalf("%s: %v", q, err)
 		}

@@ -57,14 +57,21 @@ func tlID(name string) int {
 
 const noSegLimit = ^uint64(0)
 
+func historyLines(raw string) []string {
+	var out []string
+	for _, l := range strings.Split(raw, "\n") {
+		if l = strings.TrimSpace(l); l != "" && l[0] != '#' {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
 // parseHistory reads a history file: one line for each ancestor, the oldest first.
 func parseHistory(id int, raw string) (PITRTimeline, error) {
 	t := PITRTimeline{ID: id}
 	from := uint64(0)
-	for _, l := range strings.Split(raw, "\n") {
-		if l = strings.TrimSpace(l); l == "" || l[0] == '#' {
-			continue
-		}
+	for _, l := range historyLines(raw) {
 		f := strings.SplitN(l, "\t", 3)
 		if len(f) < 2 {
 			return t, fmt.Errorf("unexpected line %q in %s.history", l, tlName(id))
@@ -94,6 +101,7 @@ func parseHistory(id int, raw string) (PITRTimeline, error) {
 // readTimelines returns the timelines of an archive, by number.
 func readTimelines(archiveID string, segs []walSeg, files []historyFile, read historyReader) ([]PITRTimeline, error) {
 	out := []PITRTimeline{{ID: 1, path: []pathPart{{tlName(1), 0, noSegLimit, ""}}}}
+	raws := map[int]string{}
 	for _, f := range files {
 		id := tlID(f.tl)
 		if id < 2 {
@@ -110,6 +118,23 @@ func readTimelines(archiveID string, segs []walSeg, files []historyFile, read hi
 		started := f.mtime
 		t.Started = &started
 		out = append(out, t)
+		raws[id] = raw
+	}
+	// A repository that was added later has no history files of older timelines.
+	// The newer ones begin with the same lines.
+	for _, t := range slices.Clone(out) {
+		lines := historyLines(raws[t.ID])
+		for i := 1; i < len(lines); i++ {
+			id, err := strconv.Atoi(strings.TrimSpace(strings.SplitN(lines[i], "\t", 2)[0]))
+			if err != nil || findTimeline(out, id) != nil {
+				continue
+			}
+			old, err := parseHistory(id, strings.Join(lines[:i], "\n"))
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, old)
+		}
 	}
 	slices.SortFunc(out, func(a, b PITRTimeline) int { return a.ID - b.ID })
 	newest := &out[len(out)-1]
@@ -200,8 +225,8 @@ func (p *PITR) history(ctx context.Context, repo int, stanza string) historyRead
 		if ok {
 			return raw, nil
 		}
-		raw, err := b.X.Exec(ctx, "docker", "exec", b.project(), "pgbackrest", "--stanza="+stanza, "--repo="+strconv.Itoa(max(repo, 1)),
-			"repo-get", "archive/"+stanza+"/"+archiveID+"/"+tl+".history")
+		raw, err := b.X.Exec(ctx, "docker", b.pgbackrest("--stanza="+stanza, "--repo="+strconv.Itoa(max(repo, 1)),
+			"repo-get", "archive/"+stanza+"/"+archiveID+"/"+tl+".history")...)
 		if err != nil {
 			return "", err
 		}

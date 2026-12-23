@@ -2,18 +2,14 @@ package controller
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/nos486/pgforge/internal/orchestrator"
-	"github.com/nos486/pgforge/internal/patroni"
 	"github.com/nos486/pgforge/internal/spec"
 )
 
@@ -21,62 +17,18 @@ import (
 // it to the internal CA; tests use fakes.
 type Connector func(c *spec.Cluster) (*orchestrator.Conn, error)
 
-// Job is one running or finished rollout.
-type Job struct {
-	ID       string               `json:"id"`
-	Kind     string               `json:"kind"` // apply | config | restart
-	Cluster  string               `json:"cluster"`
-	Version  int                  `json:"version"`
-	Actor    string               `json:"actor"`
-	Reason   string               `json:"reason"`
-	Started  time.Time            `json:"started"`
-	Finished *time.Time           `json:"finished,omitempty"`
-	Running  bool                 `json:"running"`
-	Events   []orchestrator.Event `json:"events"`
-	Primary  string               `json:"primary,omitempty"`
-	Error    string               `json:"error,omitempty"`
-}
-
-type jobs struct {
-	mu     sync.Mutex
-	byID   map[string]*Job
-	active map[string]string // slot (the cluster name, or finer) -> running job id
-}
-
-func (j *jobs) get(id string) (Job, bool) {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	x, ok := j.byID[id]
-	if !ok {
-		return Job{}, false
-	}
-	cp := *x
-	cp.Events = append([]orchestrator.Event{}, x.Events...) // never null: the panel maps over it
-	return cp, true
-}
-
-func (j *jobs) busy(cluster string) bool {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	return j.active[cluster] != ""
-}
-
-func newID() string {
-	b := make([]byte, 8)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
-}
-
 // apply starts a rollout of a stored version (query version=N, default the
-// latest). One rollout per cluster at a time; a reason is required.
+// latest). One rollout per cluster at a time; a reason is required. With
+// dry_run=1 it answers what happens to the servers (ApplyPlan).
 func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
+	dry := r.URL.Query().Get("dry_run") == "1"
 	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
-	if reason == "" {
+	if reason == "" && !dry {
 		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
 		return
 	}
-	if s.Connect == nil {
+	if s.Connect == nil && !dry {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("agent connections are not configured"))
 		return
 	}
@@ -115,11 +67,33 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if rep := s.report(r.Context(), c); rep.Blocked {
+	if err := s.sameMajor(r.Context(), c); err != nil {
+		writeErr(w, http.StatusConflict, err)
+		return
+	}
+	rep := s.report(r.Context(), c)
+	if rep.Blocked && !dry {
 		writeJSON(w, http.StatusUnprocessableEntity, rep)
 		return
 	}
-	run, err := s.rolloutJob(r.Context(), c, name, version)
+	if dry {
+		p, err := s.applyPlan(r.Context(), c, name, version, rep)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, p)
+		return
+	}
+	if err := s.sameSiteRole(r.Context(), c); err != nil {
+		writeErr(w, http.StatusConflict, err)
+		return
+	}
+	// A rollout that changes who may manage the cluster is confirmed on the
+	// controller's server only after this browser got through the new rules.
+	opt := s.ApplyOptions
+	opt.BeforeFirewallConfirm = s.operatorConfirm(operatorAddr(r))
+	run, err := s.rolloutJobWith(r.Context(), c, name, version, opt)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -127,9 +101,41 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 	s.startJob(w, r, "apply", name, version, reason, run)
 }
 
+// sameSiteRole refuses a version whose role among the sites is not the one
+// that Patroni runs. The rollout would wait for a leader that never comes, and
+// it would write the files of the other role. A cluster that does not answer
+// passes: it may be new.
+func (s *Server) sameSiteRole(ctx context.Context, c *spec.Cluster) error {
+	if c.DR.StandbyOf == nil && !c.DR.SiteSlot {
+		return nil
+	}
+	if x, err := s.siteChangeOf(ctx, c.Name); err != nil || x != nil {
+		return nil // a role change that did not end is refused as one
+	}
+	sc, err := s.siteContext(ctx, c.Name, nil)
+	if err != nil {
+		return nil
+	}
+	m, ok := s.leaderRunning(ctx, sc)
+	if !ok || (m.Role == "standby_leader") == c.IsStandbyCluster() {
+		return nil
+	}
+	is, has := "the primary site", "a DR site"
+	if m.Role == "standby_leader" {
+		is, has = has, is
+	}
+	return fmt.Errorf("%s runs as %s (%s), and this version has it as %s. Nothing was changed. Change the roles on the DR site page (Promote, Failback, planned switchover). If this controller came back from an older backup, the servers may hold a newer version: the Overview page offers it", c.Name, is, m.Name, has)
+}
+
 // rolloutJob builds the job that rolls version of cluster name out through
-// the agents: the files, the VIP certificates and the declared objects.
-func (s *Server) rolloutJob(ctx context.Context, c *spec.Cluster, name string, version int) (jobFunc, error) {
+// the agents: the files, the VIP certificates and the declared objects. With
+// only it finishes a version on the servers that were left out of it.
+func (s *Server) rolloutJob(ctx context.Context, c *spec.Cluster, name string, version int, only ...string) (jobFunc, error) {
+	return s.rolloutJobWith(ctx, c, name, version, s.ApplyOptions, only...)
+}
+
+// rolloutJobWith is rolloutJob with its own rollout options.
+func (s *Server) rolloutJobWith(ctx context.Context, c *spec.Cluster, name string, version int, opt orchestrator.Options, only ...string) (jobFunc, error) {
 	secrets, err := s.Store.Secrets(ctx, name)
 	if err != nil {
 		return nil, err
@@ -139,160 +145,108 @@ func (s *Server) rolloutJob(ctx context.Context, c *spec.Cluster, name string, v
 		return nil, err
 	}
 
-	ro := &orchestrator.Rollout{Cluster: c, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets, Options: s.ApplyOptions, HTTP: conn.HTTP, Certs: conn.Certs}
-	ro.Patroni = conn.Patroni
-	if ro.Patroni == nil && conn.HTTP != nil {
-		ro.Patroni = &patroni.Client{HTTP: conn.HTTP, Username: "patroni", Password: secrets["patroni_rest"]}
-	}
-	// The version before decides PgBouncer restarts and is what a failed
+	ro := &orchestrator.Rollout{Cluster: c, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets, Options: opt, HTTP: conn.HTTP, Certs: conn.Certs, Only: only, Unattended: len(only) > 0}
+	ro.Patroni = patroniOf(conn, secrets)
+	// The version that runs decides PgBouncer restarts and is what a failed
 	// HAProxy reload returns to (plan §8b.7).
-	if version > 1 {
-		if pv, err := s.Store.GetVersion(ctx, name, version-1); err == nil {
+	from, err := s.appliedVersion(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if len(only) > 0 {
+		l, err := s.late(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		if from = 0; l != nil {
+			from = l.From
+		}
+	} else if from == 0 {
+		from = version - 1
+	}
+	if from > 0 {
+		if pv, err := s.Store.GetVersion(ctx, name, from); err == nil {
 			if prev, _, err := parseSpec(strings.NewReader(pv.Spec)); err == nil {
 				ro.Previous = prev
 			}
 		}
 	}
+	// The browser check costs the person an open page, so it runs only when
+	// the admin networks change (or on a first rollout).
+	// The version before this one says nothing here: it may never have been
+	// rolled out (a first setup that is run again, a saved change).
+	ro.Options.BeforeFirewallConfirm = s.operatorConfirmOf(ctx, name, c, ro.Options.BeforeFirewallConfirm)
 	return func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
-		if err := s.rememberUnfinished(ctx, ro); err != nil {
+		next := jobAhead{version: version}
+		var x *serverChange
+		if len(only) == 0 {
+			var err error
+			if x, err = s.serverChangeTo(ctx, name, c); err != nil {
+				return "", err
+			}
+			if err := s.refuseKept(ctx, name, x); err != nil {
+				return "", err
+			}
+			next.leaving = x.leaving()
+		}
+		if err := s.settle(ctx, ro, conn, next, emit); err != nil {
 			return "", err
 		}
-		ro.OnEvent = emit
-		rep := ro.Run(ctx)
-		if rep.Error != "" {
-			return rep.Primary, errors.New(rep.Error)
+		if len(only) > 0 {
+			primary, err := s.rollout(ctx, ro, emit, func(rep orchestrator.Report) error { return s.finishedLate(ctx, name, only, rep.Left) })
+			if err == nil {
+				err = s.vipCerts(ctx, c, conn, ro.Patroni, emit)
+			}
+			return primary, err
 		}
-		if err := s.vipCerts(ctx, c, conn, ro.Patroni, emit); err != nil {
-			return rep.Primary, err
+		// changed: this Apply took servers out, or takes a version back that
+		// did. It counts as done only at its end, see changeServers.
+		changed := false
+		if x != nil && !x.change.OnlyAdds() {
+			if rep, err := s.changeServers(ctx, x, ro, conn, name, version, orchestrator.MemberOptions{}, emit); err != nil {
+				return rep.Primary, err
+			}
+			changed = true
 		}
-		if err := s.syncEntry(ctx, c, emit); err != nil {
-			return rep.Primary, err
+		primary, err := s.rollout(ctx, ro, emit, func(rep orchestrator.Report) error {
+			if x != nil && !x.change.Empty() && version < from {
+				changed = true
+				x.state.Open = append(slices.DeleteFunc(slices.Clone(x.state.Open), func(v int) bool { return v == version }), version)
+			}
+			if err := s.keepLate(ctx, c, version, from, rep.Left, true); err != nil || changed {
+				return err
+			}
+			return s.serversIn(ctx, name, version)
+		})
+		if err == nil {
+			err = s.vipCerts(ctx, c, conn, ro.Patroni, emit)
 		}
-		return rep.Primary, s.syncObjects(ctx, c, emit)
+		if err == nil {
+			err = s.syncEntry(ctx, c, emit)
+		}
+		if err == nil {
+			err = s.syncObjects(ctx, c, emit)
+		}
+		switch {
+		case !changed:
+		case err == nil:
+			err = s.serversIn(ctx, name, version)
+		default:
+			err = s.serversOpen(ctx, name, version, x, err)
+		}
+		return primary, err
 	}, nil
 }
 
-// jobFunc runs in the background; emit appends to the job's event log.
-type jobFunc func(ctx context.Context, emit func(orchestrator.Event)) (primary string, err error)
-
-// errBusy means another job runs on the cluster.
-type errBusy struct{ job string }
-
-func (e errBusy) Error() string { return "another operation is already running on this cluster" }
-
-// startJob registers a job (one per cluster at a time), audits its start and
-// end, runs it in the background and answers 202 with its id.
-func (s *Server) startJob(w http.ResponseWriter, r *http.Request, kind, name string, version int, reason string, run jobFunc) {
-	s.startJobIn(w, r, name, kind, name, version, reason, run)
-}
-
-// startJobIn is startJob in a slot of its own: the job runs next to the
-// cluster's other jobs, and only one job per slot runs at a time.
-func (s *Server) startJobIn(w http.ResponseWriter, r *http.Request, slot, kind, name string, version int, reason string, run jobFunc) {
-	s.startJobOn(w, r, []string{slot}, kind, name, version, reason, run)
-}
-
-// startJobOn is startJob for a job that works on more than one cluster.
-func (s *Server) startJobOn(w http.ResponseWriter, r *http.Request, slots []string, kind, name string, version int, reason string, run jobFunc) {
-	id, err := s.launchJobOn(r.Context(), slots, actor(r), kind, name, version, reason, run)
-	var busy errBusy
-	if errors.As(err, &busy) {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "job": busy.job})
-		return
+// rollout runs ro and then done with its result.
+func (s *Server) rollout(ctx context.Context, ro *orchestrator.Rollout, emit func(orchestrator.Event), done func(orchestrator.Report) error) (primary string, err error) {
+	if err := s.rememberUnfinished(ctx, ro); err != nil {
+		return "", err
 	}
-	w.Header().Set("Location", "/api/v1/jobs/"+id)
-	writeJSON(w, http.StatusAccepted, map[string]any{"job": id, "version": version})
-}
-
-// jobIn returns the job running in a slot.
-func (s *Server) jobIn(slot string) (id string, busy bool) {
-	s.jobs.mu.Lock()
-	defer s.jobs.mu.Unlock()
-	id, busy = s.jobs.active[slot]
-	return id, busy
-}
-
-// launchJob starts a job without an HTTP request (also used by the scheduler).
-func (s *Server) launchJob(ctx context.Context, who, kind, name string, version int, reason string, run jobFunc) (string, error) {
-	return s.launchJobIn(ctx, name, who, kind, name, version, reason, run)
-}
-
-// launchJobIn is launchJob with its own slot: jobs in different slots run side
-// by side. Work on one table takes hours and must not block a switchover.
-func (s *Server) launchJobIn(ctx context.Context, slot, who, kind, name string, version int, reason string, run jobFunc) (string, error) {
-	return s.launchJobOn(ctx, []string{slot}, who, kind, name, version, reason, run)
-}
-
-// launchJobOn takes several slots: a job that works on more than one cluster
-// keeps every other operation of all of them waiting.
-func (s *Server) launchJobOn(ctx context.Context, slots []string, who, kind, name string, version int, reason string, run jobFunc) (string, error) {
-	s.jobs.mu.Lock()
-	if s.jobs.byID == nil {
-		s.jobs.byID, s.jobs.active = map[string]*Job{}, map[string]string{}
+	ro.OnEvent = emit
+	rep := ro.Run(ctx)
+	if rep.Error != "" {
+		return rep.Primary, errors.New(rep.Error)
 	}
-	for _, slot := range slots {
-		if id, busy := s.jobs.active[slot]; busy {
-			s.jobs.mu.Unlock()
-			return "", errBusy{id}
-		}
-	}
-	job := &Job{ID: newID(), Kind: kind, Cluster: name, Version: version, Actor: who, Reason: reason, Started: time.Now().UTC(), Running: true, Events: []orchestrator.Event{}}
-	s.jobs.byID[job.ID] = job
-	for _, slot := range slots {
-		s.jobs.active[slot] = job.ID
-	}
-	s.jobs.mu.Unlock()
-
-	_ = s.Store.Audit(ctx, job.Actor, kind+".start", name, fmt.Sprintf("version %d, job %s: %s", version, job.ID, reason))
-	emit := func(e orchestrator.Event) {
-		if e.Time.IsZero() {
-			e.Time = time.Now().UTC()
-		}
-		s.jobs.mu.Lock()
-		job.Events = append(job.Events, e)
-		s.jobs.mu.Unlock()
-	}
-	go func() {
-		var stored storedVersions
-		unmute := func() {}
-		if kind != "alert-settings" { // restarts nothing, and a test alert follows it
-			unmute = s.jobSilence(name, kind, who)
-		}
-		primary, err := run(context.WithValue(context.Background(), storedKey{}, &stored), emit)
-		unmute()
-		result := "ok"
-		if err != nil {
-			result = "failed: " + err.Error()
-		}
-		_ = s.Store.Audit(context.Background(), job.Actor, kind+".finish", name, fmt.Sprintf("job %s: %s", job.ID, result))
-		now := time.Now().UTC()
-		// The identity fields never change after creation; record the
-		// annotation before the job shows as finished.
-		s.recordApply(Job{ID: job.ID, Kind: kind, Cluster: name, Version: version, Actor: job.Actor, Reason: reason, Started: job.Started}, now, err)
-		if err == nil {
-			s.linkApplied(stored)
-		}
-		s.jobs.mu.Lock()
-		job.Running, job.Finished, job.Primary = false, &now, primary
-		if err != nil {
-			job.Error = err.Error()
-		}
-		for _, slot := range slots {
-			delete(s.jobs.active, slot)
-		}
-		s.jobs.mu.Unlock()
-		if s.Log != nil {
-			s.Log.Info("job finished", "kind", kind, "cluster", name, "job", job.ID, "result", result)
-		}
-	}()
-	return job.ID, nil
-}
-
-func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
-	j, ok := s.jobs.get(r.PathValue("id"))
-	if !ok || !sees(r, j.Cluster) {
-		writeErr(w, http.StatusNotFound, errors.New("no such job"))
-		return
-	}
-	writeJSON(w, http.StatusOK, j)
+	return rep.Primary, done(rep)
 }

@@ -26,6 +26,8 @@ main.wizard { max-width: 1250px; }
 #app { display: flex; min-height: 100vh; }
 .side { flex: 0 0 236px; background: var(--side); color: var(--side-ink); padding: 14px 12px; display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 4px 12px 12px; font-size: 16px; font-weight: 700; color: #fff; }
+.side-head { display: flex; align-items: center; justify-content: space-between; }
+#menuBtn { display: none; background: #1b2335; color: #fff; border: 1px solid #36415a; }
 .brand:hover { color: #fff; text-decoration: none; }
 .brand #ver { font-size: 12px; font-weight: 400; color: #8e97a8; }
 .logo { width: 18px; height: 20px; border: 2px solid #7fa2ff; border-radius: 50% / 22%; box-shadow: inset 0 5px 0 -3px #7fa2ff; }
@@ -55,6 +57,9 @@ main.wizard { max-width: 1250px; }
 @media (max-width: 760px) {
   #app { flex-direction: column; }
   .side { position: static; height: auto; flex: none; }
+  #menuBtn { display: inline-flex; }
+  .side .brand { padding-bottom: 4px; }
+  .side:not(.open) nav, .side:not(.open) .side-foot { display: none; }
   .topbar, .tabs, .content { padding-left: 14px; padding-right: 14px; }
 }
 
@@ -223,6 +228,12 @@ td .dbrole input:not([type]) { margin-left: .3rem; width: 7.5rem; display: inlin
 .chain { padding: .4rem .6rem; border-radius: 4px; }
 .grid2 { display: grid; grid-template-columns: max-content 1fr; gap: .4rem .8rem; align-items: center; max-width: 52rem; margin-bottom: .6rem; }
 .grid2 textarea { min-height: 3rem; }
+/* A narrow window puts each label over its field. */
+@media (max-width: 760px) {
+  .grid, .grid2 { grid-template-columns: minmax(0, 1fr); }
+  .grid .hint { grid-column: 1; margin-top: 0; }
+  .grid input, .grid textarea, .grid select, .grid2 input, .grid2 textarea, .grid2 select { min-width: 0; max-width: 100%; }
+}
 .small { font-size: .8rem; word-break: break-all; }
 #qiTable td.num { text-align: right; white-space: nowrap; }
 #qiTable td.query { min-width: 22rem; }
@@ -357,3 +368,8 @@ input.short { width: 7rem; }
 /* How to connect: one line of text to copy per purpose. */
 #connTable code { font-family: var(--mono); font-size: .85rem; overflow-wrap: anywhere; user-select: all; }
 #connTable td:first-child { white-space: nowrap; }
+
+/* Apply version: what the rollout changes, before it starts. */
+dialog.wide { width: min(860px, 94vw); max-height: 88vh; overflow-y: auto; }
+dialog.wide table { margin-bottom: .8rem; }
+#applyFiles td:nth-child(2) { overflow-wrap: anywhere; }

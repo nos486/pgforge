@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -39,7 +40,9 @@ import (
 // *agent.Client implements it.
 type drAgent interface {
 	Position(ctx context.Context) (*agent.Position, error)
-	SetAsideData(ctx context.Context, suffix string) (string, error)
+	SetAsideData(ctx context.Context, suffix string, discard bool) (string, error)
+	DRSpace(ctx context.Context) (*agent.DRSpace, error)
+	DropCopy(ctx context.Context, name string) error
 	PITRStopPostgres(ctx context.Context) error
 	StopForRebuild(ctx context.Context) error
 }
@@ -118,7 +121,7 @@ func resolveStandbyOf(dr, primary *spec.Cluster) {
 	}
 	if r := primary.Backup.Repo2; r.Enabled() {
 		so.Archive = &spec.DRArchive{Stanza: primary.Backup.Stanza, Type: r.Type, Endpoint: primary.Repo2Endpoint(),
-			Bucket: r.Bucket, Region: r.Region, URIStyle: r.URIStyle, Path: r.Path, Cipher: primary.Backup.CipherRequired}
+			Bucket: r.Bucket, Region: r.Region, URIStyle: r.URIStyle, Path: r.Path, Cipher: primary.Backup.CipherRequired, Gaps: primary.DR.ArchiveGaps}
 	} else {
 		so.Archive = nil
 	}
@@ -303,8 +306,18 @@ func (s *Server) drSecretsDiffer(ctx context.Context, dr *spec.Cluster, primary 
 // role against plain edits, fills standby_of from the primary site and
 // copies the shared secrets. It returns extra findings and the new text.
 func (s *Server) prepareDRSpec(ctx context.Context, c *spec.Cluster, base int) ([]spec.Finding, string, int, error) {
+	kept := ""
 	if base > 0 {
 		if prev, _, err := s.loadDRSpec(ctx, c.Name); err == nil {
+			// PGForge's own record; a text from before a role change lacks it.
+			if !slices.Equal(prev.DR.ArchiveGaps, c.DR.ArchiveGaps) || prev.DR.OwnTimeline != c.DR.OwnTimeline {
+				c.DR.ArchiveGaps, c.DR.OwnTimeline = prev.DR.ArchiveGaps, prev.DR.OwnTimeline
+				b, err := yaml.Marshal(c)
+				if err != nil {
+					return nil, "", http.StatusInternalServerError, err
+				}
+				kept = string(b)
+			}
 			was, is := prev.DR.StandbyOf, c.DR.StandbyOf
 			switch {
 			case was != nil && is == nil:
@@ -317,11 +330,11 @@ func (s *Server) prepareDRSpec(ctx context.Context, c *spec.Cluster, base int) (
 		}
 	}
 	if !c.IsStandbyCluster() {
-		return nil, "", 0, nil
+		return nil, kept, 0, nil
 	}
 	primary, _, err := s.loadDRSpec(ctx, c.DR.StandbyOf.Cluster)
 	if err != nil {
-		return drFindings(c, nil), "", 0, nil
+		return drFindings(c, nil), kept, 0, nil
 	}
 	resolveStandbyOf(c, primary)
 	text, err := yaml.Marshal(c)
@@ -342,17 +355,25 @@ type DRStatus struct {
 	Members       []patroni.Member `json:"members,omitempty"`
 	Lag           *DRLag           `json:"lag,omitempty"`
 	LagError      string           `json:"lag_error,omitempty"`
-	Params        []ParamDiff      `json:"parameters,omitempty"`
-	SecretsDiffer []string         `json:"secrets_differ,omitempty"`
-	Findings      []spec.Finding   `json:"findings,omitempty"`
-	Checklist     []string         `json:"promote_checklist,omitempty"`
-	NextDrill     string           `json:"next_drill,omitempty"`
-	LastDrill     *DrillReport     `json:"last_drill,omitempty"`
+	// LastLag is the last one that was measured, and Has what the DR site has
+	// now: all there is to say while the primary site does not answer.
+	LastLag       *DRLag          `json:"last_lag,omitempty"`
+	Has           *agent.Position `json:"has,omitempty"`
+	Params        []ParamDiff     `json:"parameters,omitempty"`
+	SecretsDiffer []string        `json:"secrets_differ,omitempty"`
+	Findings      []spec.Finding  `json:"findings,omitempty"`
+	Checklist     []string        `json:"promote_checklist,omitempty"`
+	NextDrill     string          `json:"next_drill,omitempty"`
+	LastDrill     *DrillReport    `json:"last_drill,omitempty"`
 	// Primary site.
 	Slot     string         `json:"slot,omitempty"`
 	SlotInfo *agent.WALSlot `json:"slot_info,omitempty"`
 	DRSites  []string       `json:"dr_sites,omitempty"`
 	Events   []DREvent      `json:"events"`
+	// Replaced: a DR site took this site's place.
+	Replaced *superseded `json:"replaced,omitempty"`
+	// Unfinished: a role change that stopped in between.
+	Unfinished *siteChange `json:"unfinished,omitempty"`
 }
 
 // DRLag is the DR site's distance to the primary site: what a promotion
@@ -374,7 +395,7 @@ var promoteChecklist = []string{
 	"The primary site is dead, or fenced: its PostgreSQL is stopped and cannot start again by itself (primary_site_down / primary_site_fenced, or fence_primary to stop it now).",
 	"The last lag below is the real RPO: transactions the DR site has not received are lost (accept_rpo_bytes).",
 	"Clients will be redirected to the DR site's VIP (DNS, connection strings, firewalls) (clients_redirect_planned).",
-	"Nobody will start the old primary site's servers until Failback has turned it into a standby.",
+	"Nobody will start the old primary site's servers until Failback has turned it into a standby. If they come back with a primary, PGForge stops PostgreSQL there; writes they took after the promotion are not merged.",
 }
 
 // siteLeader returns the leader member of a site and its agent.
@@ -455,6 +476,10 @@ func (s *Server) getDR(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st := DRStatus{Cluster: c.Name, Role: "none", Events: s.drEvents(ctx, c.Name)}
+	st.Replaced, _ = s.supersededBy(ctx, c.Name)
+	if x, _ := s.siteChangeOf(ctx, c.Name); s.stopped(x) {
+		st.Unfinished = x
+	}
 	if c.DR.SiteSlot {
 		st.Role, st.Slot = "primary-site", c.DR.SlotName
 		for _, d := range s.drSitesOf(ctx, c.Name) {
@@ -465,6 +490,10 @@ func (s *Server) getDR(w http.ResponseWriter, r *http.Request) {
 		}
 		if sc, err := s.siteContext(ctx, c.Name, nil); err == nil {
 			st.SlotInfo = s.slotInfo(ctx, sc, c.DR.SlotName)
+			if m, ok := s.leaderRunning(ctx, sc); ok && m.Role == "standby_leader" && st.Unfinished == nil && !s.jobs.busy(c.Name) {
+				st.Findings = append(st.Findings, spec.Finding{Severity: spec.Blocker, Rule: "dr",
+					Message: "PGForge has this cluster as a primary site, but Patroni runs it as a standby. If the other site is the primary, run Failback here, which stores that"})
+			}
 		}
 	}
 	if so := c.DR.StandbyOf; so != nil {
@@ -490,6 +519,10 @@ func (s *Server) getDR(w http.ResponseWriter, r *http.Request) {
 				st.Members = cl.Members
 				if m, ok := cl.Leader(); ok {
 					st.StandbyLeader = m.Name
+					if m.Role == "leader" && st.Unfinished == nil && !s.jobs.busy(c.Name) {
+						st.Findings = append(st.Findings, spec.Finding{Severity: spec.Blocker, Rule: "dr",
+							Message: "PGForge has this cluster as a DR site, but Patroni runs it as a primary. Promote stores the role it has"})
+					}
 				}
 			}
 			if perr == nil {
@@ -500,6 +533,12 @@ func (s *Server) getDR(w http.ResponseWriter, r *http.Request) {
 					}
 				} else {
 					st.LagError = err.Error()
+				}
+				if st.Lag == nil {
+					st.LastLag = s.lastLag(ctx, c.Name)
+					if _, ag, err := s.siteLeader(ctx, dsc); err == nil {
+						st.Has, _ = ag.Position(ctx)
+					}
 				}
 			}
 		} else {

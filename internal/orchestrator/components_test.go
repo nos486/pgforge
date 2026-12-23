@@ -67,6 +67,9 @@ func (p worldPatroni) Reload(_ context.Context, base string) error {
 func (worldPatroni) Restart(context.Context, string, bool) error              { return nil }
 func (worldPatroni) Switchover(context.Context, string, string, string) error { return nil }
 func (worldPatroni) Reinitialize(context.Context, string) error               { return nil }
+func (worldPatroni) Node(context.Context, string) (*patroni.Node, error) {
+	return &patroni.Node{State: "running"}, nil
+}
 
 // statsRT answers HAProxy's CSV stats page.
 type statsRT struct{ w *world }
@@ -242,6 +245,37 @@ func TestDCSRevertsRejectedHBA(t *testing.T) {
 	want, _ := json.Marshal(prev.HBA())
 	if !bytes.Equal(got, want) {
 		t.Fatalf("pg_hba not restored:\n%s\n%s", got, want)
+	}
+}
+
+// What belongs to a role the cluster had before goes away: a slot that nobody
+// reads holds WAL on every server. Slots of others stay.
+func TestClusterPatchTakesAway(t *testing.T) {
+	c := &spec.Cluster{}
+	c.DR.StandbyOf = &spec.StandbyOf{Cluster: "x", SlotName: "dr_site"}
+	phys := map[string]any{"type": "physical"}
+	live := map[string]any{"slots": map[string]any{"dr_site": phys, "mine": phys},
+		"ignore_slots": []any{map[string]any{"type": "logical", "plugin": "pgoutput"}}}
+	p, r := ClusterPatch(c, live)
+	sp, _ := p["slots"].(map[string]any)
+	if v, ok := sp["dr_site"]; !ok || v != nil || len(sp) != 1 || r["slots"].(map[string]any)["dr_site"] == nil {
+		t.Fatalf("%v %v", p, r)
+	}
+	if v, ok := p["ignore_slots"]; !ok || v != nil {
+		t.Fatal("ignore_slots stays without a move")
+	}
+	c.DR.StandbyOf, c.DR.SiteSlot, c.DR.SlotName = nil, true, "dr_site"
+	c.Network.MoveReaders = []string{"10.0.0.1/32"}
+	if p, _ = ClusterPatch(c, live); p["slots"] != nil && p["slots"].(map[string]any)["dr_site"] == nil {
+		t.Fatalf("removed a slot in use: %v", p)
+	}
+	if _, ok := p["ignore_slots"]; ok {
+		t.Fatal("removed during a move")
+	}
+	live["ignore_slots"] = []any{map[string]any{"name": "theirs"}}
+	c.Network.MoveReaders = nil
+	if p, _ = ClusterPatch(c, live); p["ignore_slots"] != nil {
+		t.Fatal("changed somebody else's setting")
 	}
 }
 

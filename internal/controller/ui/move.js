@@ -145,12 +145,23 @@ function mvCard(m) {
   } else if (m.phase === "moved") {
     box.appendChild(el("p", "Moved " + when(m.switched) + (m.pause_seconds ? ", the application waited " + mgTime(m.pause_seconds) : "") + ". The old copy on " + m.from + " is locked and takes space until you drop it. Take a full backup of " + m.to + " first."));
     for (const n of m.notes || []) box.appendChild(el("p", "To do by hand: " + n, "warn"));
-    act("Drop the old copy", () => ({ action: "drop_old", confirm: m.database }), "Drop database " + m.database + " on " + m.from + " for good? The one on " + m.to + " stays.");
+    const l = row.appendChild(el("label"));
+    const nb = l.appendChild(el("input"));
+    nb.type = "checkbox";
+    l.append(" Also without a backup of " + m.to + " from after the move");
+    act("Drop the old copy", () => ({ action: "drop_old", confirm: m.database, without_backup: nb.checked }), "Drop database " + m.database + " on " + m.from + " for good? The one on " + m.to + " stays.");
   } else {
     const text = { prepare: "The clusters are being prepared for the copy.", switch: "The application waits while the last changes are copied.", route: "The database is on " + m.to + "; the shared address is being changed.", finish: "The application works on " + m.to + ". The rest is cleaned up.", cancel: "The move is being cancelled." }[m.phase];
-    box.appendChild(el("p", text));
+    if (!m.held) box.appendChild(el("p", text));
     if (!m.running && m.error) act("Try again", () => ({ action: "continue" }), "", "primary");
     if (!m.running && m.phase === "prepare") cancel();
+  }
+  if (m.held) {
+    act("Forget the move", () => ({ action: "forget" }), "Forget the move of " + m.database + "? Do this when it was finished or cancelled after the backup of this controller was taken. PGForge only drops its record: no server and no database is changed.");
+  }
+  if (m.lost && m.phase === "moved" && !m.held) {
+    box.appendChild(el("p", "Cluster " + m.from + ", which has the old copy, does not work: " + m.lost + ". When it is gone for good, forget the old copy; the database can move again then.", "err"));
+    act("Forget the old copy", () => ({ action: "forget" }), "Forget the old copy of " + m.database + " on " + m.from + "? PGForge only drops its record. If " + m.from + " comes back, the locked copy is still there: drop it on its Databases page.");
   }
   if (m.lost && m.phase !== "moved") {
     box.appendChild(el("p", "A cluster of this move does not work: " + m.lost + ". When it works again, the move can go on. Otherwise abandon it.", "err"));

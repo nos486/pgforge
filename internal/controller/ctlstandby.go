@@ -438,6 +438,10 @@ func (s *Server) demote(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, fmt.Errorf("epoch %d does not supersede this controller's epoch %d", req.Epoch, cur.Epoch))
 		return
 	}
+	if l := s.runningJobs(); len(l) > 0 && !req.Interrupt {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": "this controller works on: " + strings.Join(l, "; "), "running": l})
+		return
+	}
 	ro, changed, err := s.HA.FenceSelf(req.Epoch, "promotion of standby "+req.Standby+": "+req.Reason)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)

@@ -93,5 +93,25 @@ func (e *Engine) checkAccess(ctx context.Context) error {
 		return err
 	}
 	e.run.Access = missingAccess(src, dst, e.Dst.Name)
+	if err := e.checkSettings(ctx); err != nil {
+		return err
+	}
+	return e.checkExtensionRows(ctx)
+}
+
+// checkExtensionRows names the tables of extensions in which users keep rows
+// of their own, such as the configuration of pg_partman. pg_dump would take
+// them along with the data; this copy leaves them to the user, because the
+// extension's version on the target may have another layout.
+func (e *Engine) checkExtensionRows(ctx context.Context) error {
+	var l []string
+	if err := e.Src.QueryJSON(ctx, `SELECT coalesce(pg_catalog.jsonb_agg(pg_catalog.format('%I.%I', n.nspname, c.relname) ORDER BY 1), '[]') FROM pg_catalog.pg_extension x
+JOIN pg_catalog.pg_class c ON c.oid = ANY (x.extconfig) JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+WHERE x.extname NOT IN ('timescaledb', 'pg_cron') AND c.relname <> 'spatial_ref_sys' AND c.relkind = 'r' AND pg_catalog.pg_relation_size(c.oid) > 0;`, &l); err != nil {
+		return err
+	}
+	if len(l) > 0 {
+		e.run.Access = append(e.run.Access, "rows in tables of extensions are not copied, move them by hand: "+listSome(l, 10))
+	}
 	return nil
 }

@@ -14,6 +14,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/nos486/pgforge/internal/dialer"
 	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/patroni"
 	"github.com/nos486/pgforge/internal/sizing"
@@ -187,7 +188,22 @@ func (s *Server) membership(w http.ResponseWriter, r *http.Request, kind string,
 		return
 	}
 	orchestrator.MarkEtcdJoin(after, ch)
-	plan := MembershipPlan{Change: ch, Steps: ch.Steps(before, after), Report: s.report(r.Context(), after)}
+	// What runs now can be another version, and a change before this one may
+	// not have finished.
+	x, err := s.serverChangeTo(r.Context(), name, after, replace...)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if x == nil {
+		x = &serverChange{state: serverState{In: row.Version}, now: before, versions: []*spec.Cluster{before}}
+	}
+	x.change = x.change.With(ch).Of(x.now)
+	if err := s.refuseKept(r.Context(), name, x); err != nil {
+		writeErr(w, http.StatusConflict, err)
+		return
+	}
+	plan := MembershipPlan{Change: x.change, Steps: x.change.Steps(x.now, after), Report: s.report(r.Context(), after)}
 	if plan.Report.Blocked {
 		writeJSON(w, http.StatusUnprocessableEntity, plan)
 		return
@@ -200,47 +216,78 @@ func (s *Server) membership(w http.ResponseWriter, r *http.Request, kind string,
 		writeErr(w, http.StatusServiceUnavailable, errors.New("agent connections are not configured"))
 		return
 	}
-	if s.jobs.busy(name) {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": errBusy{}.Error()})
-		return
-	}
 	conn, secrets, err := s.connect(r.Context(), after)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
-	}
-	// Leaving nodes and the old address of a replaced node.
-	if old, err := s.Connect(before); err == nil {
-		for n, node := range old.Nodes {
-			if _, ok := conn.Nodes[n]; !ok {
-				conn.Nodes[n] = node
-			}
-		}
 	}
 	text, err := yaml.Marshal(after)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	version, err := s.Store.PutCluster(r.Context(), name, string(text), row.Version, actor(r), reason)
-	if err != nil {
-		writeStoreErr(w, err)
+	who, version := actor(r), 0
+	store := func(ctx context.Context) (int, error) {
+		var err error
+		version, err = s.Store.PutCluster(ctx, name, string(text), row.Version, who, reason)
+		return version, err
+	}
+	confirm := s.operatorConfirm(operatorAddr(r)) // dropped when the admin networks are the ones that run
+	if x.change.Empty() {                         // a server that was only saved, and never rolled out
+		s.startJobStoring(w, r, kind, name, reason, store, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+			opt := s.ApplyOptions
+			opt.BeforeFirewallConfirm = confirm
+			run, err := s.rolloutJobWith(ctx, after, name, version, opt)
+			if err != nil {
+				return "", err
+			}
+			return run(ctx, emit)
+		})
 		return
 	}
-	ro := &orchestrator.Rollout{Cluster: after, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets, Options: s.ApplyOptions, HTTP: conn.HTTP, Patroni: conn.Patroni, Certs: conn.Certs}
-	if ro.Patroni == nil && conn.HTTP != nil {
-		ro.Patroni = &patroni.Client{HTTP: conn.HTTP, Username: "patroni", Password: secrets["patroni_rest"]}
-	}
-	m := &orchestrator.Membership{Rollout: ro, Before: before, Replace: replace, Etcd: etcdClient(conn), Member: opts, Certs: conn.Certs}
-	s.startJob(w, r, kind, name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
-		m.OnEvent = emit
-		noteStored(ctx, name, row.Version, version)
-		rep := m.Run(ctx)
-		if rep.Error != "" {
-			return rep.Primary, errors.New(rep.Error + " (the new version is stored; fix the cause and run the same change again, or apply the previous version)")
+	ro := &orchestrator.Rollout{Cluster: after, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets, Options: s.ApplyOptions, HTTP: conn.HTTP, Patroni: patroniOf(conn, secrets), Certs: conn.Certs}
+	// A change of servers rolls the whole newest version out, and that can
+	// carry admin networks that were saved and never rolled out.
+	ro.Options.BeforeFirewallConfirm = s.operatorConfirmFor(r.Context(), name, after, operatorAddr(r))
+	s.startJobStoring(w, r, kind, name, reason, store, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+		if err := s.settle(ctx, ro, conn, jobAhead{leaving: x.leaving()}, emit); err != nil {
+			return "", fmt.Errorf("%w (no server was changed; the new version is stored, and Apply makes the change)", err)
 		}
-		return rep.Primary, nil
+		noteStored(ctx, name, s.sameButServers(ctx, name, row.Version, after), version)
+		rep, err := s.changeServers(ctx, x, ro, conn, name, version, opts, emit)
+		if err != nil {
+			return rep.Primary, err
+		}
+		return rep.Primary, errors.Join(s.serversIn(ctx, name, version), s.keepLate(ctx, after, version, row.Version, rep.Left, false))
 	})
+}
+
+// sameButServers returns the applied version when it differs from after in the
+// servers only, and stored otherwise. A change of servers that did not start
+// has left a version that nothing runs; the change that ends it brings all of
+// the applied version along, and that one must not stay the applied one.
+func (s *Server) sameButServers(ctx context.Context, name string, stored int, after *spec.Cluster) int {
+	v, err := s.appliedVersion(ctx, name)
+	if err != nil || v == 0 || v == stored {
+		return stored
+	}
+	ver, err := s.Store.GetVersion(ctx, name, v)
+	if err != nil {
+		return stored
+	}
+	runs, _, err := parseSpec(strings.NewReader(ver.Spec))
+	if err != nil {
+		return stored
+	}
+	runs.ApplyDefaults()
+	a, b := *runs, *after
+	a.Servers, b.Servers = nil, nil
+	x, xerr := yaml.Marshal(&a)
+	y, yerr := yaml.Marshal(&b)
+	if xerr != nil || yerr != nil || string(x) != string(y) {
+		return stored
+	}
+	return v
 }
 
 func etcdClient(conn *orchestrator.Conn) orchestrator.EtcdAPI {
@@ -317,63 +364,77 @@ func (s *Server) listNodes(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 	}
-	wg.Wait()
-
+	var (
+		members             *patroni.Cluster
+		etcd                []orchestrator.EtcdMember
+		patroniErr, etcdErr error
+	)
 	api := conn.Patroni
 	if api == nil && conn.HTTP != nil {
 		api = &patroni.Client{HTTP: conn.HTTP, Username: "patroni", Password: secrets["patroni_rest"]}
 	}
 	if api != nil {
-		var cl *patroni.Cluster
-		err := errors.New("no database server")
-		for _, sv := range c.With(spec.RoleDB) {
-			if cl, err = api.Cluster(ctx, fmt.Sprintf("https://%s:%d", sv.IP, c.Network.Ports.PatroniAPI)); err == nil {
-				break
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			dbs := c.With(spec.RoleDB)
+			members, patroniErr = dialer.First(ctx, len(dbs), func(ctx context.Context, i int) (*patroni.Cluster, error) {
+				return api.Cluster(ctx, fmt.Sprintf("https://%s:%d", dbs[i].IP, c.Network.Ports.PatroniAPI))
+			})
+		}()
+	}
+	voters := c.With(spec.RoleEtcd)
+	e := etcdClient(conn)
+	if e != nil && len(voters) > 0 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			etcd, etcdErr = dialer.First(ctx, len(voters), func(ctx context.Context, i int) ([]orchestrator.EtcdMember, error) {
+				return e.Members(ctx, fmt.Sprintf("https://%s:%d", voters[i].IP, c.Network.Ports.EtcdClient))
+			})
+		}()
+		for i := range views {
+			sv, _ := c.Server(views[i].Name)
+			if !sv.Has(spec.RoleEtcd) || conn.Probe == nil {
+				continue
 			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				code, body, err := conn.Probe.Get(ctx, fmt.Sprintf("https://%s:%d/health", sv.IP, c.Network.Ports.EtcdClient))
+				views[i].EtcdOK = err == nil && code == http.StatusOK && strings.Contains(string(body), `"health":"true"`)
+			}()
 		}
-		if err != nil {
-			out["patroni_error"] = err.Error()
-		} else {
-			for i := range views {
-				if m, ok := cl.Member(views[i].Name); ok {
-					views[i].Patroni = &m
-				}
+	}
+	wg.Wait()
+
+	if patroniErr != nil {
+		out["patroni_error"] = patroniErr.Error()
+	} else if members != nil {
+		for i := range views {
+			if m, ok := members.Member(views[i].Name); ok {
+				views[i].Patroni = &m
 			}
 		}
 	}
-	if e := etcdClient(conn); e != nil && len(c.With(spec.RoleEtcd)) > 0 {
-		var ms []orchestrator.EtcdMember
-		err := errors.New("no etcd member")
-		for _, sv := range c.With(spec.RoleEtcd) {
-			if ms, err = e.Members(ctx, fmt.Sprintf("https://%s:%d", sv.IP, c.Network.Ports.EtcdClient)); err == nil {
-				break
-			}
-		}
-		if err != nil {
-			out["etcd_error"] = err.Error()
-		} else {
-			var unknown []orchestrator.EtcdMember
-			for _, m := range ms {
-				found := false
-				for i := range views {
-					peer := fmt.Sprintf("https://%s:%d", views[i].IP, c.Network.Ports.EtcdPeer)
-					if m.Name == views[i].Name || slices.Contains(m.PeerURLs, peer) {
-						mm := m
-						views[i].Etcd, found = &mm, true
-					}
-				}
-				if !found {
-					unknown = append(unknown, m)
+	if etcdErr != nil {
+		out["etcd_error"] = etcdErr.Error()
+	} else if e != nil && len(voters) > 0 {
+		var unknown []orchestrator.EtcdMember
+		for _, m := range etcd {
+			found := false
+			for i := range views {
+				peer := fmt.Sprintf("https://%s:%d", views[i].IP, c.Network.Ports.EtcdPeer)
+				if m.Name == views[i].Name || slices.Contains(m.PeerURLs, peer) {
+					mm := m
+					views[i].Etcd, found = &mm, true
 				}
 			}
-			out["etcd_unknown_members"] = unknown
-		}
-		for i := range views {
-			if sv, _ := c.Server(views[i].Name); sv.Has(spec.RoleEtcd) && conn.Probe != nil {
-				code, body, err := conn.Probe.Get(ctx, fmt.Sprintf("https://%s:%d/health", sv.IP, c.Network.Ports.EtcdClient))
-				views[i].EtcdOK = err == nil && code == http.StatusOK && strings.Contains(string(body), `"health":"true"`)
+			if !found {
+				unknown = append(unknown, m)
 			}
 		}
+		out["etcd_unknown_members"] = unknown
 	}
 	writeJSON(w, http.StatusOK, out)
 }

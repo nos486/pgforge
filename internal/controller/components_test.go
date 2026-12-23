@@ -2,10 +2,16 @@ package controller
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/nos486/pgforge/internal/store"
 )
 
 func TestVersionDiffAndHBASimulate(t *testing.T) {
@@ -111,5 +117,31 @@ func TestSpecJSONRoundTrip(t *testing.T) {
 	}
 	if !paths["/app/pgbouncer/config/pgbouncer.ini"] || !paths["/app/postgres/config/patroni.yml"] || len(paths) != 2 {
 		t.Fatalf("only pgbouncer.ini and patroni.yml (pg_hba) should change: %v", paths)
+	}
+}
+
+// GET /diff?from=applied compares with the version the servers run, which is
+// what the next Apply changes.
+func TestDiffFromApplied(t *testing.T) {
+	ts, s := newServerWith(t)
+	body, _ := os.ReadFile("../../examples/standard.yaml")
+	hdr := func(v string) map[string]string { return map[string]string{"If-Match": v, "X-PGForge-Reason": "t"} }
+	text := string(body)
+	for i := 0; i < 3; i++ {
+		if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", []byte(text), hdr(strconv.Itoa(i))); resp.StatusCode != 200 {
+			t.Fatalf("put %d: %d %v", i+1, resp.StatusCode, out)
+		}
+		text += fmt.Sprintf("# change %d\n", i)
+	}
+	resp, out := req(t, "GET", ts.URL+"/api/v1/clusters/main/diff?from=applied&to=3", nil, nil)
+	if resp.StatusCode != 200 || out["from"] != float64(0) || out["to"] != float64(3) {
+		t.Fatalf("no rollout yet: %d from=%v to=%v", resp.StatusCode, out["from"], out["to"])
+	}
+	if err := s.Store.AddApply(context.Background(), store.Apply{Job: "j1", Cluster: "main", Version: 1, Kind: "apply", Started: time.Now(), Finished: time.Now(), OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	resp, out = req(t, "GET", ts.URL+"/api/v1/clusters/main/diff?from=applied&to=3", nil, nil)
+	if resp.StatusCode != 200 || out["from"] != float64(1) {
+		t.Fatalf("after a rollout of version 1: %d from=%v", resp.StatusCode, out["from"])
 	}
 }

@@ -2,7 +2,7 @@
 
 > A replica is about to lose the WAL it needs.
 
-**Severity:** critical · **Fires when:** less than 15% of `max_slot_wal_keep_size`, or less than 30 minutes at the current write rate, is left for a replica, for 2 minutes · **Plan:** §11.8
+**Severity:** critical · **Fires when:** less than 15% of `max_slot_wal_keep_size`, or less than 30 minutes at the current write rate, is left for a replica, for 2 minutes; not for a replica behind a weak network when there is a backup repository, because it catches up from there · **Plan:** §11.8
 
 ## What it means
 

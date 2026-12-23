@@ -22,9 +22,9 @@ let wanted = "";          // cluster being selected right now
 // Every selection, whoever starts it, is remembered while it loads, so the
 // route does not start the same one twice.
 const baseSelect = selectCluster;
-selectCluster = function (name) {
+selectCluster = function (name, ...more) {
   wanted = name;
-  return baseSelect(name).finally(() => { if (wanted === name) wanted = ""; });
+  return baseSelect(name, ...more).finally(() => { if (wanted === name) wanted = ""; });
 };
 
 function slug(s) { return s.toLowerCase().replace(/[^a-z0-9]+/g, "-"); }
@@ -54,9 +54,9 @@ function showRoute() {
     const sel = $("cluster");
     const known = [...sel.options].some((o) => o.value === route.cluster);
     if (!known) { location.hash = "#/clusters"; return; }
-    if ((!cluster || cluster.name !== route.cluster) && wanted !== route.cluster) {
+    if ((wanted || (cluster && cluster.name)) !== route.cluster) {
       sel.value = route.cluster;
-      selectCluster(route.cluster);
+      selectCluster(route.cluster).catch((e) => report(e.message, "err"));
     }
   }
 
@@ -86,9 +86,90 @@ function showRoute() {
   $("clusterVer").hidden = route.scope !== "c";
   document.title = $("pageTitle").textContent + " · PGForge";
   window.scrollTo(0, 0);
+  loadPage();
 }
 
+// ---- what a page reads --------------------------------------------------------
+// Most of what a page shows is asked from the servers of the cluster, so a page
+// reads it when it is opened. [an element of the section, the function that
+// fills it, kind]; "live" is read again when the page is opened later, "form"
+// holds input that should survive the end of a job.
+const READS = [
+  ["members", "loadStatus", "live"], ["windowMsg", "loadScheduled", "live"], ["connectBox", "loadConnect"], ["readinessCard", "loadReadiness", "live"], ["readinessBox", "loadReadiness", "live"],
+  ["activity", "loadActivity", "live"], ["queries", "loadQueries", "live"], ["correlation", "loadCorrelation"],
+  ["cfgTemplate", "loadTemplates"], ["driftItems", "loadDrift", "live"], ["tuningBox", "loadTuning", "form"], ["replicaWAL", "loadReplicaWAL", "form"],
+  ["storageBox", "loadStorage"], ["objItems", "loadObjects", "live"], ["tsOut", "loadTimescale", "live"], ["extBox", "loadExtPage"],
+  ["compForms", "loadComponents", "form"], ["nodesTable", "loadNodes", "live"], ["rmBox", "loadRemoval", "form"], ["rotation", "loadRotation", "live"], ["clusterAccess", "loadClusterAccess"],
+  ["backupRuns", "loadBackups", "live"], ["logical", "loadLogical"], ["repo2Page", "loadRepo2"], ["pitr", "loadPITR"],
+  ["migration", "loadMigration"], ["replBox", "loadReplication", "form"], ["netBox", "loadNetworks", "form"], ["drills", "loadDrills"], ["drBox", "loadDR"],
+  ["updates", "loadUpdates"], ["upgradeBox", "loadUpgrade"], ["jobs", "loadJobs", "live"], ["history", "loadHistory", "live"],
+];
+// The same for the pages that belong to no cluster; they are read again when
+// they are opened later.
+const FLEET_READS = {
+  clusters: () => { loadOverview(fleetReadAt.clusters ? true : undefined); loadRemoved(); }, registry: () => loadRegistry(), audit: () => loadAudit(),
+  users: () => { if (can("admin")) loadAdmin(); }, account: () => { if (me.kind !== "bootstrap") loadAccount(); }, approvals: () => loadApprovals(),
+};
+// These read on a timer too and check themselves whether they are on the screen.
+const FLEET_WATCH = ["loadAlerts", "loadWrites"], CLUSTER_WATCH = ["loadMonitoring", "alLoad", "lgLoad"];
+const READ_AGAIN = 60e3;
+let readAt = {};          // function -> when it filled the page of the open cluster
+let fleetReadAt = {};     // page -> the same for the pages without a cluster
+
+const sectionOf = (id) => $(id).closest("[data-page]");
+
+// Input by the user, not by the scripts, makes a section worth keeping.
+document.addEventListener("input", (e) => {
+  const s = e.isTrusted && e.target.closest("[data-page]");
+  if (s) s.dataset.typed = "1";
+}, true);
+
+// forgetReads makes every page read its data again when it is shown.
+function forgetReads(keepTyped) {
+  for (const [id, name, kind] of READS) {
+    if (!(keepTyped && kind === "form" && sectionOf(id).dataset.typed)) delete readAt[name];
+  }
+}
+
+// loadPage fills the open page, for a cluster page with the open cluster.
+function loadPage() {
+  if ($("app").hidden) return Promise.resolve();
+  for (const f of FLEET_WATCH) window[f]();
+  const fleet = route.scope === "f" && FLEET_READS[route.page], last = fleetReadAt[route.page];
+  if (fleet && !(last && (Date.now() - last < READ_AGAIN / 2 || document.querySelector('[data-page="f:' + route.page + '"][data-typed]')))) {
+    fleet();
+    fleetReadAt[route.page] = Date.now();
+  }
+  if (route.scope !== "c" || !cluster || cluster.name !== route.cluster || (wanted && wanted !== cluster.name)) return Promise.resolve();
+  const work = [];
+  for (const [id, name, kind] of READS) {
+    if (sectionOf(id).dataset.page !== "c:" + route.page) continue;
+    if (readAt[name] && !(kind === "live" && Date.now() - readAt[name] > READ_AGAIN)) continue;
+    readAt[name] = Date.now();
+    if (kind === "form") delete sectionOf(id).dataset.typed;
+    work.push((async () => window[name]())());
+  }
+  for (const f of CLUSTER_WATCH) window[f]();
+  return Promise.allSettled(work);
+}
+
+// The two pages that people leave open to watch the servers.
+setInterval(() => {
+  if (document.hidden || document.querySelector("dialog[open]")) return;
+  if ($("overview").offsetParent !== null && !ovSyncShown) { fleetReadAt.clusters = Date.now(); loadOverview(true); }
+  if ($("members").offsetParent !== null && cluster && cluster.name === route.cluster && !wanted) loadStatus(true);
+}, READ_AGAIN / 2);
+
 window.addEventListener("hashchange", showRoute);
+
+// On a narrow window the menu is folded under a button, so a page starts with
+// its own content; choosing a page folds it again.
+function menuOpen(on) {
+  document.querySelector(".side").classList.toggle("open", on);
+  $("menuBtn").setAttribute("aria-expanded", on ? "true" : "false");
+}
+$("menuBtn").addEventListener("click", () => menuOpen(!document.querySelector(".side").classList.contains("open")));
+window.addEventListener("hashchange", () => menuOpen(false));
 $("cluster").addEventListener("change", (e) => go("c:" + (route.scope === "c" ? route.page : "overview"), "", e.target.value));
 new MutationObserver(() => { if (!$("app").hidden) showRoute(); }).observe($("app"), { attributes: true, attributeFilter: ["hidden"] });
 $("loginWrap").hidden = !$("app").hidden;
@@ -151,15 +232,6 @@ new MutationObserver(() => {
 }).observe($("statusMsg"), { childList: true, characterData: true, subtree: true });
 
 new MutationObserver(() => {
-  const h = $("jobHead"), pill = $("jobPill");
-  pill.hidden = !h.textContent || h.textContent.startsWith("No job");
-  pill.textContent = h.textContent;
-  pill.title = h.textContent;
-  pill.className = "badge update " + (h.className === "muted" ? "" : h.className);
-  if (cluster) pill.href = pageHref("c:history");
-}).observe($("jobHead"), { childList: true, characterData: true, subtree: true, attributes: true });
-
-new MutationObserver(() => {
   const n = $("apprFilter").value === "pending" ? [...$("approvals").querySelectorAll("tbody tr")].filter((tr) => tr.children.length > 1).length : 0;
   $("apprCount").hidden = n === 0;
   $("apprCount").textContent = String(n);
@@ -175,7 +247,8 @@ let replaying = false;
 let reasonOnce = "";
 
 document.addEventListener("click", (e) => {
-  if (replaying || e.target.closest("dialog")) return;
+  // Clicks inside a dialog are not replayed, except a button that starts an action itself.
+  if (replaying || (e.target.closest("dialog") && !e.target.closest("[data-replay]"))) return;
   lastClick = e.target;
   reasonOnce = "";
 }, true);

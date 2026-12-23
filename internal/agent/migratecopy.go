@@ -84,6 +84,20 @@ type migrationRun struct {
 	e      *pgmigrate.Engine
 	cancel context.CancelFunc
 	done   chan struct{}
+	err    error // valid once done is closed
+
+	started time.Time
+}
+
+// moved tells that a finished run only ended because this node was not the
+// primary any more.
+func (m *migrationRun) moved() bool {
+	select {
+	case <-m.done:
+		return errors.Is(m.err, pgmigrate.ErrNotPrimary)
+	default:
+		return false
+	}
 }
 
 var (
@@ -102,12 +116,17 @@ func (m MigrationSource) ID() string {
 // down for up to 15 minutes. Giving up earlier costs the piece under way.
 const migrationPatience = " keepalives_idle=60 keepalives_interval=30 keepalives_count=30 tcp_user_timeout=900000"
 
+// migrationSourceOptions are the settings of the sessions that read the
+// source. With the system's keepalive of two hours a cut link would leave
+// them, and their snapshots, on the source for that long.
+const migrationSourceOptions = "-c default_transaction_read_only=on -c tcp_keepalives_idle=60 -c tcp_keepalives_interval=30 -c tcp_keepalives_count=30"
+
 // sourceTool runs client programs of the postgres container on the source.
 // The password goes through the environment of docker, never on a command line.
 func sourceTool(m MigrationSource) func(context.Context, string, string, ...string) *exec.Cmd {
 	conn := m.conninfo() + migrationPatience
 	return func(ctx context.Context, _, program string, args ...string) *exec.Cmd {
-		a := append([]string{"exec", "-i", "-u", "postgres", "-e", "PGPASSWORD", "-e", "PGOPTIONS=-c default_transaction_read_only=on",
+		a := append([]string{"exec", "-i", "-u", "postgres", "-e", "PGPASSWORD", "-e", "PGOPTIONS=" + migrationSourceOptions,
 			"postgres", program}, args...)
 		cmd := exec.CommandContext(ctx, "docker", append(a, "-w", "-d", conn)...)
 		cmd.Env = append(os.Environ(), "PGPASSWORD="+m.Password)
@@ -131,6 +150,9 @@ const (
 	migrationMaxBehind = 32 << 30
 	// The default of archive-push-queue-max (spec.Backup).
 	migrationQueueMax = 20 << 30
+	// Every commit of the applications already on this server waits for the
+	// synchronous replica to get through this much of the copy's WAL.
+	migrationMaxSync = 256 << 20
 )
 
 // migrationWAL is how much WAL waits on this server, in bytes.
@@ -141,11 +163,24 @@ type migrationWAL struct {
 	Behind int64  `json:"behind"`
 	Slot   string `json:"slot"`
 	Limit  int64  `json:"limit"`
+	// Sync is how far the replica is behind that commits wait for.
+	Sync int64 `json:"sync"`
+	// SyncReplica: there is such a replica.
+	SyncReplica bool `json:"sync_replica"`
+	// LSN is the end of the WAL as a number.
+	LSN int64 `json:"lsn"`
 }
+
+// syncLagSQL is how much WAL the replica lacks that commits wait for.
+const syncLagSQL = `coalesce((SELECT greatest(max(x) FILTER (WHERE sync_state = 'sync'), min(x) FILTER (WHERE sync_state = 'quorum'))
+   FROM (SELECT sync_state, pg_wal_lsn_diff(pg_current_wal_lsn(), flush_lsn)::int8 AS x FROM pg_stat_replication) r), 0)`
 
 const migrationWALSQL = `SELECT json_build_object(
  'archive', CASE WHEN current_setting('archive_mode') = 'off' THEN 0 ELSE (SELECT count(*) FROM pg_ls_archive_statusdir() WHERE name ~ '^[0-9A-F]{24}\.ready$') * pg_size_bytes(current_setting('wal_segment_size')) END,
  'behind', coalesce(s.behind, 0), 'slot', coalesce(s.slot_name, ''),
+ 'sync', ` + syncLagSQL + `,
+ 'sync_replica', EXISTS (SELECT 1 FROM pg_stat_replication WHERE sync_state IN ('sync', 'quorum')),
+ 'lsn', pg_wal_lsn_diff(pg_current_wal_lsn(), '0/0')::int8,
  'limit', pg_size_bytes(current_setting('max_slot_wal_keep_size')))
 FROM (SELECT 1) o LEFT JOIN (SELECT slot_name, pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)::int8 AS behind FROM pg_replication_slots
  WHERE slot_type = 'physical' AND NOT temporary AND restart_lsn IS NOT NULL AND wal_status IS DISTINCT FROM 'lost' ORDER BY 2 DESC LIMIT 1) s ON true`
@@ -165,6 +200,8 @@ func (w migrationWAL) why(queueMax int64) string {
 		return fmt.Sprintf("%d MB of WAL wait for the backup repository", w.Archive>>20)
 	case w.Behind > limit/2:
 		return fmt.Sprintf("replica %s is %d MB behind", w.Slot, w.Behind>>20)
+	case w.Sync > migrationMaxSync:
+		return fmt.Sprintf("the synchronous replica is %d MB behind, and every commit on this cluster waits for it", w.Sync>>20)
 	}
 	return ""
 }
@@ -199,6 +236,21 @@ func (o *Ops) migrationPause(ctx context.Context) string {
 	return w.why(archiveQueueMax(conf))
 }
 
+// syncLag is how much WAL the synchronous replica lacks, and whether there is
+// one. An error counts as none: the copy itself tells when the server is down.
+func (o *Ops) syncLag(ctx context.Context) (int64, bool) {
+	out, err := o.psql(ctx, "postgres", "SELECT "+syncLagSQL+", EXISTS (SELECT 1 FROM pg_stat_replication WHERE sync_state IN ('sync', 'quorum'))")
+	if err != nil {
+		return 0, false
+	}
+	var lag int64
+	var sync string
+	if _, err := fmt.Sscanf(strings.ReplaceAll(strings.TrimSpace(out), "|", " "), "%d %s", &lag, &sync); err != nil {
+		return 0, false
+	}
+	return lag, sync == "t"
+}
+
 // MigrationCopyStart starts a copy, or continues the one in the database.
 func (o *Ops) MigrationCopyStart(r MigrationCopyRequest) error {
 	if err := r.Validate(); err != nil {
@@ -217,16 +269,16 @@ func (o *Ops) MigrationCopyStart(r MigrationCopyRequest) error {
 		Src:      pgcopy.DB{Tool: sourceTool(r.Source), Name: r.Source.Database},
 		Dst:      pgcopy.DB{Tool: targetTool, Name: r.Database},
 		Admin:    pgcopy.DB{Tool: targetTool, Name: "postgres"},
-		SourceID: r.Source.ID(), SubConn: r.Source.conninfo() + " password=" + conninfoValue(r.Source.Password) + migrationPatience, Opt: r.Options, Pause: o.migrationPause,
+		SourceID: r.Source.ID(), SubConn: r.Source.conninfo() + " password=" + conninfoValue(r.Source.Password) + migrationPatience, Opt: r.Options, Pause: o.migrationPause, SyncLag: o.syncLag,
 	}
 	e.Init()
 	ctx, cancel := context.WithCancel(context.Background())
-	m := &migrationRun{e: e, cancel: cancel, done: make(chan struct{})}
+	m := &migrationRun{e: e, cancel: cancel, done: make(chan struct{}), started: time.Now().UTC()}
 	migrationRuns[r.Database] = m
 	go func() {
 		defer close(m.done)
 		defer cancel()
-		_ = e.Run(ctx) // the error is in the status
+		m.err = e.Run(ctx) // also in the status
 	}()
 	return nil
 }
@@ -242,7 +294,19 @@ func (o *Ops) MigrationCopyStatus(ctx context.Context, database string) (*pgmigr
 	migrationRunsMu.Unlock()
 	if m != nil {
 		s := m.e.Status()
-		return &s, nil
+		if s.Running {
+			return &s, nil
+		}
+		// The copy may have gone on elsewhere since: another node was the
+		// primary for a while. Then what this process remembers is old.
+		now, err := pgmigrate.ReadState(ctx, pgcopy.DB{Tool: targetTool, Name: database})
+		switch {
+		case m.moved() && (err != nil || now != nil):
+			return now, err
+		case err != nil || now == nil || now.Run == "" || now.Run == s.Run:
+			return &s, nil
+		}
+		return now, nil
 	}
 	out, err := o.psql(ctx, "postgres", "SELECT count(*) FROM pg_database WHERE datname = "+quoteLiteral(database))
 	if err != nil || strings.TrimSpace(out) != "1" {

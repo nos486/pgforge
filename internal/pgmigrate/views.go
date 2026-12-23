@@ -45,6 +45,9 @@ func (e *Engine) firstRefresh(ctx context.Context) error {
 			if v.Filled {
 				continue
 			}
+			if err := e.hold.wait(ctx); err != nil {
+				return err
+			}
 			start := time.Now()
 			if _, err := e.Dst.Query(ctx, "REFRESH MATERIALIZED VIEW "+v.Name+";"); err != nil {
 				if ctx.Err() != nil || unreachable(err) {

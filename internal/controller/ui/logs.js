@@ -94,7 +94,6 @@ $("lgOlder").addEventListener("click", () => { $("lgFollow").checked = false; lg
 $("lgOn").addEventListener("click", () => lgStore(true, $("lgDays").value, 0));
 $("lgSave").addEventListener("click", () => lgStore(true, $("lgKeep").value, $("lgRate").value));
 $("lgStop").addEventListener("click", () => lgStore(false, $("lgKeep").value, $("lgRate").value));
-window.addEventListener("hashchange", () => setTimeout(lgLoad, 0));
 setInterval(() => {
   if (document.hidden || !cluster) return;
   if ($("lgFollow").checked || lgFor !== cluster.name) lgLoad();

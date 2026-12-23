@@ -37,6 +37,8 @@ const (
 	// restoreTestKeepFree is the share of the filesystem that has to stay
 	// free: below it RepoDiskUsageCritical fires.
 	restoreTestKeepFree = 0.15
+	// restoreTestStill ends the replay when its log says nothing new for so long.
+	restoreTestStill = 2 * time.Hour
 	// restoreTestStopFree ends a running test: a full disk would stop WAL archiving.
 	restoreTestStopFree = 0.10
 )
@@ -263,7 +265,7 @@ func (b *Backup) restoreTest(ctx context.Context, j *render.BackupJobSpec, mode 
 
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	go b.watchRestoreDisk(ctx, cancel)
+	go b.watchRestoreDisk(ctx, cancel, time.NewTicker(restoreTestWatch))
 	err = b.runRestoreTest(ctx, j, plan, repo, dir, restoreDir, container, cleanup, step)
 	if cause := context.Cause(ctx); err != nil && cause != nil {
 		err = cause
@@ -275,8 +277,7 @@ func (b *Backup) restoreTest(ctx context.Context, j *render.BackupJobSpec, mode 
 }
 
 // watchRestoreDisk cancels the test before the disk of the repository is full.
-func (b *Backup) watchRestoreDisk(ctx context.Context, cancel context.CancelCauseFunc) {
-	t := time.NewTicker(restoreTestWatch)
+func (b *Backup) watchRestoreDisk(ctx context.Context, cancel context.CancelCauseFunc, t *time.Ticker) {
 	defer t.Stop()
 	for {
 		select {
@@ -358,16 +359,20 @@ func (b *Backup) runRestoreTest(ctx context.Context, j *render.BackupJobSpec, pl
 		return fmt.Errorf("could not start PostgreSQL on the restored data: %w", err)
 	}
 	psql := func(db, q string) (string, error) {
-		return b.X.Exec(ctx, "docker", "exec", container, j.PGBin+"/psql", "-h", "/restore", "-U", "postgres", "-d", db, "-X", "-A", "-t", "-c", q)
+		return b.X.Exec(ctx, "docker", "exec", "-e", trustedPath, container, j.PGBin+"/psql", "-h", "/restore", "-U", "postgres", "-d", db, "-X", "-A", "-t", "-c", q)
 	}
-	deadline := time.Now().Add(4 * time.Hour)
+	// The WAL of a busy day takes hours. It fails when nothing moves any more.
+	last, moved := "", time.Now()
 	for {
 		out, err := psql("postgres", "SELECT pg_is_in_recovery()")
 		if err == nil && strings.TrimSpace(out) == "f" {
 			break
 		}
-		running, _ := b.X.Exec(ctx, "docker", "inspect", "-f", "{{.State.Running}}", container)
-		if strings.TrimSpace(running) == "false" || time.Now().After(deadline) {
+		if line, _ := b.X.Exec(ctx, "sh", "-c", containerLog, "sh", container, "1"); line != last {
+			last, moved = line, time.Now()
+		}
+		running, err := b.X.Exec(ctx, "docker", "inspect", "-f", "{{.State.Running}}", container)
+		if strings.TrimSpace(running) == "false" || noContainer(err) || time.Since(moved) > restoreTestStill {
 			logs, _ := b.X.Exec(ctx, "docker", "logs", "--tail", "40", container)
 			step("postgres log:\n%s", logs)
 			return errors.New("restored PostgreSQL did not finish recovery")

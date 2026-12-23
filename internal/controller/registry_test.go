@@ -10,6 +10,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -122,6 +124,40 @@ func TestRegistryImagesTrustAndConsumers(t *testing.T) {
 	if resp, out := req(t, "POST", ts.URL+"/api/v1/registry/retention", []byte(`{"keep":1,"dry_run":true}`), reason); resp.StatusCode != 200 || len(out["would_delete"].([]any)) != 0 {
 		t.Fatalf("retention: %d %v", resp.StatusCode, out)
 	}
+	// So does the image that it had before its last update, whatever was
+	// changed since then.
+	ctx := t.Context()
+	row, err := s.Store.GetCluster(ctx, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := row.Version
+	put := func(text string) {
+		t.Helper()
+		if version, err = s.Store.PutCluster(ctx, "main", text, version, "test", "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	image := regexp.MustCompile(`pgforge/postgres:[^\s"]+`).FindString(row.Spec)
+	if image == "" {
+		t.Fatal("the test's spec names no image")
+	}
+	for i := range rollbackVersions + 3 {
+		put(strings.ReplaceAll(row.Spec, image, "pgforge/postgres:19") + fmt.Sprintf("\n# change %d\n", i))
+	}
+	repo, tag, _ := registry.SplitRef(image)
+	use, err := s.inUse(ctx)
+	if err != nil || len(use[repo+":"+tag]) == 0 || !slices.Contains(use["pgforge/postgres:19"], "main") {
+		t.Fatalf("in use: %v %v", use, err)
+	}
+	// A cluster whose images cannot be read makes every deletion unsafe.
+	put("name: [")
+	for _, x := range [][2]string{{"DELETE", "/api/v1/registry/images?repo=pgforge/other&tag=1"}, {"POST", "/api/v1/registry/retention"}} {
+		if resp, out := req(t, x[0], ts.URL+x[1], []byte(`{"keep":1}`), reason); resp.StatusCode != 500 || !strings.Contains(fmt.Sprint(out), "in use") {
+			t.Fatalf("%s with an unreadable cluster: %d %v", x[0], resp.StatusCode, out)
+		}
+	}
+	put(row.Spec)
 	if resp, _ := req(t, "DELETE", ts.URL+"/api/v1/registry/images?repo=unverified/pgforge/postgres&tag=18", nil, reason); resp.StatusCode != 204 {
 		t.Fatalf("delete: %d", resp.StatusCode)
 	}

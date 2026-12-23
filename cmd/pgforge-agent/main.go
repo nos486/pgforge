@@ -78,6 +78,8 @@ func run() error {
 		},
 		Ops: &agent.Ops{
 			X:          agent.OSExec{},
+			Root:       *filesRoot,
+			Log:        log,
 			NftTable:   *nftTable,
 			RulesPath:  filepath.Join(*filesRoot, "app/pgforge-agent/config/nftables.nft"),
 			BackupPath: filepath.Join(*filesRoot, "app/pgforge-agent/data/nftables.prev"),
@@ -103,7 +105,7 @@ func run() error {
 	srv.Monitor = &agent.Monitor{O: srv.Ops, Root: *filesRoot, Log: log}
 	tlsCfg := agent.TLSConfig(*cert, pool)
 	tlsCfg.Certificates, tlsCfg.GetCertificate = nil, certs.GetCertificate
-	hs := &http.Server{Addr: *listen, Handler: srv.Handler(), TLSConfig: tlsCfg, ReadHeaderTimeout: 10 * time.Second}
+	hs := &http.Server{Addr: *listen, Handler: srv.Handler(), TLSConfig: tlsCfg, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -113,6 +115,7 @@ func run() error {
 		defer cancel()
 		_ = hs.Shutdown(sctx)
 	}()
+	srv.Ops.ResumeTrash()
 	// The schedule exists only on the repository host; elsewhere Tick is a no-op.
 	go srv.BackupLoop(ctx)
 	// Table and database backups, on the servers that store them.
@@ -121,6 +124,7 @@ func run() error {
 	go srv.Guard.Loop(ctx, 30*time.Second)
 	go srv.Slots.Loop(ctx, 30*time.Second)
 	go srv.Monitor.Loop(ctx)
+	go (&agent.WALRelief{X: agent.OSExec{}, Root: *filesRoot, Log: log}).Loop(ctx)
 	go (&agent.Watch{Root: *filesRoot, Roots: pool, Log: log}).Loop(ctx)
 	log.Info("pgforge-agent listening", "addr", *listen, "version", version.Version)
 	if err := hs.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {

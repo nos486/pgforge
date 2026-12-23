@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/nos486/pgforge/internal/correlate"
@@ -72,6 +73,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/facts", func(w http.ResponseWriter, r *http.Request) {
 		f := Gather(s.Version)
 		f.PostgresShmMB = s.Ops.postgresShmMB(r.Context())
+		f.Work = currentWork()
 		writeJSON(w, http.StatusOK, f)
 	})
 	mux.HandleFunc("POST /v1/files/apply", func(w http.ResponseWriter, r *http.Request) {
@@ -128,6 +130,7 @@ func (s *Server) handler() http.Handler {
 		s.reply(w, r, "", map[string][]string{"containers": out}, err)
 	})
 	mux.HandleFunc("GET /v1/images/running", s.runningImages)
+	mux.HandleFunc("POST /v1/images/fetch", s.pullImages)
 	mux.HandleFunc("POST /v1/images/pull", func(w http.ResponseWriter, r *http.Request) {
 		var req PullRequest
 		if err := decode(r, &req); err != nil {
@@ -294,12 +297,17 @@ func (s *Server) handler() http.Handler {
 		out, err := s.Ops.Stats(r.Context())
 		s.reply(w, r, "", out, err)
 	})
+	mux.HandleFunc("GET /v1/pg/clone", func(w http.ResponseWriter, r *http.Request) {
+		out, err := s.Ops.Clone(r.Context())
+		s.reply(w, r, "", out, err)
+	})
 	mux.HandleFunc("POST /v1/pg/reset-auto-conf", func(w http.ResponseWriter, r *http.Request) {
 		s.reply(w, r, "postgresql.auto.conf reset", map[string]bool{"reset": true}, s.Ops.ResetAutoConf(r.Context()))
 	})
 	s.activityRoutes(mux)
 	s.browserRoutes(mux)
 	s.pitrRoutes(mux)
+	s.directRoutes(mux)
 	s.logicalRoutes(mux)
 	s.vaultRoutes(mux)
 	s.upgradeRoutes(mux)
@@ -385,7 +393,7 @@ type Client struct {
 
 // NewClient builds an mTLS client with the controller certificate.
 func NewClient(baseURL string, cert tls.Certificate, ca *x509.CertPool) *Client {
-	tr := &http.Transport{TLSClientConfig: &tls.Config{Certificates: []tls.Certificate{cert}, RootCAs: ca, MinVersion: tls.VersionTLS13}}
+	tr := &http.Transport{TLSClientConfig: &tls.Config{Certificates: []tls.Certificate{cert}, RootCAs: ca, MinVersion: tls.VersionTLS13}, IdleConnTimeout: 30 * time.Second}
 	return &Client{BaseURL: baseURL, HTTP: &http.Client{Transport: tr, Timeout: 15 * time.Minute}}
 }
 
@@ -414,6 +422,9 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 	if resp.StatusCode != http.StatusOK {
 		var e map[string]string
 		_ = json.NewDecoder(resp.Body).Decode(&e)
+		if resp.StatusCode == http.StatusNotFound && e == nil || resp.StatusCode == http.StatusBadRequest && strings.Contains(e["error"], "json: unknown field") {
+			e = map[string]string{"error": strings.TrimSpace(e["error"] + " (the agent on this server is older than the controller: update the images of the cluster, which updates the agents first)")}
+		}
 		return fmt.Errorf("agent %s %s: %s: %s", method, path, resp.Status, e["error"])
 	}
 	if out == nil {
@@ -453,12 +464,6 @@ func (c *Client) ComposeRecreates(ctx context.Context, project string) ([]string
 	return out["containers"], err
 }
 
-// Pull pre-pulls images on the node.
-func (c *Client) Pull(ctx context.Context, images []string) error {
-	var out map[string]int
-	return c.do(ctx, http.MethodPost, "/v1/images/pull", PullRequest{Images: images}, &out)
-}
-
 // ReloadHAProxy validates and reloads HAProxy on the node.
 func (c *Client) ReloadHAProxy(ctx context.Context) error {
 	var out map[string]bool
@@ -473,9 +478,13 @@ func (c *Client) ApplyFirewall(ctx context.Context, confirmSeconds int) error {
 
 // ConfirmFirewall cancels the rollback; a new connection proves the controller still gets in.
 func (c *Client) ConfirmFirewall(ctx context.Context) error {
-	// Drop kept-alive connections: an established flow survives a bad
-	// ruleset, so only a fresh connection proves the controller still gets in.
-	if t, ok := c.HTTP.Transport.(interface{ CloseIdleConnections() }); ok {
+	// An established flow survives a bad ruleset, so only a new connection
+	// proves the controller still gets in.
+	if t, ok := c.HTTP.Transport.(interface{ Fresh() http.RoundTripper }); ok {
+		h := *c.HTTP
+		h.Transport = t.Fresh()
+		c = &Client{BaseURL: c.BaseURL, Instance: c.Instance, HTTP: &h}
+	} else if t, ok := c.HTTP.Transport.(interface{ CloseIdleConnections() }); ok {
 		t.CloseIdleConnections()
 	}
 	var out map[string]bool

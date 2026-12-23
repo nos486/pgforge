@@ -209,6 +209,11 @@ type LogicalRestoreRequest struct {
 	// swapped, so its current rows are not kept.
 	Overwrite bool `json:"overwrite,omitempty"`
 	Workers   int  `json:"workers,omitempty"`
+	// SlowOK goes on although commits of the applications wait long for a slow
+	// synchronous replica.
+	SlowOK bool `json:"slow_ok,omitempty"`
+	// Brake holds the limits for the WAL, nil for the usual ones.
+	Brake *LogicalBrake `json:"brake,omitempty"`
 }
 
 // Validate checks the request and fills the defaults.
@@ -361,6 +366,8 @@ type LogicalRun struct {
 	Step  string `json:"step,omitempty"`
 	Done  int64  `json:"done,omitempty"`
 	Total int64  `json:"total,omitempty"`
+	// Waiting says why a restore is held back now.
+	Waiting string `json:"waiting,omitempty"`
 	// Log is one line per finished step, Warnings what needs attention.
 	Log      []string `json:"log,omitempty"`
 	Warnings []string `json:"warnings,omitempty"`
@@ -435,9 +442,7 @@ func (l *Logical) save() {
 	raw, _ := json.Marshal(logicalState{Run: l.run, Schedules: l.schedules})
 	p := l.B.path(l.B.own(logicalStatePath))
 	_ = os.MkdirAll(filepath.Dir(p), 0o750)
-	if os.WriteFile(p+".tmp", raw, 0o640) == nil {
-		_ = os.Rename(p+".tmp", p)
-	}
+	_ = keepState(p, raw)
 }
 
 // record keeps the outcome of a named schedule for status and metrics.
@@ -514,6 +519,17 @@ type op struct {
 	l    *Logical
 	run  *LogicalRun
 	conn LogicalConn
+	// gate is closed while the brake holds the client container.
+	gate gate
+	// share is small while a slow link is loaded.
+	share share
+	// syncReplica: commits of the live cluster wait for a replica (brake).
+	syncReplica bool
+	rate        *SyncRate // see op.syncRate
+	// drain asks the brake to close the channel once the replica caught up.
+	// chunk is held while a chunk is compressed.
+	drain chan chan struct{}
+	chunk sync.Mutex
 }
 
 func (o *op) step(name string, total int64) {
@@ -560,10 +576,12 @@ func (l *Logical) start(run *LogicalRun, conn LogicalConn, fn func(ctx context.C
 
 	o := &op{l: l, run: run, conn: conn}
 	go func() {
+		finished := working("%s of a table or database (%s)", run.Kind, run.Database)
 		err := o.guarded(ctx, cancel, fn)
+		finished()
 		l.mu.Lock()
 		now := time.Now().UTC()
-		run.Finished, run.Status, run.Step, run.Done, run.Total = &now, PITRDone, "", 0, 0
+		run.Finished, run.Status, run.Step, run.Waiting, run.Done, run.Total = &now, PITRDone, "", "", 0, 0
 		if err != nil {
 			run.Status, run.Error = PITRFailed, tail(err.Error(), 4096)
 		}
@@ -584,14 +602,8 @@ func (l *Logical) start(run *LogicalRun, conn LogicalConn, fn func(ctx context.C
 func (o *op) guarded(ctx context.Context, cancel context.CancelCauseFunc, fn func(context.Context, *op) error) error {
 	l := o.l
 	work := l.B.path(l.work())
-	clean := func() {
-		for _, c := range []string{l.B.own(logicalContainer), l.B.own(logicalScratch)} {
-			_ = l.docker(context.Background(), "rm", "-f", c).Run()
-		}
-		_ = os.RemoveAll(work)
-	}
-	clean()
-	defer clean()
+	l.clean()
+	defer l.clean()
 	if err := os.MkdirAll(work, 0o700); err != nil {
 		return err
 	}
@@ -627,6 +639,37 @@ func (o *op) guarded(ctx context.Context, cancel context.CancelCauseFunc, fn fun
 		return cause
 	}
 	return err
+}
+
+// clean removes the containers and files of an operation that ended.
+func (l *Logical) clean() {
+	_ = l.docker(context.Background(), "unpause", l.B.own(logicalContainer)).Run() // left by the brake
+	for _, c := range []string{l.B.own(logicalContainer), l.B.own(logicalScratch), l.B.own(logicalContainer) + "-brake"} {
+		_ = l.docker(context.Background(), "rm", "-f", c).Run()
+	}
+	_ = os.RemoveAll(l.B.path(l.work()))
+}
+
+// cleanInterrupted ends what an agent that was restarted left behind. A
+// pg_dump goes on without the agent: it keeps its snapshot on the primary, and
+// nothing stops it before the disk is full.
+func (l *Logical) cleanInterrupted() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.load()
+	if l.run != nil && l.run.Status == PITRRunning {
+		return
+	}
+	// An operation removes its work directory before it ends.
+	if _, err := os.Stat(l.B.path(l.work())); err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := l.dockerRun(ctx, "ps", "-q"); err != nil {
+		return // Docker does not answer yet: the next minute tries again
+	}
+	l.clean()
 }
 
 func (l *Logical) diskOK() error {
@@ -834,6 +877,7 @@ func (l *Logical) jobs() (*render.LogicalJobs, error) {
 // Tick queues the schedules of t's minute. One that comes while another
 // operation runs waits for it instead of being skipped.
 func (l *Logical) Tick(t time.Time) {
+	l.cleanInterrupted()
 	j, err := l.jobs()
 	if err != nil {
 		return
@@ -933,7 +977,17 @@ const textOptions = "-c lc_monetary=C -c bytea_output=hex -c extra_float_digits=
 // password is in a file only uid 999 can read, never in an argument.
 func (o *op) startClient(ctx context.Context) error {
 	o.step("connect", 0)
-	args := []string{"run", "-d", "--name", o.l.B.own(logicalContainer), "--user", "999:999", "--restart", "no",
+	if err := o.runClient(ctx, o.l.B.own(logicalContainer)); err != nil {
+		return err
+	}
+	if _, err := o.db("postgres").Query(ctx, "SELECT 1;"); err != nil {
+		return fmt.Errorf("cannot connect to PostgreSQL: %w", err)
+	}
+	return nil
+}
+
+func (o *op) runClient(ctx context.Context, name string) error {
+	args := []string{"run", "-d", "--name", name, "--user", "999:999", "--restart", "no",
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
 		"-v", o.l.B.path(o.l.work()) + ":/work", "-e", "PGUSER=postgres", "-e", "PGAPPNAME=pgforge-backup", "-e", "PGTZ=UTC", "-e", "PGOPTIONS=" + textOptions}
 	if o.conn.Side {
@@ -961,13 +1015,8 @@ func (o *op) startClient(ctx context.Context) error {
 			"-e", "PGPASSFILE=/work/pgpass", "-e", "PGSSLMODE=verify-full", "-e", "PGSSLROOTCERT=/work/ca.crt",
 			"-e", "PGTARGETSESSIONATTRS=read-write", "-e", "PGCONNECT_TIMEOUT=10")
 	}
-	if _, err := o.l.dockerRun(ctx, append(args, o.conn.Image, "sleep", "infinity")...); err != nil {
-		return err
-	}
-	if _, err := o.db("postgres").Query(ctx, "SELECT 1;"); err != nil {
-		return fmt.Errorf("cannot connect to PostgreSQL: %w", err)
-	}
-	return nil
+	_, err := o.l.dockerRun(ctx, append(args, o.conn.Image, "sleep", "infinity")...)
+	return err
 }
 
 func (o *op) sidePort() (string, error) {
@@ -990,6 +1039,9 @@ func (o *op) workFile(name string, b []byte) error {
 
 func (o *op) tool(container string) func(context.Context, string, string, ...string) *exec.Cmd {
 	return func(ctx context.Context, db, program string, args ...string) *exec.Cmd {
+		if container == o.l.B.own(logicalContainer) {
+			return o.l.docker(ctx, append([]string{"exec", "-i", "-e", "PGDATABASE=" + db, container}, o.gate.wait(ctx, program, args)...)...)
+		}
 		return o.l.docker(ctx, append([]string{"exec", "-i", "-e", "PGDATABASE=" + db, container, program}, args...)...)
 	}
 }

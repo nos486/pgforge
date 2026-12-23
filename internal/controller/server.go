@@ -52,8 +52,13 @@ type Server struct {
 	Version string
 	Log     *slog.Logger
 	// Connect opens agent connections for Apply; nil disables Apply.
-	Connect       Connector
-	ApplyOptions  orchestrator.Options
+	Connect      Connector
+	ApplyOptions orchestrator.Options
+	// OperatorCheck says the http.Server uses ConnContext, so a new firewall
+	// on the controller's server is confirmed only after the browser that
+	// started the change got through it (reach.go).
+	OperatorCheck bool
+	reach         reach
 	ConfigOptions pgconfig.Options
 	// BackupPoll is how often a backup job polls the repository host.
 	BackupPoll time.Duration
@@ -101,14 +106,18 @@ type Server struct {
 	renew    renewState
 	registry registryState
 	drift    driftCache
-	probes   probeCache
-	pitr     pitrRequests
-	points   sync.Mutex // the list of restore points
-	vault    vaultState
-	images   imageCopies
-	drills   drillRuns
-	gitops   gitopsState
-	browser  browserState
+	// migrationTrouble says per cluster/source why a wanted copy does not get
+	// on. MigrationLoop writes it.
+	migrationTrouble sync.Map
+	probes           probeCache
+	pitr             pitrRequests
+	points           sync.Mutex // the list of restore points
+	ownServers       sync.Mutex // strangers.go
+	vault            vaultState
+	images           imageCopies
+	drills           drillRuns
+	gitops           gitopsState
+	browser          browserState
 
 	readiness readinessCache
 
@@ -130,10 +139,16 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/clusters", s.listClusters)
 	api.HandleFunc("GET /api/v1/clusters/{name}", s.getCluster)
 	api.HandleFunc("PUT /api/v1/clusters/{name}", s.putCluster)
+	api.HandleFunc("GET /api/v1/clusters/{name}/remove", s.getRemoval)
+	api.HandleFunc("POST /api/v1/clusters/{name}/remove", s.removeCluster)
+	api.HandleFunc("GET /api/v1/removed-clusters", s.listRemoved)
+	api.HandleFunc("POST /api/v1/removed-clusters/{id}/take-back", s.takeBack)
 	api.HandleFunc("GET /api/v1/clusters/{name}/history", s.history)
 	api.HandleFunc("GET /api/v1/clusters/{name}/plan", s.plan)
 	api.HandleFunc("POST /api/v1/clusters/{name}/apply", s.apply)
 	api.HandleFunc("GET /api/v1/jobs/{id}", s.getJob)
+	api.HandleFunc("GET /api/v1/clusters/{name}/jobs", s.listJobs)
+	api.HandleFunc("POST /api/v1/clusters/{name}/jobs/{job}/stop", s.stopJob)
 	api.HandleFunc("POST /api/v1/clusters/{name}/config/plan", s.configPlan)
 	api.HandleFunc("POST /api/v1/clusters/{name}/config/apply", s.configApply)
 	api.HandleFunc("POST /api/v1/clusters/{name}/restart", s.rollingRestart)
@@ -164,20 +179,28 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/v1/clusters/{name}/members/{member}/move-wal", s.moveMemberWAL)
 	api.HandleFunc("GET /api/v1/clusters/{name}/nodes", s.listNodes)
 	api.HandleFunc("POST /api/v1/clusters/{name}/nodes", s.addNode)
+	api.HandleFunc("POST /api/v1/clusters/{name}/nodes/prepare", s.prepareNode)
 	api.HandleFunc("DELETE /api/v1/clusters/{name}/nodes/{node}", s.removeNode)
 	api.HandleFunc("POST /api/v1/clusters/{name}/nodes/{node}/replace", s.replaceNode)
 	api.HandleFunc("PUT /api/v1/clusters/{name}/etcd", s.setEtcdMembers)
 	api.HandleFunc("GET /api/v1/clusters/{name}/upgrade", s.getUpgrade)
 	api.HandleFunc("POST /api/v1/clusters/{name}/upgrade/rehearse", s.upgradeRehearse)
 	api.HandleFunc("POST /api/v1/clusters/{name}/upgrade", s.upgradeRun)
+	api.HandleFunc("DELETE /api/v1/clusters/{name}/upgrade", s.upgradeDrop)
+	api.HandleFunc("POST /api/v1/clusters/{name}/upgrade/continue", s.upgradeContinue)
+	api.HandleFunc("POST /api/v1/clusters/{name}/upgrade/undo", s.upgradeUndo)
 	api.HandleFunc("POST /api/v1/clusters/{name}/upgrade/finalize", s.upgradeFinalize)
 	api.HandleFunc("POST /api/v1/clusters/{name}/upgrade/rollback", s.upgradeRollback)
 	api.HandleFunc("GET /api/v1/clusters/{name}/dr", s.getDR)
 	api.HandleFunc("POST /api/v1/clusters/{name}/dr/sync", s.drSync)
 	api.HandleFunc("POST /api/v1/clusters/{name}/dr/promote", s.drPromote)
 	api.HandleFunc("POST /api/v1/clusters/{name}/dr/failback", s.drFailback)
+	api.HandleFunc("POST /api/v1/clusters/{name}/dr/replaced", s.drReplaced)
+	api.HandleFunc("POST /api/v1/clusters/{name}/dr/finish", s.drFinish)
 	api.HandleFunc("POST /api/v1/clusters/{name}/dr/rebuild", s.drRebuild)
 	api.HandleFunc("POST /api/v1/clusters/{name}/dr/switchover", s.drSwitchover)
+	api.HandleFunc("GET /api/v1/clusters/{name}/dr/space", s.drSpace)
+	api.HandleFunc("POST /api/v1/clusters/{name}/dr/drop-copy", s.drDropCopy)
 	api.HandleFunc("GET /api/v1/clusters/{name}/dr/drills", s.drillList)
 	api.HandleFunc("POST /api/v1/clusters/{name}/dr/drills", s.drillStart)
 	api.HandleFunc("GET /api/v1/clusters/{name}/dr/drills/{id}", s.drillGet)
@@ -226,6 +249,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/clusters/{name}/replication", s.getReplication)
 	api.HandleFunc("PUT /api/v1/clusters/{name}/replication", s.putReplication)
 	api.HandleFunc("GET /api/v1/clusters/{name}/diskguard", s.getDiskGuard)
+	api.HandleFunc("POST /api/v1/clusters/{name}/newer-version", s.takeNewerCopy)
+	api.HandleFunc("DELETE /api/v1/clusters/{name}/wal/reserve", s.freeWALReserve)
 	api.HandleFunc("GET /api/v1/clusters/{name}/metrics", s.getMetrics)
 	api.HandleFunc("GET /api/v1/clusters/{name}/prometheus/{path...}", s.getPrometheus)
 	api.HandleFunc("GET /api/v1/clusters/{name}/alerts", s.getClusterAlerts)
@@ -322,7 +347,7 @@ func (s *Server) Handler() http.Handler {
 	root.Handle("/api/", s.auth(api))
 	sub, _ := fs.Sub(uiFS, "ui")
 	root.Handle("/", http.FileServerFS(sub))
-	return securityHeaders(root)
+	return s.seen(securityHeaders(root))
 }
 
 func securityHeaders(next http.Handler) http.Handler {
@@ -350,6 +375,9 @@ func parseSpec(r io.Reader) (*spec.Cluster, string, error) {
 	dec := yaml.NewDecoder(strings.NewReader(string(b)))
 	dec.KnownFields(true)
 	if err := dec.Decode(&c); err != nil {
+		if strings.Contains(err.Error(), "not found in type") {
+			return nil, "", fmt.Errorf("spec: %w (either a typing error, or the spec comes from a newer PGForge: start that version again, or go back with its data by pgforge undo-update)", err)
+		}
 		return nil, "", fmt.Errorf("spec: %w", err)
 	}
 	c.ApplyDefaults()
@@ -479,6 +507,8 @@ func (s *Server) getCluster(w http.ResponseWriter, r *http.Request) {
 		out["pg_major"] = c.PGMajor
 		out["servers"] = c.Servers
 		out["spec_json"] = c
+		head, tail := c.ManagedHBA()
+		out["managed_hba"] = map[string][]string{"head": head, "tail": tail}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -496,6 +526,12 @@ func (s *Server) putCluster(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("spec name %q does not match URL %q", c.Name, name))
 		return
 	}
+	if prev, err := s.loadSpec(r.Context(), name); err == nil {
+		if err := s.majorChange(r.Context(), prev, c); err != nil {
+			writeErr(w, http.StatusConflict, err)
+			return
+		}
+	}
 	base, err := strconv.Atoi(strings.Trim(r.Header.Get("If-Match"), `"`))
 	if err != nil {
 		writeErr(w, http.StatusPreconditionRequired, errors.New("If-Match with the base version is required"))
@@ -508,6 +544,14 @@ func (s *Server) putCluster(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			writeAccessErr(w, err)
+			return
+		}
+	}
+	// Nobody takes their own way in away: the firewall drops SSH and this
+	// panel from every address outside the admin networks.
+	if from := operatorAddr(r); from != "" {
+		if prev, err := s.loadSpec(r.Context(), name); err == nil && inNets(from, prev.Network.AdminNets) && !inNets(from, c.Network.AdminNets) {
+			writeErr(w, http.StatusUnprocessableEntity, fmt.Errorf("you are connected from %s. This change takes that address out of the networks allowed to manage the cluster (%s), so its firewall would close this panel and SSH for you. Keep a network that holds your address, or make the change from a machine inside the networks that stay", from, strings.Join(c.Network.AdminNets, ", ")))
 			return
 		}
 	}
@@ -680,7 +724,7 @@ func writeStoreErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, http.StatusNotFound, err)
-	case errors.Is(err, store.ErrConflict):
+	case errors.Is(err, store.ErrConflict), errors.Is(err, errUpgradeOpen):
 		writeErr(w, http.StatusConflict, err)
 	default:
 		writeErr(w, http.StatusBadRequest, err)

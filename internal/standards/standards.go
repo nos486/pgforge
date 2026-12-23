@@ -254,9 +254,13 @@ func chrony(c *spec.Cluster, s spec.Server) string {
 	var b strings.Builder
 	b.WriteString("# Rendered by PGForge (plan §5.2): the controller is the time source; nodes peer\n# with each other and stay in sync (orphan mode) if the controller is down.\n")
 	ctrl := c.With(spec.RoleController)
+	allow := "allow " + c.Network.ClusterCIDR + "\n"
+	for _, x := range c.OutsideServers() {
+		allow += "allow " + x.IP + "\n"
+	}
 	if s.Has(spec.RoleController) {
 		b.WriteString("local stratum 8\n")
-		fmt.Fprintf(&b, "allow %s\n", c.Network.ClusterCIDR)
+		b.WriteString(allow)
 	} else {
 		for _, x := range ctrl {
 			fmt.Fprintf(&b, "server %s iburst prefer\n", x.IP)
@@ -266,7 +270,7 @@ func chrony(c *spec.Cluster, s spec.Server) string {
 				fmt.Fprintf(&b, "peer %s\n", x.IP)
 			}
 		}
-		fmt.Fprintf(&b, "allow %s\n", c.Network.ClusterCIDR)
+		b.WriteString(allow)
 		b.WriteString("local stratum 10 orphan\n")
 	}
 	b.WriteString("makestep 1 3\nrtcsync\ndriftfile /var/lib/chrony/drift\nlogdir /var/log/chrony\n")
@@ -367,12 +371,10 @@ func appDirs(c *spec.Cluster, s spec.Server) []dirSpec {
 	return d
 }
 
-// ApplyScript is run as root after the files are copied. It is idempotent.
-func ApplyScript(c *spec.Cluster, h Host) string {
-	s := h.Server
+// DirScript makes the service users and the directories of a server's roles.
+// It is all a server needs that another cluster already prepared.
+func DirScript(c *spec.Cluster, s spec.Server) string {
 	var b strings.Builder
-	b.WriteString("#!/bin/sh\n# PGForge Standards step (plan §5.2) for " + s.Name + ". Idempotent; run as root.\nset -eu\n\n")
-
 	b.WriteString("# ---- service users with fixed UIDs (plan §4.3), no login shell ----\n")
 	users := [][3]string{{"postgres", "999", "/var/lib/postgresql"}, {"etcd", "1001", "/var/lib/etcd"}, {"pgbouncer", "1002", "/var/run/pgbouncer"}}
 	for _, u := range users {
@@ -384,6 +386,16 @@ func ApplyScript(c *spec.Cluster, h Host) string {
 	for _, d := range appDirs(c, s) {
 		fmt.Fprintf(&b, "install -d -o %d -g %d -m %s %s\n", d.uid, d.uid, d.mode, d.path)
 	}
+	return b.String()
+}
+
+// ApplyScript is run as root after the files are copied. It is idempotent.
+func ApplyScript(c *spec.Cluster, h Host) string {
+	s := h.Server
+	var b strings.Builder
+	b.WriteString("#!/bin/sh\n# PGForge Standards step (plan §5.2) for " + s.Name + ". Idempotent; run as root.\nset -eu\n\n")
+
+	b.WriteString(DirScript(c, s))
 
 	b.WriteString("\n# ---- /etc/hosts managed block ----\n")
 	b.WriteString("sed -i '/^# BEGIN PGFORGE$/,/^# END PGFORGE$/d' /etc/hosts\ncat >> /etc/hosts <<'HOSTS'\n" + HostsBlock(c) + "HOSTS\n")

@@ -16,11 +16,14 @@ package pgmigrate
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nos486/pgforge/internal/pgcopy"
@@ -49,6 +52,9 @@ type Options struct {
 	// Logical keeps the plain tables of the source's publication in sync with
 	// logical replication instead of copying them again when they change.
 	Logical bool `json:"logical,omitempty"`
+	// SourceGone finishes a switch that stopped after its last copy although
+	// the source cannot be asked whether it took writes since.
+	SourceGone bool `json:"source_gone,omitempty"`
 }
 
 // Engine runs one migration.
@@ -65,7 +71,11 @@ type Engine struct {
 	// Pause returns why no piece may start now ("" when it may), for example
 	// because the target's disk is filling up. It may be nil.
 	Pause func(ctx context.Context) string
-	Log   *slog.Logger
+	// SyncLag is how many bytes of WAL the target's synchronous replica lacks,
+	// and whether there is one. Commits on the target wait for them. It may
+	// be nil.
+	SyncLag func(ctx context.Context) (lag int64, sync bool)
+	Log     *slog.Logger
 	// Every is the time between two passes while following (default 2 minutes).
 	Every time.Duration
 	// PieceSize splits plain tables (default 1 GiB).
@@ -81,6 +91,20 @@ type Engine struct {
 	// endPass ends the running pass, so that a switch does not wait for it.
 	endPass context.CancelFunc
 	hold    hold
+	// watched: watchPause is running. draining: a chunk waits to be
+	// compressed. compressing has room for the one that is.
+	watched, draining atomic.Bool
+	// synced: the target has a synchronous replica. sent are the bytes copied
+	// since the last look at it.
+	synced            atomic.Bool
+	sent              atomic.Int64
+	wake, compressing chan struct{}
+	// last is the source as the last pass saw it.
+	last *catalog
+	// undone is set when a switch was taken back.
+	undone bool
+	// runID tells this run from others on the same target.
+	runID string
 	// How often in a row logical replication had new errors and no progress.
 	stuck    int
 	lastSync syncProgress
@@ -95,6 +119,7 @@ type Status struct {
 	Source   string    `json:"source"`
 	Phase    string    `json:"phase"`
 	Running  bool      `json:"running"`
+	Run      string    `json:"run,omitempty"` // the last process that worked on it
 	Started  time.Time `json:"started"`
 	Updated  time.Time `json:"updated"`
 	// Error stopped the run, or is the last one when it still runs and retries.
@@ -118,6 +143,8 @@ type Status struct {
 	LastPass       *time.Time `json:"last_pass,omitempty"`
 	Active         []string   `json:"active,omitempty"`
 	Switch         *Switch    `json:"switch,omitempty"`
+	// Connected are the sessions on the source that a switch would wait for.
+	Connected []string `json:"connected,omitempty"`
 	// Settled means that nothing is left to do after the switch.
 	Settled bool `json:"settled,omitempty"`
 
@@ -174,6 +201,7 @@ func (e *Engine) Status() Status {
 	s.Active = append([]string(nil), s.Active...)
 	s.Pauses = append([]Pause(nil), s.Pauses...)
 	s.Logical = append([]string(nil), s.Logical...)
+	s.Connected = append([]string(nil), s.Connected...)
 	if s.Switch != nil {
 		c := *s.Switch
 		c.Notes = append([]string(nil), c.Notes...)
@@ -223,14 +251,22 @@ func (e *Engine) Init() {
 		e.Log = slog.New(slog.DiscardHandler)
 	}
 	e.switches = make(chan switchRequest, 1)
+	e.wake, e.compressing = make(chan struct{}, 1), make(chan struct{}, 1)
 	e.started = time.Now()
-	e.st = Status{Database: e.Dst.Name, Source: e.SourceID, Phase: PhasePreparing, Running: true, Started: e.started.UTC(), Updated: e.started.UTC()}
+	id := make([]byte, 8)
+	_, _ = rand.Read(id)
+	e.runID = hex.EncodeToString(id)
+	e.st = Status{Run: e.runID, Database: e.Dst.Name, Source: e.SourceID, Phase: PhasePreparing, Running: true, Started: e.started.UTC(), Updated: e.started.UTC()}
 }
 
 // maxFailures is how many passes in a row may fail before the run stops. A
 // server that cannot be reached does not count: links can be down for hours,
 // and the copy goes on when they are back.
 const maxFailures = 30
+
+// ErrNotPrimary ends a run on a node that is not the primary any more. The
+// controller continues it on the new one.
+var ErrNotPrimary = errors.New("this node is not the primary any more; the migration continues on the new one")
 
 // fatal errors are not retried.
 type fatal struct{ error }
@@ -294,24 +330,27 @@ func (e *Engine) Run(ctx context.Context) (err error) {
 	if err := e.patiently(ctx, e.prepare); err != nil {
 		return err
 	}
+	e.run.Run = e.runID
+	if err := e.patiently(ctx, e.saveRun); err != nil {
+		return err
+	}
 	if e.run.Phase == PhaseSwitched {
 		e.set(func(s *Status) { s.Phase = PhaseSwitched })
 		return e.patiently(ctx, e.afterSwitch)
 	}
 	if e.run.Phase == PhaseSwitching {
 		// The last copy was complete; only the rest of the switch is missing.
+		start := time.Now().UTC()
 		e.set(func(s *Status) {
-			s.Phase, s.Switch = PhaseSwitching, &Switch{Started: time.Now().UTC()}
+			s.Phase, s.Switch = PhaseSwitching, &Switch{Started: start, Copied: true}
 		})
-		if err := e.patiently(ctx, e.complete); err != nil {
+		done, err := e.finish(ctx, start, false)
+		if err != nil {
 			return err
 		}
-		now := time.Now().UTC()
-		e.set(func(s *Status) {
-			s.Phase = PhaseSwitched
-			s.Switch.Finished, s.Switch.OK, s.Switch.Step, s.Switch.Notes = &now, true, "", e.problems()
-		})
-		return e.patiently(ctx, e.afterSwitch)
+		if done {
+			return e.patiently(ctx, e.afterSwitch)
+		}
 	}
 	if err := e.patiently(ctx, e.startLogical); err != nil {
 		return err
@@ -371,6 +410,13 @@ func (e *Engine) Run(ctx context.Context) (err error) {
 			}
 			if done {
 				return e.patiently(ctx, e.afterSwitch)
+			}
+			if e.undone {
+				// The switch had ended the subscription.
+				e.undone = false
+				if err := e.patiently(ctx, e.startLogical); err != nil {
+					return err
+				}
 			}
 		}
 	}

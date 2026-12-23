@@ -39,6 +39,15 @@ func always(summary string) fourEyesRule {
 // fourEyesRules lists the routes that may need a second approver. Other
 // features add their destructive routes here.
 var fourEyesRules = map[string]fourEyesRule{
+	"POST /api/v1/clusters/{name}/remove": func(_ *Server, r *http.Request, body []byte) (bool, string) {
+		var b removeBody
+		_ = json.Unmarshal(body, &b)
+		what := "remove from PGForge (servers and backups stay) the cluster " + r.PathValue("name")
+		if b.AcceptRunning {
+			what += ", also if it runs"
+		}
+		return true, what
+	},
 	"DELETE /api/v1/clusters/{name}/nodes/{node}": func(s *Server, r *http.Request, _ []byte) (bool, string) {
 		return true, "remove node " + r.PathValue("node") + " from " + r.PathValue("name")
 	},
@@ -69,6 +78,11 @@ var fourEyesRules = map[string]fourEyesRule{
 		var b imageRefBody
 		_ = json.Unmarshal(body, &b)
 		return true, "trust the unsigned image " + b.Repo + ":" + b.Tag
+	},
+	"POST /api/v1/clusters/{name}/browser/table": func(_ *Server, r *http.Request, body []byte) (bool, string) {
+		var op agent.TableOp
+		_ = json.Unmarshal(body, &op)
+		return op.Op == "drop_old", fmt.Sprintf("delete the old copy %s.%s in %s of %s", op.Schema, op.Table, op.Database, r.PathValue("name"))
 	},
 	"POST /api/v1/registry/retention": func(s *Server, r *http.Request, body []byte) (bool, string) {
 		var b struct {
@@ -109,6 +123,9 @@ var fourEyesRules = map[string]fourEyesRule{
 	},
 	"POST /api/v1/clusters/{name}/dr/promote":    always("promote the DR site (the primary site is given up; unreceived writes are lost)"),
 	"POST /api/v1/clusters/{name}/dr/failback":   always("fail back (set aside the data and rebuild as a standby of the new primary site)"),
+	"POST /api/v1/clusters/{name}/dr/replaced":   always("stop or release the site that a DR site replaced:"),
+	"POST /api/v1/clusters/{name}/dr/drop-copy":  always("delete data that a DR rebuild set aside"),
+	"POST /api/v1/clusters/{name}/dr/finish":     always("end the role change with the DR site that stopped in between"),
 	"POST /api/v1/clusters/{name}/dr/rebuild":    always("rebuild the DR site from its primary site (local data is set aside)"),
 	"POST /api/v1/clusters/{name}/dr/switchover": always("switch the primary to the DR site (planned; writes stop during the switch)"),
 	"POST /api/v1/clusters/{name}/dr/drills": func(s *Server, r *http.Request, body []byte) (bool, string) {
@@ -137,6 +154,18 @@ var fourEyesRules = map[string]fourEyesRule{
 		}
 		return false, ""
 	},
+	"POST /api/v1/clusters/{name}/moves/{database}": func(s *Server, r *http.Request, body []byte) (bool, string) {
+		var a moveAction
+		_ = json.Unmarshal(body, &a)
+		if a.Action != "drop_old" {
+			return false, ""
+		}
+		what := "drop the old copy of database " + r.PathValue("database") + ", which moved to or from " + r.PathValue("name")
+		if a.WithoutBackup {
+			what += " (a missing backup of the new one is accepted)"
+		}
+		return true, what
+	},
 	"POST /api/v1/clusters/{name}/extensions":        addExtensionFourEyes,
 	"POST /api/v1/clusters/{name}/extensions/remove": removeExtensionFourEyes,
 	// A retention policy deletes data for good (lifetime.go).
@@ -164,11 +193,17 @@ var fourEyesRules = map[string]fourEyesRule{
 				return false, ""
 			}
 		}
-		if v <= 1 {
+		// What runs decides, not the version before: a dangerous setting may
+		// have been saved several versions ago.
+		from, err := s.appliedVersion(r.Context(), name)
+		if err != nil || from == 0 {
+			from = v - 1
+		}
+		if from < 1 {
 			return false, ""
 		}
 		cv, err1 := s.Store.GetVersion(r.Context(), name, v)
-		pv, err2 := s.Store.GetVersion(r.Context(), name, v-1)
+		pv, err2 := s.Store.GetVersion(r.Context(), name, from)
 		if err1 != nil || err2 != nil {
 			return false, ""
 		}
@@ -177,8 +212,29 @@ var fourEyesRules = map[string]fourEyesRule{
 		if err1 != nil || err2 != nil {
 			return false, ""
 		}
-		return dangerous(pgconfig.Diff(prev, cur, s.Catalogs[cur.PGMajor]), name)
+		need, what := dangerous(pgconfig.Diff(prev, cur, s.Catalogs[cur.PGMajor]), name)
+		if x, err := s.serverChangeTo(r.Context(), name, cur); err == nil && x != nil && !x.change.OnlyAdds() {
+			what = strings.TrimPrefix(what+"; change the servers of "+name+": "+x.change.String(), "; ")
+			need = true
+		}
+		return need, what
 	},
+}
+
+// dryRunRoutes answer dry_run=1 without changing anything, so those requests
+// need no second person. Every other route ignores the parameter.
+var dryRunRoutes = map[string]bool{
+	"DELETE /api/v1/clusters/{name}/nodes/{node}":       true,
+	"POST /api/v1/clusters/{name}/nodes/{node}/replace": true,
+	"PUT /api/v1/clusters/{name}/etcd":                  true,
+	"POST /api/v1/clusters/{name}/drills":               true,
+	"POST /api/v1/clusters/{name}/dr/promote":           true,
+	"POST /api/v1/clusters/{name}/dr/failback":          true,
+	"POST /api/v1/clusters/{name}/dr/rebuild":           true,
+	"POST /api/v1/clusters/{name}/dr/switchover":        true,
+	"POST /api/v1/clusters/{name}/dr/drills":            true,
+	"POST /api/v1/clusters/{name}/extensions":           true,
+	"POST /api/v1/clusters/{name}/apply":                true,
 }
 
 // dangerous reports four-eyes settings in a configuration plan.
@@ -220,7 +276,7 @@ var keptHeaders = []string{"Content-Type", "If-Match", "X-PGForge-Reason"}
 // 202. It returns false when the request may run now.
 func (s *Server) holdForApproval(w http.ResponseWriter, r *http.Request, p *Principal, pattern string) bool {
 	rule, ok := fourEyesRules[pattern]
-	if !ok || r.Context().Value(approvedKey{}) != nil || r.URL.Query().Get("dry_run") == "1" {
+	if !ok || r.Context().Value(approvedKey{}) != nil || dryRunRoutes[pattern] && r.URL.Query().Get("dry_run") == "1" {
 		return false
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20+1))
@@ -403,12 +459,23 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request) {
 	rec := &recorder{header: http.Header{}, code: http.StatusOK}
 	s.api.ServeHTTP(rec, req.WithContext(ctx))
 	res := strconv.Itoa(rec.code) + " " + strings.TrimSpace(truncate(rec.body.String(), 2000))
-	_ = s.Store.SetApprovalResult(ctx, a.ID, res)
+	if notNow(rec) {
+		_ = s.Store.ReopenApproval(ctx, a.ID, res)
+	} else {
+		_ = s.Store.SetApprovalResult(ctx, a.ID, res)
+	}
 	for k, v := range rec.header {
 		w.Header()[k] = v
 	}
 	w.WriteHeader(rec.code)
 	_, _ = w.Write(rec.body.Bytes())
+}
+
+// notNow reports whether an approved request did not start because another
+// operation runs or the servers do not answer. The approval is not used up.
+func notNow(rec *recorder) bool {
+	return rec.code == http.StatusServiceUnavailable ||
+		rec.code == http.StatusConflict && strings.Contains(rec.body.String(), errBusy{}.Error())
 }
 
 // kindKey keeps the requester's principal kind with a held request; it is

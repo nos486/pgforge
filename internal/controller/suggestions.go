@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"sync"
 	"time"
@@ -60,32 +61,48 @@ func (s *Server) advisorInput(ctx context.Context, c *spec.Cluster) (in advisor.
 				}
 			}(sv.Name)
 		}
-		wg.Wait()
-		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-		if primary, node, _, err := s.primaryNode(ctx, c); err != nil {
-			errs = append(errs, err.Error())
-		} else {
-			if sn, ok := node.(statsNode); ok {
-				if in.Stats, err = sn.Stats(ctx); err != nil {
-					errs = append(errs, primary+": "+err.Error())
-					in.Stats = nil
-				}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			stats, late, err := s.primaryCounters(ctx, c)
+			mu.Lock()
+			defer mu.Unlock()
+			in.Stats, in.LateJobs = stats, late
+			if err != nil {
+				errs = append(errs, err.Error())
 			}
-			if tn, ok := node.(timescaleNode); ok {
-				if dbs, err := tn.Timescale(ctx); err == nil {
-					for _, d := range dbs {
-						for _, j := range d.Jobs {
-							if j.Scheduled && j.NextStart != nil && j.NextStart.Before(time.Now().Add(-5*time.Minute)) {
-								in.LateJobs++
-							}
-						}
+		}()
+		wg.Wait()
+	}
+	return in, errs, nil
+}
+
+// primaryCounters reads the statistics of the primary and counts its overdue
+// TimescaleDB jobs.
+func (s *Server) primaryCounters(ctx context.Context, c *spec.Cluster) (st *agent.PGStats, late int, err error) {
+	primary, node, _, err := s.primaryNode(ctx, c)
+	if err != nil {
+		return nil, 0, err
+	}
+	if tn, ok := node.(timescaleNode); ok {
+		if dbs, err := tn.Timescale(ctx); err == nil {
+			for _, d := range dbs {
+				for _, j := range d.Jobs {
+					if j.Scheduled && j.NextStart != nil && j.NextStart.Before(time.Now().Add(-5*time.Minute)) {
+						late++
 					}
 				}
 			}
 		}
 	}
-	return in, errs, nil
+	if sn, ok := node.(statsNode); ok {
+		if st, err = sn.Stats(ctx); err != nil {
+			return nil, late, fmt.Errorf("%s: %w", primary, err)
+		}
+	}
+	return st, late, nil
 }
 
 // getSuggestions runs the advisor (plan §8b.6 auto-tune) on the live RAM of

@@ -13,7 +13,7 @@ compress-level={{ .C.Backup.CompressLevel }}
 process-max={{ .C.Backup.ProcessMax }}
 start-fast=y
 {{- if .C.Backup.BackupStandby }}
-backup-standby=y
+backup-standby=prefer
 {{- end }}
 log-level-console=warn
 log-level-file=info

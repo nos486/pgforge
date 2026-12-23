@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -203,15 +204,19 @@ func cmdUpdate(args []string) error {
 	case "extensions":
 		if !*runExt {
 			var out struct {
-				Pending  []controller.PendingExtension `json:"pending"`
-				NotReady string                        `json:"not_ready"`
-				Error    string                        `json:"error"`
+				Pending    []controller.PendingExtension `json:"pending"`
+				Collations []controller.CollationChange  `json:"collations"`
+				NotReady   string                        `json:"not_ready"`
+				Error      string                        `json:"error"`
 			}
 			if err := api.call(http.MethodGet, clusterPath(*cluster, "/update/extensions"), nil, nil, &out); err != nil {
 				return err
 			}
 			for _, p := range out.Pending {
 				fmt.Printf("%s.%s %s -> %s\n", p.Database, p.Name, p.Version, p.DefaultVersion)
+			}
+			for _, c := range out.Collations {
+				fmt.Fprintf(os.Stderr, "%s needs a reindex: %s\n", c.Database, strings.Join(c.Collations, ", "))
 			}
 			for _, m := range []string{out.NotReady, out.Error} {
 				if m != "" {

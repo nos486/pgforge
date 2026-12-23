@@ -11,7 +11,7 @@ async function loadHA() {
     const r = h.role;
     let text = "This controller: " + r.role + ", epoch " + r.epoch;
     if (r.promoted_at) text += ", promoted " + stamp(r.promoted_at) + " (was the standby of " + r.promoted_from + ")";
-    if (r.role === "fenced") text += ", fenced " + stamp(r.fenced_at) + " by epoch " + r.fenced_by_epoch + ": read-only";
+    if (r.role === "fenced") text += ", fenced " + stamp(r.fenced_at) + " by epoch " + r.fenced_by_epoch + ": read-only. If no other controller runs any more, `pgforge controller activate` on this server makes it active again";
     msg("haRole", text, r.role === "fenced" ? "err" : "");
     $("haStandbys").querySelector("tbody").replaceChildren(...h.standbys.map((s) => {
       const tr = el("tr");

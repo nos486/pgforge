@@ -229,15 +229,3 @@ $("ltApply").addEventListener("click", async () => {
 for (const id of ["ltCompress", "ltCompressUnit", "ltDrop", "ltDropUnit", "ltSeg", "ltOrder", "ltPace"]) $(id).addEventListener("input", ltStale);
 $("ltClose").addEventListener("click", ltClose);
 $("stRefresh").addEventListener("click", loadStorage);
-
-// Sizes of thousands of chunks take a moment, so they are read when the page
-// is opened, not whenever a cluster is selected.
-function stVisible() { return !$("storageBox").classList.contains("off") && !$("app").hidden; }
-function stMaybe() { if (stVisible() && cluster && stFor !== cluster.name) loadStorage(); }
-new MutationObserver(stMaybe).observe($("storageBox"), { attributes: true, attributeFilter: ["class"] });
-new MutationObserver(stMaybe).observe($("app"), { attributes: true, attributeFilter: ["hidden"] });
-const stSelect = selectCluster;
-selectCluster = async function (name) {
-  await stSelect(name);
-  stMaybe();
-};

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -126,6 +127,9 @@ func (t PITRTarget) moment() (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// Moment is when the target was, if that is known.
+func (t PITRTarget) Moment() (time.Time, bool) { return t.moment() }
+
 // String describes the target for logs and the audit trail.
 func (t PITRTarget) String() string {
 	if t.Repo == 2 {
@@ -219,6 +223,9 @@ type PITRCheck struct {
 	WAL    PITRWAL    `json:"wal"`
 	// Timelines of the archive, the newest last.
 	Timelines []PITRTimeline `json:"timelines,omitempty"`
+	// UndoUntil: older backups are kept until then, so that the last in-place
+	// restore can be undone.
+	UndoUntil *time.Time `json:"undo_until,omitempty"`
 }
 
 // walSegSize is PostgreSQL's default WAL segment size; PGForge never
@@ -324,7 +331,10 @@ type infoBackup struct {
 		OID  int64  `json:"oid"`
 	} `json:"database-ref"`
 	Info struct {
-		Size int64 `json:"size"`
+		Size       int64 `json:"size"`
+		Repository struct {
+			Delta int64 `json:"delta"` // what this backup added to the repository
+		} `json:"repository"`
 	} `json:"info"`
 }
 
@@ -386,6 +396,39 @@ func (p *PITR) listWAL(stanza, archiveID string) ([]walSeg, []historyFile, error
 	}
 	sort.Slice(segs, func(i, j int) bool { return segs[i].index < segs[j].index })
 	return segs, timelines, nil
+}
+
+// lateArrival is a delay that archive_timeout (5 minutes) does not explain.
+const lateArrival = 10 * time.Minute
+
+// lateHole: segments are mapped to time by their arrival. After a cut the
+// waiting ones arrive together, so the target can be in any of them. It returns
+// the first one missing among them; segs starts with the first that arrived
+// after the target.
+func lateHole(segs []walSeg, moment time.Time) string {
+	if segs[0].mtime.Sub(moment) < lateArrival {
+		return ""
+	}
+	for i := 1; i < len(segs); i++ {
+		if segs[i].index > segs[i-1].index+1 {
+			return segName("", segs[i-1].index+1)
+		}
+		if segs[i].mtime.Sub(segs[i-1].mtime) > lateArrival/2 {
+			break // from here on they arrived in time again
+		}
+	}
+	return ""
+}
+
+// beforeHole is the arrival of the last segment before the late ones.
+func beforeHole(segs []walSeg, from, late uint64, b *PITRBackup) time.Time {
+	at := b.Stopped
+	for _, s := range segs {
+		if s.index >= from && s.index < late && s.mtime.After(at) {
+			at = s.mtime
+		}
+	}
+	return at
 }
 
 // Check runs the pre-checks for a target against the repository.
@@ -500,6 +543,9 @@ func (p *PITR) checkWith(t PITRTarget, at time.Time, stanza string, info []infoS
 			tl = &all[len(all)-1]
 		}
 		res.Timelines = all
+		if until := undoUntil(all); now.Before(until) {
+			res.UndoUntil = &until
+		}
 		if tl != nil {
 			res.Target.Timeline = tl.ID
 			if tl.Current {
@@ -609,9 +655,12 @@ func (p *PITR) checkWith(t PITRTarget, at time.Time, stanza string, info []infoS
 		// The segment that contains the target is the first one that
 		// reached the repository at or after it.
 		found := false
-		for _, s := range segs {
+		for i, s := range segs {
 			if s.index >= from && !s.mtime.Before(moment) {
 				to, found = s.index, true
+				if lost := lateHole(segs[i:], moment); lost != "" {
+					problem("the WAL of that time reached the repository late, and %s of the same time is missing: whether %s lies before or after the hole is not known. Choose a time before %s, or an LSN", lost, moment.Format(time.RFC3339), beforeHole(segs, from, s.index, res.Backup).Format(time.RFC3339))
+				}
 				break
 			}
 		}
@@ -690,6 +739,12 @@ type PITRRun struct {
 	Port      int    `json:"port,omitempty"`
 	Container string `json:"container,omitempty"`
 	Summary   string `json:"summary,omitempty"`
+	// Step is where the restore is: files, recover or stop.
+	Step string `json:"step,omitempty"`
+	// RootWAL: the old pg_wal was the WAL mount itself; its files are removed.
+	RootWAL bool `json:"root_wal,omitempty"`
+	// Progress is read when the status is asked for.
+	Progress string `json:"progress,omitempty"`
 }
 
 // PITRSideRequest starts a side restore on the repository host.
@@ -718,7 +773,10 @@ type PITR struct {
 	mu      sync.Mutex
 	side    *PITRRun
 	restore *PITRRun
-	loaded  bool
+	// What the runs were asked to do, for a restart of the agent.
+	sideReq    *PITRSideRequest
+	restoreReq *PITRRestoreRequest
+	loaded     bool
 }
 
 const (
@@ -728,7 +786,7 @@ const (
 	pgDataHost       = "/app/postgres/data/pgdata"
 	pgWALHost        = "/app/postgres/data/wal"
 	defaultPITRPort  = 5499
-	pitrRecoverLimit = 24 * time.Hour
+	pitrRecoverLimit = 14 * 24 * time.Hour // the replay of a week of WAL takes days
 )
 
 // ErrPITRBusy means a restore is already running on this node.
@@ -737,6 +795,9 @@ var ErrPITRBusy = errors.New("a point-in-time restore is already running on this
 type pitrState struct {
 	Side    *PITRRun `json:"side,omitempty"`
 	Restore *PITRRun `json:"restore,omitempty"`
+
+	SideRequest    *PITRSideRequest    `json:"side_request,omitempty"`
+	RestoreRequest *PITRRestoreRequest `json:"restore_request,omitempty"`
 }
 
 func (p *PITR) load() {
@@ -750,11 +811,12 @@ func (p *PITR) load() {
 	}
 	var st pitrState
 	if json.Unmarshal(raw, &st) == nil {
-		p.side, p.restore = st.Side, st.Restore
+		p.side, p.restore, p.sideReq, p.restoreReq = st.Side, st.Restore, st.SideRequest, st.RestoreRequest
 	}
-	// A run the agent was restarted in the middle of did not finish.
+	// Resume goes on with a restore whose step is known; another run that the
+	// agent was restarted in the middle of did not finish.
 	for _, r := range []*PITRRun{p.side, p.restore} {
-		if r != nil && r.Status == PITRRunning {
+		if r != nil && r.Status == PITRRunning && r.Step == "" {
 			now := time.Now().UTC()
 			r.Status, r.Finished, r.Error = PITRFailed, &now, "the agent restarted during the restore"
 		}
@@ -762,13 +824,10 @@ func (p *PITR) load() {
 }
 
 func (p *PITR) save() {
-	raw, _ := json.MarshalIndent(pitrState{Side: p.side, Restore: p.restore}, "", "  ")
+	raw, _ := json.MarshalIndent(pitrState{Side: p.side, Restore: p.restore, SideRequest: p.sideReq, RestoreRequest: p.restoreReq}, "", "  ")
 	path := p.B.path(p.B.own(pitrStatePath))
 	_ = os.MkdirAll(filepath.Dir(path), 0o750)
-	tmp := path + ".tmp"
-	if os.WriteFile(tmp, raw, 0o640) == nil {
-		_ = os.Rename(tmp, path)
-	}
+	_ = keepState(path, raw)
 }
 
 func copyRun(r *PITRRun) *PITRRun {
@@ -782,21 +841,29 @@ func copyRun(r *PITRRun) *PITRRun {
 // SideStatus is the side instance's last run.
 func (p *PITR) SideStatus() *PITRRun {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	p.load()
-	return copyRun(p.side)
+	run := copyRun(p.side)
+	p.mu.Unlock()
+	if run != nil {
+		run.Progress = p.progress(run, p.B.own(pitrSideFiles), p.B.own(pitrContainer))
+	}
+	return run
 }
 
 // RestoreStatus is the in-place restore's last run on this node.
 func (p *PITR) RestoreStatus() *PITRRun {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	p.load()
-	return copyRun(p.restore)
+	run := copyRun(p.restore)
+	p.mu.Unlock()
+	if run != nil {
+		run.Progress = p.progress(run, pitrInPlaceFiles, pitrRecoverName)
+	}
+	return run
 }
 
 // begin claims a slot; slot points to p.side or p.restore.
-func (p *PITR) begin(slot **PITRRun, run *PITRRun) error {
+func (p *PITR) begin(slot **PITRRun, run *PITRRun, keep func()) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.load()
@@ -809,6 +876,9 @@ func (p *PITR) begin(slot **PITRRun, run *PITRRun) error {
 		return errors.New("a side instance is still running; drop it first")
 	}
 	*slot = run
+	if keep != nil {
+		keep()
+	}
 	p.save()
 	return nil
 }
@@ -850,25 +920,45 @@ func (p *PITR) StartSide(req PITRSideRequest) (*PITRRun, error) {
 		req.Target.Repo = 1
 	}
 	if st := p.SideStatus(); st == nil || st.Status != PITRReady { // begin refuses the others
-		if req.Port, err = sidePort(req.Port); err != nil {
+		if req.Port, err = sidePort(req.Port, p.B.own(pitrContainer)); err != nil {
 			return nil, err
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		if err := p.B.roomForCopy(ctx, j.Stanza, req.Target.Repo, req.Set, 1); err != nil {
+			if st == nil || st.Status != PITRRunning {
+				freeSidePort(p.B.own(pitrContainer))
+			}
 			return nil, err
 		}
 	}
-	run := &PITRRun{Kind: "side", Target: req.Target, Set: req.Set, Status: PITRRunning, Started: time.Now().UTC(), Port: req.Port, Container: p.B.own(pitrContainer)}
-	if err := p.begin(&p.side, run); err != nil {
+	run := &PITRRun{Kind: "side", Target: req.Target, Set: req.Set, Status: PITRRunning, Step: restoreFiles, Started: time.Now().UTC(), Port: req.Port, Container: p.B.own(pitrContainer)}
+	if err := p.begin(&p.side, run, func() { p.sideReq = &req }); err != nil {
+		if !errors.Is(err, ErrPITRBusy) { // the running one keeps its port
+			freeSidePort(p.B.own(pitrContainer))
+		}
 		return nil, err
 	}
 	started := copyRun(run) // before the goroutine can change run
+	p.goSide(run, req, false)
+	return started, nil
+}
+
+func (p *PITR) goSide(run *PITRRun, req PITRSideRequest, resume bool) {
+	step := run.Step
+	keepSidePort(req.Port, p.B.own(pitrContainer))
 	go func() {
+		defer working("restore into a side instance")()
+		// PostgreSQL has the port itself by then.
+		defer freeSidePort(p.B.own(pitrContainer))
 		ctx, cancel := context.WithCancelCause(context.Background())
 		defer cancel(nil)
-		go p.B.watchRestoreDisk(ctx, cancel)
-		log, summary, err := p.runSide(ctx, req, j.Stanza, j.Image, j.PGBin, j.RepoPath)
+		go p.B.watchRestoreDisk(ctx, cancel, time.NewTicker(restoreTestWatch))
+		var log, summary string
+		j, err := p.B.job()
+		if err == nil {
+			log, summary, err = p.runSide(ctx, run, req, j.Stanza, j.Image, j.PGBin, j.RepoPath, step, resume)
+		}
 		if cause := context.Cause(ctx); err != nil && cause != nil {
 			err = cause
 		}
@@ -877,20 +967,53 @@ func (p *PITR) StartSide(req PITRSideRequest) (*PITRRun, error) {
 		p.mu.Unlock()
 		p.finish(run, PITRReady, log, err)
 	}()
-	return started, nil
+}
+
+// sidePorts holds the port of every side restore that runs, by its container.
+// PostgreSQL listens there only after the files are back, which takes hours
+// for a large database, and another cluster of this server can start one
+// meanwhile.
+var (
+	sidePortsMu sync.Mutex
+	sidePorts   = map[string]int{}
+)
+
+func keepSidePort(port int, owner string) {
+	sidePortsMu.Lock()
+	defer sidePortsMu.Unlock()
+	sidePorts[owner] = port
+}
+
+func freeSidePort(owner string) {
+	sidePortsMu.Lock()
+	defer sidePortsMu.Unlock()
+	delete(sidePorts, owner)
 }
 
 // sidePort is the port asked for, or the first free one: other clusters can
-// have their side instances on the same server.
-func sidePort(want int) (int, error) {
+// have their side instances on the same server. owner keeps it.
+func sidePort(want int, owner string) (int, error) {
+	sidePortsMu.Lock()
+	defer sidePortsMu.Unlock()
+	if port := sidePorts[owner]; port != 0 {
+		return port, nil // its own restore runs; begin refuses a second one
+	}
+	taken := map[int]bool{}
+	for _, port := range sidePorts {
+		taken[port] = true
+	}
 	from, to := want, want
 	if want == 0 {
 		from, to = defaultPITRPort, defaultPITRPort+100
 	}
 	for port := from; port <= to; port++ {
+		if taken[port] {
+			continue
+		}
 		l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 		if err == nil {
 			_ = l.Close()
+			sidePorts[owner] = port
 			return port, nil
 		}
 	}
@@ -900,21 +1023,25 @@ func sidePort(want int) (int, error) {
 	return 0, fmt.Errorf("no port from %d to %d is free on the backup server", from, to)
 }
 
-func (p *PITR) runSide(ctx context.Context, req PITRSideRequest, stanza, image, pgBin, repoPath string) (string, string, error) {
+// runSide starts at the step at; with resume its container is there already.
+func (p *PITR) runSide(ctx context.Context, run *PITRRun, req PITRSideRequest, stanza, image, pgBin, repoPath, at string, resume bool) (string, string, error) {
 	var log strings.Builder
 	step := func(format string, a ...any) { fmt.Fprintf(&log, format+"\n", a...) }
 	x := p.B.X
 	pitrDir, pitrContainer := p.B.dir()+"/data/pitr", p.B.own(pitrContainer)
 	dir := p.B.path(pitrDir)
 	drop := func() {
-		_, _ = x.Exec(context.Background(), "docker", "rm", "-f", pitrContainer)
+		_, _ = x.Exec(context.Background(), "docker", "rm", "-f", p.B.own(pitrSideFiles), pitrContainer)
 		_ = os.RemoveAll(dir)
 	}
-	drop()
+	if !resume {
+		drop()
+	}
 	fail := func(err error) (string, string, error) {
-		logs, _ := x.Exec(context.Background(), "docker", "logs", "--tail", "40", pitrContainer)
+		logs, _ := x.Exec(context.Background(), "sh", "-c", containerLog, "sh", pitrContainer, "400")
 		if logs != "" {
 			step("postgres log:\n%s", logs)
+			err = withServerLog(err, logs)
 		}
 		drop()
 		return log.String(), "", err
@@ -942,28 +1069,33 @@ func (p *PITR) runSide(ctx context.Context, req PITRSideRequest, stanza, image, 
 	if req.Target.Repo == 2 {
 		network = "host"
 	}
-	started := time.Now()
-	args := append([]string{"run", "--rm", "--network", network, "--user", "999:999"}, mounts...)
-	args = append(args, image, "pgbackrest", "--stanza="+stanza, "--link-map=pg_wal=/restore/wal", "--log-level-console=info")
-	args = append(args, req.Target.restoreArgs(req.Set)...)
-	args = append(args, "restore")
-	out, err := x.Exec(ctx, "docker", args...)
-	step("restore: %s", strings.TrimSpace(tail(out, 1500)))
-	if err != nil {
-		return fail(fmt.Errorf("pgbackrest restore failed: %w", err))
+	started := run.Started
+	if at == restoreFiles {
+		args := append([]string{"--network", network, "--user", "999:999"}, mounts...)
+		args = append(args, image, "pgbackrest", "--stanza="+stanza, "--link-map=pg_wal=/restore/wal", "--log-level-console=detail")
+		args = append(args, req.Target.restoreArgs(req.Set)...)
+		out, err := p.runFiles(ctx, p.B.own(pitrSideFiles), resume, append(args, "restore"))
+		step("restore: %s", strings.TrimSpace(tail(out, 1500)))
+		if err != nil {
+			return fail(fmt.Errorf("pgbackrest restore failed: %w", err))
+		}
+		step("restore took %s", time.Since(started).Round(time.Second))
+		p.setStep(run, restoreRecover)
+		resume = false
 	}
-	step("restore took %s", time.Since(started).Round(time.Second))
 
-	// Host network so the instance listens on 127.0.0.1 only; archiving is
-	// off so it never writes to the repository.
-	args = append([]string{"run", "-d", "--name", pitrContainer, "--network", "host", "--user", "999:999", "--restart", "no"}, mounts...)
-	args = append(args, image, pgBin+"/postgres", "-D", "/restore/pgdata",
-		"-c", "hba_file=/restore/pg_hba.conf", "-c", "listen_addresses=127.0.0.1", "-c", "port="+strconv.Itoa(req.Port),
-		"-c", "unix_socket_directories=/restore", "-c", "ssl=off", "-c", "archive_mode=off", "-c", "hot_standby=on",
-		"-c", "shared_buffers=256MB", "-c", "huge_pages=off", "-c", "logging_collector=off", "-c", "cluster_name="+pitrContainer,
-		"-c", "primary_conninfo=", "-c", "primary_slot_name=")
-	if _, err := x.Exec(ctx, "docker", args...); err != nil {
-		return fail(fmt.Errorf("could not start PostgreSQL on the restored data: %w", err))
+	if !resume {
+		// Host network so the instance listens on 127.0.0.1 only; archiving is
+		// off so it never writes to the repository.
+		args := append([]string{"run", "-d", "--name", pitrContainer, "--network", "host", "--user", "999:999", "--restart", "no"}, mounts...)
+		args = append(args, image, pgBin+"/postgres", "-D", "/restore/pgdata",
+			"-c", "hba_file=/restore/pg_hba.conf", "-c", "listen_addresses=127.0.0.1", "-c", "port="+strconv.Itoa(req.Port),
+			"-c", "unix_socket_directories=/restore", "-c", "ssl=off", "-c", "archive_mode=off", "-c", "hot_standby=on",
+			"-c", "shared_buffers=256MB", "-c", "huge_pages=off", "-c", "logging_collector=off", "-c", "log_destination=stderr", "-c", "cluster_name="+pitrContainer,
+			"-c", "primary_conninfo=", "-c", "primary_slot_name=", "-c", "restore_command="+restoreCommand(stanza, req.Target.Repo))
+		if _, err := x.Exec(ctx, "docker", args...); err != nil {
+			return fail(fmt.Errorf("could not start PostgreSQL on the restored data: %w", err))
+		}
 	}
 	psql := func(q string) (string, error) {
 		return x.Exec(ctx, "docker", "exec", pitrContainer, pgBin+"/psql", "-h", "/restore", "-p", strconv.Itoa(req.Port), "-U", "postgres", "-d", "postgres", "-X", "-A", "-t", "-c", q)
@@ -971,7 +1103,7 @@ func (p *PITR) runSide(ctx context.Context, req PITRSideRequest, stanza, image, 
 	if err := waitPromoted(ctx, x, pitrContainer, psql, pitrRecoverLimit); err != nil {
 		return fail(err)
 	}
-	out, err = psql("SELECT count(*) || ' databases, ' || pg_size_pretty(sum(pg_database_size(oid))) FROM pg_database WHERE datallowconn")
+	out, err := psql("SELECT count(*) || ' databases, ' || pg_size_pretty(sum(pg_database_size(oid))) FROM pg_database WHERE datallowconn")
 	if err != nil {
 		return fail(fmt.Errorf("sanity query failed: %w", err))
 	}
@@ -979,6 +1111,40 @@ func (p *PITR) runSide(ctx context.Context, req PITRSideRequest, stanza, image, 
 	step("recovered and promoted after %s: %s", time.Since(started).Round(time.Second), summary)
 	step("connect on the repository host: docker exec -it %s psql -h /restore -p %d -U postgres", pitrContainer, req.Port)
 	return log.String(), summary, nil
+}
+
+// noContainer reports whether docker inspect failed because there is no such
+// container, and not because Docker did not answer.
+func noContainer(err error) bool {
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), "no such")
+}
+
+// errStopped is all that waitPromoted knows; withServerLog tells more.
+var errStopped = errors.New("PostgreSQL stopped during recovery (target not found, or WAL missing)")
+
+// withServerLog replaces the guess in errStopped by what PostgreSQL wrote before
+// it stopped, such as a port that is in use.
+func withServerLog(err error, logs string) error {
+	if !errors.Is(err, errStopped) {
+		return err
+	}
+	var why []string
+	for _, l := range strings.Split(logs, "\n") {
+		if strings.Contains(l, "LOG:  could not ") {
+			_, l, _ = strings.Cut(l, "LOG:  ")
+		} else if _, m, ok := strings.Cut(l, "FATAL:  "); ok {
+			l = m
+		} else {
+			continue
+		}
+		if l = strings.TrimSpace(l); !slices.Contains(why, l) {
+			why = append(why, l)
+		}
+	}
+	if len(why) == 0 {
+		return err
+	}
+	return fmt.Errorf("PostgreSQL stopped during recovery: %s", tail(strings.Join(why[max(0, len(why)-3):], "; "), 600))
 }
 
 // waitPromoted polls until PostgreSQL in container left recovery.
@@ -989,9 +1155,12 @@ var waitPromoted = func(ctx context.Context, x Executor, container string, psql 
 		if err == nil && strings.TrimSpace(out) == "f" {
 			return nil
 		}
-		running, _ := x.Exec(ctx, "docker", "inspect", "-f", "{{.State.Running}}", container)
+		running, err := x.Exec(ctx, "docker", "inspect", "-f", "{{.State.Running}}", container)
 		if strings.TrimSpace(running) == "false" {
-			return errors.New("PostgreSQL stopped during recovery (target not found, or WAL missing)")
+			return errStopped
+		}
+		if noContainer(err) {
+			return fmt.Errorf("the container %s is gone: somebody removed it during the recovery", container)
 		}
 		if time.Now().After(deadline) {
 			return errors.New("recovery did not finish in time")
@@ -1054,7 +1223,11 @@ func (p *PITR) postgresDown(ctx context.Context) error {
 // StopPostgres stops Patroni and PostgreSQL on this node (the pgBackRest
 // TLS server keeps running) and confirms a clean shutdown.
 func (p *PITR) StopPostgres(ctx context.Context) error {
-	if _, err := p.B.X.Exec(ctx, "docker", composeArgs("postgres", "stop", "-t", "300", "postgres")...); err != nil {
+	ctx, cancel := whole(ctx)
+	defer cancel()
+	// The checkpoint at the shutdown is short after this one.
+	_, _ = p.B.X.Exec(ctx, "docker", "exec", "-u", "postgres", "postgres", "psql", "-X", "-c", "CHECKPOINT")
+	if _, err := p.B.X.Exec(ctx, "docker", composeArgs("postgres", "stop", "-t", "1800", "postgres")...); err != nil {
 		return err
 	}
 	return p.postgresStopped(ctx)
@@ -1079,22 +1252,39 @@ func (p *PITR) StartRestore(ctx context.Context, req PITRRestoreRequest) (*PITRR
 	if req.PGMajor < 13 || req.PGMajor > 99 {
 		return nil, fmt.Errorf("invalid PostgreSQL major %d", req.PGMajor)
 	}
-	if err := p.postgresStopped(ctx); err != nil {
+	p.mu.Lock()
+	p.load()
+	again := p.restore != nil && p.restore.Kind == "in-place" && p.restore.Status == PITRFailed
+	step := restoreFiles
+	if p.recoverable(req) {
+		step = restoreRecover
+	}
+	link, _ := os.Readlink(p.B.path(pgDataHost + "/pg_wal"))
+	rootWAL := link == walMountContainer || again && p.restore.RootWAL
+	p.mu.Unlock()
+	if err := p.freeData(ctx); err != nil {
 		return nil, fmt.Errorf("stop PostgreSQL first: %w", err)
 	}
-	run := &PITRRun{Kind: "in-place", Target: req.Target, Set: req.Set, Status: PITRRunning, Started: time.Now().UTC()}
-	if err := p.begin(&p.restore, run); err != nil {
+	run := &PITRRun{Kind: "in-place", Target: req.Target, Set: req.Set, Status: PITRRunning, Step: step, RootWAL: rootWAL, Started: time.Now().UTC()}
+	if err := p.begin(&p.restore, run, func() { p.restoreReq = &req }); err != nil {
 		return nil, err
 	}
 	started := copyRun(run) // before the goroutine can change run
-	go func() {
-		log, err := p.inPlace(context.Background(), req)
-		p.finish(run, PITRDone, log, err)
-	}()
+	p.goInPlace(run, req, false)
 	return started, nil
 }
 
-func (p *PITR) inPlace(ctx context.Context, req PITRRestoreRequest) (string, error) {
+func (p *PITR) goInPlace(run *PITRRun, req PITRRestoreRequest, resume bool) {
+	step := run.Step
+	go func() {
+		defer working("restore in place")()
+		log, err := p.inPlace(context.Background(), run, req, step, resume)
+		p.finish(run, PITRDone, log, err)
+	}()
+}
+
+// inPlace starts at the step at; with resume its container is there already.
+func (p *PITR) inPlace(ctx context.Context, run *PITRRun, req PITRRestoreRequest, at string, resume bool) (string, error) {
 	var log strings.Builder
 	step := func(format string, a ...any) { fmt.Fprintf(&log, format+"\n", a...) }
 	x := p.B.X
@@ -1110,50 +1300,63 @@ func (p *PITR) inPlace(ctx context.Context, req PITRRestoreRequest) (string, err
 		"-v", "/app/pgbackrest/logs:/var/log/pgbackrest",
 		"-e", "PGBACKREST_CONFIG=/etc/pgbackrest/pgbackrest.conf",
 	}
-	started := time.Now()
-	oldLink, _ := os.Readlink(p.B.path(pgDataHost + "/pg_wal"))
-	args := append([]string{"run", "--rm", "--network", "host", "--user", "999:999"}, mounts...)
-	// The link is not restored by itself: pg_wal would become a directory on the data disk.
-	args = append(args, req.Image, "pgbackrest", "--stanza="+req.Stanza, "--delta", "--link-map=pg_wal="+walTarget(p.B.Root, req.PGMajor), "--log-level-console=info")
-	args = append(args, req.Target.restoreArgs(req.Set)...)
-	args = append(args, "restore")
-	out, err := x.Exec(ctx, "docker", args...)
-	step("restore: %s", strings.TrimSpace(tail(out, 1500)))
-	if err != nil {
-		return log.String(), fmt.Errorf("pgbackrest restore failed: %w", err)
-	}
-	step("restore took %s", time.Since(started).Round(time.Second))
-	if oldLink == walMountContainer {
-		step("removed %d WAL files of the old data", removeRootWAL(p.B.Root))
+	started := run.Started
+	if at == restoreFiles {
+		args := append([]string{"--network", "host", "--user", "999:999"}, mounts...)
+		// The link is not restored by itself: pg_wal would become a directory on the data disk.
+		args = append(args, req.Image, "pgbackrest", "--stanza="+req.Stanza, "--delta", "--link-map=pg_wal="+walTarget(p.B.Root, req.PGMajor), "--log-level-console=detail")
+		args = append(args, req.Target.restoreArgs(req.Set)...)
+		out, err := p.runFiles(ctx, pitrInPlaceFiles, resume, append(args, "restore"))
+		step("restore: %s", strings.TrimSpace(tail(out, 1500)))
+		if err != nil {
+			return log.String(), fmt.Errorf("pgbackrest restore failed: %w", err)
+		}
+		step("restore took %s", time.Since(started).Round(time.Second))
+		if run.RootWAL {
+			step("removed %d WAL files of the old data", removeRootWAL(p.B.Root))
+		}
+		p.setStep(run, restoreRecover)
+		at, resume = restoreRecover, false
+	} else if !resume {
+		step("the backup is copied already; the replay goes on from where it stopped")
 	}
 
-	_, _ = x.Exec(context.Background(), "docker", "rm", "-f", pitrRecoverName)
-	// Socket only; archiving stays as configured so the new timeline's
-	// history file and first segments reach the repository.
-	args = append([]string{"run", "-d", "--name", pitrRecoverName, "--network", "host", "--user", "999:999", "--restart", "no"}, mounts...)
-	args = append(args, req.Image, pgBin+"/postgres", "-D", "/var/lib/postgresql/data/pgdata",
-		"-c", "listen_addresses=", "-c", "unix_socket_directories=/tmp", "-c", "hot_standby=off",
-		"-c", "cluster_name="+pitrRecoverName, "-c", "primary_conninfo=", "-c", "primary_slot_name=")
-	if _, err := x.Exec(ctx, "docker", args...); err != nil {
-		return log.String(), fmt.Errorf("could not start PostgreSQL for recovery: %w", err)
-	}
-	defer func() { _, _ = x.Exec(context.Background(), "docker", "rm", "-f", pitrRecoverName) }()
 	psql := func(q string) (string, error) {
 		return x.Exec(ctx, "docker", "exec", pitrRecoverName, pgBin+"/psql", "-h", "/tmp", "-U", "postgres", "-d", "postgres", "-X", "-A", "-t", "-c", q)
 	}
-	if err := waitPromoted(ctx, x, pitrRecoverName, psql, pitrRecoverLimit); err != nil {
-		logs, _ := x.Exec(context.Background(), "docker", "logs", "--tail", "40", pitrRecoverName)
-		step("postgres log:\n%s", logs)
-		return log.String(), err
+	if at == restoreRecover {
+		if !resume {
+			_, _ = x.Exec(context.Background(), "docker", "rm", "-f", pitrRecoverName)
+			// Socket only; archiving stays as configured so the new timeline's
+			// history file and first segments reach the repository.
+			args := append([]string{"run", "-d", "--name", pitrRecoverName, "--network", "host", "--user", "999:999", "--restart", "no"}, mounts...)
+			args = append(args, req.Image, pgBin+"/postgres", "-D", "/var/lib/postgresql/data/pgdata",
+				"-c", "listen_addresses=", "-c", "unix_socket_directories=/tmp", "-c", "hot_standby=off",
+				"-c", "logging_collector=off", "-c", "log_destination=stderr",
+				"-c", "cluster_name="+pitrRecoverName, "-c", "primary_conninfo=", "-c", "primary_slot_name=",
+				"-c", "restore_command="+restoreCommand(req.Stanza, req.Target.Repo))
+			if _, err := x.Exec(ctx, "docker", args...); err != nil {
+				return log.String(), fmt.Errorf("could not start PostgreSQL for recovery: %w", err)
+			}
+		}
+		if err := waitPromoted(ctx, x, pitrRecoverName, psql, pitrRecoverLimit); err != nil {
+			logs, _ := x.Exec(context.Background(), "sh", "-c", containerLog, "sh", pitrRecoverName, "400")
+			step("postgres log:\n%s", logs)
+			_, _ = x.Exec(context.Background(), "docker", "stop", "-t", "600", pitrRecoverName)
+			_, _ = x.Exec(context.Background(), "docker", "rm", "-f", pitrRecoverName)
+			return log.String(), withServerLog(err, logs)
+		}
+		tl, _ := psql("SELECT timeline_id FROM pg_control_checkpoint()")
+		_, _ = psql("CHECKPOINT")
+		step("recovered and promoted after %s, timeline %s", time.Since(started).Round(time.Second), strings.TrimSpace(tl))
+		p.setStep(run, restoreStop)
 	}
-	tl, _ := psql("SELECT timeline_id FROM pg_control_checkpoint()")
-	_, _ = psql("CHECKPOINT")
-	step("recovered and promoted after %s, timeline %s", time.Since(started).Round(time.Second), strings.TrimSpace(tl))
-	// A clean shutdown (smart, then fast after 5 minutes) leaves no
-	// postmaster.pid, which Patroni needs to start it as the leader.
-	if _, err := x.Exec(ctx, "docker", "stop", "-t", "300", pitrRecoverName); err != nil {
+	// A clean shutdown leaves no postmaster.pid, which Patroni needs to start
+	// it as the leader.
+	if _, err := x.Exec(ctx, "docker", "stop", "-t", "1800", pitrRecoverName); err != nil && !strings.Contains(err.Error(), "No such container") {
 		return log.String(), fmt.Errorf("could not stop the recovery instance: %w", err)
 	}
+	_, _ = x.Exec(context.Background(), "docker", "rm", "-f", pitrRecoverName)
 	if _, err := os.Stat(p.B.path(filepath.Join(pgDataHost, "postmaster.pid"))); err == nil {
 		return log.String(), errors.New("the recovery instance did not shut down cleanly")
 	}

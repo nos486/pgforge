@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
 	"flag"
 	"log/slog"
 	"net/http"
@@ -32,7 +31,7 @@ func (f *registryGatewayFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.hostname, "registry-hostname", "registry.pgforge.local", "name the nodes reach the registry by")
 }
 
-func (f *registryGatewayFlags) server(dataDir, backend string, srv *controller.Server, log *slog.Logger) (*http.Server, error) {
+func (f *registryGatewayFlags) server(ctx context.Context, dataDir, backend string, srv *controller.Server, log *slog.Logger) (*http.Server, error) {
 	if f.listen == "" || backend == "" {
 		return nil, nil
 	}
@@ -40,18 +39,18 @@ func (f *registryGatewayFlags) server(dataDir, backend string, srv *controller.S
 	if err != nil {
 		return nil, err
 	}
-	cert, key := f.cert, f.key
-	if cert == "" || key == "" {
-		host, _ := os.Hostname()
-		if cert, key, err = issuedCert(dataDir, "registry-gateway", ca.Request{CommonName: f.hostname,
-			DNSNames: []string{f.hostname, host, "localhost"}, IPs: []string{"127.0.0.1"}, Usage: ca.Server}); err != nil {
-			return nil, err
+	oc := &ownCert{log: log, name: "registry gateway", files: func() (string, string, error) {
+		if f.cert != "" && f.key != "" {
+			return f.cert, f.key, nil
 		}
-	}
-	pair, err := tls.LoadX509KeyPair(cert, key)
-	if err != nil {
+		host, _ := os.Hostname()
+		return issuedCert(dataDir, "registry-gateway", ca.Request{CommonName: f.hostname,
+			DNSNames: []string{f.hostname, host, "localhost"}, IPs: []string{"127.0.0.1"}, Usage: ca.Server})
+	}}
+	if err := oc.renew(); err != nil {
 		return nil, err
 	}
+	go oc.keep(ctx)
 	gw := &registry.Gateway{
 		Backend:   u,
 		Transport: &http.Transport{ResponseHeaderTimeout: 5 * time.Minute, MaxIdleConnsPerHost: 16},
@@ -65,5 +64,5 @@ func (f *registryGatewayFlags) server(dataDir, backend string, srv *controller.S
 		},
 	}
 	return &http.Server{Addr: f.listen, Handler: gw, ReadHeaderTimeout: 10 * time.Second,
-		TLSConfig: &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}}, nil
+		TLSConfig: oc.tls()}, nil
 }

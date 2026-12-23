@@ -4,6 +4,7 @@
 // timescale.js (tsTable, tsRow, when) and mgButton of migrate.js.
 
 let lb = null;         // answer of GET .../logical
+let lbDBs = {};
 let lbTables = [];     // tables of the chosen database
 let lbTimer = null;
 let lbWasRunning = false;
@@ -65,6 +66,7 @@ async function lbDatabases() {
   try {
     const c = await api("GET", base("/logical/catalog"));
     sel.replaceChildren(...c.databases.map((d) => { const o = el("option", d.name + " (" + bytes(d.bytes) + ")"); o.value = d.name; return o; }));
+    lbDBs = Object.fromEntries(c.databases.map((d) => [d.name, d.bytes]));
     const big = c.databases.filter((d) => d.name !== "postgres").sort((a, b) => b.bytes - a.bytes)[0];
     if (big) sel.value = big.name;
     await lbLoadTables();
@@ -77,6 +79,7 @@ async function lbDatabases() {
 async function lbLoadTables() {
   const db = $("lbDB").value, box = $("lbTables");
   lbTables = [];
+  lbLarge($("lbLevel").value === "database" ? lbDBs[db] : 0);
   if ($("lbLevel").value !== "table" || !db) return;
   box.replaceChildren(el("p", "Reading the tables...", "muted"));
   try {
@@ -104,6 +107,15 @@ function lbFilter() {
     if (i.checked) { n++; size += lbTables.find((t) => t.schema + "." + t.name === i.value).bytes; }
   }
   $("lbPicked").textContent = n ? n + " selected, " + bytes(size) : "none selected";
+  lbLarge(size);
+}
+
+// Such a backup is not wrong, but it should not be a surprise either.
+function lbLarge(size) {
+  const big = size >= 200 * 2 ** 30;
+  $("lbBig").hidden = !big;
+  $("lbBig").textContent = big ? "This is " + bytes(size) + ". Every run reads all of it, which can take hours, and until it ends the primary cannot clean up dead rows and these tables cannot be altered. " +
+    "The backup of the whole server covers large tables better: it reads only what changed. Read the side copy (More options) or choose a quiet time." : "";
 }
 
 function lbPicked() { return [...$("lbTables").querySelectorAll("input:checked")].map((i) => i.value); }
@@ -201,6 +213,7 @@ function lbRuns() {
     box.append(el("b", { backup: "Backing up ", test: "Testing the backup of ", restore: "Restoring " }[r.kind] + (r.level === "table" ? "tables of " : "") + r.database),
       el("span", " on " + s.server + ", " + (r.step || "starting") + (pct >= 0 ? ", " + bytes(r.done) + " of " + bytes(r.total) + " (" + pct + "%)" : "") + ". Started " + when(r.started) + ". ", "muted"),
       lbNeed(actionButton("Cancel", () => lbCancel(s.server)), "ops"));
+    if (r.waiting) box.appendChild(el("p", "Paused so that WAL does not pile up: " + r.waiting + ". It goes on by itself.", "muted"));
     if (pct >= 0) { const p = el("progress"); p.max = 100; p.value = pct; box.appendChild(p); }
     out.push(box);
   }
@@ -328,9 +341,13 @@ function lbOpenRestore(s, b) {
   g.append(nameLabel, name);
   const over = el("input"); over.type = "checkbox";
   const overBox = el("label");
-  overBox.append(over, " Also replace tables that views or foreign keys use. Their current rows are not kept.");
+  overBox.append(over, " Also replace tables that views or foreign keys use. Their current rows are not kept, and nobody can read or change these tables while their rows are replaced.");
   const overLabel = el("span");
   g.append(overLabel, overBox);
+  const slow = el("input"); slow.type = "checkbox";
+  const slowBox = el("label");
+  slowBox.append(slow, " Go on even if applications have to wait. Needed only when the link to the synchronous replica is slow: the job measures it first, and stops with the expected wait before anything is restored.");
+  g.append(el("span"), slowBox);
   const confirm = el("input"); confirm.placeholder = cluster.name; confirm.autocomplete = "off";
   const confirmLabel = el("label", "Type the cluster name to confirm");
   g.append(confirmLabel, confirm);
@@ -358,6 +375,7 @@ function lbOpenRestore(s, b) {
         if (t.length < picks.length) body.tables = t;
       }
       if (mode.value === "replace") { body.confirm = confirm.value.trim(); if (table && over.checked) body.overwrite = true; }
+      if (slow.checked) body.slow_ok = true;
       const r = await api("POST", base("/logical/" + encodeURIComponent(s.server) + "/" + b.id + "/restore"), body, { "X-PGForge-Reason": reason() });
       followJob(r.job);
       box.replaceChildren();
@@ -380,7 +398,7 @@ $("lbTables").addEventListener("change", lbFilter);
 $("lbStart").addEventListener("click", lbStart);
 $("lbSaveSchedule").addEventListener("click", lbSaveSchedule);
 $("lbApply").addEventListener("click", async () => {
-  await run("POST", base("/apply"), "Roll version " + cluster.version + " out to every node?");
+  await applyVersion(cluster.version);
   $("lbApply").hidden = true;
 });
 lbForm();

@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"crypto/x509"
+	"fmt"
 	"io"
 	"log/slog"
 	"math/big"
@@ -131,6 +132,26 @@ func TestAutomaticRenewalAndRescue(t *testing.T) {
 	if ar["last"].(map[string]any)["state"] != "renewed" || ar["rescue_needed"] != false {
 		t.Fatalf("%v", ar)
 	}
+
+	// Two weeks before the expiry the window is not waited for, and not needed.
+	clock = now.Add(-2 * day)
+	reset("pg-node2", now.Add(-711*day), now.Add(17*day))
+	if r := s.RenewCerts(ctx, "main"); r.State != "waiting" {
+		t.Fatalf("%+v", r)
+	}
+	reset("pg-node2", now.Add(-720*day), now.Add(10*day))
+	down = "pg-node3"
+	if r := s.RenewCerts(ctx, "main"); r.State != "postponed" {
+		t.Fatalf("%+v", r)
+	}
+	down = ""
+	if r = s.RenewCerts(ctx, "main"); r.State != "started" {
+		t.Fatalf("%+v", r)
+	}
+	if j := waitJob(t, ts.URL, r.Job); j["error"] != nil || !strings.Contains(fmt.Sprint(j["reason"]), "outside a maintenance window") {
+		t.Fatalf("job %v", j)
+	}
+	clock = now
 
 	// Rescue only when something expired.
 	resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/certs/rescue", nil, map[string]string{"X-PGForge-Reason": "x"})

@@ -252,7 +252,7 @@ func rescueTLS(cert tls.Certificate, pool *x509.CertPool, minVersion uint16, hos
 // rescueTransport dials TLS itself so the verification knows the host it
 // connected to (no SNI is sent for an IP address).
 func rescueTransport(cert tls.Certificate, pool *x509.CertPool, minVersion uint16) *http.Transport {
-	return &http.Transport{DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return &http.Transport{IdleConnTimeout: 30 * time.Second, DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 		host, _, err := net.SplitHostPort(addr)
 		if err != nil {
 			return nil, err

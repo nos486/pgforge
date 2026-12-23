@@ -190,7 +190,7 @@ func DiffVersions(prev, cur *spec.Cluster) ([]FileChange, map[string]any, error)
 		live, _ := json.Marshal(render.DCSSettings(prev))
 		var lm map[string]any
 		_ = json.Unmarshal(live, &lm)
-		dcs, _ = orchestrator.DCSPatch(lm, render.DCSSettings(cur))
+		dcs, _ = orchestrator.ClusterPatch(cur, lm)
 	}
 	return out, dcs, nil
 }
@@ -211,7 +211,13 @@ func (s *Server) versionDiff(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if v := r.URL.Query().Get("from"); v != "" {
+	if v := r.URL.Query().Get("from"); v == "applied" {
+		// From what the servers run now: everything the next Apply changes.
+		if from, err = s.appliedVersion(r.Context(), name); err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+	} else if v != "" {
 		if from, err = strconv.Atoi(v); err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return

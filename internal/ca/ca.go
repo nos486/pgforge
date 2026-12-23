@@ -116,7 +116,46 @@ func Load(dir string) (*CA, error) {
 	return &CA{Cert: cert, Key: key, PEM: crtPEM}, nil
 }
 
-// Save writes ca.crt (0644) and ca.key (0600) into dir.
+// LoadOrCreate loads the CA in dir and creates one only where there is none. One
+// that cannot be read is never replaced: every server trusts it alone.
+func LoadOrCreate(dir, commonName string) (c *CA, created bool, err error) {
+	c, err = Load(dir)
+	if err == nil {
+		return c, false, nil
+	}
+	for _, f := range []string{"ca.crt", "ca.key"} {
+		if _, serr := os.Lstat(filepath.Join(dir, f)); !errors.Is(serr, os.ErrNotExist) {
+			return nil, false, fmt.Errorf("the CA in %s cannot be read: %w. A new one is not created, because the servers trust only this one: take the directory from a backup of the controller. Only if this controller never finished its first start, move the directory away and start again", dir, err)
+		}
+	}
+	if c, err = New(commonName); err != nil {
+		return nil, false, err
+	}
+	return c, true, c.saveNew(dir)
+}
+
+// saveNew makes dir appear with both files in it: a first start that is cut
+// between them would leave a CA that cannot be read and is not replaced.
+func (c *CA) saveNew(dir string) error {
+	tmp := filepath.Clean(dir) + ".new"
+	if err := os.RemoveAll(tmp); err != nil { // of a start that was cut
+		return err
+	}
+	if err := c.Save(tmp); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, dir); err == nil {
+		return nil
+	}
+	// dir holds other files, or is a mount of its own.
+	if err := os.RemoveAll(tmp); err != nil {
+		return err
+	}
+	return c.Save(dir)
+}
+
+// Save writes ca.crt (0644) and ca.key (0600) into dir, each complete or not at
+// all.
 func (c *CA) Save(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -129,10 +168,32 @@ func (c *CA) Save(dir string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "ca.crt"), c.PEM, 0o644); err != nil {
+	if err := writeWhole(filepath.Join(dir, "ca.crt"), c.PEM, 0o644); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "ca.key"), pemBlock("EC PRIVATE KEY", der), 0o600)
+	return writeWhole(filepath.Join(dir, "ca.key"), pemBlock("EC PRIVATE KEY", der), 0o600)
+}
+
+func writeWhole(p string, b []byte, mode os.FileMode) error {
+	tmp := p + ".new"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, p)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+	}
+	return err
 }
 
 // Request describes a leaf certificate.

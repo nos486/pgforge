@@ -14,12 +14,14 @@ PostgreSQL stops when the disk is full.
 
 ## Diagnose
 
-1. Panel, WAL section: what keeps the WAL.
+1. Panel **Activity and locks**, section WAL and disk: what keeps the WAL.
 
 ## Fix
 
 1. Fix the cause at once, or extend the filesystem.
-2. If PostgreSQL has already stopped, delete `/app/postgres/data/wal/.ballast` (the emergency file), start it and then fix the cause.
+2. If PostgreSQL has already stopped, press **Free the WAL reserve** under **Activity → Disk guard**
+   (or delete `/app/postgres/data/wal/.ballast` on the server). PostgreSQL then has room to start;
+   fix the cause at once.
 3. Never delete WAL files by hand.
 
 ## Prevent

@@ -15,7 +15,7 @@ Every new connection and every small query of the applications is slow too.
 ## Diagnose
 
 1. Look for PgbouncerClientsWaiting, NodeCpuHigh, NodeIoLatency and PgReplicationLagBytes.
-2. Panel, Activity: many active sessions or locks.
+2. Panel **Activity and locks**: many active sessions or locks.
 
 ## Fix
 

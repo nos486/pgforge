@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -167,7 +168,7 @@ func TestHold(t *testing.T) {
 	}
 	var b strings.Builder
 	done := make(chan error, 1)
-	go func() { _, err := (&heldWriter{context.Background(), &e.hold, &b}).Write([]byte("x")); done <- err }()
+	go func() { _, err := (&heldWriter{context.Background(), e, &b}).Write([]byte("x")); done <- err }()
 	select {
 	case <-done:
 		t.Fatal("written during a hold")
@@ -176,5 +177,61 @@ func TestHold(t *testing.T) {
 	stop()
 	if err := <-done; err != nil || b.String() != "x" || e.Status().Waiting != "" {
 		t.Fatalf("%v %q", err, b.String())
+	}
+}
+
+// Before a chunk is compressed the synchronous replica catches up, with the
+// other workers held; chunks go one at a time, and a switch does not wait.
+func TestCompressTurn(t *testing.T) {
+	var lag atomic.Int64
+	e := &Engine{Pause: func(context.Context) string { return "" }, SyncLag: func(context.Context) (int64, bool) { return lag.Load(), true }}
+	e.Init()
+	ctx := context.Background()
+	lag.Store(10 << 20)
+	if done, err := e.compressTurn(ctx); err != nil { // nothing watches: the switch
+		t.Fatal(err)
+	} else {
+		done()
+	}
+	stop := e.watchPause(ctx)
+	defer stop()
+	if w := e.Status().Waiting; w != "" {
+		t.Fatalf("held without a chunk: %s", w)
+	}
+	turn := make(chan func(), 2)
+	for range 2 {
+		go func() {
+			done, err := e.compressTurn(ctx)
+			if err != nil {
+				t.Error(err)
+			}
+			turn <- done
+		}()
+	}
+	for i := 0; !strings.Contains(e.Status().Waiting, "10 MB behind; the next chunk"); i++ {
+		if i > 300 {
+			t.Fatalf("waiting: %q", e.Status().Waiting)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	short, cancel := context.WithTimeout(ctx, 10*time.Millisecond)
+	defer cancel()
+	if e.hold.wait(short) == nil || len(turn) > 0 {
+		t.Fatal("a copy or a chunk goes on while the replica is behind")
+	}
+	lag.Store(1 << 20)
+	done := <-turn
+	select {
+	case <-turn:
+		t.Fatal("two chunks at once")
+	case <-time.After(300 * time.Millisecond):
+	}
+	done()
+	(<-turn)()
+	for i := 0; e.Status().Waiting != ""; i++ {
+		if i > 300 {
+			t.Fatal("still held")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

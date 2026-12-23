@@ -6,6 +6,8 @@
 - [Bring back a lost controller](controller-recovery.md)
 - [A standby controller](controller-standby.md)
 - [Users and access](access.md)
+- [Remove a cluster](remove-cluster.md)
+- [Major upgrade of PostgreSQL](major-upgrade.md)
 - [SELinux and firewalld](selinux-firewalld.md)
 
 **Databases**
@@ -19,6 +21,7 @@
 **Protection**
 
 - [Second backup location](backup-repo2.md)
+- [The backup server is lost](backup-server-lost.md)
 - [Backups of tables and databases](backup-tables-databases.md)
 - [Backups of several clusters on one server](backup-several-clusters.md)
 - [Second site and DR drills](dr-site.md)
@@ -28,6 +31,7 @@
 **Monitoring and integration**
 
 - [Monitoring, alerts and logs](monitoring.md)
+- [Which failure raises which alert](alert-coverage.md)
 - [Runbooks, one per alert](runbooks/README.md)
 - [API and command line](api.md)
 - [GitOps with cluster.yaml](gitops.md)

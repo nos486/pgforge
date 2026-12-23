@@ -2,7 +2,7 @@
 
 > A replica is more than 30 seconds behind the primary.
 
-**Severity:** warning · **Fires when:** `pg_replication_lag_seconds > 30` for 5m · **Plan:** §11.1
+**Severity:** warning · **Fires when:** `pg_replication_lag_seconds > 30` for 5m; not for a replica behind a weak network, see [WeakReplicaBehind](WeakReplicaBehind.md) · **Plan:** §11.1
 
 ## What it means
 
@@ -23,7 +23,7 @@ different cause:
 
 ## Diagnose
 
-1. Panel **Status**: lag per member; compare with recent jobs (TimescaleDB compression, bulk loads,
+1. Panel **Overview**: lag per member; compare with recent jobs (TimescaleDB compression, bulk loads,
    index builds) and backups.
 2. On the primary:
    ```sh

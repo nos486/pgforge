@@ -262,7 +262,11 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	s.auditExportMetrics(w, r)
 	s.registryMetrics(w, r)
 	s.haMetrics(w)
+	s.controllerBackupMetrics(w)
 	s.gitopsMetrics(w)
+	s.migrationMetrics(r.Context(), w)
+	s.supersededMetrics(r.Context(), w)
+	s.siteChangeMetrics(r.Context(), w)
 }
 
 // jobMetrics tells the alert rules which clusters have a job running (its
@@ -278,6 +282,16 @@ func (s *Server) jobMetrics(ctx context.Context, w io.Writer) {
 		_, running := s.jobs.active[c.Name]
 		s.jobs.mu.Unlock()
 		fmt.Fprintf(w, "pgforge_job_running{cluster=%q} %d\n", c.Name, b2i(running))
+	}
+	fmt.Fprint(w, "# HELP pgforge_config_left_behind_since_timestamp_seconds Since when a server has not had the applied version, 0 when all have it.\n# TYPE pgforge_config_left_behind_since_timestamp_seconds gauge\n")
+	for _, c := range names {
+		var since int64
+		if l, err := s.late(ctx, c.Name); err != nil {
+			continue
+		} else if l != nil {
+			since = l.Since.Unix()
+		}
+		fmt.Fprintf(w, "pgforge_config_left_behind_since_timestamp_seconds{cluster=%q} %d\n", c.Name, since)
 	}
 	ok, err := s.Store.LastApplyOK(ctx)
 	if err != nil {

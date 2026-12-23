@@ -108,3 +108,19 @@ func TestMTLSOnlyController(t *testing.T) {
 		t.Fatalf("non-controller client accepted: %v", err)
 	}
 }
+
+// The controller asks for the hash of a directory to learn that it is there:
+// agents of every version answer with this text (controller/strangers.go).
+func TestHashOfADirectory(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "app/etcd/data/member"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f := &Files{Root: root, Allowed: "/app/"}
+	if _, err := f.Hashes([]string{"/app/etcd/data/member"}); err == nil || !strings.Contains(err.Error(), "is a directory") {
+		t.Fatal(err)
+	}
+	if h, err := f.Hashes([]string{"/app/etcd/data/other"}); err != nil || h["/app/etcd/data/other"] != "" {
+		t.Fatal(h, err)
+	}
+}

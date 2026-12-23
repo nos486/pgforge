@@ -119,12 +119,14 @@ func (s *Server) listDrills(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	// The running one first: a drill that ends in between is stored by then, and
+	// would otherwise look interrupted.
+	run, live, running := s.drills.get(name)
 	rows, err := s.Store.Drills(r.Context(), name, 50)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	run, live, running := s.drills.get(name)
 	type summary struct {
 		ID         string    `json:"id"`
 		Scenario   string    `json:"scenario"`
@@ -246,6 +248,9 @@ func (s *Server) startDrill(w http.ResponseWriter, r *http.Request) {
 				emit(orchestrator.Event{Time: e.Time, Stage: "drill " + e.Stage, Node: e.Node, Status: st, Detail: e.Detail})
 			},
 			OnUpdate: func(rp chaos.Report) {
+				if rp.Status != chaos.StatusRunning {
+					return // shown once it is stored, as a list and a new drill see it
+				}
 				s.drills.mu.Lock()
 				run.report = rp
 				s.drills.mu.Unlock()

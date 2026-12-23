@@ -131,7 +131,7 @@ func (e *Executor) dcsDrift(ctx context.Context, want map[string]string) (out no
 		out.errs = []string{"DCS: " + err.Error()}
 		return out
 	}
-	patch, revert := orchestrator.DCSPatch(cfg, render.DCSSettings(e.Cluster))
+	patch, revert := orchestrator.ClusterPatch(e.Cluster, cfg)
 	for _, k := range sortedKeys(patch) {
 		if k == "postgresql" {
 			pp, rp := patch[k].(map[string]any), revert[k].(map[string]any)
@@ -167,7 +167,9 @@ func (e *Executor) nodeDrift(ctx context.Context, name string, want map[string]s
 		return out
 	}
 	sv, _ := e.server(name)
-	if sv.Has(spec.RoleDB) {
+	if name == e.Kept {
+		files = orchestrator.WithoutPostgres(files)
+	} else if sv.Has(spec.RoleDB) {
 		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		got, err := n.PGSettings(cctx, nil)
 		cancel()
@@ -302,8 +304,13 @@ func (e *Executor) RevertDrift(ctx context.Context, items []DriftItem) error {
 					settings["postgresql"] = pg
 				}
 				pg[sk] = want["postgresql"].(map[string]any)[sk]
-			} else {
-				settings[it.Key] = want[it.Key]
+			} else if w, ok := want[it.Key]; ok {
+				settings[it.Key] = w
+			} else { // something to take away, and only that
+				var w any
+				if err := json.Unmarshal([]byte(it.Desired), &w); err == nil {
+					settings[it.Key] = w
+				}
 			}
 		case DriftAutoConf:
 			autoNodes[it.Node] = true
@@ -379,9 +386,13 @@ func (e *Executor) rewriteFiles(ctx context.Context, name string, paths map[stri
 	}
 	var mine []render.File
 	for _, f := range files {
-		if paths[f.Path] {
-			mine = append(mine, f)
+		if !paths[f.Path] {
+			continue
 		}
+		if name == e.Kept && orchestrator.PostgresFile(f.Path) {
+			return fmt.Errorf("PostgreSQL waits there on the previous major: finalize the upgrade, or roll it back, first")
+		}
+		mine = append(mine, f)
 	}
 	req := agent.ApplyRequest{Secrets: map[string]string{}}
 	for _, f := range render.WithCloneScript(mine, files) {

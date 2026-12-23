@@ -50,6 +50,8 @@ func init() {
 					return unknown("the firing alerts (%s).", e.Alerts.Err())
 				case a.Critical > 0:
 					return fail("%s firing.", plural(a.Critical, "critical alert is", "critical alerts are"))
+				case a.Controller > 0:
+					return fail("%s firing about the controller, which watches this cluster.", plural(a.Controller, "critical alert is", "critical alerts are"))
 				case a.Broken > 0:
 					return unknown("every alert, because %s not running.", plural(a.Broken, "alert rule is", "alert rules are"))
 				case a.Firing > 0:

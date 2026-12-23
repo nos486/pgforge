@@ -26,7 +26,7 @@ a repository it must be rebuilt. See [weak-network.md](../weak-network.md).
 
 ## Diagnose
 
-1. Panel **DR site** on the primary site's cluster: slot state, retained bytes, and on the DR
+1. Panel **Failover and DR**, tab DR site, on the primary site's cluster: slot state, retained bytes, and on the DR
    site's cluster the standby_leader's state and lag.
 2. On the primary:
    ```sh
@@ -51,7 +51,8 @@ a repository it must be rebuilt. See [weak-network.md](../weak-network.md).
 1. Restore the link or start the DR site; the slot drains once the standby_leader streams again.
 2. If the DR site is intentionally down for longer than the budget allows, accept that the slot
    will be invalidated: the DR site then needs the archive (or a rebuild) when it comes back.
-3. If the slot is already `lost` and the DR site has no archive source, rebuild the DR site:
+3. If the slot is already `lost` and the DR site reads the archive, PGForge makes the slot new within
+   a minute or two, and the DR site streams again when the archive brought it far enough. If the DR site has no archive source, rebuild the DR site:
    on its cluster use **DR site → Rebuild from the primary** (or reinitialize the standby_leader).
 4. Do **not** drop `dr_site` by hand: Patroni recreates permanent slots, and a missing slot
    lets the primary recycle WAL the DR site still needs.

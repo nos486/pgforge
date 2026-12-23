@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -156,7 +157,7 @@ func (e *Executor) writePools(ctx context.Context, c *spec.Cluster, phase poolPh
 			}
 		}
 		s, ok := c.Server(pc.Server)
-		if !ok {
+		if !ok || e.away(pc.Server) {
 			continue
 		}
 		if e.poolsDone == nil {
@@ -190,14 +191,25 @@ func kernelFor(c *spec.Cluster, s spec.Server) (standards.Kernel, map[string]str
 	return standards.ComputeKernel(c, standards.Host{Server: s}, p), p, nil
 }
 
+// ReserveHostMemory is for work that starts PostgreSQL with the stored
+// settings in another way than a rolling restart: a value that still waits for
+// its restart takes effect there too. Without names it is for every server.
+func (e *Executor) ReserveHostMemory(ctx context.Context, names ...string) error {
+	return e.reserveHostMemory(ctx, false, names...)
+}
+
 // reserveHostMemory makes sure the host reserves the huge pages the desired
 // shared_buffers needs. With huge_pages=on PostgreSQL would not start
 // without them, so a failure stops the work; with "try" it only warns.
 // changedOnly looks at the servers whose reservation this plan raises;
 // otherwise every server is compared with what its kernel reports (a rolling
 // restart may bring in values that were stored another way).
-func (e *Executor) reserveHostMemory(ctx context.Context, changedOnly bool) error {
+func (e *Executor) reserveHostMemory(ctx context.Context, changedOnly bool, names ...string) error {
+	var bad []error
 	for _, s := range e.Cluster.With(spec.RoleDB) {
+		if len(names) > 0 && !slices.Contains(names, s.Name) {
+			continue
+		}
 		want, params, err := kernelFor(e.Cluster, s)
 		if err != nil {
 			return err
@@ -214,6 +226,12 @@ func (e *Executor) reserveHostMemory(ctx context.Context, changedOnly bool) erro
 			if before, _, err := kernelFor(e.Previous, o); err != nil || want.NrHugepages <= before.NrHugepages {
 				continue
 			}
+			if e.away(s.Name) && params["huge_pages"] == "on" {
+				return fmt.Errorf("%s does not answer. It has to reserve memory for shared_buffers %s first, or its PostgreSQL does not start with the new values: wait until the server is back, or set huge_pages to try on it", s.Name, params["shared_buffers"])
+			}
+		}
+		if e.away(s.Name) {
+			continue
 		}
 		f, err := e.Nodes[s.Name].Facts(ctx)
 		if err == nil && f.HugePagesTotal >= want.NrHugepages {
@@ -240,10 +258,14 @@ func (e *Executor) reserveHostMemory(ctx context.Context, changedOnly bool) erro
 			e.emit("host-memory", s.Name, orchestrator.Skipped, detail)
 		default:
 			e.emit("host-memory", s.Name, orchestrator.Failed, detail)
-			return errors.New("huge pages on " + s.Name + ": " + detail + ". Free memory or reboot the server and try again, or set huge_pages to try on it")
+			err := errors.New("huge pages on " + s.Name + ": " + detail + ". Free memory or reboot the server and try again, or set huge_pages to try on it")
+			if changedOnly {
+				return err
+			}
+			bad = append(bad, err) // the others may have to start all the same
 		}
 	}
-	return nil
+	return errors.Join(bad...)
 }
 
 func hostMemory(k standards.Kernel) agent.HostMemoryRequest {

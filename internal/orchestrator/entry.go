@@ -18,7 +18,7 @@ func (r *Rollout) entry(ctx context.Context, changed map[string]map[string]bool)
 	if !r.Cluster.Entry.Enabled {
 		return nil
 	}
-	for _, s := range r.Cluster.With(spec.RoleLB) {
+	for _, s := range r.here(r.Cluster.With(spec.RoleLB)) {
 		fail := func(err error) error {
 			r.emit("shared-address", s.Name, Failed, err.Error())
 			return fmt.Errorf("shared address on %s: %w", s.Name, err)
@@ -64,7 +64,7 @@ func (r *Rollout) entryOff(ctx context.Context) error {
 	if r.Cluster.Entry.Enabled || r.Secrets[spec.EntrySecret(r.Cluster.Name)] == "" {
 		return nil
 	}
-	return r.forEach(ctx, "shared-address", r.Cluster.With(spec.RoleLB), func(ctx context.Context, s spec.Server) (string, error) {
+	return r.forEach(ctx, "shared-address", r.here(r.Cluster.With(spec.RoleLB)), func(ctx context.Context, s spec.Server) (string, error) {
 		n, ok := r.Nodes[s.Name].(interface {
 			ComposeDown(ctx context.Context, project string, removeData bool) error
 		})

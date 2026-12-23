@@ -56,13 +56,19 @@ function hasLogin() { const l = login(); return !!(l.key.trim() || l.password); 
 function addresses() { return $("suIPs").value.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean); }
 
 function saveForm() {
-  localStorage.setItem(formKey, JSON.stringify({ name: $("suName").value, ips: $("suIPs").value, user: $("suUser").value, auth: $("suAuth").value, port: $("suPort").value, vip: $("suVIP").value }));
+  localStorage.setItem(formKey, JSON.stringify({ name: $("suName").value, ips: $("suIPs").value, user: $("suUser").value, auth: $("suAuth").value, port: $("suPort").value, vip: $("suVIP").value, admin: $("suAdmin").value, client: $("suClient").value, tz: $("suTZ").value }));
+}
+// The browser's time zone as an IANA name, or "" when it is not known.
+function browserTZ() {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) { return ""; }
 }
 function loadForm() {
+  try { $("suTZs").replaceChildren(...Intl.supportedValuesOf("timeZone").map((z) => { const o = el("option"); o.value = z; return o; })); } catch (e) { /* an old browser: type the name */ }
   try {
     const f = JSON.parse(localStorage.getItem(formKey)) || {};
     $("suName").value = f.name || ""; $("suIPs").value = f.ips || ""; $("suUser").value = f.user || "root";
-    $("suAuth").value = f.auth || "password"; $("suPort").value = f.port || 22; $("suVIP").value = f.vip || "";
+    $("suAuth").value = f.auth || "password"; $("suPort").value = f.port || 22; $("suVIP").value = f.vip || ""; $("suAdmin").value = f.admin || ""; $("suClient").value = f.client || "";
+    $("suTZ").value = f.tz || browserTZ();
   } catch (e) { /* a broken draft is dropped */ }
 }
 function authFields() {
@@ -82,7 +88,7 @@ function showProbe() {
     tr.appendChild(el("td", (p.name || "") + (p.controller ? " (this panel)" : "")));
     tr.appendChild(el("td", p.os || ""));
     tr.appendChild(el("td", p.cpus || ""));
-    tr.appendChild(el("td", ramText(p.ram_mb)));
+    tr.appendChild(el("td", [ramText(p.ram_mb), p.disk_free_gb ? p.disk_free_gb + " GB disk free" : ""].filter(Boolean).join(", ")));
     const res = el("td");
     if (!p.ok) {
       res.append(el("span", "cannot log in", "badge sev-critical"), el("div", p.error, "err small"));
@@ -146,11 +152,25 @@ async function propose(open) {
       const r = await api("POST", "/api/v1/preview", edited);
       proposal = { yaml: r.yaml, spec: r.spec, report: r.report, needs: [], notes: ["This layout was changed in the detailed wizard."] };
     } else {
-      proposal = await api("POST", "/api/v1/setup/propose", { name: $("suName").value.trim(), vip: $("suVIP").value.trim(), servers: probed.filter((p) => p.ok) });
+      proposal = await api("POST", "/api/v1/setup/propose", { name: $("suName").value.trim(), vip: $("suVIP").value.trim(),
+        admin_nets: $("suAdmin").value.split(/[\s,]+/).filter(Boolean), client_nets: $("suClient").value.split(/[\s,]+/).filter(Boolean), timezone: $("suTZ").value.trim(), servers: probed.filter((p) => p.ok) });
+      proposal.seen = proposal.exists ? proposal.version : 0; // the version Install may continue from
     }
     showProposal();
     if (open) show(2);
   } catch (e) {
+    // The time zone field is on the review step, so a zone the controller
+    // does not know must not stop the way there.
+    const tz = $("suTZ").value.trim();
+    if (open && tz && /time zone/.test(e.message)) {
+      $("suTZ").value = "UTC";
+      await propose(true);
+      if (proposal) {
+        $("reviewMsg").className = "err";
+        $("reviewMsg").textContent = "The time zone " + tz + " is not known here, so UTC is used. Choose another one above if the cluster's quiet hours are elsewhere.";
+      }
+      return;
+    }
     const m = open ? $("probeMsg") : $("reviewMsg");
     m.className = "err";
     m.textContent = e.message;
@@ -161,11 +181,17 @@ function showProposal() {
   const p = proposal;
   const lab = p.spec.profile === "lab";
   $("vipBox").hidden = lab || !!localStorage.getItem(yamlKey);
+  $("adminBox").hidden = !!localStorage.getItem(yamlKey);
+  $("clientBox").hidden = lab || !!localStorage.getItem(yamlKey);
+  $("tzBox").hidden = !!localStorage.getItem(yamlKey);
+  const nets = (p.spec.network && p.spec.network.admin_nets) || [];
+  $("suFrom").textContent = (p.from ? "You are at " + p.from + ". " : "") + (nets.length ? "Allowed after the install: " + nets.join(", ") + "." : "");
   $("layout").querySelector("tbody").replaceChildren(...p.spec.servers.map((s) => {
     const tr = el("tr");
     tr.appendChild(el("td", s.name));
     tr.appendChild(el("td", s.ip));
-    tr.appendChild(el("td", [s.cpus ? s.cpus + " CPUs" : "", ramText(s.ram_mb)].filter(Boolean).join(", ")));
+    const seen = probed.find((x) => x.ip === s.ip);
+    tr.appendChild(el("td", [s.cpus ? s.cpus + " CPUs" : "", ramText(s.ram_mb), seen && seen.disk_free_gb ? seen.disk_free_gb + " GB disk free" : ""].filter(Boolean).join(", ")));
     const td = el("td");
     for (const r of s.roles) {
       const b = el("span", RUNS[r] || r, "badge " + (r === "db" ? "leader" : ""));
@@ -190,7 +216,8 @@ function showProposal() {
   m.className = "muted";
   if (needsVIP) m.textContent = "Enter the address for applications to continue.";
   else if ((p.needs || []).length) { m.className = "err"; m.textContent = "The servers are not in one network. Use Change the details to finish the layout by hand."; }
-  else if (p.exists) m.textContent = "A cluster with this name exists already; Install continues its setup.";
+  else if (p.installed) { m.className = "err"; m.textContent = "A cluster with this name is installed and in use. A first setup would replace its description, so it is not offered here. Go back and choose another name, or open that cluster and use Nodes and components to add or replace a server."; }
+  else if (p.exists) m.textContent = "A setup of a cluster with this name was started before and did not finish; Install continues it.";
   else m.textContent = "";
   installState();
 }
@@ -201,7 +228,7 @@ function showSmall(list) {
   $("smallList").replaceChildren(...(list || []).map((t) => el("li", t, "warn")));
 }
 function installState() {
-  $("installBtn").disabled = !proposal || proposal.report.blocked || (proposal.needs || []).length > 0 || (!$("smallBox").hidden && !$("smallOK").checked);
+  $("installBtn").disabled = !proposal || proposal.installed || proposal.report.blocked || (proposal.needs || []).length > 0 || (!$("smallBox").hidden && !$("smallOK").checked);
 }
 
 // ---- step 3: install -----------------------------------------------------------
@@ -213,14 +240,16 @@ async function install() {
   for (const p of probed) if (p.host_key) keys[p.ip] = p.host_key;
   try {
     $("installBtn").disabled = true;
-    const r = await api("POST", "/api/v1/setup/install", { yaml: proposal.yaml, ssh: login(), host_keys: keys, small: $("smallOK").checked });
+    const r = await api("POST", "/api/v1/setup/install", { yaml: proposal.yaml, ssh: login(), host_keys: keys, small: $("smallOK").checked, seen: proposal.seen });
+    proposal.seen = r.version; // Try again continues from the version this stored
     sessionStorage.setItem(jobKey, JSON.stringify({ job: r.job, name: proposal.spec.name, servers: proposal.spec.servers.map((s) => s.name) }));
     follow();
   } catch (e) {
     if (e.data && e.data.small) showSmall(e.data.small);
     show(2);
     m.className = "err";
-    m.textContent = e.status === 409 ? "Another operation is running on this cluster. Wait for it, then try again." : e.message;
+    // Only the busy answer names a job; the other refusals say what to do.
+    m.textContent = e.status === 409 && e.data && e.data.job ? "Another operation is running on this cluster. Wait for it, then try again." : e.message;
     installState();
   }
 }
@@ -237,7 +266,17 @@ function follow() {
   const tick = async () => {
     let j;
     try { j = await api("GET", "/api/v1/jobs/" + st.job); }
-    catch (e) { $("instMsg").className = "err"; $("instMsg").textContent = e.message + ". The job is no longer known; look at the cluster in the panel."; $("back2").hidden = false; return; }
+    catch (e) {
+      $("instMsg").className = "err";
+      if (!e.status) {
+        // No answer at all. A new firewall that shuts this browser out is put
+        // back by the server itself, so keep asking.
+        $("instMsg").textContent = "The panel does not answer right now. If the new firewall shut this browser out, the server puts the old rules back by itself within a minute. This page keeps trying.";
+        timer = setTimeout(tick, 3000);
+        return;
+      }
+      $("instMsg").textContent = e.message + ". The job is no longer known; look at the cluster in the panel."; $("back2").hidden = false; return;
+    }
     const per = {};
     const later = [];
     for (const e of j.events) {
@@ -271,7 +310,7 @@ function follow() {
     const m = $("instMsg");
     if (j.running) {
       m.className = "muted";
-      m.textContent = later.length ? "Installing and starting the services." : "Preparing the servers.";
+      m.textContent = (later.length ? "Installing and starting the services." : "Preparing the servers.") + " Keep this page open and in front until the firewall step is done.";
       timer = setTimeout(tick, 2000);
       return;
     }
@@ -303,7 +342,7 @@ $("retryBtn").addEventListener("click", () => {
   if (!proposal || !hasLogin()) { sessionStorage.removeItem(jobKey); show(1); $("probeMsg").className = "err"; $("probeMsg").textContent = "Enter the login again and check the servers; then Install continues the setup."; return; }
   install();
 });
-$("suVIP").addEventListener("input", () => { saveForm(); clearTimeout(timer); timer = setTimeout(() => propose(false), 500); });
+for (const id of ["suVIP", "suAdmin", "suClient", "suTZ"]) $(id).addEventListener("input", () => { saveForm(); clearTimeout(timer); timer = setTimeout(() => propose(false), 500); });
 $("dropEdited").addEventListener("click", () => { localStorage.removeItem(yamlKey); $("editedBox").hidden = true; });
 $("toWizard").addEventListener("click", () => {
   if (!proposal) return;

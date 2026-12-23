@@ -3,6 +3,7 @@ package ctlbackup
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -200,6 +201,54 @@ func TestCreateRestore(t *testing.T) {
 	}
 }
 
+// A disk of the controller that is full keeps no copy here and has no room for
+// a snapshot. The copies on the other servers are made all the same.
+func TestBackupWithAFullDisk(t *testing.T) {
+	ctx := context.Background()
+	st, data := seed(t)
+	os.MkdirAll(filepath.Join(data, "replica"), 0o700)
+	os.WriteFile(filepath.Join(data, "replica", "replica-1.pgfbak"), []byte("another controller"), 0o600)
+	os.MkdirAll(filepath.Join(data, "pre-promote-20261222T090000Z"), 0o700)
+	os.WriteFile(filepath.Join(data, "pre-promote-20261222T090000Z", "x"), []byte("x"), 0o600)
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "gone"))
+	notDir := filepath.Join(data, "ca", "ca.crt")
+	k, _ := GenerateRecoveryKey()
+	var sent []byte
+	s := &Scheduler{Store: st, DataDir: data, Dir: notDir, Recipient: k.Public(), Keep: 2, Version: "test",
+		Ship: func(_ context.Context, _ string, b []byte) []ShipResult {
+			sent = b
+			return []ShipResult{{Cluster: "main", Node: "repo"}}
+		}}
+	res, err := s.RunOnce(ctx, "scheduler", "nightly")
+	if err == nil || len(res.Shipped) != 1 || res.Path != "" || res.Error == "" {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if l, _ := st.AuditLog(ctx, 1); l[0].Action != "controller.backup.failed" || !strings.Contains(l[0].Detail, "copies on other servers: 1 of 1") {
+		t.Fatalf("%+v", l[0])
+	}
+	c, err := Read(sent, Key{Recovery: k})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range c.Manifest.Files {
+		if strings.Contains(f.Path, "replica") || strings.Contains(f.Path, "pre-promote") {
+			t.Errorf("%s is archived", f.Path)
+		}
+	}
+	target := filepath.Join(filepath.Dir(data), "restored")
+	if _, err := Restore(ctx, sent, Key{Recovery: k}, RestoreOptions{DataDir: target}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := store.Open(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if row, err := r.GetCluster(ctx, "main"); err != nil || row.Version != 2 {
+		t.Fatalf("%+v %v", row, err)
+	}
+}
+
 func TestReadRejectsBadArchives(t *testing.T) {
 	k, _ := GenerateRecoveryKey()
 	for name, plain := range map[string][]byte{
@@ -275,5 +324,50 @@ func TestNext(t *testing.T) {
 	}
 	if ValidateAt("25:00") == nil || ValidateAt("2:3x") == nil {
 		t.Fatal("bad time accepted")
+	}
+}
+
+// A fault of the audit log must not keep the clusters without a controller.
+func TestRestoreWithABrokenAuditChain(t *testing.T) {
+	ctx, dir := context.Background(), t.TempDir()
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for range 3 {
+		if err := st.Audit(ctx, "a", "x", "t", "d"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, dbFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE audit SET actor='b' WHERE id=2`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	plain, m, err := Create(ctx, Options{Store: st, DataDir: dir})
+	if err != nil || m.AuditID != 3 {
+		t.Fatal(m, err)
+	}
+	k := Key{Passphrase: []byte("a long passphrase")}
+	sealed, err := Seal(plain, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	to := filepath.Join(t.TempDir(), "data")
+	res, err := Restore(ctx, sealed, k, RestoreOptions{DataDir: to})
+	if err != nil || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "entry 2") {
+		t.Fatalf("%+v %v", res, err)
+	}
+	st2, err := store.Open(to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st2.Close()
+	if l, err := st2.AuditLog(ctx, 1); err != nil || !strings.Contains(l[0].Detail, "warning: audit chain broken at entry 2") {
+		t.Fatalf("%+v %v", l, err)
 	}
 }

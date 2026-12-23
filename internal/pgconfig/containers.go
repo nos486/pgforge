@@ -20,7 +20,7 @@ const postgresCompose = "/app/postgres/docker-compose.yml"
 func (e *Executor) writeContainers(ctx context.Context, c *spec.Cluster) error {
 	for _, name := range e.Plan.Containers {
 		s, ok := c.Server(name)
-		if !ok {
+		if !ok || name == e.Kept {
 			continue
 		}
 		if err := e.writeFile(ctx, c, s, postgresCompose); err != nil {
@@ -46,6 +46,9 @@ func (e *Executor) writeContainers(ctx context.Context, c *spec.Cluster) error {
 func (e *Executor) staleContainers(ctx context.Context) map[string]bool {
 	out := map[string]bool{}
 	for _, s := range e.Cluster.With(spec.RoleDB) {
+		if e.away(s.Name) {
+			continue
+		}
 		f, err := e.Nodes[s.Name].Facts(ctx)
 		if err != nil || f.PostgresShmMB == 0 {
 			if s.ShmMB > 0 {

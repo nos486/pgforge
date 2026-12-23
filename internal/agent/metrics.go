@@ -6,8 +6,10 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -60,10 +62,9 @@ func (s *Server) writeMetrics(w io.Writer, root string, now time.Time, backups b
 			fmt.Fprintf(w, "pgforge_backup_last_run_ok{kind=%q,repo=%q} %d\n", x.kind, x.repo, ok)
 		}
 		fmt.Fprint(w, "# HELP pgforge_backup_last_success_timestamp_seconds End of the last successful run per operation and repository.\n# TYPE pgforge_backup_last_success_timestamp_seconds gauge\n")
-		for _, x := range all {
-			if x.run.OK && x.run.Finished != nil {
-				fmt.Fprintf(w, "pgforge_backup_last_success_timestamp_seconds{kind=%q,repo=%q} %d\n", x.kind, x.repo, x.run.Finished.Unix())
-			}
+		for _, k := range slices.Sorted(maps.Keys(st.Success)) {
+			repo, kind, _ := strings.Cut(k, "/")
+			fmt.Fprintf(w, "pgforge_backup_last_success_timestamp_seconds{kind=%q,repo=%q} %d\n", kind, repo, st.Success[k].Unix())
 		}
 		running := 0
 		if st.Running != "" || st.RunningRepo2 != "" {

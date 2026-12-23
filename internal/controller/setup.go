@@ -27,15 +27,18 @@ import (
 	"strings"
 	"sync"
 	"time"
+	_ "time/tzdata" // the controller image has no zone files; the setup checks zone names
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/nos486/pgforge/internal/bootstrap"
 	"github.com/nos486/pgforge/internal/doctor"
 	"github.com/nos486/pgforge/internal/orchestrator"
+	"github.com/nos486/pgforge/internal/render"
 	"github.com/nos486/pgforge/internal/sizing"
 	"github.com/nos486/pgforge/internal/spec"
 	"github.com/nos486/pgforge/internal/sshx"
+	"github.com/nos486/pgforge/internal/standards"
 	"github.com/nos486/pgforge/internal/store"
 	"github.com/nos486/pgforge/internal/tune"
 )
@@ -98,12 +101,14 @@ type ProbedServer struct {
 	OK    bool   `json:"ok"`
 	Error string `json:"error,omitempty"`
 	// HostKey is the SSH host key fingerprint; install connects only to it.
-	HostKey   string `json:"host_key,omitempty"`
-	Name      string `json:"name,omitempty"`
-	OS        string `json:"os,omitempty"`
-	CPUs      int    `json:"cpus,omitempty"`
-	RAMMB     int    `json:"ram_mb,omitempty"`
-	Interface string `json:"interface,omitempty"`
+	HostKey string `json:"host_key,omitempty"`
+	Name    string `json:"name,omitempty"`
+	OS      string `json:"os,omitempty"`
+	CPUs    int    `json:"cpus,omitempty"`
+	RAMMB   int    `json:"ram_mb,omitempty"`
+	// DiskFreeGB is the free space where PGForge keeps its data (/app).
+	DiskFreeGB int    `json:"disk_free_gb,omitempty"`
+	Interface  string `json:"interface,omitempty"`
 	// CIDR is the network of IP as the server has it configured.
 	CIDR string `json:"cidr,omitempty"`
 	// Controller is true for the server this controller runs on.
@@ -202,11 +207,31 @@ func (s *Server) probeOne(ctx context.Context, ip string, login SetupSSH) Probed
 	if out, err := rm.Run(ctx, "ip -o -4 addr show", nil); err == nil {
 		p.Interface, p.CIDR = ifaceOf(out, ip)
 	}
+	if out, err := rm.Run(ctx, "df -Pk /app 2>/dev/null || df -Pk /", nil); err == nil {
+		p.DiskFreeGB = dfFreeGB(out)
+	}
 	if out, err := rm.Run(ctx, "if [ -d /app/pgforge/data ]; then echo yes; fi", nil); err == nil {
 		p.Controller = strings.TrimSpace(out) == "yes"
 	}
+	if ch := s.leftover(ctx, rm.Remote, ip, p.Controller); ch != nil {
+		p.Problems = append(p.Problems, *ch)
+	}
 	p.OK = true
 	return p
+}
+
+// dfFreeGB reads the available space from "df -Pk" of one path.
+func dfFreeGB(out string) int {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	f := strings.Fields(lines[len(lines)-1])
+	if len(f) < 4 {
+		return 0
+	}
+	kb, err := strconv.ParseInt(f[3], 10, 64)
+	if err != nil || kb < 0 {
+		return 0
+	}
+	return int(kb >> 20)
 }
 
 // sshHint turns the common SSH failures into something a person can act on.
@@ -264,6 +289,7 @@ type SetupServer struct {
 	Name       string `json:"name,omitempty"`
 	CPUs       int    `json:"cpus,omitempty"`
 	RAMMB      int    `json:"ram_mb,omitempty"`
+	DiskFreeGB int    `json:"disk_free_gb,omitempty"`
 	Interface  string `json:"interface,omitempty"`
 	CIDR       string `json:"cidr,omitempty"`
 	Controller bool   `json:"controller,omitempty"`
@@ -277,6 +303,15 @@ type SetupRequest struct {
 	VIP string `json:"vip,omitempty"`
 	// ClientNets are the networks of the applications; default: the servers' network.
 	ClientNets []string `json:"client_nets,omitempty"`
+	// AdminNets are the networks the people who manage the cluster work
+	// from: only they and the servers' own network reach SSH and this panel
+	// once the firewall is loaded.
+	AdminNets []string `json:"admin_nets,omitempty"`
+	// Timezone is the IANA zone the backup schedules and the maintenance
+	// window are read in (default UTC), usually the browser's.
+	Timezone string `json:"timezone,omitempty"`
+	// From is the address the request came from, which must stay allowed.
+	From string `json:"-"`
 	// Shared is what other clusters already run on the controller server.
 	Shared *SharedController `json:"-"`
 }
@@ -459,20 +494,31 @@ func Propose(in SetupRequest) (*Proposal, error) {
 	}
 	add(*ctl, "controller")
 
-	// Network: the servers' own network, unless they disagree.
-	cidr := ctl.CIDR
-	for _, sv := range rest {
-		if sv.CIDR != "" && cidr == "" {
-			cidr = sv.CIDR
+	// Network: the one most servers are in. A server of another datacenter gets
+	// access rules of its own, but the load balancers share one address and
+	// have to be in the same network.
+	cidr, inside := "", 0
+	for _, sv := range append([]SetupServer{*ctl}, rest...) {
+		if n := len(inNetwork(sv.CIDR, in.Servers)); n > inside {
+			cidr, inside = sv.CIDR, n
 		}
 	}
-	if pfx, err := netip.ParsePrefix(cidr); err == nil {
+	if inside < len(in.Servers) && cidr != "" {
+		in1 := inNetwork(cidr, in.Servers)
+		var out []string
 		for _, sv := range in.Servers {
-			if a, err := netip.ParseAddr(sv.IP); err == nil && !pfx.Contains(a) {
-				cidr = ""
-				note("The servers are not all in one network; enter the cluster network by hand in the detailed setup.")
-				break
+			if in1[sv.IP] {
+				continue
 			}
+			out = append(out, sv.label())
+			if slices.Contains(roles[sv.IP], spec.RoleLB) {
+				cidr = ""
+			}
+		}
+		if cidr == "" {
+			note("The load balancers are not in one network and could not share an address; choose the roles and the cluster network by hand in the detailed setup.")
+		} else {
+			note("Outside the network of the other servers (%s): %s. If the link there is slow or sometimes cut, turn on \"weak network\" for that server in the detailed setup.", cidr, strings.Join(out, ", "))
 		}
 	}
 	if cidr == "" {
@@ -483,13 +529,31 @@ func Propose(in SetupRequest) (*Proposal, error) {
 			c.Network.VIPPrefix = pfx.Bits()
 		}
 	}
-	c.Network.ClientNets = in.ClientNets
-	if len(c.Network.ClientNets) == 0 && cidr != "" {
+	for _, n := range in.ClientNets {
+		if n = strings.TrimSpace(n); n != "" && !slices.Contains(c.Network.ClientNets, n) {
+			c.Network.ClientNets = append(c.Network.ClientNets, n)
+		}
+	}
+	switch {
+	case len(c.Network.ClientNets) == 0 && cidr != "":
 		c.Network.ClientNets = []string{cidr}
-		note("Applications may connect from the servers' own network (%s). Add the networks of your applications if they live elsewhere.", cidr)
+		note("Applications may connect from the servers' own network (%s) only. Enter the networks of your applications if they run elsewhere; from any other network the database address gives no answer.", cidr)
+	case cidr != "" && !slices.Contains(c.Network.ClientNets, cidr):
+		c.Network.ClientNets = append([]string{cidr}, c.Network.ClientNets...)
 	}
 	if cidr != "" {
 		c.Network.AdminNets = []string{cidr}
+	}
+	for _, n := range in.AdminNets {
+		if n = strings.TrimSpace(n); n != "" && !slices.Contains(c.Network.AdminNets, n) {
+			c.Network.AdminNets = append(c.Network.AdminNets, n)
+		}
+	}
+	// The person at the browser must not lock themselves out: the firewall
+	// drops SSH and this panel from every address outside these networks.
+	if in.From != "" && !inNets(in.From, c.Network.AdminNets) {
+		c.Network.AdminNets = append(c.Network.AdminNets, in.From+"/32")
+		note("You are working from %s, which is outside the networks allowed to manage the cluster, so that one address was added. Enter the whole network you manage from if you also use other machines.", in.From)
 	}
 	if c.Profile != spec.ProfileLab {
 		c.Network.VIP = strings.TrimSpace(in.VIP)
@@ -518,11 +582,41 @@ func Propose(in SetupRequest) (*Proposal, error) {
 		note("Memory settings are sized for %d GB of RAM, the smallest database server.", (tune.Nominal(minRAM)+512)/1024)
 	}
 	sizing.SetShm(c.Servers)
+	if tz := strings.TrimSpace(in.Timezone); tz != "" && tz != "Local" {
+		if _, err := time.LoadLocation(tz); err != nil {
+			return nil, fmt.Errorf("the time zone %q is not known; use a name like Europe/Berlin or Asia/Tehran, or UTC", tz)
+		}
+		c.Timezone = tz
+	}
 	c.ApplyDefaults()
 	if len(c.Maintenance.Windows) == 0 {
 		c.Maintenance.Windows = []string{spec.DefaultMaintenanceWindow}
-		note("Maintenance window: Saturdays 03:00-05:00 (%s). Certificate renewal and scheduled restarts run only then; change it on the Overview page.", c.Timezone)
 	}
+	// Where the backups and the data go, with the room that is there: both
+	// were decided above by memory size alone.
+	free := map[string]int{}
+	for _, sv := range in.Servers {
+		free[sv.IP] = sv.DiskFreeGB
+	}
+	for _, sv := range c.With(spec.RoleRepo) {
+		if g := free[sv.IP]; g > 0 {
+			note("%s keeps the backups and has %d GB free. Every full backup that is kept needs about the size of the database, so check that this is enough; another server can be chosen with Change the details.", sv.Name, g)
+		}
+	}
+	least, where := 0, ""
+	for _, sv := range c.With(spec.RoleDB) {
+		if g := free[sv.IP]; g > 0 && (least == 0 || g < least) {
+			least, where = g, sv.Name
+		}
+	}
+	if least > 0 && len(c.With(spec.RoleDB)) > 1 {
+		note("Every database server holds a full copy of the data. The one with the least room is %s with %d GB free, and that is the limit for the database.", where, least)
+	}
+	backups := ""
+	if len(c.With(spec.RoleRepo)) > 0 {
+		backups = "the full backup starts on Sundays at 01:00 and the others daily at 01:00, the restore test runs on Wednesdays at 04:00, and "
+	}
+	note("Times are in %s: %sthe maintenance window (certificate renewal, scheduled restarts) is Saturdays 03:00-05:00. Change the time zone above if the cluster's quiet hours are in another one.", c.Timezone, backups)
 	if sh := in.Shared; sh != nil && sh.Roles[spec.RoleRepo] && slices.Contains(roles[ctl.IP], spec.RoleRepo) {
 		c.Backup.OwnInstance = true
 		for sh.BackupPorts[c.Network.Ports.PgBackRest] {
@@ -603,6 +697,7 @@ func (s *Server) setupPropose(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	in.From = operatorAddr(r)
 	p, err := Propose(in)
 	if err != nil {
 		writeErr(w, http.StatusUnprocessableEntity, err)
@@ -614,9 +709,18 @@ func (s *Server) setupPropose(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	out := map[string]any{"spec": p.Spec, "yaml": string(text), "notes": p.Notes, "needs": p.Needs, "small": tooSmall(p.Spec), "report": s.report(r.Context(), p.Spec)}
-	if _, err := s.Store.GetCluster(r.Context(), in.Name); err == nil {
-		out["exists"] = true
+	out := map[string]any{"spec": p.Spec, "yaml": string(text), "notes": p.Notes, "needs": p.Needs, "small": tooSmall(p.Spec), "report": s.report(r.Context(), p.Spec),
+		"from": in.From, "admin_nets": p.Spec.Network.AdminNets}
+	// A name that is taken: an unfinished first setup may go on, a cluster
+	// that was rolled out once is never replaced from here.
+	if row, err := s.Store.GetCluster(r.Context(), in.Name); err == nil {
+		out["exists"], out["version"] = true, row.Version
+		applied, err := s.appliedVersion(r.Context(), in.Name)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		out["installed"] = applied > 0
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -655,6 +759,16 @@ type installRequest struct {
 	Force bool `json:"force,omitempty"`
 	// Small accepts servers below the size their roles need, for a test setup.
 	Small bool `json:"small,omitempty"`
+	// Seen is the version of a cluster with this name that the review
+	// showed (0: none). Another version by now refuses the install.
+	Seen *int `json:"seen,omitempty"`
+}
+
+// errInstalled refuses a first setup over a cluster that is in use.
+type errInstalled struct{ name string }
+
+func (e errInstalled) Error() string {
+	return fmt.Sprintf("a cluster named %q is installed and in use. A first setup would replace its description with a fresh one, without its users, databases and later changes. Choose another name for a new cluster, or open %s and use Nodes and components to add or replace a server, or to remove a cluster that is retired from PGForge", e.name, e.name)
 }
 
 // tooSmall lists the servers below the size their roles need.
@@ -697,6 +811,13 @@ func (s *Server) setupInstall(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnprocessableEntity, rep)
 		return
 	}
+	// The firewall this installs drops SSH and the panel from every address
+	// outside the admin networks. Whoever sends this must be inside them.
+	from := operatorAddr(r)
+	if from != "" && !inNets(from, c.Network.AdminNets) && !s.ApplyOptions.SkipFirewall {
+		writeErr(w, http.StatusUnprocessableEntity, fmt.Errorf("you are connected from %s, which is not in the networks allowed to manage this cluster (%s). The firewall would close this panel and SSH for you. Add your network under \"Networks you manage from\" and try again", from, strings.Join(c.Network.AdminNets, ", ")))
+		return
+	}
 	if small := tooSmall(c); len(small) > 0 && !in.Small && !in.Force {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"small": small,
 			"error": "some servers are smaller than their roles need: " + strings.Join(small, "; ") + ". Use larger servers, or confirm that this is a test setup"})
@@ -717,6 +838,26 @@ func (s *Server) setupInstall(w http.ResponseWriter, r *http.Request) {
 	// description becomes the next version.
 	version := 0
 	row, err := s.Store.GetCluster(ctx, c.Name)
+	if err == nil {
+		applied, aerr := s.appliedVersion(ctx, c.Name)
+		if aerr != nil {
+			writeErr(w, http.StatusInternalServerError, aerr)
+			return
+		}
+		if applied > 0 {
+			writeErr(w, http.StatusConflict, errInstalled{c.Name})
+			return
+		}
+	}
+	if seen := 0; in.Seen != nil {
+		if err == nil {
+			seen = row.Version
+		}
+		if seen != *in.Seen {
+			writeErr(w, http.StatusConflict, fmt.Errorf("the cluster %q changed since this page showed it (version %d then, %d now). Check the servers again and review the layout", c.Name, *in.Seen, seen))
+			return
+		}
+	}
 	switch {
 	case err == nil && row.Spec == text:
 		version = row.Version
@@ -742,7 +883,9 @@ func (s *Server) setupInstall(w http.ResponseWriter, r *http.Request) {
 	s.registry.nodes = nil
 	s.registry.mu.Unlock()
 
-	rollout, err := s.rolloutJob(ctx, c, c.Name, version)
+	opt := s.ApplyOptions
+	opt.BeforeFirewallConfirm = s.operatorConfirm(from)
+	rollout, err := s.rolloutJobWith(ctx, c, c.Name, version, opt)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -755,6 +898,9 @@ func (s *Server) setupInstall(w http.ResponseWriter, r *http.Request) {
 	dial, login, pins := s.setupDial(), in.SSH, in.HostKeys
 	opts := bootstrap.Options{Force: in.Force, AllowSmall: in.Small, Packages: s.Packages}
 	s.startJob(w, r, "setup", c.Name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+		if err := s.openShared(ctx, c, conn, opt, emit); err != nil {
+			return "", err
+		}
 		var failed []string
 		var mu sync.Mutex
 		var wg sync.WaitGroup
@@ -782,6 +928,51 @@ func (s *Server) setupInstall(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// openShared lets the new servers reach a controller server that already
+// serves another cluster, or did before that one was removed: its firewall
+// knows only the servers of that one, and the new ones pull their agent from
+// its registry. first are the options of the first rollout.
+func (s *Server) openShared(ctx context.Context, c *spec.Cluster, conn *orchestrator.Conn, first orchestrator.Options, emit func(orchestrator.Event)) error {
+	if render.SameController == nil {
+		return nil
+	}
+	others, err := render.SameController(c)
+	if err != nil {
+		return err
+	}
+	if len(others) > 0 { // the networks of the others stay in
+		return s.openController(ctx, c, conn, s.ApplyOptions, emit)
+	}
+	if served, err := s.servedRemoved(ctx, c); err != nil || !served {
+		return err
+	}
+	return s.openController(ctx, c, conn, first, emit)
+}
+
+// openController writes the firewall of the controller server of c, so that
+// servers that are new in c reach its registry.
+func (s *Server) openController(ctx context.Context, c *spec.Cluster, conn *orchestrator.Conn, opt orchestrator.Options, emit func(orchestrator.Event)) error {
+	for _, sv := range c.With(spec.RoleController) {
+		n := conn.Nodes[sv.Name]
+		if n == nil {
+			continue
+		}
+		pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		_, err := n.Facts(pctx)
+		cancel()
+		if err != nil {
+			continue // the server is prepared from the start
+		}
+		emit(orchestrator.Event{Stage: "firewall", Node: sv.Name, Status: orchestrator.Started, Detail: "open the controller server for the new servers"})
+		if err := orchestrator.WriteFirewall(ctx, c, n, sv, opt); err != nil {
+			emit(orchestrator.Event{Stage: "firewall", Node: sv.Name, Status: orchestrator.Failed, Detail: err.Error()})
+			return fmt.Errorf("the firewall of the controller server %s could not be opened for the new servers: %w", sv.Name, err)
+		}
+		emit(orchestrator.Event{Stage: "firewall", Node: sv.Name, Status: orchestrator.OK, Detail: "the new servers can reach the registry"})
+	}
+	return nil
+}
+
 // bootstrapOne prepares one server and reports each step as a job event.
 func (s *Server) bootstrapOne(ctx context.Context, c *spec.Cluster, sv spec.Server, conn *orchestrator.Conn, dial SetupDialer, login SetupSSH, pin string, opts bootstrap.Options, emit func(orchestrator.Event)) error {
 	fail := func(stage string, err error) error {
@@ -794,6 +985,17 @@ func (s *Server) bootstrapOne(ctx context.Context, c *spec.Cluster, sv spec.Serv
 		f, err := node.Facts(pctx)
 		cancel()
 		if err == nil {
+			if len(sv.Roles) > 1 && sv.Has(spec.RoleController) {
+				// It may be prepared for another cluster, without this one's roles.
+				rm, err := dial(ctx, sv.IP, login, pin)
+				if err != nil {
+					return fail("prepare", errors.New(sshHint(err)))
+				}
+				defer rm.Close()
+				if out, err := rm.Run(ctx, "sh -es", []byte(standards.DirScript(c, sv))); err != nil {
+					return fail("prepare", fmt.Errorf("the directories could not be made: %w %s", err, strings.TrimSpace(out)))
+				}
+			}
 			emit(orchestrator.Event{Stage: "prepare", Node: sv.Name, Status: orchestrator.Skipped, Detail: "agent " + f.AgentVer + " already answers"})
 			return nil
 		}
@@ -836,4 +1038,19 @@ func (s *Server) bootstrapOne(ctx context.Context, c *spec.Cluster, sv spec.Serv
 		}
 	}
 	return err
+}
+
+// inNetwork tells which servers are in a network, by address.
+func inNetwork(cidr string, servers []SetupServer) map[string]bool {
+	out := map[string]bool{}
+	p, err := netip.ParsePrefix(cidr)
+	if err != nil {
+		return out
+	}
+	for _, sv := range servers {
+		if a, err := netip.ParseAddr(sv.IP); err == nil && p.Contains(a) {
+			out[sv.IP] = true
+		}
+	}
+	return out
 }

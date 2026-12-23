@@ -19,7 +19,7 @@ with different values in the meantime.
 
 ## Diagnose
 
-- Panel **Status**: the Pending restart column lists the members and the parameters.
+- Panel **Overview**: the Pending restart column lists the members and the parameters.
 - ```sh
   docker exec postgres patronictl -c /etc/patroni/patroni.yml list
   docker exec -it postgres psql -U postgres -c "select name, setting, pending_restart from pg_settings where pending_restart"

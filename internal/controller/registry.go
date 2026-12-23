@@ -33,10 +33,12 @@ import (
 
 // registryState is the controller's registry bookkeeping.
 type registryState struct {
-	gcRunning bool
-	mu        sync.Mutex
-	nodes     map[string]string // node IP -> "cluster/node", refreshed every minute
-	nodesAt   time.Time
+	gate    registryGate
+	mu      sync.Mutex
+	nodes   map[string]string // node IP -> "cluster/node", refreshed every minute
+	nodesAt time.Time
+	// joining are machines a job is preparing right now (nodeprep.go).
+	joining map[string]string
 }
 
 // Consumer is a server outside the clusters that may pull (plan §13b.1).
@@ -69,12 +71,19 @@ func tokenSHA(tok string) string {
 	return hex.EncodeToString(h[:])
 }
 
+// registryRecheck is how old the list of servers may be for an address that is
+// not in it.
+var registryRecheck = time.Second
+
 // nodeOf maps a source IP to a server of a stored cluster.
 func (s *Server) nodeOf(ctx context.Context, ip string) (string, bool) {
 	rs := &s.registry
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
-	if rs.nodes == nil || time.Since(rs.nodesAt) > time.Minute {
+	// A server that joined a moment ago is not in the list yet, and its first
+	// pull must not fail.
+	_, known := rs.nodes[ip]
+	if age := time.Since(rs.nodesAt); rs.nodes == nil || age > time.Minute || !known && age > registryRecheck {
 		rs.nodes = map[string]string{}
 		rows, _ := s.Store.ListClusters(ctx)
 		for _, row := range rows {
@@ -96,6 +105,9 @@ func (s *Server) nodeOf(ctx context.Context, ip string) (string, bool) {
 		rs.nodesAt = time.Now()
 	}
 	n, ok := rs.nodes[ip]
+	if !ok {
+		n, ok = rs.joining[ip]
+	}
 	return n, ok
 }
 
@@ -167,9 +179,7 @@ func inCIDRs(ip string, cidrs []string) bool {
 
 // RegistryReadOnly reports a running garbage collection.
 func (s *Server) RegistryReadOnly() bool {
-	s.registry.mu.Lock()
-	defer s.registry.mu.Unlock()
-	return s.registry.gcRunning
+	return s.registry.gate.collecting()
 }
 
 func (s *Server) regClient(w http.ResponseWriter) *registry.Client {
@@ -184,16 +194,21 @@ func (s *Server) regClient(w http.ResponseWriter) *registry.Client {
 // their images, so a rollback to their images still finds them.
 const rollbackVersions = 5
 
-// inUse lists the images the stored clusters reference, repo:tag -> users:
-// the current spec ("main") and the last earlier versions ("main v7").
-func (s *Server) inUse(ctx context.Context) map[string][]string {
+// inUse lists the images the stored clusters reference, repo:tag -> users: the
+// current spec ("main"), the version that runs, the last earlier versions
+// ("main v7") and the newest one with other images, whatever was changed since
+// that update. An error means that the list is not complete.
+func (s *Server) inUse(ctx context.Context) (map[string][]string, error) {
 	out := map[string][]string{}
-	add := func(specText, who string) {
+	images := func(specText string) (string, error) {
 		c, _, err := parseSpec(strings.NewReader(specText))
 		if err != nil {
-			return
+			return "", err
 		}
-		for _, ref := range imageRefs(c) {
+		return strings.Join(imageRefs(c), " "), nil
+	}
+	add := func(refs, who string) {
+		for _, ref := range strings.Fields(refs) {
 			repo, tag, err := registry.SplitRef(ref)
 			if err != nil {
 				continue
@@ -204,27 +219,51 @@ func (s *Server) inUse(ctx context.Context) map[string][]string {
 			}
 		}
 	}
-	rows, _ := s.Store.ListClusters(ctx)
+	rows, err := s.Store.ListClusters(ctx)
+	if err != nil {
+		return nil, err
+	}
+	applied, _, err := s.Store.LatestApplies(ctx)
+	if err != nil {
+		return nil, err
+	}
 	for _, row := range rows {
 		full, err := s.Store.GetCluster(ctx, row.Name)
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("cluster %s: %w", row.Name, err)
 		}
-		add(full.Spec, row.Name)
-		hist, _ := s.Store.History(ctx, row.Name)
+		now, err := images(full.Spec)
+		if err != nil {
+			return nil, fmt.Errorf("cluster %s: %w", row.Name, err)
+		}
+		add(now, row.Name)
+		hist, err := s.Store.History(ctx, row.Name)
+		if err != nil {
+			return nil, fmt.Errorf("cluster %s: %w", row.Name, err)
+		}
+		other := false // a version with other images was found
 		for i, v := range hist {
-			if i == 0 {
-				continue // the current version
+			if v.Version == full.Version || i > rollbackVersions && (other || i > 500) && v.Version != applied[row.Name].Version {
+				continue
 			}
-			if i > rollbackVersions {
-				break
+			old, err := s.Store.GetVersion(ctx, row.Name, v.Version)
+			if err != nil {
+				return nil, fmt.Errorf("cluster %s version %d: %w", row.Name, v.Version, err)
 			}
-			if full, err := s.Store.GetVersion(ctx, row.Name, v.Version); err == nil {
-				add(full.Spec, fmt.Sprintf("%s v%d", row.Name, v.Version))
+			refs, err := images(old.Spec)
+			if err != nil && v.Version == applied[row.Name].Version {
+				return nil, fmt.Errorf("cluster %s version %d, which runs: %w", row.Name, v.Version, err)
 			}
+			if err != nil {
+				continue // from before a change of the format: nothing can go back to it
+			}
+			if i <= rollbackVersions || !other && refs != now || v.Version == applied[row.Name].Version {
+				add(refs, fmt.Sprintf("%s v%d", row.Name, v.Version))
+			}
+			other = other || refs != now
 		}
 	}
-	return out
+	return out, nil
 }
 
 // imageRefs are the image references of a cluster spec.
@@ -258,7 +297,11 @@ func (s *Server) registryImages(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
-	use := s.inUse(r.Context())
+	use, err := s.inUse(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, fmt.Errorf("cannot tell which images are in use: %w", err))
+		return
+	}
 	out := make([]RegistryImage, 0, len(l))
 	for _, im := range l {
 		var by []string // "main" or "main v7"; an unseen cluster still counts as a use
@@ -310,6 +353,16 @@ func (s *Server) trustImage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, fmt.Errorf("%s:%s already exists (%s); pick another tag", to, b.ToTag, d))
 		return
 	}
+	if s.RegistryReadOnly() {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("garbage collection runs"))
+		return
+	}
+	done, err := s.registry.gate.write(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusServiceUnavailable, err)
+		return
+	}
+	defer done()
 	d, err := c.Copy(r.Context(), b.Repo, b.Tag, to, b.ToTag)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
@@ -330,7 +383,11 @@ func (s *Server) deleteImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	repo, tag := r.URL.Query().Get("repo"), r.URL.Query().Get("tag")
-	use := s.inUse(r.Context())
+	use, err := s.inUse(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, fmt.Errorf("cannot tell which images are in use: %w", err))
+		return
+	}
 	if used := use[repo+":"+tag]; len(used) > 0 {
 		writeErr(w, http.StatusConflict, fmt.Errorf("%s:%s is used by %s", repo, tag, strings.Join(used, ", ")))
 		return
@@ -407,7 +464,11 @@ func (s *Server) retention(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
-	use := s.inUse(r.Context())
+	use, err := s.inUse(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, fmt.Errorf("cannot tell which images are in use: %w", err))
+		return
+	}
 	byRepo := map[string][]registry.Image{}
 	for _, im := range l {
 		byRepo[im.Repo] = append(byRepo[im.Repo], im)
@@ -504,19 +565,12 @@ func (s *Server) registryGC(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnprocessableEntity, errors.New("no stored cluster names a controller server with an agent"))
 		return
 	}
-	s.registry.mu.Lock()
-	if s.registry.gcRunning {
-		s.registry.mu.Unlock()
-		writeErr(w, http.StatusConflict, errors.New("garbage collection already runs"))
+	done, err := s.registry.gate.collect()
+	if err != nil {
+		writeErr(w, http.StatusConflict, err)
 		return
 	}
-	s.registry.gcRunning = true
-	s.registry.mu.Unlock()
-	defer func() {
-		s.registry.mu.Lock()
-		s.registry.gcRunning = false
-		s.registry.mu.Unlock()
-	}()
+	defer done()
 	before := registryDisk(s.RegistryDataDir)
 	out, err := node.RegistryGC(r.Context())
 	after := registryDisk(s.RegistryDataDir)

@@ -28,11 +28,11 @@ func TestOwnBackupInstance(t *testing.T) {
 		return c
 	}
 	a, b := onController("main", 8432, false), onController("second", 8433, true)
-	SameController = func(c *spec.Cluster) []*spec.Cluster {
+	SameController = func(c *spec.Cluster) ([]*spec.Cluster, error) {
 		if c.Name == "main" {
-			return []*spec.Cluster{b}
+			return []*spec.Cluster{b}, nil
 		}
-		return []*spec.Cluster{a}
+		return []*spec.Cluster{a}, nil
 	}
 	defer func() { SameController = nil }()
 	files := map[string]map[string]string{}

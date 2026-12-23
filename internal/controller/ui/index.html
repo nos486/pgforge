@@ -36,7 +36,10 @@
 
 <div id="app" hidden>
   <aside class="side">
-    <a class="brand" href="#/clusters"><span class="logo" aria-hidden="true"></span>PGForge <span id="ver"></span></a>
+    <div class="side-head">
+      <a class="brand" href="#/clusters"><span class="logo" aria-hidden="true"></span>PGForge <span id="ver"></span></a>
+      <button id="menuBtn" type="button" aria-expanded="false" title="Show or hide the menu">Menu</button>
+    </div>
 
     <nav id="navFleet" aria-label="All clusters">
       <div class="cap">Fleet</div>
@@ -63,7 +66,7 @@
       <a data-nav="c:monitoring">Monitoring</a>
       <a data-nav="c:logs" data-need="ops">Logs</a>
       <a data-nav="c:activity">Activity and locks</a>
-      <a data-nav="c:queries" data-detail>Query insights</a>
+      <a data-nav="c:queries">Query insights</a>
       <div class="cap">Data</div>
       <a data-nav="c:databases">Databases and users</a>
       <a data-nav="c:browser" data-need="data.read">Database browser</a>
@@ -153,6 +156,12 @@
         <div id="ovSync"></div>
       </div>
       <p id="ovMsg" class="muted"></p>
+      <details id="rmdBox" data-detail data-need-all="admin" hidden>
+        <summary>Removed clusters</summary>
+        <p class="help">Clusters that PGForge no longer manages. Their settings and passwords are kept here, also the passphrases of their backups. Take back puts a cluster into PGForge as it was; it changes nothing on its servers.</p>
+        <table id="rmdList"><thead><tr><th>Cluster</th><th>Servers</th><th>Removed</th><th>By</th><th>Reason</th><th></th></tr></thead><tbody></tbody></table>
+      </details>
+      <p id="rmdMsg" class="muted"></p>
     </section>
 
     <section data-page="f:alerts" id="alertsSlot">
@@ -196,7 +205,11 @@
           </div>
           <table id="saRoutes"><thead><tr><th>Database</th><th>Goes to cluster</th><th></th></tr></thead><tbody></tbody></table>
           <datalist id="saDbs"></datalist>
-          <p class="help">Databases that are not listed go to the cluster that has the shared address. The network rules of that cluster apply to all of them.</p>
+          <p class="help">Databases that are not listed go to the cluster that has the shared address. The network rules of that cluster apply to all of them. After a DR role change every route follows to the other site by itself.</p>
+          <div id="saSiteBox" hidden>
+            <label><input id="saSite" type="checkbox"> <span id="saSiteText"></span></label>
+            <p class="help">Then either address works at any time, and the applications keep working when one site is lost. Give them both as hosts, the primary site first.</p>
+          </div>
           <div class="row">
             <button id="saAdd" type="button">Add a database</button>
             <span class="spacer"></span>
@@ -428,6 +441,10 @@
         <thead><tr><th>Member</th><th>Role</th><th>State</th><th>Timeline</th><th>Lag</th><th>Pending restart</th><th></th></tr></thead>
         <tbody></tbody>
       </table>
+      <p id="lateNote" class="warn" hidden></p>
+      <p id="newerNote" class="warn" hidden></p>
+      <p id="serversNote" class="warn" hidden></p>
+      <p id="rotationNote" class="warn" hidden></p>
     </section>
 
     <section data-page="c:overview" id="connectBox">
@@ -439,6 +456,7 @@
         <select id="connForm" aria-label="Format"><option value="uri">Connection string</option><option value="psql">psql command</option><option value="kv">Keywords</option></select>
       </div>
       <p id="connNote" class="muted"></p>
+      <p id="connFrom" class="muted"></p>
       <table id="connTable"><thead><tr><th>For</th><th>Connect with</th><th></th></tr></thead><tbody></tbody></table>
     </section>
 
@@ -679,6 +697,26 @@
       <p id="tplMsg" class="muted"></p>
     </section>
 
+    <section data-page="c:config" data-tab="Networks" id="netBox">
+      <div class="row">
+        <h2>Networks</h2>
+        <span class="spacer"></span>
+        <button id="netCheck" title="Check the change without storing it">Check</button>
+        <button id="netSave" class="primary" data-need="config.edit" title="Store the networks as a new version; Apply version loads the firewall">Save as new version</button>
+      </div>
+      <p class="help">Who may reach this cluster. The servers' firewall answers only the networks listed here; from anywhere else a connection gets no answer at all. Write each network with its size, like 10.50.0.0/16, or one address as 10.50.3.7/32. Save, then press Apply version on the Overview page: the firewall changes at Apply.</p>
+      <div class="grid2">
+        <label for="netClient">Applications</label>
+        <textarea id="netClient" rows="2" spellcheck="false"></textarea>
+        <span></span><span class="muted">Networks whose programs connect to the database address. A new application in another network must be added here first.</span>
+        <label for="netAdmin">People who manage</label>
+        <textarea id="netAdmin" rows="2" spellcheck="false"></textarea>
+        <span></span><span class="muted">Networks that reach SSH on every server and this panel. Take a network out only from a machine in a network that stays: the panel refuses a change that would shut out the address you are using, and at Apply the new rules on the panel's server are kept only if this browser still gets through. Keep this page or the Overview open during that Apply.</span>
+      </div>
+      <p id="netCidr" class="muted"></p>
+      <ul id="netFindings" class="findings"></ul>
+    </section>
+
     <section data-page="c:config" data-tab="Drift">
       <div class="row">
         <h2>Drift</h2>
@@ -812,8 +850,6 @@
             <option value="remove_refresh_policy">Remove the refresh policy</option>
           </select>
           <label for="twTarget">Table</label><select id="twTarget"></select>
-          <label for="twTime" data-for="create_hypertable">Time column</label><select id="twTime" data-for="create_hypertable"></select>
-          <label for="twChunk" data-for="create_hypertable">Chunk interval</label><input id="twChunk" data-for="create_hypertable" placeholder="1 day (empty = 7 days)">
           <label for="twSeg" data-for="enable_compression">Segment by</label><input id="twSeg" data-for="enable_compression" placeholder="device_id, region (columns queried with =)">
           <label for="twOrder" data-for="enable_compression">Order by</label><input id="twOrder" data-for="enable_compression" placeholder="ts DESC">
           <label for="twStart" data-for="add_refresh_policy">Start offset</label><input id="twStart" data-for="add_refresh_policy" placeholder="3 days">
@@ -875,7 +911,7 @@
         <span class="spacer"></span>
         <button id="stRefresh">Refresh</button>
       </div>
-      <p class="help">When the data disk of each server fills up if it keeps growing as it did. A full disk stops the database, so add space or shorten the data lifetime before that.</p>
+      <p class="help">When the data disk of each server fills up if it keeps growing as it did. A full disk stops the database, so add space or shorten the data lifetime before that. Only the disk that holds the data directory is counted; backups and logs kept on another disk are not in these numbers.</p>
       <p id="stMsg" class="muted"></p>
       <div id="stHead"></div>
       <div id="stDisks"></div>
@@ -956,6 +992,7 @@
       <button id="pgbAdd">Add database</button>
       <h3>pg_hba</h3>
       <p class="muted">Rules are checked top to bottom; the first match decides. PGForge's own rules (grey) cannot be edited.</p>
+      <p class="help">These rules see only connections that reach PostgreSQL directly: replication, the servers themselves, and tools on the direct port. Applications come through the pooler (PgBouncer) on the cluster address, and the pooler reaches PostgreSQL over a local socket, so PostgreSQL never sees the application's network address. A rule such as "reject user X from network Y" therefore does not stop pooled connections. Which networks may connect at all is set under Configuration, Networks; which users may log in is set under Databases and users.</p>
       <table id="hbaRules"><thead><tr><th>#</th><th>Type</th><th>Database</th><th>User</th><th>Address</th><th>Method</th><th></th></tr></thead><tbody></tbody></table>
       <button id="hbaAdd">Add rule</button>
       <div class="row sim">
@@ -966,6 +1003,7 @@
         <label><input id="simSSL" type="checkbox" checked> TLS</label>
         <button id="simRun">Test</button>
         <span id="simOut"></span>
+        <span class="muted">The test answers for a direct connection to PostgreSQL. Type "local" as the client to see what a pooled connection meets.</span>
       </div>
       <ul id="compFindings" class="findings"></ul>
       <div id="compDiff"></div>
@@ -973,32 +1011,98 @@
 
     <section data-page="c:nodes" data-tab="Nodes and etcd">
       <h2>Nodes and etcd members</h2>
-      <p class="help">Add, remove or replace a server of this cluster. etcd is the small store the cluster uses to agree on who the leader is; it needs an odd number of members.</p>
+      <p class="help">Add, remove or rebuild a server of this cluster, all from here. etcd is the small store the cluster uses to agree on who the leader is; it needs an odd number of members.</p>
       <div class="row">
         <button id="nodesRefresh">Refresh</button>
         <label><input id="nodeWipe" type="checkbox"> Remove also deletes PostgreSQL data</label>
       </div>
       <p id="nodesMsg" class="muted"></p>
       <table id="nodesTable"><thead><tr><th>Server</th><th>IP</th><th>Roles</th><th>Agent</th><th>Patroni</th><th>etcd</th><th></th></tr></thead><tbody></tbody></table>
-      <h3>Add a node</h3>
-      <p class="muted">Bootstrap the machine first (pgforge bootstrap, or pgforge node add -ssh-key): Standards, pre-flight checks, certificates and the agent.</p>
-      <div class="row">
-        <input id="nodeName" placeholder="name, e.g. pg-node4" size="16">
-        <input id="nodeIP" placeholder="IP" size="14">
-        <label><input id="nodeRole_db" type="checkbox" checked> db</label>
-        <label><input id="nodeRole_etcd" type="checkbox"> etcd</label>
-        <label><input id="nodeRole_lb" type="checkbox"> lb</label>
-        <input id="nodeRAM" type="number" placeholder="RAM MB" min="0" step="1024">
-        <input id="nodeCPUs" type="number" placeholder="CPUs" min="0">
-        <input id="nodeIface" placeholder="VIP interface (lb)" size="14">
-        <label><input id="nodeNoFailover" type="checkbox"> nofailover until synced</label>
-        <button id="nodeAdd">Plan</button>
+      <h3 id="nodeNewTitle">Add a server</h3>
+      <p class="help">Give the address of the new machine and how to log in to it. PGForge looks at it first and changes nothing. After your confirmation it installs what is missing there (Docker, time sync, the agent) and then brings the machine into the cluster. The machine may be blank. To rebuild a server that broke on a new machine, press Rebuild in its row above.</p>
+      <p id="nodeNewFor" class="notice" hidden></p>
+      <div class="grid2">
+        <label for="nodeNewIP">Address of the machine</label>
+        <input id="nodeNewIP" placeholder="10.10.0.14" autocomplete="off">
+        <label for="nodeSSHUser">SSH user</label>
+        <input id="nodeSSHUser" value="root" autocomplete="off">
+        <label for="nodeSSHAuth">Log in with</label>
+        <select id="nodeSSHAuth"><option value="password">a password</option><option value="key">a private key</option></select>
+        <label for="nodeSSHPass" data-nodeauth="password">Password</label>
+        <input id="nodeSSHPass" data-nodeauth="password" type="password" autocomplete="off">
+        <label for="nodeSSHKey" data-nodeauth="key">Private key</label>
+        <textarea id="nodeSSHKey" data-nodeauth="key" rows="4" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" autocomplete="off" spellcheck="false"></textarea>
+        <label for="nodeSSHPort" data-detail>SSH port</label>
+        <input id="nodeSSHPort" data-detail class="short" type="number" value="22" min="1" max="65535">
       </div>
+      <p class="muted">The login is used for this one operation. It is kept in memory until the machine is prepared and is never stored.</p>
+      <div class="row">
+        <button id="nodeCheck" class="primary">Check the machine</button>
+        <button id="nodeNewCancel" hidden>Cancel the rebuild</button>
+        <span id="nodeNewMsg" class="muted"></span>
+      </div>
+      <div id="nodeFound" hidden>
+        <p id="nodeFacts"></p>
+        <ul id="nodeProblems" class="findings"></ul>
+        <div class="grid2" id="nodeAs">
+          <label for="nodeNewName">Name in the cluster</label>
+          <input id="nodeNewName" autocomplete="off">
+          <span>What it runs</span>
+          <span class="row">
+            <label><input id="nodeNewRole_db" type="checkbox" checked> Database (a full copy of the data)</label>
+            <label><input id="nodeNewRole_lb" type="checkbox"> Load balancer</label>
+            <label data-detail><input id="nodeNewRole_etcd" type="checkbox"> Leader vote (etcd)</label>
+          </span>
+          <label for="nodeNewIface" data-detail>Network interface (load balancer)</label>
+          <input id="nodeNewIface" data-detail autocomplete="off">
+        </div>
+        <p id="nodeSmallBox" hidden><label><input id="nodeSmallOK" type="checkbox"> This machine is smaller than its work needs; use it anyway (test setup)</label></p>
+        <div class="row"><button id="nodeNewPlan">Show what will happen</button></div>
+      </div>
+      <details data-detail>
+        <summary>The machine already runs the agent</summary>
+        <p class="muted">For a machine prepared on the command line (pgforge bootstrap). No login is needed.</p>
+        <div class="row">
+          <input id="nodeName" placeholder="name, e.g. pg-node4" size="16">
+          <input id="nodeIP" placeholder="IP" size="14">
+          <label><input id="nodeRole_db" type="checkbox" checked> db</label>
+          <label><input id="nodeRole_etcd" type="checkbox"> etcd</label>
+          <label><input id="nodeRole_lb" type="checkbox"> lb</label>
+          <input id="nodeRAM" type="number" placeholder="RAM MB" min="0" step="1024">
+          <input id="nodeCPUs" type="number" placeholder="CPUs" min="0">
+          <input id="nodeIface" placeholder="VIP interface (lb)" size="14">
+          <label><input id="nodeNoFailover" type="checkbox"> nofailover until synced</label>
+          <button id="nodeAdd">Plan</button>
+        </div>
+      </details>
+      <div id="nodeNewPlanBox"></div>
       <h3>etcd members</h3>
-      <p class="muted">Pick 3 or 5 servers. PGForge adds new members first (as learners, promoted once in sync) and removes old ones last, one at a time.</p>
+      <p class="muted">Pick 3 or 5 servers. PGForge adds new members first (as learners, promoted once in sync) and removes old ones last, one at a time. A member that does not work leaves first.</p>
       <div class="row" id="etcdMembers"></div>
       <button id="etcdPlan">Plan</button>
       <div id="nodePlan"></div>
+      <details id="rmBox" data-detail data-need="admin">
+        <summary>Remove from PGForge</summary>
+        <p class="help">For a first installation that failed for good, or a cluster that is retired. PGForge forgets the cluster, so its name and its servers are free for a new one. No server, database or backup is touched. The settings and passwords are kept, and the cluster can be taken back on the Clusters page.</p>
+        <p id="rmMsg" class="muted"></p>
+        <ul id="rmBlockers" class="findings"></ul>
+        <div id="rmForm" hidden>
+          <table id="rmServers"><thead><tr><th>Server</th><th>IP</th><th>Agent</th></tr></thead><tbody></tbody></table>
+          <div id="rmWarnBox" hidden>
+            <h3>If it goes on running</h3>
+            <ul id="rmWarnings" class="findings"></ul>
+          </div>
+          <h3>What stays behind</h3>
+          <ul id="rmStays" class="findings"></ul>
+          <p id="rmRunBox" hidden><label><input id="rmRunning" type="checkbox"> <span id="rmWhy"></span>. It may go on without PGForge</label></p>
+          <div class="row">
+            <label for="rmConfirm">Type the name of the cluster</label>
+            <input id="rmConfirm" size="20" autocomplete="off" spellcheck="false">
+            <button id="rmRun" disabled>Remove from PGForge</button>
+          </div>
+        </div>
+        <p class="muted"><a href="https://github.com/nos486/pgforge/blob/main/docs/remove-cluster.md" target="_blank" rel="noopener">How to empty a server and what to do with the backups</a></p>
+      </details>
     </section>
 
     <section data-page="c:security" id="rotation">
@@ -1121,6 +1225,7 @@
             <label data-lb="now"><input id="lbSide" type="checkbox"> read the side copy of a point-in-time restore instead of the live cluster (no load on production)</label>
           </div>
         </details>
+        <p id="lbBig" class="warn" hidden></p>
         <button id="lbStart">Back up now</button>
         <button id="lbSaveSchedule" data-need="config.edit">Save schedule</button>
       </div>
@@ -1172,8 +1277,8 @@
         <input id="rpName" placeholder="restore point name, e.g. before_upgrade" size="30">
         <button id="rpCreate" title="pg_create_restore_point on the primary, then a WAL switch so it reaches the repository">Create restore point</button>
       </div>
-      <p class="help">Bring the data back to a moment in the past, for example just before a mistake. Restoring to a side copy is safe and leaves the cluster untouched; restoring in place replaces the live data and needs a second approver.</p>
-      <p class="muted">Restore to a time, a named restore point, an LSN or the end of the archived WAL. A side instance on the repository host leaves production untouched; an in-place restore rewinds the whole cluster and needs a second person to approve it.</p>
+      <p class="help">Bring the data back to a moment in the past, for example just before a mistake. Restoring to a side copy is safe and leaves the cluster untouched; restoring in place replaces the live data and needs a second approval.</p>
+      <p class="muted">Restore to a time, a named restore point, an LSN or the end of the archived WAL. A side instance on the repository host leaves production untouched; an in-place restore rewinds the whole cluster and needs a second person to approve it. Where only one user can approve, that user confirms it a second time.</p>
       <ol class="steps" id="pitrSteps"><li data-step="1" class="on">1. Target</li><li data-step="2">2. Pre-check</li><li data-step="3">3. Where</li><li data-step="4">4. Run</li></ol>
       <div id="pitrTimeline" class="pitr-tl" title="Restorable window: click to pick a time"></div>
       <p id="pitrWindow" class="muted"></p>
@@ -1200,6 +1305,7 @@
           <label><input type="radio" name="pitrMode" value="in-place"> In place: the whole cluster goes back (destructive)</label>
           <label>restore on <select id="pitrNode"></select></label>
           <label>type the cluster name <input id="pitrConfirm" size="12" autocomplete="off"></label>
+          <label title="Before anything stops, the newest changes are saved to the backup repository, so that this restore can be undone. Tick this only when that is not possible any more, for example because the primary is lost."><input type="checkbox" id="pitrNoUndo"> go on without a way back</label>
         </div>
         <div class="row">
           <label id="pitrActorBox" hidden title="Only with the bootstrap token: signed-in users act as themselves">Your name (four eyes) <input id="pitrActor" size="14" autocomplete="off"></label>
@@ -1276,11 +1382,22 @@
       <table id="drillReports"><thead><tr><th>Started</th><th>Scenario</th><th>By</th><th>Primary</th><th>RTO</th><th>RPO</th><th>Result</th><th></th></tr></thead><tbody></tbody></table>
     </section>
 
-    <section data-detail data-page="c:hadr" data-tab="DR site" id="drBox">
+    <section data-page="c:hadr" data-tab="DR site" id="drBox">
       <div class="row"><h2>DR site</h2> <span id="drState" class="muted"></span></div>
       <p class="help">A second copy of the cluster in another location that follows this one. It takes over when the whole primary site is lost.</p>
         <p class="muted">A DR site is a separate cluster with its own etcd that follows this one as a Patroni standby cluster (dr.standby_of), streaming from the primary site's VIP through the permanent slot dr_site and, with repo2, replaying its WAL archive. Promotion is always manual: two sites cannot tell a dead site from a cut link.</p>
         <ul id="drFindings"></ul>
+        <div id="drReplaced" hidden>
+          <p id="drReplacedText"></p>
+          <div class="row">
+            <button id="drStopOld" data-need="config.apply" title="Stop PostgreSQL on every database server of this site">Stop this site now</button>
+            <button id="drRelease" data-need="config.apply" title="Do not stop this site any more: it runs on its own, with its own data">Release this site</button>
+          </div>
+        </div>
+        <div id="drUnfinished" hidden>
+          <p id="drUnfinishedText" class="err"></p>
+          <div class="row"><button id="drFinish" data-need="config.apply" title="Look at both sites and end the role change now">End the role change now</button></div>
+        </div>
         <p id="drLag" class="muted"></p>
         <table id="drParams" hidden><thead><tr><th>Parameter</th><th>DR site</th><th>Primary site</th><th></th></tr></thead><tbody></tbody></table>
         <div class="row" id="drSyncRow" hidden>
@@ -1293,8 +1410,9 @@
           <ol id="drChecklist" class="muted"></ol>
           <label><input type="checkbox" id="drDown"> The primary site is dead</label><br>
           <label><input type="checkbox" id="drFenced"> The primary site is fenced (PostgreSQL stopped and cannot restart)</label><br>
-          <label><input type="checkbox" id="drFence"> Fence it now (stop PostgreSQL on every server of the primary site)</label><br>
+          <label><input type="checkbox" id="drFence"> Fence it: stop PostgreSQL on every server of the primary site now, or as soon as it answers</label><br>
           <label>Accepted data loss (bytes) <input id="drRPO" type="number" min="0" size="14"></label><br>
+          <div id="drUnknownRow" hidden><label><input type="checkbox" id="drUnknown"> The primary site does not answer, so the loss cannot be known: I accept it</label></div>
           <label><input type="checkbox" id="drRedirect"> Clients will be redirected to this site's VIP</label><br>
           <label>Type the cluster name <input id="drConfirm" size="12"></label>
           <div class="row">
@@ -1305,6 +1423,12 @@
             <button id="drRebuild" title="Set the local data aside and clone this site again from the primary site">Rebuild from the primary site</button>
           </div>
         </fieldset>
+        <div class="row" id="drHowRow">
+          <label><input type="checkbox" id="drRewind"> Rewind the first server instead of copying the whole database (writes that only this site has are lost)</label>
+          <label><input type="checkbox" id="drDiscard"> Delete the old data of servers that are cloned again, do not keep it</label>
+          <button id="drSpace">Show disk space and old copies</button>
+        </div>
+        <table id="drSpaceTable" hidden><thead><tr><th>Server</th><th>Data</th><th>Free</th><th>Second copy</th><th>Copies set aside</th></tr></thead><tbody></tbody></table>
         <div class="row" id="drFailbackRow" hidden>
           <label>Follow the new primary site <input id="drNewPrimary" size="12" placeholder="cluster"></label>
           <button id="drFailback" title="Set this site's data aside and rebuild it as a standby of the new primary site">Failback</button>
@@ -1348,7 +1472,7 @@
         <button id="updRefresh">Refresh</button>
       </div>
       <p class="help">Move the cluster to newer images (PostgreSQL minor versions, Patroni, PgBouncer and so on) from a signed bundle, one server at a time, with a rollback path.</p>
-      <p class="muted">The bundle this controller was installed or updated from is already listed. For another one, upload a signed bundle; the controller checks its signature and every checksum, then pushes its images to the internal registry. A rolling update pre-pulls them on every node, then updates the PGForge agents, etcd, the replicas one at a time, switches over and updates the old primary, then the load balancers. The previous images stay on the nodes for a rollback.</p>
+      <p class="muted">The bundle this controller was installed or updated from is already listed. For another one, upload a signed bundle; the controller checks its signature and every checksum, then pushes its images to the internal registry. A rolling update pre-pulls them on every node, then updates the PGForge agents, etcd, the replicas one at a time, switches over and updates the old primary, then the load balancers, and MinIO, the exporters and the logs. A slow or cut link only makes the first step longer: nothing restarts and no new version is saved before every server has its images. The update does not start while a backup, a restore or a table copy runs that it would cut. The previous images stay on the nodes for a rollback.</p>
       <div class="row">
         <input id="updFile" type="file" accept=".zst,.tar,.gz">
         <select id="updKind" title="A plain docker save archive is not signed; its images land under unverified/ until an admin trusts them">
@@ -1364,7 +1488,7 @@
       <table id="updBundles"><thead><tr><th>Bundle</th><th>Status</th><th>Version</th><th>PostgreSQL</th><th>Images</th><th>Uploaded</th><th></th></tr></thead><tbody></tbody></table>
       <div class="row">
         <button id="updResume" title="Finish an image update that stopped">Plan resume</button>
-        <input id="updRollback" type="number" min="1" placeholder="version">
+        <select id="updRollback" title="An earlier version of this cluster"><option value="">Earlier version…</option></select>
         <button id="updRollbackPlan" title="Roll the images of an earlier version out the same way">Plan rollback to version</button>
       </div>
       <div id="updPlan"></div>
@@ -1373,6 +1497,7 @@
       <h3>Extension updates</h3>
       <p class="muted">A separate step once every database server runs the new image. It is the point of no return: a restore point is created first, and afterwards the previous images can no longer be rolled back.</p>
       <p id="updExtMsg" class="muted"></p>
+      <ul id="updColl" class="findings"></ul>
       <table id="updExt"><thead><tr><th>Database</th><th>Extension</th><th>Installed</th><th>Available</th></tr></thead><tbody></tbody></table>
       <div class="row">
         <input id="updRP" placeholder="restore point name (optional)" size="32">
@@ -1382,12 +1507,13 @@
 
     <section data-detail data-page="c:updates" data-tab="Major upgrade" id="upgradeBox">
       <div class="row"><h2>Major upgrade</h2> <span id="upgState" class="muted"></span></div>
-        <p class="help">pg_upgrade with a bridge image that holds both majors and the same TimescaleDB version. The rehearsal restores the newest backup on the repository host and upgrades that copy; it is required within 14 days before the upgrade. One replica stays stopped on the old major until Finalize, so Rollback can return to it (writes since the upgrade are lost).</p>
+        <p class="help">pg_upgrade with a bridge image that holds both majors and the same TimescaleDB version. The rehearsal restores the newest backup on the repository host and upgrades that copy; it is required within 14 days before the upgrade. One replica stays stopped on the old major until Finalize, so Rollback can return to it (writes since the upgrade are lost). Every step is stored: after an error, Continue goes on, and Undo brings the old version back while the new one never started. Type "none" as the kept replica to go without a way back.</p>
         <div class="row">
           <label for="upgTo">Target major</label><input id="upgTo" type="number" min="14" max="99" size="4">
           <label for="upgBridge">Bridge image</label><input id="upgBridge" size="30" placeholder="pgforge/postgres:18-to-19">
           <label for="upgImage">New image</label><input id="upgImage" size="24" placeholder="pgforge/postgres:19">
           <label for="upgKeep">Kept replica</label><input id="upgKeep" size="12" placeholder="automatic">
+          <label><input id="upgAck" type="checkbox"> Reindex plan is ready (text sort order changes)</label>
           <button id="upgPlan">Plan</button>
         </div>
         <ul id="upgFindings"></ul>
@@ -1395,18 +1521,29 @@
         <div class="row">
           <button id="upgRehearse">Rehearse on a backup copy</button>
           <button id="upgRun">Upgrade</button>
+          <button id="upgContinue" hidden>Continue</button>
+          <button id="upgUndo" hidden>Undo</button>
+          <button id="upgDrop" hidden>Drop</button>
           <span class="spacer"></span>
           <button id="upgFinalize">Finalize</button>
           <button id="upgRollback">Roll back to the kept replica</button>
+        </div>
+        <div class="row" id="upgWithoutRow" hidden>
+          <label for="upgWithout">Go on without (dead servers)</label><input id="upgWithout" size="24" placeholder="none">
         </div>
         <p id="upgMsg" class="muted"></p>
     </section>
 
     <section id="jobBox" data-page="c:history">
-      <h2>Job</h2>
-      <p class="help">The progress of the operation you started last, step by step and per server.</p>
-      <p id="jobHead" class="muted">No job started from this page yet.</p>
-      <table id="events"><thead><tr><th>Time</th><th>Stage</th><th>Node</th><th>Status</th><th>Detail</th></tr></thead><tbody></tbody></table>
+      <h2>Operations</h2>
+      <p class="help">What was done on this cluster and how it ended. Pick an operation to see its steps.</p>
+      <table id="jobs"><thead><tr><th>Started</th><th>Operation</th><th>By</th><th>Reason</th><th>Result</th><th></th></tr></thead><tbody></tbody></table>
+      <div id="jobSteps" hidden>
+        <h3>Steps</h3>
+        <p id="jobHead" class="muted"></p>
+        <div class="row"><button id="jobStop" data-need="config.apply" hidden>Stop at the next step</button></div>
+        <table id="events"><thead><tr><th>Time</th><th>Stage</th><th>Node</th><th>Status</th><th>Detail</th></tr></thead><tbody></tbody></table>
+      </div>
     </section>
 
     <section data-page="c:history">
@@ -1419,6 +1556,20 @@
 </div>
 
 <div id="toasts" aria-live="polite"></div>
+
+<dialog id="applyDlg" class="wide">
+  <h2 id="applyTitle">Apply version</h2>
+  <p id="applyLead" class="muted"></p>
+  <table id="applyVersions" hidden><thead><tr><th>Version</th><th>Saved by</th><th>When</th><th>Reason</th></tr></thead><tbody></tbody></table>
+  <ul id="applySteps" class="findings"></ul>
+  <p id="applyDcs"></p>
+  <table id="applyFiles" hidden><thead><tr><th>Server</th><th>File</th><th>What happens</th></tr></thead><tbody></tbody></table>
+  <div class="row">
+    <span class="spacer"></span>
+    <button type="button" id="applyCancel">Cancel</button>
+    <button type="button" class="primary" id="applyGo" data-replay>Roll out</button>
+  </div>
+</dialog>
 
 <dialog id="reasonDlg">
   <form method="dialog">
@@ -1469,6 +1620,7 @@
 <script src="repo2.js"></script>
 <script src="dr.js"></script>
 <script src="nodes.js"></script>
+<script src="removecluster.js"></script>
 <script src="correlate.js"></script>
 <script src="rotate.js"></script>
 <script src="maintenance.js"></script>
@@ -1484,6 +1636,7 @@
 <script src="replicawal.js"></script>
 <script src="replication.js"></script>
 <script src="connect.js"></script>
+<script src="networks.js"></script>
 <script src="kit.js"></script>
 <script src="storage.js"></script>
 <script src="shell.js"></script>

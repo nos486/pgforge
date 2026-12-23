@@ -171,7 +171,7 @@ async function planUpdate(query, body, title) {
       const r = reason();
       if (!window.confirm(title + (body.agents_only ? "? Only the PGForge agents restart." : "? Services restart one at a time; a switchover moves the primary."))) return;
       const res = await api("POST", base("/update"), Object.assign({ ack_collation: ack }, body), { "X-PGForge-Reason": r });
-      updMsg("Version " + res.version + " stored; the update runs in the Job section.", "ok");
+      updMsg("The update runs in the Job section. It saves the new version once every server has its images.", "ok");
       out.replaceChildren();
       followJob(res.job);
     } catch (e) {
@@ -217,6 +217,7 @@ async function loadServices() {
 async function loadExtensions() {
   const tb = $("updExt").querySelector("tbody");
   tb.replaceChildren();
+  $("updColl").replaceChildren();
   $("updExtRun").disabled = true;
   try {
     const st = await api("GET", base("/update/extensions"));
@@ -228,6 +229,9 @@ async function loadExtensions() {
       tr.append(el("td", p.database), el("td", p.name), el("td", p.version), el("td", p.default_version));
       tb.appendChild(tr);
     }
+    for (const c of st.collations || []) $("updColl").appendChild(el("li",
+      "Reindex needed in " + c.database + ": its text indexes have the sort order of other library versions (" + c.collations.join(", ") +
+      "). Run REINDEX DATABASE CONCURRENTLY there, then ALTER DATABASE ... REFRESH COLLATION VERSION and ALTER COLLATION ... REFRESH VERSION.", "warn"));
     $("updExtRun").disabled = !st.pending.length || !!st.not_ready;
   } catch (e) {
     $("updExtMsg").textContent = e.message;
@@ -241,6 +245,25 @@ function loadUpdates() {
   if (!cluster) return;
   loadServices();
   loadExtensions();
+  loadRollbackVersions();
+}
+
+// loadRollbackVersions fills the list of earlier versions an image rollback
+// can go to, so nobody has to remember a version number.
+async function loadRollbackVersions() {
+  const sel = $("updRollback");
+  const name = cluster.name;
+  let h = [];
+  try { h = await api("GET", base("/history")); } catch (e) { h = []; }
+  if (!cluster || cluster.name !== name) return;
+  const opts = [el("option", "Earlier version…")];
+  opts[0].value = "";
+  for (const v of (h || []).filter((x) => x.version < cluster.version).sort((x, y) => y.version - x.version)) {
+    const o = el("option", "v" + v.version + (v.created_at ? ", " + new Date(v.created_at).toLocaleDateString() : "") + (v.reason ? ", " + v.reason.slice(0, 60) : ""));
+    o.value = String(v.version);
+    opts.push(o);
+  }
+  sel.replaceChildren(...opts);
 }
 
 function initUpdates() {
@@ -260,7 +283,7 @@ function initUpdates() {
   $("updResume").addEventListener("click", () => planUpdate("resume=1", { resume: true }, "Resume the last image update of " + cluster.name));
   $("updRollbackPlan").addEventListener("click", () => {
     const v = parseInt($("updRollback").value, 10);
-    if (!(v > 0)) { updMsg("Enter the version whose images to roll back to.", "err"); return; }
+    if (!(v > 0)) { updMsg("Choose the version whose images to roll back to.", "err"); return; }
     planUpdate("to_version=" + v, { to_version: v }, "Roll " + cluster.name + " back to the images of version " + v);
   });
   $("updExtRun").addEventListener("click", async () => {

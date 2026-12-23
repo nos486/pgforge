@@ -82,10 +82,10 @@ func (o *Ops) Stats(ctx context.Context) (*PGStats, error) {
 		st.DeadTupleTables += n
 	}
 	st.RoleTemp = []RoleTemp{}
-	if st.StatementsAvailable {
-		out, err := o.psql(ctx, "postgres", `SELECT coalesce(json_agg(json_build_object('role', role, 'temp_blks_written', t, 'calls', c) ORDER BY t DESC), '[]')
+	if loc, _ := o.findExtension(ctx, "pg_stat_statements"); st.StatementsAvailable && loc != nil {
+		out, err := o.psql(ctx, loc.Database, `SELECT coalesce(json_agg(json_build_object('role', role, 'temp_blks_written', t, 'calls', c) ORDER BY t DESC), '[]')
 FROM (SELECT r.rolname AS role, sum(s.temp_blks_written)::bigint AS t, sum(s.calls)::bigint AS c
-      FROM pg_stat_statements s JOIN pg_roles r ON r.oid = s.userid
+      FROM `+quoteIdent(loc.Schema)+`.pg_stat_statements s JOIN pg_roles r ON r.oid = s.userid
       GROUP BY r.rolname HAVING sum(s.temp_blks_written) > 0 ORDER BY 2 DESC LIMIT 10) x`)
 		if err == nil {
 			_ = json.Unmarshal([]byte(strings.TrimSpace(out)), &st.RoleTemp)

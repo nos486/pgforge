@@ -61,7 +61,9 @@ newest archive is older than a day at start, one is written a minute later.
 Each archive is then copied through the agents to the repository host and one
 more node (a DB node) of every cluster, into
 `/app/pgforge-agent/data/controller/backups/` (the agent keeps 7 and refuses
-copies while its disk guard is engaged). Every run is audited
+copies while its disk guard is engaged). When the controller's own disk is full,
+the copies on the other servers are still made, and the run counts as failed.
+Every run is audited
 (`controller.backup`, with the number of copies). `POST
 /api/v1/controller/backups` runs one now.
 
@@ -102,14 +104,30 @@ pgforge restore -data /app/pgforge/data -config /app/pgforge/config -key recover
 
 `restore` refuses a directory that already holds a state unless `-force`,
 which moves it to `<data>.pre-restore-<time>`. It verifies every checksum,
-runs `PRAGMA integrity_check`, verifies the audit chain against the head
-recorded in the manifest, and records `controller.restore` in the audit log.
+runs `PRAGMA integrity_check` and records `controller.restore` in the audit
+log. A fault in the audit chain does not stop it: the command names the entry,
+and so does the audit log. The epoch rises by one, so the agents refuse the old
+controller should it come back.
 
 4. If `/app/registry/data` was lost too, re-import the signed bundle. Images with added extensions
    follow by themselves within a minute, from the servers that keep a copy. This also holds for a
    restore in the panel and after `adopt`.
 5. Open the Drift page of every cluster: changes made after the archive
    (break-glass, `patronictl edit-config`) show up there to revert or adopt.
+
+**What the archive found unfinished waits for you.** An in-place restore, the move of a database,
+a migration, servers that a change left for later and an interrupted change of a password do not go
+on by themselves after a restore or a takeover, because the servers may be further than the archive.
+Each page says so and offers to continue or to drop it. Scheduled restarts are cancelled; schedule
+them again.
+
+**Settings saved after the archive** are still on the servers: every server keeps a copy of the
+newest version of its cluster. The Overview page then offers to take that version over. Until then
+Apply and every other change of the servers is refused, because the older version can name another
+primary site or have older passwords. To keep the controller's own version, save it again: that
+replaces the copies. After a change of
+passwords PGForge takes a controller backup at once, and within a minute after it made a new password
+or encryption key.
 
 The restored CA is the one the agents trust, so the controller reaches them
 right away.
@@ -138,6 +156,34 @@ the servers must have been told beforehand: list a spare address under
 controller still runs. After the restore on that address, follow the last part
 of [controller-standby.md](controller-standby.md) for a controller that is gone
 for good.
+
+## When the controller restarts in the middle of an operation
+
+The page "Jobs and versions" of a cluster lists its last operations, also those
+from before a restart, with their steps. An operation that was cut off is
+listed as failed, and its text says how it goes on:
+
+- An Apply: press Apply again. It finishes what is left.
+- A change of servers: the Overview page offers to finish it or take it back.
+- A move, the change of a password, a restore in place and servers that were
+  off: PGForge goes on by itself where that is safe.
+- A backup and work on a table: the server finishes it without the controller.
+
+A stop of the controller gives running operations a few seconds to end between
+two steps. A rollout or a change of servers can also be stopped by hand, with
+**Stop at the next step** on the same page or `pgforge job stop`. The server
+that is being worked on is finished first.
+
+## When every administrator is locked out
+
+On the controller's host, for example after a lost second factor or password:
+
+```sh
+docker exec -it pgforge pgforge admin user -data /app/pgforge/data -name NAME -reset-totp
+```
+
+While the master key is sealed, this command, `backup-controller` and `adopt` ask for its passphrase.
+They also read it from `-unseal-passphrase-file` or `$PGFORGE_UNSEAL_PASSPHRASE`.
 
 ## Adopt (no archive left)
 
@@ -183,3 +229,6 @@ What adopt cannot bring back:
   the controller can reach the agents.
 
 After adopting, review the Drift page before any apply.
+
+A cluster that was [removed from PGForge](remove-cluster.md) on purpose does not need `adopt` on the
+same controller: **Take back** returns it with everything.

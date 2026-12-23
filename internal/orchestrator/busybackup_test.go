@@ -35,12 +35,15 @@ func TestApplyWhileABackupRuns(t *testing.T) {
 		for _, s := range w.c.Servers {
 			r.Nodes[s.Name] = busyNode{fakeNode{w: w, name: s.Name}, before}
 		}
-		err := r.backupStanza(context.Background())
+		err := r.backupStanza(context.Background(), map[string]map[string]bool{"pg-node1": {"/app/pgbackrest/config/pgbackrest.conf": before}})
 		if (err == nil) != before {
 			t.Fatalf("stanza was there %v: %v", before, err)
 		}
 		if before && !strings.Contains(detail, "a backup runs (full)") {
 			t.Fatal(detail)
+		}
+		if before && r.left["repo"].Wait != WaitBackup {
+			t.Fatalf("the changed settings are never checked: %v", r.left)
 		}
 	}
 }

@@ -47,8 +47,10 @@ func Check(src *agent.MigrationFacts, dst *agent.MigrationTarget, database strin
 	if srcMajor > dstMajor {
 		add(Blocker, "pg.newer", "upgrade this cluster first", "the source runs PostgreSQL %s, newer than this cluster's %s", src.Version, dst.Version)
 	}
-	if srcMajor < 13 {
-		add(Warning, "pg.old", "", "PostgreSQL %s on the source is older than any version this was tested with", src.Version)
+	if srcMajor < 12 {
+		add(Blocker, "pg.old", "upgrade the source to PostgreSQL 12 or newer", "PostgreSQL %s on the source is too old to be read", src.Version)
+	} else if srcMajor < 15 {
+		add(Warning, "pg.old", "", "PostgreSQL %s sends its change counters best-effort: under heavy load it can lose some, and then a change would be missed. Compare the row counts of important tables after the switch", src.Version)
 	}
 	if src.InRecovery {
 		add(Blocker, "source.standby", "connect to the primary", "the source is a standby: its change counters do not show writes, so chunks that changed after the copy would be missed")
@@ -83,6 +85,10 @@ func Check(src *agent.MigrationFacts, dst *agent.MigrationTarget, database strin
 	}
 	if src.Encoding != "UTF8" {
 		add(Warning, "encoding", "", "the source encoding is %s, not UTF8; the new database gets the same encoding", src.Encoding)
+	}
+
+	if !hasLocale(dst.Locales, src.Collate) {
+		add(Warning, "locale", "add the locale to the PostgreSQL image if the order of text matters to the application", "this cluster does not have the locale %s of the source, so text sorts in another order here", src.Collate)
 	}
 
 	var closed, big []string
@@ -129,6 +135,13 @@ func Check(src *agent.MigrationFacts, dst *agent.MigrationTarget, database strin
 	order := map[string]int{Blocker: 0, Warning: 1, Info: 2}
 	slices.SortStableFunc(fs, func(a, b Finding) int { return order[a.Severity] - order[b.Severity] })
 	return fs
+}
+
+// hasLocale compares names like en_US.UTF-8 and en_US.utf8. An old agent
+// sends no locales; then nothing is known.
+func hasLocale(have []string, want string) bool {
+	plain := func(s string) string { return strings.ToLower(strings.ReplaceAll(s, "-", "")) }
+	return len(have) == 0 || want == "" || want == "C" || want == "POSIX" || slices.ContainsFunc(have, func(h string) bool { return plain(h) == plain(want) })
 }
 
 func list(names []string) string {

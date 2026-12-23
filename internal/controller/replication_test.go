@@ -55,6 +55,13 @@ func (n replNode) WAL(context.Context) (*agent.WALReport, error) {
 	return r, nil
 }
 
+func (n replNode) Facts(ctx context.Context) (agent.Facts, error) {
+	if n.name == "pg-node3" {
+		return agent.Facts{}, errors.New("connection timed out")
+	}
+	return n.okNode.Facts(ctx)
+}
+
 func (n replNode) Apply(_ context.Context, r agent.ApplyRequest) ([]agent.FileResult, error) {
 	if n.name == "pg-node3" {
 		return nil, errors.New("connection timed out")
@@ -87,6 +94,9 @@ func TestReplicationAPI(t *testing.T) {
 	t.Cleanup(ts.Close)
 	body, _ := os.ReadFile("../../examples/standard.yaml")
 	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"})
+	if err := st.AddApply(t.Context(), store.Apply{Job: "a", Cluster: "main", Version: 1, Kind: "apply", Started: time.Now(), Finished: time.Now(), OK: true}); err != nil {
+		t.Fatal(err)
+	}
 	u := ts.URL + "/api/v1/clusters/main/replication"
 
 	resp, out := req(t, "GET", u, nil, nil)
@@ -121,7 +131,7 @@ func TestReplicationAPI(t *testing.T) {
 		t.Fatalf("no reason: %d", resp.StatusCode)
 	}
 
-	// Marking the unreachable server reaches the others and names it.
+	// Marking the unreachable server reaches the others, and it follows later.
 	resp, out = req(t, "PUT", u, []byte(`{"slot_ttl":"48h","ro_max_lag":"128MB","weak":{"pg-node3":true}}`), hdr)
 	if resp.StatusCode != 202 {
 		t.Fatalf("%d %v", resp.StatusCode, out)
@@ -136,8 +146,14 @@ func TestReplicationAPI(t *testing.T) {
 	if j.Running {
 		t.Fatal("the job hangs")
 	}
-	if !strings.Contains(j.Error, "pg-node3 did not take the new files") {
+	if j.Error != "" {
 		t.Fatalf("%+v", j)
+	}
+	if l, err := s.late(context.Background(), "main"); err != nil || l == nil || l.Version != 2 || l.Servers["pg-node3"].Wait != orchestrator.WaitAgent {
+		t.Fatalf("left for later: %+v %v", l, err)
+	}
+	if v, _ := st.Setting(context.Background(), unfinishedKey("main")); v != `{"pg-node3":["/app/postgres/config/patroni.yml"]}` {
+		t.Fatalf("files to load there: %s", v)
 	}
 	mu.Lock()
 	defer mu.Unlock()

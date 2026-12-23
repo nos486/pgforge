@@ -65,6 +65,7 @@ function reason() {
 }
 
 function report(msg, cls) {
+  delete $("statusMsg").dataset.live;
   $("statusMsg").textContent = msg;
   $("statusMsg").className = cls || "muted";
 }
@@ -81,67 +82,77 @@ async function loadClusters() {
     report("No cluster yet. Use Add a cluster on the Clusters page.");
     return;
   }
-  if (keep && rows.some((c) => c.name === keep)) sel.value = keep;
+  // The cluster of the address, or the one that was open before.
+  const want = [typeof parseHash === "function" && parseHash().cluster, keep].find((n) => rows.some((c) => c.name === n));
+  if (want) sel.value = want;
   await selectCluster(sel.value);
 }
 
-async function selectCluster(name) {
+let catalogs = {};         // PostgreSQL major -> its parameter catalog
+
+// selectCluster reads the stored state of a cluster and then what the open
+// page shows. The other pages read their own part when they are opened
+// (loadPage in shell.js). keepTyped keeps the forms with unsaved input as they
+// are, unless a new version has been stored.
+async function selectCluster(name, keepTyped) {
   const seq = ++selectSeq;
   const c = await api("GET", "/api/v1/clusters/" + encodeURIComponent(name));
-  if (seq !== selectSeq) return; // the user has picked another one meanwhile
-  cluster = c;
-  $("clusterVer").textContent = "version " + cluster.version + ", updated " + new Date(cluster.updated_at).toLocaleString();
-  catalog = null;
-  $("paramHint").textContent = "";
-  if (cluster.pg_major) {
-    try { catalog = await api("GET", "/api/v1/catalog/" + cluster.pg_major); }
-    catch (e) { $("paramHint").textContent = "No catalog for PostgreSQL " + cluster.pg_major + "; values are checked by PostgreSQL only."; }
+  let cat = null, hint = "";
+  if (c.pg_major) {
+    try { cat = catalogs[c.pg_major] = catalogs[c.pg_major] || await api("GET", "/api/v1/catalog/" + c.pg_major); }
+    catch (e) { hint = "No catalog for PostgreSQL " + c.pg_major + "; values are checked by PostgreSQL only."; }
   }
-  if (typeof loadComponents === "function") loadComponents();
-  if (typeof loadReplication === "function") loadReplication();
-  if (typeof loadConnect === "function") loadConnect();
-  if (typeof loadTemplates === "function") loadTemplates();
-  if (typeof loadObjects === "function") loadObjects();
-  if (typeof loadExtPage === "function") loadExtPage();
-  if (typeof loadTimescale === "function") loadTimescale();
-  if (typeof loadMigration === "function") loadMigration();
-  if (typeof loadLogical === "function") loadLogical();
-  if (typeof loadRepo2 === "function") loadRepo2();
-  if (typeof loadUpgrade === "function") loadUpgrade();
-  if (typeof loadDR === "function") loadDR();
-  if (typeof loadActivity === "function") loadActivity();
-  if (typeof loadPITR === "function") loadPITR();
-  if (typeof loadNodes === "function") loadNodes();
-  if (typeof loadTuning === "function") loadTuning();
-  if (typeof loadCorrelation === "function") loadCorrelation();
-  if (typeof loadRotation === "function") loadRotation();
-  if (typeof loadQueries === "function") loadQueries();
-  if (typeof loadUpdates === "function") loadUpdates();
-  if (typeof loadReplicaWAL === "function") loadReplicaWAL();
-  if (typeof loadDrills === "function") loadDrills();
-  if (typeof loadClusterAccess === "function") loadClusterAccess();
-  if (typeof loadReadiness === "function") loadReadiness();
-  await Promise.all([loadStatus(), loadHistory(), loadBackups(), loadDrift(false), loadScheduled()]);
+  if (seq !== selectSeq) return; // the user has picked another one meanwhile
+  const same = cluster && cluster.name === c.name && cluster.version === c.version;
+  cluster = c;
+  catalog = cat;
+  $("clusterVer").textContent = "version " + cluster.version + ", updated " + new Date(cluster.updated_at).toLocaleString();
+  $("paramHint").textContent = hint;
+  forgetReads(keepTyped && same);
+  findRunningJob(cluster.name);
+  await loadPage();
 }
 
 function base(path) { return "/api/v1/clusters/" + encodeURIComponent(cluster.name) + path; }
 
 // ---- status ----------------------------------------------------------------
 
-async function loadStatus() {
+// loadStatus shows the members. again: read once more while the page is open,
+// which leaves the message of an action on the screen.
+async function loadStatus(again) {
+  const say = (msg, cls) => {
+    if (again && !$("statusMsg").dataset.live && cls !== "err") return;
+    report(msg, cls);
+    $("statusMsg").dataset.live = "1";
+  };
   const tb = $("members").querySelector("tbody");
-  tb.replaceChildren();
+  if (tb.dataset.cluster !== cluster.name) {
+    tb.replaceChildren();
+    say("Asking the servers...");
+  }
   try {
     const st = await api("GET", base("/status"));
     const p = st.patroni;
-    report(p.pause ? "Patroni is paused (maintenance mode)." : "Live view from Patroni.", p.pause ? "warn" : "muted");
+    tb.dataset.cluster = cluster.name;
+    tb.replaceChildren();
+    $("lateNote").textContent = st.late ? lateText(st.late) : "";
+    $("lateNote").hidden = !st.late;
+    newerNote(st.newer, st.version);
+    serversNote(st.servers);
+    $("rotationNote").textContent = st.rotation ? rotationText(st.rotation) : "";
+    $("rotationNote").hidden = !st.rotation;
+    say(p.pause ? "Patroni is paused (maintenance mode)." : "Live view from Patroni.", p.pause ? "warn" : "muted");
     for (const m of p.members) {
       const tr = el("tr");
       tr.appendChild(el("td", m.name));
       const role = el("td");
       role.appendChild(el("span", m.role, "badge" + (m.role === "leader" ? " leader" : "")));
       tr.appendChild(role);
-      tr.appendChild(el("td", m.state, m.state === "running" || m.state === "streaming" ? "ok" : "err"));
+      const state = el("td");
+      const copy = (st.copies || {})[m.name];
+      state.appendChild(el("div", m.state, m.state === "running" || m.state === "streaming" ? "ok" : (copy ? "warn" : "err")));
+      if (copy) state.appendChild(el("div", copyText(copy), "muted"));
+      tr.appendChild(state);
       tr.appendChild(el("td", m.timeline));
       tr.appendChild(el("td", m.lag === undefined ? "" : m.lag));
       const pend = el("td");
@@ -153,16 +164,132 @@ async function loadStatus() {
       const act = el("td");
       act.appendChild(actionButton("Restart", () => run("POST", base("/members/" + encodeURIComponent(m.name) + "/restart"),
         m.role === "leader" ? "Restart the PRIMARY " + m.name + " in place? Clients see a short outage." : "Restart " + m.name + "?")));
+      // A server marked as never leading (weak network, DR copy) is not offered as the new primary.
+      const never = (((cluster.spec_json || {}).servers || []).find((x) => x.name === m.name) || {}).nofailover;
       if (m.role !== "leader") {
-        act.appendChild(actionButton("Switch over here", () => run("POST", base("/switchover?candidate=" + encodeURIComponent(m.name)), "Make " + m.name + " the primary?")));
-        act.appendChild(actionButton("Reinit", () => run("POST", base("/members/" + encodeURIComponent(m.name) + "/reinit"), "Wipe and re-clone " + m.name + "?")));
+        if (!never) act.appendChild(actionButton("Switch over here", () => run("POST", base("/switchover?candidate=" + encodeURIComponent(m.name)), "Make " + m.name + " the primary?")));
+        act.appendChild(actionButton("Reinit", () => run("POST", base("/members/" + encodeURIComponent(m.name) + "/reinit"), copy ? m.name + " is being copied already. Follow that copy?" :
+          "Rebuild " + m.name + "? Its data is replaced by a new copy of the whole database. The cluster keeps working; until the copy is done " + m.name + " cannot take over.")));
       }
       tr.appendChild(act);
       tb.appendChild(tr);
     }
   } catch (e) {
-    report("Status unavailable: " + e.message, "err");
+    tb.dataset.cluster = "";
+    tb.replaceChildren();
+    $("lateNote").hidden = true;
+    $("newerNote").hidden = true;
+    $("serversNote").hidden = true;
+    $("rotationNote").hidden = true;
+    say("Status unavailable: " + e.message, "err");
   }
+}
+
+// lateText names the servers that a change went on without.
+function lateText(l) {
+  const why = { agent: "does not answer", copy: "copies the database", etcd: "waits until every etcd member is back", backup: "checks the changed backup settings when the running backup is done",
+    down: "does not run PostgreSQL", primary: "became the primary and needs a new container: press Apply, which moves the primary first" };
+  return "Version " + l.version + " is not on every server yet: " + l.servers.map((s) => s.name + " " + (why[s.wait] || s.wait)).join(", ") +
+    (l.stopped ? ". Someone stopped finishing them: press Apply to go on." : l.held ? ". This controller came back from a backup or took over, so it does not finish this by itself: check the version, then press Apply." : ". PGForge finishes this by itself as soon as it can.") + (l.error ? " The last attempt failed: " + l.error + ". It is tried again." : "");
+}
+
+// rotationText is about a change of passwords that stopped in the middle.
+function rotationText(r) {
+  return "The change of the password " + r.secrets.join(", ") + " is not finished, so some servers may use the old one" + (r.error ? ": " + r.error : "") + ". " +
+    (r.waits ? "Finish it with Rotate under Credentials and certificates, or press Apply." : "PGForge finishes this by itself.");
+}
+
+// serversNote is about a change of servers that stopped in the middle.
+function serversNote(c) {
+  const p = $("serversNote");
+  p.hidden = !c;
+  p.replaceChildren();
+  if (!c) return;
+  p.append("A change of the servers did not finish" + (c.error ? ": " + c.error : "") + ". The cluster is between version " + c.back + " and version " + c.version + ". ");
+  for (const [label, v] of [["Finish the change", c.version], ["Take it back", c.back]]) {
+    const b = actionButton(label, () => applyVersion(v));
+    b.dataset.need = "config.apply";
+    p.append(b, " ");
+  }
+}
+
+// applyVersion rolls a version out. It rolls out everything that was saved
+// since the last rollout, maybe by other people on other days, so it first
+// shows which versions and files that is, and whether servers are added,
+// removed or rebuilt.
+let applyAsked = 0;
+async function applyVersion(version) {
+  applyAsked = version;
+  $("applyTitle").textContent = "Roll out version " + version + " of " + cluster.name;
+  $("applyLead").textContent = "Reading what this changes...";
+  $("applyVersions").hidden = $("applyFiles").hidden = true;
+  $("applyDcs").textContent = "";
+  $("applySteps").replaceChildren();
+  $("applyGo").disabled = true;
+  $("applyGo").textContent = "Roll out version " + version;
+  $("applyDlg").showModal();
+  try {
+    const [d, hist, plan] = await Promise.all([api("GET", base("/diff?from=applied&to=" + version)), api("GET", base("/history")),
+      api("POST", base("/apply?dry_run=1&version=" + version)).catch(() => null)]);
+    const since = (hist || []).filter((h) => h.version > d.from && h.version <= version);
+    $("applyVersions").tBodies[0].replaceChildren(...since.map((h) => {
+      const tr = el("tr");
+      tr.append(el("td", "v" + h.version), el("td", h.author || ""), el("td", h.created_at ? new Date(h.created_at).toLocaleString() : ""), el("td", h.reason || ""));
+      return tr;
+    }));
+    $("applyVersions").hidden = since.length === 0;
+    if (plan && (plan.steps || []).length) {
+      $("applySteps").append(el("li", "This also changes the servers of the cluster:", "warn"), ...plan.steps.map((s) => el("li", s, "warn")));
+    }
+    const patch = d.dcs_patch && Object.keys(d.dcs_patch).length ? d.dcs_patch : null;
+    if (patch) $("applyDcs").textContent = "PostgreSQL and Patroni settings that change on the whole cluster: " + (typeof dcsSummary === "function" ? dcsSummary(patch) : Object.keys(patch).join(", ")) + ".";
+    $("applyFiles").tBodies[0].replaceChildren(...d.files.map((f) => {
+      const tr = el("tr");
+      tr.append(el("td", f.node), el("td", f.path + (f.status === "changed" ? "" : " (" + f.status + ")")), el("td", f.action || ""));
+      return tr;
+    }));
+    $("applyFiles").hidden = d.files.length === 0;
+    const servers = new Set(d.files.map((f) => f.node)).size;
+    $("applyLead").textContent = d.from === 0 ? "Nothing was rolled out to this cluster yet: this is its first rollout, to every server."
+      : d.from === version ? "The servers already run version " + version + ". Rolling it out again writes the same files and checks every service."
+      : d.from > version ? "The servers run version " + d.from + ", which is newer. This rollout takes them back to version " + version + (d.files.length ? ": " + d.files.length + " file(s) on " + servers + " server(s)." : ".")
+      : "The servers run version " + d.from + ". This rollout brings " + (since.length === 1 ? "one saved change" : "all " + since.length + " saved changes") + " to them at once" +
+        (d.files.length ? ": " + d.files.length + " file(s) on " + servers + " server(s)." : patch ? "." : ". No file on any server changes; users, databases and certificates are still checked.");
+  } catch (e) {
+    $("applyLead").textContent = "What this changes could not be read (" + e.message + "). You can still roll it out.";
+  }
+  $("applyGo").disabled = false;
+}
+
+// newerNote offers the version that the servers hold when this controller came
+// back from an older backup.
+function newerNote(n, ours) {
+  const p = $("newerNote");
+  p.hidden = !n;
+  p.replaceChildren();
+  if (!n) return;
+  p.append("The servers hold version " + n.version + " of this cluster, saved " + new Date(n.updated_at).toLocaleString() + ". This controller came back from an older backup and has version " + ours +
+    ". Take the newer one over before you change anything. ");
+  const b = actionButton("Take over version " + n.version, async () => {
+    try {
+      const h = { "X-PGForge-Reason": reason() };
+      if (!window.confirm("Make version " + n.version + " of the servers the newest version here? No server is changed. If you save another change first, the version of the servers is lost.")) return;
+      const r = await api("POST", base("/newer-version"), undefined, h);
+      report("Taken over as version " + r.version + ". Look at it, then press Apply.", "ok");
+      await selectCluster(cluster.name);
+    } catch (e) { report(e.message, "err"); }
+  });
+  b.dataset.need = "config.edit";
+  p.append(b);
+}
+
+// copyText says how far the copy of the database to a new replica is.
+function copyText(c) {
+  let t = c.total_bytes ? fmtBytes(c.done_bytes) + " of " + fmtBytes(c.total_bytes) + " (" + Math.floor(100 * c.done_bytes / c.total_bytes) + "%)" : "starting";
+  t += c.method === "restore" ? " from the backup" : " from a running server";
+  t += ", since " + new Date(c.since).toLocaleString();
+  if (c.stops) t += ". Interrupted " + c.stops + (c.stops === 1 ? " time" : " times") + ", it goes on by itself" + (c.last_error ? " (" + c.last_error + ")" : "");
+  return t;
 }
 
 function actionButton(label, fn) {
@@ -178,36 +305,128 @@ async function run(method, path, question, body, headers) {
     const r = await api(method, path, body, h);
     followJob(r.job);
   } catch (e) {
+    // Busy: show the operation that is in the way instead of only refusing.
+    if (e.status === 409 && e.data && e.data.job) {
+      report("Another operation is running on this cluster, so this one was not started. Its progress is shown under Jobs and versions; try again when it is done.", "err");
+      followJob(e.data.job);
+      return;
+    }
     report(e.message, "err");
   }
 }
 
+// findRunningJob picks up a job that runs on this cluster, so its progress is
+// there again after a reload and in a second tab.
+async function findRunningJob(name) {
+  if (pollTimer) return;
+  try {
+    const o = await api("GET", "/api/v1/overview?live=0");
+    const row = ((o && o.clusters) || []).find((c) => c.name === name);
+    const j = row && row.jobs && row.jobs.running;
+    if (j && j.id && !pollTimer && cluster && cluster.name === name) followJob(j.id);
+  } catch (e) { /* the overview is not needed for anything else here */ }
+}
+
 // ---- jobs ------------------------------------------------------------------
+
+let shownJob = "";    // the operation whose steps are on the page
+let followed = "";    // the running one that the page follows
+
+const jobText = (j) => j.kind + " on " + j.cluster + (j.version ? " (version " + j.version + ")" : "") + " by " + j.actor + ": " +
+  (j.running ? (j.stopping ? "stopping at the next step" : "running") : j.error ? "FAILED: " + j.error : "done" + (j.primary ? ", primary is " + j.primary : ""));
+
+// loadJobs lists the operations of the cluster, also those from before the
+// last restart of the controller, and follows the one that runs.
+async function loadJobs() {
+  const tb = $("jobs").querySelector("tbody"), of = cluster.name;
+  let list;
+  try { list = await api("GET", base("/jobs?limit=20")); } catch (e) { return; }
+  if (cluster.name !== of) return;
+  tb.replaceChildren(...list.map((j) => {
+    const tr = el("tr");
+    for (const v of [new Date(j.started).toLocaleString(), j.kind, j.actor, j.reason]) tr.appendChild(el("td", v));
+    tr.appendChild(el("td", j.running ? "running" : j.error ? "failed" : "done", j.running ? "" : j.error ? "err" : "ok"));
+    const act = el("td");
+    act.appendChild(actionButton("Steps", () => showJob(j.id)));
+    tr.appendChild(act);
+    return tr;
+  }));
+  if (!list.length) tb.appendChild(el("tr")).appendChild(el("td", "Nothing yet.", "muted"));
+  const runs = list.find((j) => j.running);
+  if (runs && !followed) followJob(runs.id);
+  else if (!list.some((j) => j.id === shownJob)) { shownJob = ""; $("jobSteps").hidden = true; }
+}
+
+async function showJob(id) {
+  shownJob = id;
+  try { drawJob(await api("GET", "/api/v1/jobs/" + encodeURIComponent(id))); } catch (e) { report(e.message, "err"); }
+}
+
+function drawJob(j) {
+  if (j.id !== shownJob) return;
+  $("jobSteps").hidden = false;
+  $("jobStop").hidden = !(j.running && j.stoppable && !j.stopping);
+  $("jobStop").dataset.job = j.id;
+  $("jobHead").textContent = jobText(j);
+  $("jobHead").className = j.running ? "muted" : (j.error ? "err" : "ok");
+  $("events").querySelector("tbody").replaceChildren(...j.events.map((e) => {
+    const tr = el("tr");
+    tr.appendChild(el("td", new Date(e.time).toLocaleTimeString()));
+    tr.appendChild(el("td", e.stage));
+    tr.appendChild(el("td", e.node || ""));
+    tr.appendChild(el("td", e.status, e.status === "failed" ? "err" : (e.status === "ok" ? "ok" : "")));
+    tr.appendChild(el("td", e.detail || ""));
+    return tr;
+  }));
+}
+
+$("jobStop").addEventListener("click", async () => {
+  const b = $("jobStop");
+  try {
+    const h = { "X-PGForge-Reason": reason() };
+    if (!window.confirm("Stop this operation at its next step? What is done stays; an Apply finishes the rest later.")) return;
+    await api("POST", base("/jobs/" + b.dataset.job + "/stop"), undefined, h);
+    b.hidden = true;
+  } catch (e) { report(e.message, "err"); }
+});
+
+// jobPill says at the top of every page how the operation goes.
+function jobPill(text, cls) {
+  const pill = $("jobPill");
+  pill.hidden = false;
+  pill.textContent = pill.title = text;
+  pill.className = "badge update " + cls;
+  if (cluster) pill.href = pageHref("c:history");
+}
 
 function followJob(id) {
   if (pollTimer) clearTimeout(pollTimer);
+  followed = shownJob = id;
   const tick = async () => {
     try {
-      const j = await api("GET", "/api/v1/jobs/" + id);
-      $("jobHead").textContent = j.kind + " on " + j.cluster + " (version " + j.version + ") by " + j.actor + ": " +
-        (j.running ? "running" : (j.error ? "FAILED: " + j.error : "done" + (j.primary ? ", primary is " + j.primary : "")));
-      $("jobHead").className = j.running ? "muted" : (j.error ? "err" : "ok");
-      $("events").querySelector("tbody").replaceChildren(...j.events.map((e) => {
-        const tr = el("tr");
-        tr.appendChild(el("td", new Date(e.time).toLocaleTimeString()));
-        tr.appendChild(el("td", e.stage));
-        tr.appendChild(el("td", e.node || ""));
-        tr.appendChild(el("td", e.status, e.status === "failed" ? "err" : (e.status === "ok" ? "ok" : "")));
-        tr.appendChild(el("td", e.detail || ""));
-        return tr;
-      }));
+      const j = await api("GET", "/api/v1/jobs/" + encodeURIComponent(id));
+      drawJob(j);
+      jobPill(jobText(j), j.running ? "" : j.error ? "err" : "ok");
       if (j.running) { pollTimer = setTimeout(tick, 2000); return; }
-      await selectCluster(cluster.name);
     } catch (e) {
-      $("jobHead").textContent = e.message;
+      // No answer, or one of a proxy in between: the job goes on without us.
+      if (!e.status || e.status >= 500) {
+        jobPill("The controller does not answer (" + e.message + "). The operation goes on there; trying again.", "warn");
+        pollTimer = setTimeout(tick, 5000);
+        return;
+      }
+      followed = "";
+      pollTimer = null;
+      jobPill(e.message, "err");
+      return;
     }
+    followed = "";
+    pollTimer = null; // nothing is followed any more
+    try { await selectCluster(cluster.name, true); } catch (e) { report(e.message, "err"); }
+    loadJobs();
   };
   tick();
+  loadJobs();
 }
 
 // ---- configuration ---------------------------------------------------------
@@ -352,14 +571,25 @@ function bytes(n) {
 async function loadBackups() {
   const runs = $("backupRuns").querySelector("tbody");
   const sets = $("backupSets").querySelector("tbody");
-  runs.replaceChildren();
-  sets.replaceChildren();
+  if (runs.dataset.cluster !== cluster.name) {
+    runs.replaceChildren();
+    sets.replaceChildren();
+    $("backupMsg").textContent = "Asking the backup server...";
+    $("backupMsg").className = "muted";
+  }
   try {
     const b = await api("GET", base("/backups"));
+    runs.dataset.cluster = cluster.name;
+    runs.replaceChildren();
+    sets.replaceChildren();
     $("repoName").textContent = "repository: " + b.repository;
     const st = b.status;
     $("backupMsg").textContent = st.running || st.running_repo2 || st.testing ? "Running now: " + [st.running, st.running_repo2 && st.running_repo2 + " on repo2", st.testing && "restore-test"].filter(Boolean).join(" and ") : (b.info_error ? "pgbackrest info: " + b.info_error : "");
     $("backupMsg").className = b.info_error ? "warn" : "muted";
+    if (b.repository_down) {
+      $("backupMsg").textContent = "The backup server " + b.repository + " does not answer. This is what repo2 holds. Until it is back, scheduled backups go from the primary to repo2, and you can restore in place from repo2." + (b.info_error ? " " + b.info_error : "") + (st.running_repo2 ? " Running now: " + st.running_repo2 + " on repo2." : "");
+      $("backupMsg").className = "err";
+    }
     if (typeof showRepo2 === "function") showRepo2(b);
     showArchiveGap(b);
     loadBackupSpace();
@@ -370,7 +600,7 @@ async function loadBackups() {
       const tr = el("tr");
       tr.appendChild(el("td", label));
       tr.appendChild(el("td", last ? new Date(last.started).toLocaleString() + " (" + last.trigger + ")" : ""));
-      const res = el("td", last ? (last.ok ? "ok" + (last.mode ? " (" + last.mode + ")" : "") : "failed: " + last.error) : "", last ? (last.ok ? "ok" : "err") : "");
+      const res = el("td", last ? (last.ok ? "ok" + (last.mode ? " (" + last.mode + ")" : "") + (last.note ? ", but " + last.note : "") : "failed: " + last.error) : "", last ? (last.ok ? "ok" : "err") : "");
       if (last && last.output) res.title = last.output;
       tr.appendChild(res);
       tr.appendChild(el("td", next ? new Date(next).toLocaleString() : ""));
@@ -387,6 +617,9 @@ async function loadBackups() {
       }
     }
   } catch (e) {
+    runs.dataset.cluster = "";
+    runs.replaceChildren();
+    sets.replaceChildren();
     $("backupMsg").textContent = "Backups unavailable: " + e.message;
     $("backupMsg").className = "err";
   }
@@ -396,8 +629,14 @@ async function loadBackups() {
 // what that means for a restore.
 function showArchiveGap(b) {
   const st = b.status;
-  $("backupGap").replaceChildren(...Object.entries(st.archive || {}).filter(([, a]) => a.missing > 0).map(([repo, a]) => {
-    const where = b.repo2 ? (repo === "2" ? "the second location" : "the first location, " + b.repository) : b.repository;
+  const place = (repo) => b.repo2 ? (repo === "2" ? "the second location" : "the first location, " + b.repository) : b.repository;
+  const older = Object.entries(st.archive || {}).flatMap(([repo, a]) => (a.older || []).map((h) =>
+    el("p", "On " + place(repo) + ", changes (WAL) between " + new Date(h.from).toLocaleString() + " and " + new Date(h.to).toLocaleString() +
+      " are missing. A restore to a moment in between is not possible from there; before and after it is.", "warn")));
+  const old = Object.entries(st.archive || {}).filter(([, a]) => a.checked && Date.now() - new Date(a.checked) > 3 * 3600e3).map(([repo, a]) =>
+    el("p", "The change logs (WAL) on " + place(repo) + " could not be checked since " + new Date(a.checked).toLocaleString() + ".", "warn"));
+  $("backupGap").replaceChildren(...older, ...old, ...Object.entries(st.archive || {}).filter(([, a]) => a.missing > 0).map(([repo, a]) => {
+    const where = place(repo);
     return el("p", a.missing + " change log (WAL) files are missing on " + where + ", because it could not be reached for too long. " +
       (a.until ? "You can restore up to " + new Date(a.until).toLocaleString() + ", but not to a later moment. " : "Restoring to a later moment is not possible. ") +
       ((repo === "2" ? st.running_repo2 : st.running) ? "A backup is running; when it finishes, this is solved from that moment on."
@@ -442,7 +681,8 @@ for (const btn of document.querySelectorAll("[data-backup]")) {
 // ---- history ---------------------------------------------------------------
 
 async function loadHistory() {
-  const h = await api("GET", base("/history"));
+  let h;
+  try { h = await api("GET", base("/history")); } catch (e) { report("The versions cannot be read: " + e.message, "err"); return; }
   $("history").querySelector("tbody").replaceChildren(...h.map((v) => {
     const tr = el("tr");
     for (const x of [v.version, v.author, v.reason, new Date(v.created_at).toLocaleString()]) tr.appendChild(el("td", x));
@@ -466,7 +706,7 @@ async function loadScheduled() {
     const r = await api("GET", base("/scheduled"));
     const w = r.windows || [];
     if (typeof fillWindowForm === "function") fillWindowForm(w);
-    $("windowMsg").textContent = w.length === 0 ? "No maintenance window: certificates are not renewed automatically and restarts cannot be scheduled. Set one below." :
+    $("windowMsg").textContent = w.length === 0 ? "No maintenance window: certificates are renewed only in their last two weeks, at any hour, and restarts cannot be scheduled. Set one below." :
       "Maintenance windows (" + r.timezone + "): " + w.join("; ") + ". " +
       (r.open ? "A window is open until " + new Date(r.open_until).toLocaleString() + "." : (r.next_window ? "Next: " + new Date(r.next_window).toLocaleString() + "." : ""));
     $("rollingWinBtn").disabled = w.length === 0;
@@ -558,6 +798,7 @@ function resolveDrift(action) {
 // ---- wiring ----------------------------------------------------------------
 
 async function start() {
+  fleetReadAt = {}; // another user may have signed in
   const h = await (await fetch("/healthz")).json();
   $("ver").textContent = "v" + h.version;
   try {
@@ -566,7 +807,6 @@ async function start() {
     $("login").hidden = true;
     $("app").hidden = false;
     if (typeof loadSession === "function") loadSession();
-    if (typeof loadOverview === "function") loadOverview();
   } catch (e) {
     $("login").hidden = false;
     $("app").hidden = true;
@@ -577,7 +817,9 @@ async function start() {
 $("save").addEventListener("click", () => { sessionStorage.setItem(tokenKey, $("token").value); start(); });
 $("cluster").addEventListener("change", (e) => selectCluster(e.target.value));
 $("refresh").addEventListener("click", () => selectCluster(cluster.name));
-$("applyBtn").addEventListener("click", () => run("POST", base("/apply"), "Roll version " + cluster.version + " out to every node?"));
+$("applyBtn").addEventListener("click", () => applyVersion(cluster.version));
+$("applyCancel").addEventListener("click", () => $("applyDlg").close());
+$("applyGo").addEventListener("click", () => { $("applyDlg").close(); run("POST", base("/apply?version=" + applyAsked)); });
 $("rollingBtn").addEventListener("click", () => run("POST", base("/restart"), "Restart every member that has a pending restart, one at a time?"));
 $("rollingWinBtn").addEventListener("click", async () => {
   try {
@@ -610,4 +852,5 @@ $("tune").addEventListener("click", async () => {
     $("tuneOut").textContent = JSON.stringify(r, null, 2);
   } catch (e) { $("tuneOut").textContent = e.message; }
 });
-start();
+// Every script of the page is there by then: the first page needs its own.
+document.addEventListener("DOMContentLoaded", start);

@@ -36,6 +36,7 @@ func cmdAdopt(args []string) error {
 	out := fs.String("o", "", "also write the adopted spec to this file")
 	asJSON := fs.Bool("json", false, "print the report as JSON")
 	allowMissing := fs.Bool("allow-missing", false, "store the cluster even when some secrets were not recovered")
+	unseal := fs.String("unseal-passphrase-file", "", "file with the passphrase of a sealed master key")
 	fs.Parse(args)
 	defer keepOwner(*data)()
 
@@ -114,7 +115,7 @@ func cmdAdopt(args []string) error {
 	if _, err := os.Stat(*data); err != nil {
 		return fmt.Errorf("%s: %w", *data, err)
 	}
-	st, err := store.Open(*data)
+	st, err := openStoreHere(*data, *unseal)
 	if err != nil {
 		return err
 	}

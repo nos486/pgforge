@@ -95,11 +95,6 @@ func DBRoleSQL(req DBRoleRequest) (string, error) {
 	return b.String(), nil
 }
 
-func (o *Ops) psql(ctx context.Context, db, q string) (string, error) {
-	return o.X.Exec(ctx, "docker", "exec", "-u", "postgres", "postgres",
-		"psql", "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-h", "/var/run/postgresql", "-d", db, "-c", q)
-}
-
 // DBRoleSettings reads pg_db_role_setting.
 func (o *Ops) DBRoleSettings(ctx context.Context) ([]DBRoleSetting, error) {
 	out, err := o.psql(ctx, "postgres", `SELECT coalesce(json_agg(json_build_object(
@@ -141,6 +136,6 @@ psql -X -q -A -t -h /var/run/postgresql -d postgres -c 'SELECT pg_reload_conf()'
 
 // ResetAutoConf removes ALTER SYSTEM settings on this node (drift revert, §8b.8).
 func (o *Ops) ResetAutoConf(ctx context.Context) error {
-	_, err := o.X.Exec(ctx, "docker", "exec", "-u", "postgres", "postgres", "sh", "-c", resetAutoConf)
+	_, err := o.X.Exec(ctx, "docker", "exec", "-e", trustedPath, "-u", "postgres", "postgres", "sh", "-c", resetAutoConf)
 	return err
 }

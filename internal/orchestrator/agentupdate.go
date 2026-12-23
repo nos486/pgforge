@@ -62,7 +62,14 @@ func (u *MinorUpdate) agents(ctx context.Context) error {
 			u.emit(stage, s.Name, Skipped, agent.ErrNoSelfUpdate.Error())
 			continue
 		}
+		if err := u.quiet(ctx, stage); err != nil {
+			return err
+		}
 		u.emit(stage, s.Name, Started, image)
+		if err := u.Nodes[s.Name].Pull(ctx, []string{image}); err != nil {
+			u.emit(stage, s.Name, Failed, err.Error())
+			return fmt.Errorf("agent on %s: %w", s.Name, err)
+		}
 		if _, err := applyFiles(ctx, u.Nodes[s.Name], []render.File{f}, u.Secrets); err != nil {
 			u.emit(stage, s.Name, Failed, err.Error())
 			return fmt.Errorf("agent on %s: %w", s.Name, err)
@@ -98,20 +105,29 @@ func (u *MinorUpdate) waitAgent(ctx context.Context, s spec.Server, image string
 	timeout := u.Update.AgentTimeout
 	if timeout <= 0 {
 		timeout = 90 * time.Second
+		if s.WeakNetwork {
+			timeout = 10 * time.Minute // the update takes seconds; the link may be away
+		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+	deadline := time.Now().Add(timeout)
+	short, _, _ := strings.Cut(image, "@")
 	for {
 		pctx, done := context.WithTimeout(ctx, 5*time.Second)
 		ok := runsAgent(pctx, u.Nodes[s.Name], image)
+		_, away := u.Nodes[s.Name].Facts(pctx)
 		done()
-		if ok {
+		switch {
+		case ok:
 			return nil
+		case time.Now().Before(deadline):
+		case away != nil:
+			return fmt.Errorf("this server does not answer since its agent was replaced (%w). When it is back, start the update again: it goes on with %s, or keeps the previous agent if the new one did not start", away, short)
+		default:
+			return fmt.Errorf("the agent went back to its previous image, because %s did not stay up (see /app/pgforge-agent/logs/update.log on the server)", short)
 		}
 		select {
 		case <-ctx.Done():
-			short, _, _ := strings.Cut(image, "@")
-			return fmt.Errorf("the agent did not come back with %s within %s; it goes back to its previous image by itself (see /app/pgforge-agent/logs/update.log on the server)", short, timeout)
+			return ctx.Err()
 		case <-time.After(u.Options.PollInterval):
 		}
 	}

@@ -208,7 +208,13 @@ func (s *Server) restoreExtensionImage(ctx context.Context, c *spec.Cluster) err
 			}
 			a.Ref = c.Images.Postgres
 			cctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+			done, err := s.registry.gate.write(cctx)
+			if err != nil {
+				cancel()
+				return err
+			}
 			pkgs, err := s.Bundles.Registry.PutAdded(cctx, &a, func(d string) (io.ReadCloser, error) { return n.ControllerBlob(cctx, d) })
+			done()
 			cancel()
 			if errors.Is(err, registry.ErrNoBase) {
 				return fmt.Errorf("the image with the added extensions can be put back once the bundle with its PostgreSQL image is imported again: %w", err)

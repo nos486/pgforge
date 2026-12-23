@@ -59,11 +59,15 @@ function saShow() {
   const v = saView, e = v.entry;
   $("saState").textContent = !e.enabled ? "Off" : (v.apply.length ? "Waits for Apply: " : "On: ") + v.vip + ":" + e.port;
   $("saBlocked").textContent = v.blocked || "";
-  $("saForm").hidden = !!v.blocked && !e.enabled;
+  $("saForm").hidden = !!v.main || !!v.blocked && !e.enabled;
   $("saPort").value = e.port || 5435;
   $("saWait").value = e.query_wait_timeout || 120;
   $("saRoutes").tBodies[0].replaceChildren(...(e.routes || []).map(saRoute));
   $("saDbs").replaceChildren(...[...new Set(v.clusters.flatMap((c) => c.databases))].map((d) => { const o = el("option"); o.value = d; return o; }));
+  const sites = v.sites.filter((x) => !x.reason);
+  $("saSiteBox").hidden = !sites.length;
+  $("saSite").checked = sites.some((x) => x.enabled);
+  $("saSiteText").textContent = "Also at the other DR site: " + sites.map((x) => x.name + " (" + x.vip + ":" + (e.port || 5435) + ")").join(", ");
   $("saWarn").replaceChildren(...v.warnings.map((w) => el("li", w, "consider")));
   $("saSave").textContent = e.enabled ? "Save" : "Turn on";
   $("saOff").hidden = !e.enabled;
@@ -91,7 +95,7 @@ async function saStore(enabled) {
   try {
     const why = reason();
     const routes = [...$("saRoutes").tBodies[0].rows].map((tr) => ({ database: tr.querySelector("input").value.trim(), cluster: tr.querySelector("select").value })).filter((r) => r.database);
-    const body = enabled ? { enabled, port: Number($("saPort").value) || 0, query_wait_timeout: Number($("saWait").value) || 0, max_client_conn: saView.entry.max_client_conn || 0, routes } : { enabled };
+    const body = enabled ? { enabled, port: Number($("saPort").value) || 0, query_wait_timeout: Number($("saWait").value) || 0, max_client_conn: saView.entry.max_client_conn || 0, routes, ...($("saSiteBox").hidden ? {} : { at_dr_site: $("saSite").checked }) } : { enabled };
     const r = await api("PUT", "/api/v1/clusters/" + encodeURIComponent($("saHome").value) + "/entry", body, { "X-PGForge-Reason": why });
     await saLoad();
     saApplyList(r.apply); // also the clusters it no longer leads to

@@ -5,10 +5,12 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/nos486/pgforge/internal/agent"
 	"github.com/nos486/pgforge/internal/ca"
+	"github.com/nos486/pgforge/internal/dialer"
 	"github.com/nos486/pgforge/internal/patroni"
 	"github.com/nos486/pgforge/internal/pki"
 	"github.com/nos486/pgforge/internal/render"
@@ -33,6 +35,7 @@ type Conn struct {
 // PatroniAPI is implemented by *patroni.Client.
 type PatroniAPI interface {
 	Cluster(ctx context.Context, base string) (*patroni.Cluster, error)
+	Node(ctx context.Context, base string) (*patroni.Node, error)
 	Config(ctx context.Context, base string) (map[string]any, error)
 	PatchConfig(ctx context.Context, base string, patch map[string]any) error
 	Reload(ctx context.Context, base string) error
@@ -41,29 +44,62 @@ type PatroniAPI interface {
 	Reinitialize(ctx context.Context, base string) error
 }
 
-// Connect builds mTLS agent clients for every server and a health prober,
-// both presenting a freshly issued controller client certificate.
-func Connect(c *spec.Cluster, root *ca.CA) (*Conn, error) {
-	leaf, err := pki.Controller(root)
+// Connector opens connections to clusters with the controller certificate. All
+// of them share their HTTP connections, so a page does not leave one behind on
+// every server each time it is opened.
+type Connector struct {
+	CA *ca.CA
+
+	mu            sync.Mutex
+	made          time.Time
+	agents, rests *dialer.Transport
+}
+
+// certAge is how long a Connector uses one controller certificate.
+const certAge = 24 * time.Hour
+
+// transports returns the transports for the agents (TLS 1.3 only) and for the
+// REST APIs of Patroni and etcd.
+func (k *Connector) transports() (agents, rests *dialer.Transport, err error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.agents != nil && time.Since(k.made) < certAge {
+		return k.agents, k.rests, nil
+	}
+	leaf, err := pki.Controller(k.CA)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	cert, err := tls.X509KeyPair(leaf.CertPEM, leaf.KeyPEM)
 	if err != nil {
+		return nil, nil, err
+	}
+	if k.agents != nil {
+		k.agents.CloseIdleConnections()
+		k.rests.CloseIdleConnections()
+	}
+	cfg := func(minVersion uint16) *tls.Config {
+		return &tls.Config{Certificates: []tls.Certificate{cert}, RootCAs: k.CA.Pool(), MinVersion: minVersion}
+	}
+	k.agents, k.rests, k.made = dialer.New(cfg(tls.VersionTLS13)), dialer.New(cfg(tls.VersionTLS12)), time.Now()
+	return k.agents, k.rests, nil
+}
+
+// Connect builds mTLS agent clients for every server and a health prober.
+func (k *Connector) Connect(c *spec.Cluster) (*Conn, error) {
+	agents, rests, err := k.transports()
+	if err != nil {
 		return nil, err
 	}
-	pool := root.Pool()
 	nodes := map[string]Node{}
 	for _, s := range c.Servers {
-		url := fmt.Sprintf("https://%s:%d", s.IP, c.Network.Ports.Agent)
-		cl := agent.NewClient(url, cert, pool)
+		cl := &agent.Client{BaseURL: fmt.Sprintf("https://%s:%d", s.IP, c.Network.Ports.Agent), HTTP: &http.Client{Transport: agents, Timeout: 15 * time.Minute}}
 		if s.Has(spec.RoleRepo) {
 			cl.Instance = c.RepoInstance()
 		}
 		nodes[s.Name] = cl
 	}
-	tr := &http.Transport{TLSClientConfig: &tls.Config{Certificates: []tls.Certificate{cert}, RootCAs: pool, MinVersion: tls.VersionTLS12}}
-	hc := &http.Client{Transport: tr, Timeout: 30 * time.Second}
-	certs := func(c *spec.Cluster, s spec.Server) ([]render.File, error) { return pki.Server(root, c, s) }
+	hc := &http.Client{Transport: rests, Timeout: 30 * time.Second}
+	certs := func(c *spec.Cluster, s spec.Server) ([]render.File, error) { return pki.Server(k.CA, c, s) }
 	return &Conn{Nodes: nodes, Probe: HTTPProber{Client: hc}, HTTP: hc, Certs: certs}, nil
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"sort"
 	"strconv"
@@ -420,13 +421,21 @@ func (s *Server) putReplication(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, fmt.Errorf("nothing was changed: %w", err))
 		return
 	}
-	version, err := s.Store.PutCluster(r.Context(), name, string(text), base, actor(r), reason)
-	if err != nil {
-		writeStoreErr(w, err)
-		return
-	}
-	s.startJob(w, r, "replication", name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+	who, version := actor(r), 0
+	s.startJobStoring(w, r, "replication", name, reason, func(ctx context.Context) (int, error) {
+		var err error
+		version, err = s.Store.PutCluster(ctx, name, string(text), base, who, reason)
+		return version, err
+	}, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+		if err := s.finishRotations(ctx, old, conn, jobAhead{}, secrets, emit); err != nil {
+			return "", err
+		}
 		ex := s.executor(old, cur, plan, conn, secrets, emit)
+		ro := &orchestrator.Rollout{Cluster: cur, Previous: old, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets,
+			Options: s.ApplyOptions, HTTP: conn.HTTP, Patroni: ex.Patroni, Kept: ex.Kept, OnEvent: emit}
+		if err := s.rememberUnfinished(ctx, ro); err != nil {
+			return "", err
+		}
 		var late error
 		if len(plan.Changes) > 0 {
 			// The limit goes first: it protects the primary's disk even when
@@ -437,9 +446,13 @@ func (s *Server) putReplication(w http.ResponseWriter, r *http.Request) {
 				return "", err
 			}
 		}
-		ro := &orchestrator.Rollout{Cluster: cur, Previous: old, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets,
-			Options: s.ApplyOptions, HTTP: conn.HTTP, Patroni: ex.Patroni, OnEvent: emit}
-		err := errors.Join(late, ro.RunReplication(ctx))
+		left, err := ro.RunReplication(ctx)
+		if left == nil {
+			left = map[string]orchestrator.Left{}
+		}
+		maps.Copy(left, ex.Left)
+		err = errors.Join(err, s.keepLateSettings(ctx, cur, version, base, left, emit))
+		err = errors.Join(late, err)
 		noteStored(ctx, name, base, version)
 		return view.Primary, err
 	})

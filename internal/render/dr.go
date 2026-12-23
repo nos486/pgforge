@@ -2,6 +2,7 @@ package render
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/nos486/pgforge/internal/spec"
 	"github.com/nos486/pgforge/internal/tune"
@@ -26,8 +27,40 @@ func restoreCommand(c *spec.Cluster) string {
 	if c.DRArchiveEnabled() {
 		return drArchiveGet(c)
 	}
-	return fmt.Sprintf(`pgbackrest --stanza=%s archive-get %%f "%%p"`, c.Backup.Stanza)
+	return skipAfterOwn(c) + skipGaps(c.DR.ArchiveGaps) + fmt.Sprintf(`pgbackrest --stanza=%s archive-get %%f "%%p"`, c.Backup.Stanza)
 }
+
+// skipGaps keeps a standby from replaying WAL of a timeline that the archive has
+// from another history. PostgreSQL asks the archive before pg_wal and before the
+// primary, and two timelines with one number look the same to it.
+func skipGaps(gaps []spec.TimelineRange) string {
+	var l []string
+	for _, g := range gaps {
+		for t := g.From; t <= g.To; t++ {
+			l = append(l, fmt.Sprintf("%08X*", t))
+		}
+	}
+	if len(l) == 0 {
+		return ""
+	}
+	return "case %f in " + strings.Join(l, "|") + ") exit 1;; esac; "
+}
+
+// skipAfterOwn is skipGaps for a gap that has no end yet: this site follows
+// another one now. When it came back after it had been replaced, its servers may
+// have elected a primary before PGForge stopped them. That one took the number of
+// the other site's timeline, and its WAL is in this site's archive.
+func skipAfterOwn(c *spec.Cluster) string {
+	if !c.IsStandbyCluster() || c.DR.OwnTimeline == 0 {
+		return ""
+	}
+	// Eight digits, then more of them or a dot: G sorts after both.
+	return fmt.Sprintf(`[ "%%f" ">" "%08XG" ] && exit 1; `, c.DR.OwnTimeline)
+}
+
+// StrictArchive: this cluster's archive, or the one it reads, belongs to a site
+// that can have been replaced by another one.
+func (d data) StrictArchive() bool { return d.C.DR.SiteSlot || d.C.IsStandbyCluster() }
 
 // recoveryConf points replicas at the WAL archive. Without one there is no
 // restore_command: it would only fail on every segment.
@@ -59,7 +92,7 @@ func archiveCommand(c *spec.Cluster) string {
 }
 
 func drArchiveGet(c *spec.Cluster) string {
-	return fmt.Sprintf(`pgbackrest --config=%s --stanza=%s archive-get %%f "%%p"`, drSourceInContainer, c.DR.StandbyOf.Archive.Stanza)
+	return skipGaps(c.DR.StandbyOf.Archive.Gaps) + fmt.Sprintf(`pgbackrest --config=%s --stanza=%s archive-get %%f "%%p"`, drSourceInContainer, c.DR.StandbyOf.Archive.Stanza)
 }
 
 // replicaMethods are the create_replica_methods of the members. While the
@@ -81,10 +114,9 @@ func drReplicaMethod(c *spec.Cluster) omap {
 		return nil
 	}
 	return omap{{DRReplicaMethod, omap{
-		{"command", fmt.Sprintf("%s restore --config=%s --stanza=%s --delta --process-max=%d",
+		{"command", fmt.Sprintf("%s restore --keep-trying --config=%s --stanza=%s --delta --process-max=%d",
 			cloneScript, drSourceInContainer, c.DR.StandbyOf.Archive.Stanza, c.Backup.ProcessMax)},
 		{"keep_data", true},
-		{"no_params", true},
 		{"no_leader", true},
 	}}}
 }

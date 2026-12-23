@@ -30,7 +30,7 @@ func (r *Rollout) missingCerts(ctx context.Context) error {
 	if r.Certs == nil {
 		return nil
 	}
-	return r.forEach(ctx, "service-certificates", r.Cluster.Servers, func(ctx context.Context, s spec.Server) (string, error) {
+	return r.forEach(ctx, "service-certificates", r.here(r.Cluster.Servers), func(ctx context.Context, s spec.Server) (string, error) {
 		defer lockServer(s)()
 		n := r.Nodes[s.Name]
 		cn, ok := n.(CertNode)

@@ -9,18 +9,26 @@ import (
 // monitorSQL reads the state of the local PostgreSQL in one round trip.
 // Ages are seconds. The statement timeout keeps a stuck server from piling
 // up sessions.
+//
+// Transactions of PGForge's own long work (table backups, migrations, table
+// conversions) are left out for a day: they are expected, and only one that
+// hangs needs somebody. Sessions of the database browser count, they are a
+// person's.
 const monitorSQL = `SET statement_timeout = '8s'; SELECT json_build_object(
  'in_recovery', pg_is_in_recovery(),
  'started', extract(epoch FROM pg_postmaster_start_time()),
  'longest_tx', (SELECT coalesce(max(extract(epoch FROM clock_timestamp() - xact_start)), 0) FROM pg_stat_activity
-    WHERE backend_type = 'client backend' AND state <> 'idle' AND pid <> pg_backend_pid()),
+    WHERE backend_type = 'client backend' AND state <> 'idle' AND pid <> pg_backend_pid() AND NOT (usename = 'postgres' AND application_name IN ('pgforge-backup', 'pgforge-migration', 'pgforge-convert')
+      AND xact_start > clock_timestamp() - interval '1 day')),
  'idle_in_tx', (SELECT coalesce(max(extract(epoch FROM clock_timestamp() - state_change)), 0) FROM pg_stat_activity
-    WHERE state LIKE 'idle in transaction%'),
+    WHERE state LIKE 'idle in transaction%' AND NOT (usename = 'postgres' AND application_name IN ('pgforge-backup', 'pgforge-migration', 'pgforge-convert')
+      AND xact_start > clock_timestamp() - interval '1 day')),
  'blocked', (SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'),
  'syncrep', (SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'SyncRep' AND clock_timestamp() - query_start > interval '10 seconds'),
  'oldest_xmin', (SELECT greatest(
     (SELECT coalesce(max(extract(epoch FROM clock_timestamp() - xact_start)), 0) FROM pg_stat_activity
-       WHERE backend_xmin IS NOT NULL AND backend_type = 'client backend' AND pid <> pg_backend_pid()),
+       WHERE backend_xmin IS NOT NULL AND backend_type = 'client backend' AND pid <> pg_backend_pid() AND NOT (usename = 'postgres' AND application_name IN ('pgforge-backup', 'pgforge-migration', 'pgforge-convert')
+      AND xact_start > clock_timestamp() - interval '1 day')),
     (SELECT coalesce(max(extract(epoch FROM clock_timestamp() - prepared)), 0) FROM pg_prepared_xacts))),
  'bgworkers', (SELECT count(*) FROM pg_stat_activity WHERE backend_type NOT IN ('client backend', 'autovacuum launcher', 'autovacuum worker',
     'background writer', 'checkpointer', 'walwriter', 'walsender', 'walreceiver', 'startup', 'archiver', 'walsummarizer', 'slotsync worker', 'io worker')),
@@ -119,7 +127,7 @@ func (m *Monitor) postgres(ctx context.Context, p *promText) {
 
 // monitorDBSQL reads one database: its tables with the most dead rows.
 const monitorDBSQL = `SET statement_timeout = '20s'; SELECT json_build_object(
- 'convert', to_regclass('pgforge_convert.jobs') IS NOT NULL,
+ 'convert', ` + hasConversions + `,
  'timescale', EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'timescaledb'),
  'tables', (SELECT coalesce(json_agg(json_build_object('schema', schemaname, 'table', relname, 'live', n_live_tup, 'dead', n_dead_tup)), '[]')
    FROM (SELECT schemaname, relname, n_live_tup, n_dead_tup FROM pg_stat_user_tables WHERE n_dead_tup > 10000 ORDER BY n_dead_tup DESC LIMIT 10) t))`
@@ -130,12 +138,14 @@ const monitorDBSQL = `SET statement_timeout = '20s'; SELECT json_build_object(
 const monitorTSSQL = `SET statement_timeout = '20s'; SELECT json_build_object(
  'jobs', (SELECT coalesce(json_agg(json_build_object('id', j.job_id::text, 'proc', j.proc_name,
     'hypertable', CASE WHEN j.hypertable_name IS NULL THEN '' ELSE j.hypertable_schema || '.' || j.hypertable_name END,
+    'paused', NOT j.scheduled,
     'failed', coalesce(s.last_run_status = 'Failed', false), 'failures', coalesce(s.total_failures, 0),
     'late', CASE WHEN s.job_status = 'Running' OR NOT isfinite(coalesce(s.next_start, 'infinity')) THEN 0
        ELSE greatest(extract(epoch FROM clock_timestamp() - s.next_start), 0) END,
     'interval', extract(epoch FROM j.schedule_interval),
     'since_success', CASE WHEN isfinite(s.last_successful_finish) THEN extract(epoch FROM clock_timestamp() - s.last_successful_finish) END)), '[]')
-   FROM timescaledb_information.jobs j LEFT JOIN timescaledb_information.job_stats s ON s.job_id = j.job_id WHERE j.scheduled),
+   FROM timescaledb_information.jobs j LEFT JOIN timescaledb_information.job_stats s ON s.job_id = j.job_id
+   WHERE j.scheduled OR j.proc_name LIKE 'policy\_%'),
  'backlog', (SELECT coalesce(json_agg(json_build_object('hypertable', x.h, 'chunks', x.n)), '[]') FROM (
    SELECT j.hypertable_schema || '.' || j.hypertable_name AS h, count(c.chunk_name) AS n
    FROM timescaledb_information.jobs j
@@ -199,7 +209,7 @@ func (m *Monitor) timescale(ctx context.Context, p *promText, db string) {
 	var d struct {
 		Jobs []struct {
 			ID, Proc, Hypertable string
-			Failed               bool
+			Failed, Paused       bool
 			Failures, Late       float64
 			Interval             *float64
 			SinceSuccess         *float64 `json:"since_success"`
@@ -219,7 +229,11 @@ func (m *Monitor) timescale(ctx context.Context, p *promText, db string) {
 		return
 	}
 	for _, j := range d.Jobs {
-		l := []string{"datname", db, "job", j.ID, "proc", j.Proc, "hypertable", j.Hypertable}
+		l := []string{"datname", db, "job_id", j.ID, "proc", j.Proc, "hypertable", j.Hypertable} // "job" is the scrape job
+		p.gauge("pgforge_tsdb_job_paused", "1 if a policy is switched off.", b2f(j.Paused), l...)
+		if j.Paused {
+			continue
+		}
 		p.gauge("pgforge_tsdb_job_failed", "1 if the job's last run failed.", b2f(j.Failed), l...)
 		p.counter("pgforge_tsdb_job_failures_total", "Failed runs of the job.", j.Failures, l...)
 		p.gauge("pgforge_tsdb_job_late_seconds", "How long the job is past its next start.", j.Late, l...)

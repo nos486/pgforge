@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -44,6 +46,11 @@ func (r *Rollout) etcdMemberHealthy(ctx context.Context, s spec.Server) bool {
 	return err == nil && code == http.StatusOK && json.Unmarshal(body, &h) == nil && h.Health == "true"
 }
 
+// EtcdHealthy reports whether every etcd member of c answers healthy.
+func EtcdHealthy(ctx context.Context, c *spec.Cluster, p Prober) bool {
+	return (&Rollout{Cluster: c, Probe: p}).etcdHealthy(ctx)
+}
+
 // etcdHealthy reports whether every member answers healthy.
 func (r *Rollout) etcdHealthy(ctx context.Context) bool {
 	members := r.Cluster.With(spec.RoleEtcd)
@@ -75,15 +82,45 @@ func (r *Rollout) etcdIsLeader(ctx context.Context, s spec.Server) bool {
 	return false
 }
 
-// etcdRolling restarts members whose etcd.yml changed, one at a time:
-// followers first, the leader last, with the whole cluster healthy before
-// and after every step (plan §8b.7).
-func (r *Rollout) etcdRolling(ctx context.Context, changed map[string]map[string]bool) error {
-	var followers, leaders []spec.Server
-	for _, s := range r.Cluster.With(spec.RoleEtcd) {
-		if !changed[s.Name][etcdYML] {
+// etcdRecreates reports whether compose up replaces the etcd container of s.
+func (r *Rollout) etcdRecreates(ctx context.Context, s spec.Server) bool {
+	n, ok := r.Nodes[s.Name].(recreatesNode)
+	if !ok {
+		return false
+	}
+	l, err := n.ComposeRecreates(ctx, "etcd")
+	return err == nil && len(l) > 0
+}
+
+// etcdAway reports whether a member is down on a server that does not answer.
+func (r *Rollout) etcdAway(ctx context.Context) bool {
+	return slices.ContainsFunc(r.Cluster.With(spec.RoleEtcd), func(s spec.Server) bool {
+		return r.away(s.Name) && !r.etcdMemberHealthy(ctx, s)
+	})
+}
+
+// etcdHold leaves the members that would restart for later: with one member
+// off, a restart of another could cost the majority.
+func (r *Rollout) etcdHold(ctx context.Context, members []spec.Server, changed map[string]map[string]bool) {
+	for _, s := range members {
+		if !changed[s.Name][etcdYML] && !r.etcdRecreates(ctx, s) {
 			continue
 		}
+		var files []string
+		if changed[s.Name][etcdYML] {
+			files = []string{etcdYML}
+		}
+		r.hold(s.Name, WaitEtcd, "", files...)
+		r.emit("etcd-restart", s.Name, Skipped, "new member settings; it restarts when every etcd member is back")
+	}
+}
+
+// etcdRolling starts what is missing and restarts the members whose etcd.yml
+// or container changed, one at a time: followers first, the leader last, with
+// the whole cluster healthy before and after every step (plan §8b.7).
+func (r *Rollout) etcdRolling(ctx context.Context, changed map[string]map[string]bool) error {
+	var followers, leaders []spec.Server
+	for _, s := range r.here(r.Cluster.With(spec.RoleEtcd)) {
 		if r.etcdIsLeader(ctx, s) {
 			leaders = append(leaders, s)
 		} else {
@@ -91,25 +128,36 @@ func (r *Rollout) etcdRolling(ctx context.Context, changed map[string]map[string
 		}
 	}
 	for _, s := range append(followers, leaders...) {
-		if !r.etcdHealthy(ctx) {
-			r.emit("etcd-restart", s.Name, Failed, "the etcd cluster is not healthy; not restarting another member")
-			return fmt.Errorf("etcd is not healthy before restarting %s", s.Name)
-		}
-		r.emit("etcd-restart", s.Name, Started, "new member settings")
-		if err := r.Nodes[s.Name].RestartContainer(ctx, "etcd"); err != nil {
-			r.emit("etcd-restart", s.Name, Failed, err.Error())
+		if err := stopped(ctx); err != nil {
 			return err
 		}
-		if err := r.waitFor(ctx, r.Options.EtcdTimeout, r.etcdURL(s, "/health"), func(code int, body []byte) bool {
-			var h struct {
-				Health string `json:"health"`
-			}
-			return code == http.StatusOK && json.Unmarshal(body, &h) == nil && h.Health == "true"
-		}); err != nil {
-			r.emit("etcd-restart", s.Name, Failed, "not healthy after the restart: "+err.Error())
-			return fmt.Errorf("etcd on %s is not healthy after the restart: %w", s.Name, err)
+		recreates := r.etcdRecreates(ctx, s)
+		restart := changed[s.Name][etcdYML] && !recreates // a new container reads the new file
+		fail := func(err error) error {
+			r.emit("etcd-restart", s.Name, Failed, err.Error())
+			return fmt.Errorf("etcd on %s: %w", s.Name, err)
 		}
-		r.emit("etcd-restart", s.Name, OK, "restarted and healthy")
+		if restart || recreates {
+			if !r.etcdHealthy(ctx) {
+				r.emit("etcd-restart", s.Name, Failed, "the etcd cluster is not healthy; not restarting another member")
+				return fmt.Errorf("etcd is not healthy before restarting %s", s.Name)
+			}
+			r.emit("etcd-restart", s.Name, Started, "new member settings")
+		}
+		if err := r.Nodes[s.Name].ComposeUp(ctx, "etcd", false); err != nil {
+			return fail(err)
+		}
+		if restart {
+			if err := r.Nodes[s.Name].RestartContainer(ctx, "etcd"); err != nil {
+				return fail(err)
+			}
+		}
+		if err := r.waitFor(ctx, r.Options.EtcdTimeout, r.etcdURL(s, "/health"), etcdOK); err != nil {
+			return fail(fmt.Errorf("not healthy after the restart: %w", err))
+		}
+		if restart || recreates {
+			r.emit("etcd-restart", s.Name, OK, "restarted and healthy")
+		}
 	}
 	return nil
 }
@@ -128,6 +176,33 @@ func sameJSON(a, b any) bool {
 	x, _ = json.Marshal(xa)
 	y, _ = json.Marshal(ya)
 	return bytes.Equal(x, y)
+}
+
+// ClusterPatch is DCSPatch for the desired state of c. It also takes away what
+// PGForge put there for a role c had before.
+func ClusterPatch(c *spec.Cluster, live map[string]any) (patch, revert map[string]any) {
+	patch, revert = DCSPatch(live, render.DCSSettings(c))
+	slots, ignore := render.StaleDCS(c, live)
+	if len(slots) > 0 {
+		have, _ := live["slots"].(map[string]any)
+		p, _ := patch["slots"].(map[string]any)
+		r, _ := revert["slots"].(map[string]any)
+		p, r = maps.Clone(p), maps.Clone(r)
+		if p == nil {
+			p = map[string]any{}
+		}
+		if r == nil {
+			r = map[string]any{}
+		}
+		for _, n := range slots {
+			p[n], r[n] = nil, have[n]
+		}
+		patch["slots"], revert["slots"] = p, r
+	}
+	if ignore {
+		patch["ignore_slots"], revert["ignore_slots"] = nil, live["ignore_slots"]
+	}
+	return patch, revert
 }
 
 // DCSPatch returns the PATCH /config body that makes live match want (the
@@ -235,7 +310,7 @@ func (r *Rollout) dcs(ctx context.Context) error {
 		r.emit("dcs", "", Failed, last.Error())
 		return fmt.Errorf("dcs: %w", last)
 	}
-	patch, revert := DCSPatch(live, render.DCSSettings(r.Cluster))
+	patch, revert := ClusterPatch(r.Cluster, live)
 	if err := archivePatch(r.Cluster, live, patch, revert); err != nil {
 		return err
 	}
@@ -248,6 +323,7 @@ func (r *Rollout) dcs(ctx context.Context) error {
 	for k := range patch {
 		keys = append(keys, k)
 	}
+	before := r.memberStates(ctx) // what is down already is not the patch's fault
 	r.emit("dcs", "", Started, "PATCH /config: "+strings.Join(keys, ", "))
 	if err := r.Patroni.PatchConfig(ctx, base, patch); err != nil {
 		r.emit("dcs", "", Failed, err.Error())
@@ -262,7 +338,7 @@ func (r *Rollout) dcs(ctx context.Context) error {
 		return ctx.Err()
 	case <-time.After(settle):
 	}
-	if problem := r.dcsProblem(ctx, base); problem != "" {
+	if problem := r.dcsProblem(ctx, base, before); problem != "" {
 		r.emit("dcs", "", Failed, problem+"; restoring the previous settings")
 		if err := r.Patroni.PatchConfig(ctx, base, revert); err != nil {
 			return fmt.Errorf("%s; revert failed: %w", problem, err)
@@ -270,13 +346,14 @@ func (r *Rollout) dcs(ctx context.Context) error {
 		r.emit("dcs", "", OK, "previous settings restored")
 		return fmt.Errorf("dcs: %s (reverted)", problem)
 	}
-	r.emit("dcs", "", OK, "applied by every member"+note)
+	r.emit("dcs", "", OK, "applied by every running member"+note)
 	return nil
 }
 
-// dcsProblem checks pg_hba on every DB node and the members' state.
-func (r *Rollout) dcsProblem(ctx context.Context, base string) string {
-	for _, s := range r.Cluster.With(spec.RoleDB) {
+// dcsProblem checks pg_hba on every DB node and that the members which ran
+// before still do.
+func (r *Rollout) dcsProblem(ctx context.Context, base string, before map[string]string) string {
+	for _, s := range r.here(r.Cluster.With(spec.RoleDB)) {
 		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		st, err := r.Nodes[s.Name].PGSettings(cctx, nil)
 		cancel()
@@ -293,7 +370,7 @@ func (r *Rollout) dcsProblem(ctx context.Context, base string) string {
 		if m.IsLeader() {
 			leader = true
 		}
-		if s, _ := r.Cluster.Server(m.Name); !m.Up() && !s.WeakNetwork {
+		if s, _ := r.Cluster.Server(m.Name); !m.Up() && !s.WeakNetwork && served(before, m.Name) {
 			return fmt.Sprintf("%s is %s", m.Name, m.State)
 		}
 	}
@@ -377,7 +454,7 @@ func (r *Rollout) pgbouncer(ctx context.Context, changed map[string]map[string]b
 	}
 	var order []spec.Server
 	var last []spec.Server
-	for _, s := range r.Cluster.With(spec.RoleDB) {
+	for _, s := range r.here(r.Cluster.With(spec.RoleDB)) {
 		if s.Name == primary {
 			last = append(last, s)
 		} else {
@@ -485,9 +562,13 @@ func (r *Rollout) pgRWUp(ctx context.Context, s spec.Server) bool {
 // pg_rw then has no server UP, the previous configuration returns. A
 // changed keepalived.conf restarts keepalived on an existing cluster.
 func (r *Rollout) loadBalancers(ctx context.Context, changed map[string]map[string]bool, existing bool) error {
-	lbs := r.Cluster.With(spec.RoleLB)
-	if len(lbs) == 0 {
+	all := r.Cluster.With(spec.RoleLB)
+	if len(all) == 0 {
 		r.emit("load-balancers", "", Skipped, "no load balancer servers")
+		return nil
+	}
+	lbs := r.here(all)
+	if len(lbs) == 0 {
 		return nil
 	}
 	var order, holders []spec.Server
@@ -498,8 +579,11 @@ func (r *Rollout) loadBalancers(ctx context.Context, changed map[string]map[stri
 			order = append(order, s)
 		}
 	}
-	all := append(order, holders...)
-	for i, s := range all {
+	order = append(order, holders...)
+	for i, s := range order {
+		if err := stopped(ctx); err != nil {
+			return err
+		}
 		n := r.Nodes[s.Name]
 		r.emit("load-balancers", s.Name, Started, "")
 		if err := n.ComposeUp(ctx, "haproxy", false); err != nil {
@@ -515,7 +599,7 @@ func (r *Rollout) loadBalancers(ctx context.Context, changed map[string]map[stri
 			detail = "configuration reloaded"
 			if existing && r.HTTP != nil {
 				if err := r.waitRW(ctx, s); err != nil {
-					return r.revertHAProxy(ctx, s, all[i+1:], err)
+					return r.revertHAProxy(ctx, s, order[i+1:], err)
 				}
 				if r.Cluster.IsStandbyCluster() {
 					detail += ", DR standby site: pg_rw stays without a server"
@@ -537,18 +621,28 @@ func (r *Rollout) loadBalancers(ctx context.Context, changed map[string]map[stri
 		}
 		r.emit("load-balancers", s.Name, OK, detail)
 	}
-	return r.waitVIP(ctx, lbs)
+	return r.waitVIP(ctx, all)
 }
 
 // waitVIP waits until a load balancer has the VIP: clients have no other way in.
 func (r *Rollout) waitVIP(ctx context.Context, lbs []spec.Server) error {
 	deadline := time.Now().Add(r.Options.LBCheckTimeout)
+	var off []string // may have it, and cannot be asked
+	for _, s := range lbs {
+		if r.away(s.Name) {
+			off = append(off, s.Name)
+		}
+	}
 	for {
 		for _, s := range lbs {
-			if r.holdsVIP(ctx, s) {
+			if !r.away(s.Name) && r.holdsVIP(ctx, s) {
 				r.emit("vip", s.Name, OK, r.Cluster.Network.VIP+" is on this server")
 				return nil
 			}
+		}
+		if time.Now().After(deadline) && len(off) > 0 {
+			r.emit("vip", "", Skipped, "no server that answers has the VIP "+r.Cluster.Network.VIP+"; it may be on "+strings.Join(off, ", "))
+			return nil
 		}
 		if time.Now().After(deadline) {
 			err := fmt.Errorf("no load balancer took the VIP %s within %s; see the keepalived logs", r.Cluster.Network.VIP, r.Options.LBCheckTimeout)

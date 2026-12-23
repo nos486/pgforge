@@ -1,6 +1,7 @@
 package render
 
 import (
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -144,5 +145,34 @@ func TestDRArchiveOnly(t *testing.T) {
 	sc := StandbyClusterConfig(c)
 	if sc["host"] != nil || sc["primary_slot_name"] != nil || sc["restore_command"] == nil {
 		t.Fatalf("archive-only standby_cluster: %v", sc)
+	}
+}
+
+// A standby must not replay what the archive has of a timeline from another
+// history.
+func TestRestoreCommandSkipsGaps(t *testing.T) {
+	c := example(t)
+	if got := restoreCommand(c); strings.Contains(got, "case") {
+		t.Error(got)
+	}
+	c.DR.OwnTimeline = 1
+	c.DR.EndGap(3)
+	c.DR.EndGap(3) // never followed another one since
+	c.DR.ArchiveGaps = c.DR.ArchiveGaps[:1]
+	cmd := restoreCommand(c)
+	for name, want := range map[string]string{"000000010000000000000004": "get", "00000002.history": "", "000000030000000000000004": "", "000000040000000000000004": "get"} {
+		sh := strings.NewReplacer("%f", name, "%p", "x").Replace(cmd[:strings.Index(cmd, "pgbackrest")]) + "echo get"
+		if out, _ := exec.Command("sh", "-c", sh).Output(); strings.TrimSpace(string(out)) != want {
+			t.Errorf("%s: %q from %s", name, out, sh)
+		}
+	}
+	// It follows another site since: its own archive ends with its own timeline.
+	c.DR.OwnTimeline, c.DR.StandbyOf = 38, &spec.StandbyOf{Cluster: "other"}
+	cmd = restoreCommand(c)
+	for name, want := range map[string]string{"00000026000000020000000F": "get", "00000026.history": "get", "000000030000000000000004": "", "00000027.history": "", "00000027000000020000000F": "", "000000300000000200000001": ""} {
+		sh := strings.NewReplacer("%f", name, "%p", "x").Replace(cmd[:strings.Index(cmd, "pgbackrest")]) + "echo get"
+		if out, _ := exec.Command("sh", "-c", sh).Output(); strings.TrimSpace(string(out)) != want {
+			t.Errorf("%s: %q from %s", name, out, sh)
+		}
 	}
 }

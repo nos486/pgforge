@@ -1,10 +1,12 @@
 package ctlha
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -57,32 +59,52 @@ type PromoteOptions struct {
 	// SkipDemote does not try to demote the old controller and take a
 	// final archive (it is known to be gone).
 	SkipDemote bool
+	// Interrupt takes over while the old controller runs an operation.
+	Interrupt bool
 	// DryRun checks everything and stops before changing files.
 	DryRun bool
 }
 
 // PromoteResult reports a promotion.
 type PromoteResult struct {
-	Epoch          int64                    `json:"epoch"`
-	Demoted        bool                     `json:"demoted"`
-	DemoteError    string                   `json:"demote_error,omitempty"`
-	FinalSync      bool                     `json:"final_sync"`
-	FinalSyncError string                   `json:"final_sync_error,omitempty"`
-	Archive        string                   `json:"archive"`
-	ArchiveCreated string                   `json:"archive_created"`
-	LossWindow     string                   `json:"loss_window"`
-	MovedAside     string                   `json:"moved_aside,omitempty"`
-	Restore        *ctlbackup.RestoreResult `json:"restore,omitempty"`
-	DryRun         bool                     `json:"dry_run,omitempty"`
+	Epoch          int64  `json:"epoch"`
+	Demoted        bool   `json:"demoted"`
+	DemoteError    string `json:"demote_error,omitempty"`
+	FinalSync      bool   `json:"final_sync"`
+	FinalSyncError string `json:"final_sync_error,omitempty"`
+	Archive        string `json:"archive"`
+	ArchiveCreated string `json:"archive_created"`
+	LossWindow     string `json:"loss_window"`
+	MovedAside     string `json:"moved_aside,omitempty"`
+	// Unusable are newer archives of this standby that do not restore.
+	Unusable []string                 `json:"unusable,omitempty"`
+	Restore  *ctlbackup.RestoreResult `json:"restore,omitempty"`
+	DryRun   bool                     `json:"dry_run,omitempty"`
 }
 
+// ErrWorking means that the old controller runs an operation, which a takeover
+// would cut off.
+var ErrWorking = errors.New("the old controller is in the middle of an operation")
+
 // Demote asks the active controller to fence itself in favour of epoch.
-func (s *Standby) Demote(ctx context.Context, epoch int64, reason string) error {
-	resp, err := s.post(ctx, "/api/v1/controller/demote", DemoteRequest{Standby: s.Role.Name, Epoch: epoch, Reason: reason})
+func (s *Standby) Demote(ctx context.Context, epoch int64, reason string, interrupt bool) error {
+	resp, err := s.post(ctx, "/api/v1/controller/demote", DemoteRequest{Standby: s.Role.Name, Epoch: epoch, Reason: reason, Interrupt: interrupt})
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == 409 {
+		var e struct {
+			Error   string   `json:"error"`
+			Running []string `json:"running"`
+		}
+		if b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16)); json.Unmarshal(b, &e) == nil {
+			if len(e.Running) > 0 {
+				return fmt.Errorf("%w: %s", ErrWorking, strings.Join(e.Running, "; "))
+			}
+			return errors.New(e.Error)
+		}
+	}
 	if resp.StatusCode != 200 {
 		return httpError(resp)
 	}
@@ -120,10 +142,46 @@ func (s *Standby) Promote(ctx context.Context, o PromoteOptions) (*PromoteResult
 	st, _ := LoadState(s.DataDir)
 	res := &PromoteResult{Epoch: max(s.Role.Epoch, st.PrimaryEpoch) + 1, DryRun: o.DryRun}
 
+	// The old controller goes read-only below. Prove first that this one can
+	// take over with what it holds already.
+	rd := filepath.Join(s.DataDir, ReplicaDir)
+	names, err := Archives(rd)
+	if err != nil {
+		return nil, err
+	}
+	if len(names) == 0 && !o.SkipDemote && !o.DryRun {
+		sctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		_, err := s.syncLocked(sctx)
+		cancel()
+		if err != nil {
+			return nil, fmt.Errorf("this standby holds no verified archive yet, and none can be fetched: %w", err)
+		}
+		if names, err = Archives(rd); err != nil {
+			return nil, err
+		}
+	}
+	if len(names) == 0 {
+		return nil, errors.New("this standby holds no verified archive yet; nothing to promote")
+	}
+	staging := filepath.Join(s.DataDir, "pre-promote-staging")
+	newest := slices.Clone(names)
+	slices.Reverse(newest)
+	proven, c, err := s.stage(ctx, staging, newest, ctlbackup.RestoreOptions{})
+	_ = os.RemoveAll(staging)
+	if err != nil {
+		return nil, fmt.Errorf("no archive here restores, so nothing was changed: %w", err)
+	}
+	if proven.Name != newest[0] {
+		res.Unusable = newest[:slices.Index(newest, proven.Name)]
+	}
+
 	if !o.SkipDemote && !o.DryRun {
 		dctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		err := s.Demote(dctx, res.Epoch, o.Reason)
+		err := s.Demote(dctx, res.Epoch, o.Reason, o.Interrupt)
 		cancel()
+		if errors.Is(err, ErrWorking) {
+			return nil, fmt.Errorf("nothing was changed: %w. Wait until it is done or stop it there, or take over anyway with -interrupt", err)
+		}
 		if err != nil {
 			res.DemoteError = err.Error()
 		} else {
@@ -138,50 +196,43 @@ func (s *Standby) Promote(ctx context.Context, o PromoteOptions) (*PromoteResult
 		}
 	}
 
-	rd := filepath.Join(s.DataDir, ReplicaDir)
-	names, err := Archives(rd)
-	if err != nil {
-		return nil, err
-	}
-	if len(names) == 0 {
-		return nil, errors.New("this standby holds no verified archive yet; nothing to promote")
-	}
-	newest := names[len(names)-1]
-	sealed, err := os.ReadFile(filepath.Join(rd, newest))
-	if err != nil {
-		return nil, err
-	}
-	c, err := ctlbackup.Read(sealed, ctlbackup.Key{Recovery: s.Key})
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", newest, err)
-	}
-	res.Archive, res.ArchiveCreated = newest, c.Manifest.CreatedAt
-	if res.FinalSync {
-		res.LossWindow = "none: the old controller was demoted before the final archive"
-	} else {
-		res.LossWindow = "changes made on the old controller after " + c.Manifest.CreatedAt
-	}
 	if o.DryRun {
+		res.Archive, res.ArchiveCreated = proven.Name, c.CreatedAt
+		res.LossWindow = "changes made on the old controller after " + c.CreatedAt
 		return res, nil
 	}
 
 	// Restore into a staging folder, then move it in: the state directory
-	// may be a mount point and keeps the standby's own files.
-	staging := filepath.Join(s.DataDir, "pre-promote-staging")
-	_ = os.RemoveAll(staging)
-	rr, err := ctlbackup.Restore(ctx, sealed, ctlbackup.Key{Recovery: s.Key}, ctlbackup.RestoreOptions{
-		DataDir: staging, ConfigDir: o.ConfigDir, Actor: o.Actor})
+	// may be a mount point and keeps the standby's own files. Should the
+	// archive of a moment ago not restore, the proven one does.
+	try := []string{proven.Name}
+	if names, err := Archives(rd); err == nil && len(names) > 0 && names[len(names)-1] != proven.Name {
+		try = []string{names[len(names)-1], proven.Name}
+	}
+	used, c, err := s.stage(ctx, staging, try, ctlbackup.RestoreOptions{ConfigDir: o.ConfigDir, Actor: o.Actor})
 	if err != nil {
 		_ = os.RemoveAll(staging)
 		return nil, err
 	}
-	res.Restore = rr
+	res.Archive, res.ArchiveCreated, res.Restore = used.Name, c.CreatedAt, used.Result
+	if res.FinalSync && used.Name == try[0] {
+		res.LossWindow = "none: the old controller was demoted before the final archive"
+	} else {
+		res.LossWindow = "changes made on the old controller after " + c.CreatedAt
+	}
 	ents, err := os.ReadDir(staging)
 	if err != nil {
 		return nil, err
 	}
+	// The database last: until it is there, a second attempt starts over.
+	slices.SortStableFunc(ents, func(a, b os.DirEntry) int {
+		return cmp.Compare(strings.Count(a.Name(), "pgforge.db"), strings.Count(b.Name(), "pgforge.db"))
+	})
 	aside := ""
 	for _, e := range ents {
+		if e.Name() == RoleFile { // the old controller's; this one writes its own below
+			continue
+		}
 		dst := filepath.Join(s.DataDir, e.Name())
 		if _, err := os.Lstat(dst); err == nil {
 			if aside == "" {
@@ -199,27 +250,29 @@ func (s *Standby) Promote(ctx context.Context, o PromoteOptions) (*PromoteResult
 			return nil, fmt.Errorf("moving the restored %s in: %w", e.Name(), err)
 		}
 	}
-	_ = os.Remove(staging)
-
-	stx, err := store.Open(s.DataDir)
-	if err != nil {
-		return nil, fmt.Errorf("the promoted state does not open: %w", err)
-	}
-	detail := fmt.Sprintf("epoch %d, standby %s, archive created %s, old controller %s demoted=%t final_archive=%t: %s",
-		res.Epoch, s.Role.Name, c.Manifest.CreatedAt, s.Role.Primary, res.Demoted, res.FinalSync, o.Reason)
-	err = errors.Join(stx.Audit(ctx, o.Actor, "controller.promote", s.Role.Name, detail),
-		unregister(ctx, stx, s.Role.Name, o.Actor))
-	stx.Close()
-	if err != nil {
-		return nil, err
-	}
+	_ = os.RemoveAll(staging)
 
 	r := s.Role
 	r.Role = RoleActive
 	r.Epoch = res.Epoch
 	r.PromotedAt = time.Now().UTC().Format(time.RFC3339)
 	r.PromotedFrom = s.Role.Primary
+	r.Hold = "took over from another controller"
 	r.Primary, r.CACert, r.RegistrySource, r.RegistryTarget = "", "", "", ""
+	r.Unrecorded = &Promotion{Actor: o.Actor, Detail: fmt.Sprintf("epoch %d, standby %s, archive created %s, old controller %s demoted=%t final_archive=%t: %s",
+		res.Epoch, s.Role.Name, c.CreatedAt, s.Role.Primary, res.Demoted, res.FinalSync, o.Reason)}
+	stx, err := store.Open(s.DataDir)
+	switch {
+	case err == nil:
+		err = r.record(ctx, stx)
+		stx.Close()
+		if err != nil {
+			return nil, err
+		}
+	case errors.Is(err, store.ErrSealed): // recorded when the passphrase opens the store
+	default:
+		return nil, fmt.Errorf("the promoted state does not open: %w", err)
+	}
 	if err := SaveRole(s.DataDir, r); err != nil {
 		return nil, err
 	}
@@ -227,6 +280,63 @@ func (s *Standby) Promote(ctx context.Context, o PromoteOptions) (*PromoteResult
 	_ = os.Remove(filepath.Join(s.DataDir, TokenFile))
 	s.Role = r
 	return res, nil
+}
+
+// staged is an archive that was restored into a folder.
+type staged struct {
+	Name   string
+	Result *ctlbackup.RestoreResult
+}
+
+// stage restores the first of the named archives that is whole into dir.
+func (s *Standby) stage(ctx context.Context, dir string, names []string, o ctlbackup.RestoreOptions) (staged, *ctlbackup.Manifest, error) {
+	var errs []error
+	for _, n := range names {
+		_ = os.RemoveAll(dir)
+		sealed, err := os.ReadFile(filepath.Join(s.DataDir, ReplicaDir, n))
+		if err == nil {
+			o.DataDir = dir
+			var r *ctlbackup.RestoreResult
+			if r, err = ctlbackup.Restore(ctx, sealed, ctlbackup.Key{Recovery: s.Key}, o); err == nil {
+				return staged{n, r}, &r.Manifest, nil
+			}
+		}
+		errs = append(errs, fmt.Errorf("%s: %w", n, err))
+	}
+	return staged{}, nil, errors.Join(errs...)
+}
+
+// Promotion is what the audit log says about a promotion.
+type Promotion struct {
+	Actor  string `json:"actor"`
+	Detail string `json:"detail"`
+}
+
+// record writes the promotion into the store and takes this controller off
+// the list of standbys.
+func (r *Role) record(ctx context.Context, st *store.Store) error {
+	p := r.Unrecorded
+	if p == nil {
+		return nil
+	}
+	if err := errors.Join(st.Audit(ctx, p.Actor, "controller.promote", r.Name, p.Detail), unregister(ctx, st, r.Name, p.Actor)); err != nil {
+		return err
+	}
+	r.Unrecorded = nil
+	return nil
+}
+
+// RecordPromotion writes down a promotion that found the store sealed. The
+// controller calls it when it has opened the store.
+func RecordPromotion(ctx context.Context, dir string, st *store.Store) error {
+	r, err := LoadRole(dir)
+	if err != nil || r.Unrecorded == nil {
+		return err
+	}
+	if err := r.record(ctx, st); err != nil {
+		return err
+	}
+	return SaveRole(dir, r)
 }
 
 // StandbysSetting is the store setting that lists the registered standbys.

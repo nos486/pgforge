@@ -26,6 +26,18 @@ func TestCheck(t *testing.T) {
 		t.Fatalf("a clean source has findings: %+v", fs)
 	}
 
+	old, ger := *src, *dst
+	old.VersionNum, old.Version, old.Collate = 140010, "14.10", "de_DE.UTF-8"
+	ger.Locales = []string{"C", "en_US.utf8"}
+	if got := codes(Check(&old, &ger, "app")); got["pg.old"] != Warning || got["locale"] != Warning {
+		t.Errorf("an old source with another locale: %v", got)
+	}
+	old.VersionNum = 110000
+	ger.Locales = append(ger.Locales, "de_DE.utf8")
+	if got := codes(Check(&old, &ger, "app")); got["pg.old"] != Blocker || got["locale"] != "" {
+		t.Errorf("a too old source: %v", got)
+	}
+
 	bad := *src
 	bad.VersionNum, bad.Version, bad.InRecovery, bad.TrackCounts, bad.SSL = 190000, "19.0", true, false, false
 	bad.Extensions = append(bad.Extensions, agent.MigrationExtension{Name: "madlib", Version: "2.1"})

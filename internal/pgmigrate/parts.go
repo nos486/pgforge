@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"sync"
@@ -111,65 +113,164 @@ func (h *hold) set(on bool) {
 	}
 }
 
-func (h *hold) wait(ctx context.Context) error {
+func (h *hold) wait(ctx context.Context) error { return h.waitMax(ctx, 0) }
+
+// waitMax gives up with errLongHold after limit, unless it is 0.
+func (h *hold) waitMax(ctx context.Context, limit time.Duration) error {
 	h.mu.Lock()
 	ch := h.ch
 	h.mu.Unlock()
-	if ch != nil {
-		select {
-		case <-ch:
-		case <-ctx.Done():
-		}
+	if ch == nil {
+		return ctx.Err()
+	}
+	var late <-chan time.Time
+	if limit > 0 {
+		t := time.NewTimer(limit)
+		defer t.Stop()
+		late = t.C
+	}
+	select {
+	case <-ch:
+	case <-ctx.Done():
+	case <-late:
+		return errLongHold
 	}
 	return ctx.Err()
 }
 
+// longHold is how long a stream may stand still. Its snapshot keeps vacuum
+// on the source from removing dead rows, so a longer rest gives it up and
+// reads the piece again later.
+const longHold = 2 * time.Hour
+
+var errLongHold = errors.New("the copy had to wait too long and lets go of the source")
+
 type heldWriter struct {
 	ctx context.Context
-	h   *hold
+	e   *Engine
 	w   io.Writer
 }
 
 func (w *heldWriter) Write(p []byte) (int, error) {
-	if err := w.h.wait(w.ctx); err != nil {
+	if err := w.e.hold.waitMax(w.ctx, longHold); err != nil {
 		return 0, err
+	}
+	// Only the next look at the synchronous replica lets more through.
+	if w.e.synced.Load() && w.e.sent.Add(int64(len(p))) > copySyncBytes {
+		w.e.hold.set(true)
+		w.e.lookNow()
 	}
 	return w.w.Write(p)
 }
 
-// pauseEvery is how often the target is asked whether it needs a rest.
-const pauseEvery = 10 * time.Second
+const (
+	// pauseEvery is how often the target is asked whether it needs a rest.
+	pauseEvery = 10 * time.Second
+	// The synchronous replica is asked about more often: a second of copying
+	// can be half a minute of waiting for the applications when its link is
+	// slow. While it lacks more than copySyncLag the copy is held, and a chunk
+	// is compressed when it lacks less than compressSyncLag.
+	syncEvery             = 250 * time.Millisecond
+	copySyncLag     int64 = 16 << 20
+	copySyncBytes   int64 = 16 << 20 // copied between two looks at most
+	compressSyncLag int64 = 4 << 20
+)
 
 // watchPause asks once, then again and again until the returned function is
 // called.
 func (e *Engine) watchPause(ctx context.Context) (stop func()) {
 	ctx, cancel := context.WithCancel(ctx)
-	ask := func() {
-		why := e.Pause(ctx)
+	var rest string // what Pause said last
+	var asked time.Time
+	ask := func() time.Duration {
+		if time.Since(asked) >= pauseEvery {
+			rest, asked = e.Pause(ctx), time.Now()
+		}
+		why, next := rest, time.Until(asked.Add(pauseEvery))
+		if e.SyncLag != nil {
+			lag, sync := e.SyncLag(ctx)
+			e.synced.Store(sync)
+			e.sent.Store(0)
+			if why == "" && e.draining.Load() && lag > compressSyncLag {
+				why = fmt.Sprintf("the synchronous replica is %d MB behind; the next chunk is compressed when it has caught up", lag>>20)
+			} else if why == "" && lag > copySyncLag {
+				why = fmt.Sprintf("the synchronous replica is %d MB behind, and every commit on this cluster waits for it", lag>>20)
+			}
+			if sync {
+				next = syncEvery
+			}
+		}
 		if ctx.Err() == nil {
 			e.hold.set(why != "")
 			e.set(func(s *Status) { s.Waiting = why })
 		}
+		return next
 	}
-	ask()
+	next := ask()
+	e.watched.Store(true)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		t := time.NewTicker(pauseEvery)
-		defer t.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case <-t.C:
-				ask()
+			case <-e.wake:
+			case <-time.After(next):
 			}
+			next = ask()
 		}
 	}()
 	return func() {
+		e.watched.Store(false)
 		cancel()
 		<-done
+		e.synced.Store(false)
 		e.hold.set(false)
 		e.set(func(s *Status) { s.Waiting = "" })
 	}
+}
+
+// lookNow makes watchPause ask at once.
+func (e *Engine) lookNow() {
+	select {
+	case e.wake <- struct{}{}:
+	default:
+	}
+}
+
+// compressTurn waits until a chunk may be compressed. Nothing can hold back
+// the WAL of a chunk once it is on its way. So the synchronous replica gets
+// to catch up first, with the other workers held, and one chunk goes at a
+// time. During the switch nothing waits: the application is stopped for it.
+func (e *Engine) compressTurn(ctx context.Context) (done func(), err error) {
+	if e.SyncLag == nil || !e.watched.Load() {
+		return func() {}, ctx.Err()
+	}
+	select {
+	case e.compressing <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer e.draining.Store(false)
+	for {
+		if lag, sync := e.SyncLag(ctx); !sync || lag <= compressSyncLag || !e.watched.Load() {
+			break
+		}
+		if !e.draining.Swap(true) {
+			e.lookNow()
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(syncEvery):
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		<-e.compressing
+		return nil, err
+	}
+	return func() { <-e.compressing }, nil
 }

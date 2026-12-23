@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"text/template"
+	"time"
 
 	"github.com/nos486/pgforge/internal/spec"
 )
@@ -125,13 +126,17 @@ func (d data) ShmSize() string {
 // SameController returns the other clusters that name the same controller
 // server as c. The controller host has one firewall for all of them, so the
 // controller sets this at start; without it a cluster is rendered alone.
-var SameController func(c *spec.Cluster) []*spec.Cluster
+var SameController func(c *spec.Cluster) ([]*spec.Cluster, error)
 
 // addOthers opens the controller server for the clusters it also serves.
-func (d *data) addOthers() {
+func (d *data) addOthers() error {
 	d.Sharing = []*spec.Cluster{d.C}
 	if SameController == nil || !d.S.Has(spec.RoleController) {
-		return
+		return nil
+	}
+	others, err := SameController(d.C)
+	if err != nil {
+		return err
 	}
 	c := *d.C
 	merge := func(l *[]string, add []string) {
@@ -143,7 +148,7 @@ func (d *data) addOthers() {
 		}
 		*l = out
 	}
-	for _, o := range SameController(d.C) {
+	for _, o := range others {
 		d.Sharing = append(d.Sharing, o)
 		for _, s := range o.Servers {
 			if s.IP != d.S.IP {
@@ -152,7 +157,11 @@ func (d *data) addOthers() {
 			}
 			s.Roles = slices.DeleteFunc(slices.Clone(s.Roles), func(r spec.Role) bool { return r == spec.RoleController })
 			if len(s.Roles) > 0 {
-				d.Guests = append(d.Guests, newData(o, s))
+				g, err := newData(o, s)
+				if err != nil {
+					return err
+				}
+				d.Guests = append(d.Guests, g)
 			}
 		}
 		merge(&c.Network.AdminNets, o.Network.AdminNets)
@@ -163,6 +172,7 @@ func (d *data) addOthers() {
 	slices.SortFunc(d.Guests, func(a, b data) int { return strings.Compare(a.C.Name, b.C.Name) })
 	slices.SortFunc(d.Sharing, func(a, b *spec.Cluster) int { return strings.Compare(a.Name, b.Name) })
 	d.C = &c
+	return nil
 }
 
 // Controllers are the addresses of the controller and of its standbys.
@@ -220,6 +230,20 @@ func (d data) NodeSets() []string {
 }
 
 // PgBouncer returns this server's pooler settings (its own limits included).
+// CloneSources are the servers that could give this one a base backup.
+func (d data) CloneSources() []string {
+	var out []string
+	if so := d.C.DR.StandbyOf; so != nil && so.Host != "" {
+		out = append(out, hostPort(so.Host, so.Port))
+	}
+	for _, s := range d.C.With(spec.RoleDB) {
+		if s.Name != d.S.Name {
+			out = append(out, hostPort(s.IP, d.C.Network.Ports.Postgres))
+		}
+	}
+	return out
+}
+
 func (d data) PgBouncer() spec.PgBouncerSettings { return d.C.PgBouncerFor(d.S) }
 
 // EntryPoolPort is the port of the shared address' pooler.
@@ -252,6 +276,7 @@ var funcs = template.FuncMap{
 		return strings.Join(out, "|")
 	},
 	// slots are the replication slot names Patroni gives these members.
+	"secs": func(d time.Duration) int64 { return int64(d.Seconds()) },
 	"slots": func(ss []spec.Server) string {
 		var out []string
 		for _, s := range ss {
@@ -295,7 +320,7 @@ func Cluster(c *spec.Cluster) (map[string][]File, error) {
 	return out, nil
 }
 
-func newData(c *spec.Cluster, s spec.Server) data {
+func newData(c *spec.Cluster, s spec.Server) (data, error) {
 	d := data{C: c, S: s, P: c.Network.Ports, DB: c.With(spec.RoleDB), Etcd: c.With(spec.RoleEtcd), LB: c.With(spec.RoleLB)}
 	if r := c.With(spec.RoleRepo); len(r) > 0 {
 		d.Repo = r[0]
@@ -306,8 +331,8 @@ func newData(c *spec.Cluster, s spec.Server) data {
 	if r := c.With(spec.RoleMinIO); len(r) > 0 {
 		d.MinIO = r[0]
 	}
-	d.addOthers()
-	return d
+	err := d.addOthers()
+	return d, err
 }
 
 // controllerRules holds the alerts of the controller itself. Cluster names
@@ -316,7 +341,10 @@ const controllerRules = "_controller.yml"
 
 // Server renders all files for one server according to its roles.
 func Server(c *spec.Cluster, s spec.Server) ([]File, error) {
-	d := newData(c, s)
+	d, err := newData(c, s)
+	if err != nil {
+		return nil, err
+	}
 	var files []File
 	add := func(path, tmplName string, mode fs.FileMode, uid int) error {
 		b, err := execute(tmplName, d)
@@ -466,12 +494,11 @@ func Server(c *spec.Cluster, s spec.Server) ([]File, error) {
 	if err != nil {
 		return nil, err
 	}
-	wj, err := watchJob(d)
+	wf, err := watchFiles(d)
 	if err != nil {
 		return nil, err
 	}
-	// The webhook address may hold a token.
-	files = append(files, File{Path: MonitorJobPath, Mode: 0o600, Content: mj}, File{Path: WatchJobPath, Mode: 0o600, Content: wj})
+	files = append(append(files, File{Path: MonitorJobPath, Mode: 0o600, Content: mj}), wf...)
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	return files, nil
 }

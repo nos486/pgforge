@@ -40,6 +40,17 @@ type Policy struct {
 	Proc     string          `json:"proc"`
 	Schedule string          `json:"schedule"`
 	Config   json.RawMessage `json:"config,omitempty"`
+	// Paused policies (alter_job(..., scheduled => false)) stay paused.
+	Paused bool `json:"paused,omitempty"`
+}
+
+// Paused wraps the call that adds a policy, so that it never runs before it
+// is paused.
+func Paused(ts, add string, paused bool) string {
+	if !paused {
+		return "SELECT " + add
+	}
+	return "SELECT " + Ident(ts) + ".alter_job(" + add + ", scheduled => false, if_exists => true)"
 }
 
 // rangeTypes are the column types a range piece can compare. Others (UUIDv7,
@@ -96,7 +107,7 @@ func (d DB) hypertables(ctx context.Context, snap *Snapshot, tables []*Table) er
       'partitions', coalesce(x.num_partitions, 0)) ORDER BY x.dimension_number)
     FROM timescaledb_information.dimensions x WHERE x.hypertable_schema = h.hypertable_schema AND x.hypertable_name = h.hypertable_name),
   'compression', CASE WHEN h.compression_enabled THEN `+settings+` END,
-  'policies', (SELECT coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('proc', j.proc_name, 'schedule', j.schedule_interval::text, 'config', j.config) ORDER BY j.job_id), '[]')
+  'policies', (SELECT coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('proc', j.proc_name, 'schedule', j.schedule_interval::text, 'config', j.config, 'paused', NOT j.scheduled) ORDER BY j.job_id), '[]')
     FROM timescaledb_information.jobs j WHERE j.hypertable_schema = h.hypertable_schema AND j.hypertable_name = h.hypertable_name AND j.proc_name LIKE 'policy\_%'),
   'chunks', (SELECT coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('from', r.f, 'to', r.t, 'bytes', r.b, 'compressed', r.c) ORDER BY r.o), '[]') FROM (
       SELECT coalesce(k.range_start::text, k.range_start_integer::text, '') AS f, coalesce(k.range_end::text, k.range_end_integer::text, '') AS t,
@@ -209,14 +220,16 @@ func (h *Hypertable) CompressionSQL(r Rel) string {
 	return "ALTER TABLE " + r.SQL() + " SET (" + strings.Join(o, ", ") + ")"
 }
 
-// CompressRangeSQL compresses the chunks of r inside the piece's range, so a
-// loaded table never needs much more disk than it does compressed.
-func (p Piece) CompressRangeSQL(ts string, r Rel) string {
+// CompressRange compresses the chunks of r inside the piece's range, so a
+// loaded table never needs much more disk than it does compressed. Each chunk
+// is a transaction of its own. turn is called before each: it returns when
+// the server can take the WAL of a chunk, and what to call after it.
+func (d DB) CompressRange(ctx context.Context, ts string, r Rel, p Piece, turn func(context.Context) (done func(), err error)) error {
 	start, end, typ := "range_start", "range_end", "pg_catalog.timestamptz"
 	if strings.HasPrefix(p.Type, "pg_catalog.int") {
 		start, end, typ = "range_start_integer", "range_end_integer", "pg_catalog.int8"
 	}
-	q := "SELECT pg_catalog.count(" + Ident(ts) + ".compress_chunk(pg_catalog.format('%I.%I', chunk_schema, chunk_name)::pg_catalog.regclass)) FROM timescaledb_information.chunks" +
+	q := "SELECT coalesce(pg_catalog.json_agg(pg_catalog.format('%I.%I', chunk_schema, chunk_name) ORDER BY " + start + ", chunk_name), '[]') FROM timescaledb_information.chunks" +
 		" WHERE hypertable_schema = " + Literal(r.Schema) + " AND hypertable_name = " + Literal(r.Name) + " AND NOT is_compressed"
 	if p.From != "" {
 		q += " AND " + start + " >= " + Literal(p.From) + "::" + typ
@@ -224,7 +237,22 @@ func (p Piece) CompressRangeSQL(ts string, r Rel) string {
 	if p.To != "" {
 		q += " AND " + end + " <= " + Literal(p.To) + "::" + typ
 	}
-	return q
+	var chunks []string
+	if err := d.QueryJSON(ctx, q+";", &chunks); err != nil {
+		return err
+	}
+	for _, c := range chunks {
+		done, err := turn(ctx)
+		if err != nil {
+			return err
+		}
+		_, err = d.Query(ctx, "SELECT 1 FROM "+Ident(ts)+".compress_chunk("+Literal(c)+"::pg_catalog.regclass);")
+		done()
+		if err != nil {
+			return fmt.Errorf("%s: %w", c, err)
+		}
+	}
+	return nil
 }
 
 // PolicySQL adds the compression, retention and reorder policies again.
@@ -248,11 +276,11 @@ func (h *Hypertable) PolicySQL(ts string, r Rel) (sql, skipped []string) {
 		idx, _ := cfg["index_name"].(string)
 		switch {
 		case p.Proc == "policy_retention" && after("drop_after") != "":
-			sql = append(sql, "SELECT "+fn+"add_retention_policy("+rel+", drop_after => "+after("drop_after")+", if_not_exists => true)")
+			sql = append(sql, Paused(ts, fn+"add_retention_policy("+rel+", drop_after => "+after("drop_after")+", if_not_exists => true)", p.Paused))
 		case p.Proc == "policy_compression" && after("compress_after") != "":
-			sql = append(sql, "SELECT "+fn+"add_compression_policy("+rel+", compress_after => "+after("compress_after")+", if_not_exists => true)")
+			sql = append(sql, Paused(ts, fn+"add_compression_policy("+rel+", compress_after => "+after("compress_after")+", if_not_exists => true)", p.Paused))
 		case p.Proc == "policy_reorder" && idx != "":
-			sql = append(sql, "SELECT "+fn+"add_reorder_policy("+rel+", "+Literal(idx)+", if_not_exists => true)")
+			sql = append(sql, Paused(ts, fn+"add_reorder_policy("+rel+", "+Literal(idx)+", if_not_exists => true)", p.Paused))
 		default:
 			skipped = append(skipped, p.Proc)
 		}

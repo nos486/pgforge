@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -68,6 +69,9 @@ var imageRefRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._/-]*(:[0-9]+)?(/[a-z0-9._
 // Ops are the typed operations the controller can request.
 type Ops struct {
 	X Executor
+	// Root is prepended to the data directories; "" on a node.
+	Root string
+	Log  *slog.Logger
 	// NftTable is the only nftables table PGForge manages (never flush ruleset, §6.4).
 	NftTable string
 	// RulesPath is where the rendered ruleset lives.
@@ -84,6 +88,9 @@ type Ops struct {
 	pending string
 
 	tableRuns tableRuns // database browser operations (browser_ops.go)
+	pulls     pullRuns  // image pulls (pull.go)
+	// changing holds the projects whose containers a call changes now (whole.go).
+	changing map[string]chan struct{}
 }
 
 // ComposeRequest starts or inspects a compose project under /app/<project>.
@@ -107,11 +114,47 @@ func (o *Ops) ComposeUp(ctx context.Context, r ComposeRequest) (string, error) {
 			return "", err
 		}
 	}
-	out, err := o.X.Exec(ctx, "docker", composeArgs(r.Project, "up", "-d", "--remove-orphans")...)
+	done, err := o.alone(ctx, r.Project)
+	if err != nil {
+		return "", err
+	}
+	defer done()
+	ctx, cancel := whole(ctx)
+	defer cancel()
+	if err := o.makeMounts(r.Project); err != nil {
+		return "", err
+	}
+	args := composeArgs(r.Project, "up", "-d", "--remove-orphans")
+	if r.Project == "postgres" {
+		o.readyToStop(ctx)
+		args = append(args, "--timeout", fmt.Sprint(int(postgresStop.Seconds())))
+	}
+	out, err := o.X.Exec(ctx, "docker", args...)
 	if err != nil {
 		return out, err
 	}
 	return out, o.settled(ctx, r.Project)
+}
+
+// postgresStop is how long PostgreSQL may take to stop when its container is
+// replaced. It writes every changed page first; on a server with much memory and
+// a slow disk that is longer than the two minutes of the compose file, after
+// which it would be killed and have to replay WAL. Together with checkpointLimit
+// it stays below the 15 minutes the controller waits for an answer.
+const (
+	postgresStop    = 10 * time.Minute
+	checkpointLimit = 4 * time.Minute
+)
+
+// readyToStop writes the changed pages out while PostgreSQL still works, when
+// its container is about to be replaced: the stop then takes seconds.
+func (o *Ops) readyToStop(ctx context.Context) {
+	if names, err := o.ComposeRecreates(ctx, "postgres"); err != nil || len(names) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, checkpointLimit)
+	defer cancel()
+	_ = o.Checkpoint(ctx) // PostgreSQL may be down
 }
 
 var recreateRE = regexp.MustCompile(`Container (\S+)\s+Recreate`)
@@ -222,6 +265,8 @@ func (o *Ops) ComposePS(ctx context.Context, project string) (string, error) {
 // PullRequest pre-pulls images before a rollout (plan §13b.4).
 type PullRequest struct {
 	Images []string `json:"images"`
+	// First is the first question of a caller.
+	First bool `json:"-"`
 }
 
 // Pull pulls every image; a rollout must not start unless all succeed.
@@ -230,7 +275,7 @@ func (o *Ops) Pull(ctx context.Context, r PullRequest) error {
 		if !imageRefRE.MatchString(ref) {
 			return fmt.Errorf("invalid image reference %q", ref)
 		}
-		if _, err := o.X.Exec(ctx, "docker", "pull", "--quiet", ref); err != nil {
+		if err := o.pullOne(ctx, ref); err != nil {
 			return err
 		}
 	}
@@ -270,6 +315,9 @@ var ErrNoRules = errors.New("firewall: rendered ruleset is missing")
 // ApplyFirewall checks the rendered ruleset with nft -c, saves the current
 // table, loads the new one atomically and arms the rollback timer.
 func (o *Ops) ApplyFirewall(ctx context.Context, r FirewallRequest) error {
+	// The new rules may cut the request itself, and the way back must be set.
+	ctx, cancel := whole(ctx)
+	defer cancel()
 	within := time.Duration(r.ConfirmSeconds) * time.Second
 	if within <= 0 {
 		within = 60 * time.Second

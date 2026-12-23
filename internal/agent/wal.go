@@ -80,6 +80,7 @@ type WALReport struct {
 	OldestPrep    *time.Time   `json:"oldest_prepared"`
 	Disk          *FSUsage     `json:"disk,omitempty"`
 	Ballast       bool         `json:"ballast"`
+	Reserve       *WALReserve  `json:"reserve,omitempty"`
 	Location      WALLocation  `json:"location"`
 	Findings      []WALFinding `json:"findings"`
 	// Replicas is the slot watch's last check (the primary only).
@@ -112,8 +113,7 @@ const walSQL = `SELECT json_build_object(
 // links to a directory on it. locateWAL says where it really is.
 const walDir = "app/postgres/data/wal"
 
-// BallastPath is the emergency file of plan §11.8: an operator deletes it
-// to let PostgreSQL start and checkpoint on a full disk. PGForge never does.
+// BallastPath is the WAL reserve (walreserve.go).
 const BallastPath = "app/postgres/data/wal/.ballast"
 
 // WAL reads pg_wal size, archiver state and slot retention, adds the space

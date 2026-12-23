@@ -93,7 +93,11 @@ func (e *Engine) problems() []string {
 	for _, k := range slices.Sorted(maps.Keys(e.run.Failed)) {
 		out = append(out, e.run.Failed[k])
 	}
-	return append(append(out, e.run.Notes...), e.run.Access...)
+	out = append(append(out, e.run.Notes...), e.run.Access...)
+	if e.run.Changed != "" {
+		out = append(out, e.run.Changed)
+	}
+	return out
 }
 
 const rolesSQL = `SELECT coalesce(pg_catalog.jsonb_agg(DISTINCT pg_catalog.pg_get_userbyid(o)), '[]') FROM (
@@ -175,6 +179,9 @@ func (e *Engine) create(ctx context.Context, exists bool) error {
 		return err
 	}
 	if run.Missing, err = missingValues(ctx, e.Src); err != nil {
+		return err
+	}
+	if run.Defs, err = definitions(ctx, e.Src); err != nil {
 		return err
 	}
 	if run.Archive, err = e.dump(ctx); err != nil {
@@ -559,6 +566,9 @@ func (e *Engine) checkShapes(ctx context.Context) error {
 		return nil
 	}
 	if !e.Opt.AcceptSchema {
+		if err := e.holdLogical(ctx, c); err != nil {
+			return err
+		}
 		return fatal{fmt.Errorf("the source's tables changed since the copy began: %s. Make the same change in database %s, then start again and accept the schema change", listSome(c, 5), e.Dst.Name)}
 	}
 	src, err := shapes(ctx, e.Src, true)
@@ -582,10 +592,17 @@ func (e *Engine) checkShapes(ctx context.Context) error {
 			return err
 		}
 		if d := changedMissing(e.run.Missing, missing, have); len(d) > 0 {
+			if e.run.Applied {
+				// Rows that replication wrote into the column go with it.
+				e.run.Timeline = ""
+				if err := e.saveRun(ctx); err != nil {
+					return err
+				}
+			}
 			return fatal{fmt.Errorf("the default of a new column gave the existing rows other values here than on the source: %s. Drop the column here and add it again with exactly that value as its default, then set the real default", listSome(d, 5))}
 		}
 	}
-	e.run.Shapes, e.run.Missing = now, missing
+	e.run.Shapes, e.run.Missing, e.run.Applied = now, missing, false
 	e.Opt.AcceptSchema = false
 	return e.saveRun(ctx)
 }

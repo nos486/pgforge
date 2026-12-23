@@ -86,9 +86,7 @@ async function loadWrites() {
 
 $("wrRange").appendChild(pfRange((secs) => { wrRange = WR_SECS[secs]; loadWrites(); }, 86400, [["1h", 3600], ["24h", 86400], ["7d", 604800], ["30d", 2592000]]));
 setInterval(loadWrites, 60000);
-window.addEventListener("hashchange", () => setTimeout(loadWrites, 0));
 document.addEventListener("visibilitychange", loadWrites);
 const wrNav = () => { $("navWrites").hidden = $("cluster").options.length < 2; };
 new MutationObserver(wrNav).observe($("cluster"), { childList: true });
 wrNav();
-new MutationObserver(() => setTimeout(loadWrites, 0)).observe($("app"), { attributes: true, attributeFilter: ["hidden"] }); // after signing in

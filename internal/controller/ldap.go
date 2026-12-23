@@ -374,7 +374,11 @@ func (s *Server) testLDAP(w http.ResponseWriter, r *http.Request) {
 	c := stored
 	if req.Config != nil {
 		c = req.Config
-		if c.BindPassword == "" {
+		if c.BindPassword == "" && c.BindDN != "" {
+			if c.URL != stored.URL || c.BindDN != stored.BindDN {
+				writeErr(w, http.StatusBadRequest, errors.New("enter the bind password: the stored one is only sent to the stored address, for the stored bind DN"))
+				return
+			}
 			c.BindPassword = stored.BindPassword
 		}
 		if c.GroupAttribute == "" {

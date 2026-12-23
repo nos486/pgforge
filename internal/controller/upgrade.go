@@ -6,16 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/nos486/pgforge/internal/agent"
 	"github.com/nos486/pgforge/internal/orchestrator"
-	"github.com/nos486/pgforge/internal/patroni"
 	"github.com/nos486/pgforge/internal/pgconfig"
 	"github.com/nos486/pgforge/internal/pgupgrade"
 	"github.com/nos486/pgforge/internal/render"
@@ -27,12 +23,17 @@ import (
 //	plan      GET  .../upgrade?to=19             parameter migration and blockers
 //	rehearse  POST .../upgrade/rehearse          pg_upgrade on a restored copy (mandatory)
 //	run       POST .../upgrade                   the cut-over (four-eyes)
+//	continue  POST .../upgrade/continue          go on after an error
+//	undo      POST .../upgrade/undo              back to the old major before the new one started
 //	finalize  POST .../upgrade/finalize          drop the old data, rebuild the kept replica
 //	rollback  POST .../upgrade/rollback          back to the kept replica on the old major (four-eyes)
+//	drop      DELETE .../upgrade                 forget an unfinished upgrade that was repaired by hand
 //
 // The cut-over keeps one replica stopped and untouched on the old major
 // until finalize, so a failed verification can go back to it (losing what
 // was written after the upgrade, which the rollback says plainly).
+//
+// The steps are in upgraderun.go. Each one is stored before it runs.
 
 // upgradeAgent is what the upgrade needs from an agent; *agent.Client implements it.
 type upgradeAgent interface {
@@ -41,7 +42,9 @@ type upgradeAgent interface {
 	UpgradeData(ctx context.Context, req agent.UpgradeRequest) (*agent.UpgradeRun, error)
 	UpgradeRevert(ctx context.Context) (string, error)
 	UpgradeCommit(ctx context.Context) error
-	UpgradeSetAside(ctx context.Context, oldMajor int) (string, error)
+	UpgradeLive(ctx context.Context, oldMajor int) ([]agent.UpgradeProblem, error)
+	UpgradePosition(ctx context.Context, req agent.UpgradeRequest) (*agent.UpgradePosition, error)
+	UpgradeSetAside(ctx context.Context, oldMajor int, drop bool) (string, error)
 	UpgradeFinalize(ctx context.Context, oldMajor, newMajor int) (string, error)
 	PITRStopPostgres(ctx context.Context) error
 	RestorePoint(ctx context.Context, name string) (string, error)
@@ -54,12 +57,42 @@ type UpgradeState struct {
 	Bridge      string     `json:"bridge_image"`
 	Image       string     `json:"image"` // the new major's image
 	Rehearsal   *Rehearsal `json:"rehearsal,omitempty"`
-	Phase       string     `json:"phase,omitempty"` // upgraded | finalized | rolled-back
+	Phase       string     `json:"phase,omitempty"` // see upgraderun.go
 	Primary     string     `json:"primary,omitempty"`
 	KeptReplica string     `json:"kept_replica,omitempty"`
 	OldVersion  int        `json:"old_version,omitempty"`
 	NewVersion  int        `json:"new_version,omitempty"`
 	At          string     `json:"at,omitempty"`
+
+	// Step is what runs in this phase, since StepAt; empty when the phase is done.
+	Step   string    `json:"step,omitempty"`
+	StepAt time.Time `json:"step_at,omitzero"`
+	// Error stopped it; it waits for a person. Without one it was interrupted.
+	Error  string `json:"error,omitempty"`
+	By     string `json:"by,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	Mode   string `json:"mode,omitempty"`
+	// RunAt is when the agent started pg_upgrade, on the agent's clock.
+	RunAt time.Time `json:"run_at,omitzero"`
+	// PrimaryAt is when the primary of the phase led: a backup from then on is
+	// one of its data.
+	PrimaryAt time.Time `json:"primary_at,omitzero"`
+	// Copying are servers whose old data is out of the way, Joined those that
+	// are replicas again.
+	Copying []string `json:"copying,omitempty"`
+	Joined  []string `json:"joined,omitempty"`
+	// BackFrom and BackTo are the versions before and after the way back stored
+	// the old major again.
+	BackFrom int `json:"back_from,omitempty"`
+	BackTo   int `json:"back_to,omitempty"`
+	// Newest is the server that led before a rollback: it has the newest rows
+	// of the new major.
+	Newest string `json:"newest,omitempty"`
+	// Quiet are servers of Without that were watched after all others had
+	// stopped, and did not take over.
+	Quiet []string `json:"quiet,omitempty"`
+	// Without are dead servers that a person said to go on without.
+	Without []string `json:"without,omitempty"`
 }
 
 // Rehearsal is the last successful rehearsal.
@@ -96,7 +129,12 @@ type upgradeBody struct {
 	Mode        string `json:"mode,omitempty"`
 	KeepReplica string `json:"keep_replica,omitempty"`
 	Set         string `json:"set,omitempty"`
+	// AckCollation confirms the plan to reindex text when its order changes.
+	AckCollation bool `json:"ack_collation,omitempty"`
 }
+
+// keepNone as keep_replica goes without a way back.
+const keepNone = "none"
 
 func (b *upgradeBody) defaults(c *spec.Cluster) error {
 	if b.To <= c.PGMajor {
@@ -128,6 +166,15 @@ func (s *Server) upgradePlan(ctx context.Context, c *spec.Cluster, b upgradeBody
 		}
 	}
 	fs = append(fs, s.upgradeExtensions(ctx, c, b)...)
+	fs = append(fs, s.upgradeImage(ctx, c, next, b.AckCollation)...)
+	if c.IsStandbyCluster() {
+		fs = append(fs, pgupgrade.Finding{Severity: pgupgrade.Blocker, Code: "dr.site", Message: "this cluster is a DR site: it gets the new major from its primary site", Fix: "upgrade the primary site, then rebuild this one"})
+	}
+	for _, d := range s.drSitesOf(ctx, c.Name) {
+		fs = append(fs, pgupgrade.Finding{Severity: pgupgrade.Warning, Code: "dr.site",
+			Message: "the DR site " + d.Name + " cannot follow over a major upgrade: there is no working DR site from the upgrade until it is copied again from the beginning",
+			Fix:     "after Finalize, set its images and pg_major to the new ones and rebuild it from the DR site page. Not before: a rollback is refused while it is copied, and would make the copy useless"})
+	}
 	if len(c.With(spec.RoleRepo)) == 0 {
 		fs = append(fs, pgupgrade.Finding{Severity: pgupgrade.Blocker, Code: "backup.repo", Message: "a backup repository is required: the upgrade is rehearsed on a restored backup"})
 	}
@@ -135,7 +182,79 @@ func (s *Server) upgradePlan(ctx context.Context, c *spec.Cluster, b upgradeBody
 		fs = append(fs, pgupgrade.Finding{Severity: pgupgrade.Warning, Code: "rollback.replica",
 			Message: "with one database node no replica stays on the old major; rollback means restoring the backup"})
 	}
+	promotable := 0
+	for _, sv := range c.With(spec.RoleDB) {
+		if sv.Promotable() {
+			promotable++
+		}
+	}
+	if len(c.With(spec.RoleDB)) > 1 && promotable < 2 || b.KeepReplica == keepNone {
+		fs = append(fs, pgupgrade.Finding{Severity: pgupgrade.Warning, Code: "rollback.replica",
+			Message: "no replica stays on the old major as the way back (the others may not become the primary, or none was wanted); rollback means restoring the backup"})
+	}
 	return next, pcs, fs
+}
+
+// upgradeImage compares the two images in what the data depends on.
+func (s *Server) upgradeImage(ctx context.Context, c, next *spec.Cluster, ack bool) []pgupgrade.Finding {
+	p := &UpdatePlan{before: c, after: next}
+	oldBase, oldKnown := s.baseImage(ctx, c.Images.Postgres)
+	newBase, newKnown := s.baseImage(ctx, next.Images.Postgres)
+	if !oldKnown || !newKnown {
+		oldBase, newBase = "", ""
+	}
+	s.collationCheck(ctx, p, ack, oldBase, newBase)
+	s.localeCheck(ctx, p)
+	var fs []pgupgrade.Finding
+	for _, ch := range p.Checks {
+		switch ch.Level {
+		case "blocker":
+			fs = append(fs, pgupgrade.Finding{Severity: pgupgrade.Blocker, Code: "image", Message: ch.Message})
+		case "warning":
+			fs = append(fs, pgupgrade.Finding{Severity: pgupgrade.Warning, Code: "image", Message: ch.Message})
+		}
+	}
+	return fs
+}
+
+// upgradeLive asks the running primary for what pg_upgrade refuses.
+func (s *Server) upgradeLive(ctx context.Context, c *spec.Cluster, conn *orchestrator.Conn, secrets map[string]string) ([]pgupgrade.Finding, error) {
+	cl, err := s.executor(c, c, pgconfig.Plan{}, conn, secrets, nil).State(ctx)
+	if err != nil {
+		return nil, err
+	}
+	m, ok := cl.Leader()
+	if !ok {
+		return nil, errors.New("no running primary")
+	}
+	ag, ok := conn.Nodes[m.Name].(upgradeAgent)
+	if !ok {
+		return nil, fmt.Errorf("the agent on %s does not support major upgrades; upgrade it", m.Name)
+	}
+	l, err := ag.UpgradeLive(ctx, c.PGMajor)
+	if err != nil {
+		return nil, err
+	}
+	var fs []pgupgrade.Finding
+	for _, p := range l {
+		f := pgupgrade.Finding{Severity: pgupgrade.Blocker, Code: p.Code, Message: p.Message, Fix: p.Fix}
+		if p.Warning {
+			f.Severity = pgupgrade.Warning
+		}
+		fs = append(fs, f)
+	}
+	return fs, nil
+}
+
+// upgradeLiveFindings is upgradeLive for a plan: without an answer it says so.
+func (s *Server) upgradeLiveFindings(ctx context.Context, c *spec.Cluster, conn *orchestrator.Conn, secrets map[string]string) []pgupgrade.Finding {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	fs, err := s.upgradeLive(ctx, c, conn, secrets)
+	if err != nil {
+		return []pgupgrade.Finding{{Severity: pgupgrade.Warning, Code: "live", Message: "the running primary could not be checked: " + err.Error()}}
+	}
+	return fs
 }
 
 func blocked(fs []pgupgrade.Finding) bool {
@@ -159,9 +278,16 @@ func (s *Server) getUpgrade(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	out := map[string]any{"pg_major": c.PGMajor, "version": version, "state": st}
+	_, running := s.jobIn(c.Name)
+	out := map[string]any{"pg_major": c.PGMajor, "version": version, "state": st, "can": st.can(running)}
+	var conn *orchestrator.Conn
+	var secrets map[string]string
+	if s.Connect != nil {
+		conn, secrets, _ = s.connect(r.Context(), c)
+	}
 	if to, _ := strconv.Atoi(r.URL.Query().Get("to")); to > 0 {
-		b := upgradeBody{To: to, Bridge: r.URL.Query().Get("bridge_image"), Image: r.URL.Query().Get("image")}
+		b := upgradeBody{To: to, Bridge: r.URL.Query().Get("bridge_image"), Image: r.URL.Query().Get("image"),
+			KeepReplica: r.URL.Query().Get("keep_replica"), AckCollation: r.URL.Query().Get("ack_collation") == "1"}
 		if err := b.defaults(c); err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return
@@ -171,18 +297,19 @@ func (s *Server) getUpgrade(w http.ResponseWriter, r *http.Request) {
 			fs = append(fs, pgupgrade.Finding{Severity: pgupgrade.Blocker, Code: "rehearsal",
 				Message: "no successful rehearsal with this bridge image in the last 14 days", Fix: "run the rehearsal (it restores the newest backup and upgrades the copy)"})
 		}
+		if conn != nil {
+			fs = append(fs, s.upgradeLiveFindings(r.Context(), c, conn, secrets)...)
+		}
 		if pcs == nil {
 			pcs = []pgupgrade.ParamChange{}
 		}
 		out["plan"] = map[string]any{"to": to, "bridge_image": b.Bridge, "image": b.Image, "parameters": pcs, "findings": fs,
 			"blocked": blocked(fs), "preload": preloadOf(next)}
 	}
-	if repos := c.With(spec.RoleRepo); len(repos) > 0 && s.Connect != nil {
-		if conn, _, err := s.connect(r.Context(), c); err == nil {
-			if ag, ok := conn.Nodes[repos[0].Name].(upgradeAgent); ok {
-				if run, err := ag.UpgradeStatus(r.Context()); err == nil && run != nil && run.Kind == "rehearse" {
-					out["rehearsal_run"] = run
-				}
+	if repos := c.With(spec.RoleRepo); len(repos) > 0 && conn != nil {
+		if ag, ok := conn.Nodes[repos[0].Name].(upgradeAgent); ok {
+			if run, err := ag.UpgradeStatus(r.Context()); err == nil && run != nil && run.Kind == "rehearse" {
+				out["rehearsal_run"] = run
 			}
 		}
 	}
@@ -206,7 +333,11 @@ type upgradeCtx struct {
 }
 
 func (s *Server) upgradeContext(r *http.Request) (*upgradeCtx, int, error) {
-	c, version, err := s.currentSpec(r)
+	return s.upgradeContextOf(r.Context(), r.PathValue("name"))
+}
+
+func (s *Server) upgradeContextOf(ctx context.Context, name string) (*upgradeCtx, int, error) {
+	c, _, version, err := s.storedCluster(ctx, name)
 	if err != nil {
 		return nil, http.StatusNotFound, err
 	}
@@ -217,7 +348,7 @@ func (s *Server) upgradeContext(r *http.Request) (*upgradeCtx, int, error) {
 	if len(repos) == 0 {
 		return nil, http.StatusUnprocessableEntity, errors.New("this cluster has no backup repository")
 	}
-	conn, secrets, err := s.connect(r.Context(), c)
+	conn, secrets, err := s.connect(ctx, c)
 	if err != nil {
 		return nil, http.StatusInternalServerError, err
 	}
@@ -260,14 +391,20 @@ func (s *Server) upgradeRehearse(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	// Hours of restore for a copy that the running primary makes useless.
+	if fs := s.upgradeLiveFindings(r.Context(), uc.c, uc.conn, uc.secrets); blocked(fs) {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "pg_upgrade would refuse the running primary: " + firstUpgradeBlocker(fs), "findings": fs})
+		return
+	}
 	next, _, _ := s.upgradePlan(r.Context(), uc.c, b)
 	req := agent.UpgradeRequest{Image: uc.c.Images.Registry + "/" + b.Bridge, OldMajor: uc.c.PGMajor, NewMajor: b.To, Mode: "link",
-		Preload: preloadOf(next), InitDB: render.InitDBArgs(), Stanza: uc.c.Backup.Stanza, Set: b.Set}
+		Preload: preloadOf(next), InitDB: render.InitDBArgs(), Stanza: uc.c.Backup.Stanza, Set: b.Set,
+		Target: next.Images.Registry + "/" + next.Images.Postgres}
 	who := actor(r)
 	s.startJob(w, r, "upgrade-rehearsal", uc.c.Name, uc.version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		ag := uc.agents[uc.repo.Name]
 		emit(orchestrator.Event{Stage: "pull", Node: uc.repo.Name, Status: orchestrator.Started, Detail: req.Image})
-		if err := uc.conn.Nodes[uc.repo.Name].Pull(ctx, []string{req.Image}); err != nil {
+		if err := uc.conn.Nodes[uc.repo.Name].Pull(ctx, []string{req.Image, req.Target}); err != nil {
 			emit(orchestrator.Event{Stage: "pull", Node: uc.repo.Name, Status: orchestrator.Failed, Detail: err.Error()})
 			return "", err
 		}
@@ -289,8 +426,16 @@ func (s *Server) upgradeRehearse(w http.ResponseWriter, r *http.Request) {
 
 // upgradeTimeouts are variables so tests can shorten them.
 var (
-	upgradeStepTimeout = 24 * time.Hour
+	upgradeStepTimeout = 9 * 24 * time.Hour // the agent ends each of its three steps after three days
 	upgradeStartLimit  = 30 * time.Minute
+	// upgradePatience is how long a step waits for a server or a link that is
+	// away for a moment.
+	upgradePatience = 10 * time.Minute
+	// upgradeAwayLimit is how long a rollback waits for a server that is away:
+	// it can go on without it.
+	upgradeAwayLimit = 30 * time.Second
+	// patroniSecond is the unit of Patroni's settings.
+	patroniSecond = time.Second
 )
 
 // waitUpgrade polls an agent's upgrade step until it finishes.
@@ -349,402 +494,59 @@ func (s *Server) upgradeRun(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	if st.Phase == "upgraded" {
+	if st.Phase == upgradeDone && st.Step == "" {
 		writeErr(w, http.StatusConflict, errors.New("an upgrade waits for finalize or rollback"))
 		return
 	}
-	next, pcs, fs := s.upgradePlan(r.Context(), uc.c, b)
+	if st.open() {
+		writeErr(w, http.StatusConflict, errors.New("an upgrade is not finished: continue it first"))
+		return
+	}
+	_, pcs, fs := s.upgradePlan(r.Context(), uc.c, b)
 	if st.Rehearsal == nil || st.Rehearsal.To != b.To || st.Rehearsal.Bridge != b.Bridge || time.Since(st.Rehearsal.At) > RehearsalMaxAge {
 		fs = append(fs, pgupgrade.Finding{Severity: pgupgrade.Blocker, Code: "rehearsal", Message: "no successful rehearsal with this bridge image in the last 14 days"})
 	}
+	fs = append(fs, s.upgradeLiveFindings(r.Context(), uc.c, uc.conn, uc.secrets)...)
 	if blocked(fs) {
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "the upgrade is blocked", "parameters": pcs, "findings": fs})
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "the upgrade is blocked: " + firstUpgradeBlocker(fs), "parameters": pcs, "findings": fs})
 		return
 	}
-	if b.KeepReplica != "" && (!isDBServer(uc.c, b.KeepReplica)) {
+	if b.KeepReplica != "" && b.KeepReplica != keepNone && (!isDBServer(uc.c, b.KeepReplica)) {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("%s is not a database node", b.KeepReplica))
 		return
 	}
-	text, err := yaml.Marshal(next)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	s.startJob(w, r, "upgrade", uc.c.Name, uc.version, reason, s.upgradeJob(uc, next, string(text), b, actor(r), reason))
-}
-
-// upgradeJob runs the cut-over:
-//
-//  1. pre-checks: every member running, the image on every node;
-//  2. full backup and a restore point (a way back);
-//  3. stop the replicas, then the primary (clean shutdown);
-//  4. pg_upgrade on the primary; on failure the old directory goes back
-//     and every node starts again on the old major;
-//  5. store the new version, write the new files, clear the DCS and start
-//     the primary on the new major;
-//  6. stanza-upgrade and a full backup on the new major;
-//  7. the other replicas are rebuilt from it; one stays stopped on the old
-//     major until finalize.
-func (s *Server) upgradeJob(uc *upgradeCtx, next *spec.Cluster, text string, b upgradeBody, who, reason string) jobFunc {
-	return func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
-		ev := func(stage, node string, st orchestrator.Status, f string, a ...any) {
-			emit(orchestrator.Event{Stage: stage, Node: node, Status: st, Detail: fmt.Sprintf(f, a...)})
-		}
-		fail := func(stage, node string, err error, state string) (string, error) {
-			ev(stage, node, orchestrator.Failed, "%v", err)
-			if state != "" {
-				ev("state", "", orchestrator.Failed, "%s", state)
-			}
-			return "", err
-		}
-		c, poll := uc.c, s.pitrPoll()
-		ex := s.executor(c, c, pgconfig.Plan{}, uc.conn, uc.secrets, emit)
-		bridge := c.Images.Registry + "/" + b.Bridge
-
-		// 1. pre-checks
-		cl, err := ex.State(ctx)
-		if err != nil {
-			return fail("pre-check", "", err, "nothing was changed")
-		}
-		leader, ok := cl.Leader()
-		if !ok || leader.State != "running" {
-			return fail("pre-check", "", errors.New("no running primary"), "nothing was changed")
-		}
-		dbs := c.With(spec.RoleDB)
-		for _, sv := range dbs {
-			m, ok := cl.Member(sv.Name)
-			if !ok || (m.State != "running" && m.State != "streaming") {
-				return fail("pre-check", sv.Name, errors.New("every database node must run before a major upgrade"), "nothing was changed")
-			}
-		}
-		for _, sv := range append(dbs, uc.repo) {
-			imgs := []string{bridge}
-			if sv.Has(spec.RoleDB) || sv.Name == uc.repo.Name {
-				imgs = append(imgs, next.Images.Registry+"/"+next.Images.Postgres)
-			}
-			if err := uc.conn.Nodes[sv.Name].Pull(ctx, imgs); err != nil {
-				return fail("pull", sv.Name, err, "nothing was changed")
-			}
-		}
-		ev("pre-check", "", orchestrator.OK, "primary %s, %d database node(s), images on every node", leader.Name, len(dbs))
-		// The servers stop later on, and stanza-upgrade needs both repositories.
-		if st, err := uc.conn.Nodes[uc.repo.Name].BackupStatus(ctx); err != nil {
-			return fail("pre-check", uc.repo.Name, err, "nothing was changed")
-		} else if st != nil && st.RunningRepo2 != "" {
-			return fail("pre-check", uc.repo.Name, fmt.Errorf("a %s backup is still running on repo2; wait until it is done", st.RunningRepo2), "nothing was changed")
-		}
-		kept := b.KeepReplica
-		if kept == "" {
-			for _, sv := range dbs {
-				if sv.Name != leader.Name {
-					kept = sv.Name
-					break
-				}
-			}
-		}
-		if kept == leader.Name {
-			return fail("pre-check", kept, errors.New("the kept replica cannot be the primary"), "nothing was changed")
-		}
-
-		// 2. full backup and restore point
-		if err := runBackupAndWait(ctx, uc.conn.Nodes[uc.repo.Name], uc.repo.Name, agent.BackupRequest{Kind: agent.KindFull}, poll, emit); err != nil {
-			return fail("backup", uc.repo.Name, err, "nothing was changed")
-		}
-		rp := "pgforge_before_upgrade_" + time.Now().UTC().Format("20060102_150405")
-		if lsn, err := s.makeRestorePoint(ctx, uc.agents[leader.Name], uc.c.Name, rp, who); err == nil {
-			ev("restore-point", leader.Name, orchestrator.OK, "%s at %s", rp, lsn)
-		} else {
-			ev("restore-point", leader.Name, orchestrator.Skipped, "%v", err)
-		}
-
-		// The pull and the backup can take hours: the primary may have moved.
-		if cl, err := ex.State(ctx); err != nil {
-			return fail("pre-check", "", err, "nothing was changed")
-		} else if l, ok := cl.Leader(); !ok || l.Name != leader.Name || l.State != "running" {
-			return fail("pre-check", "", fmt.Errorf("%s is no longer the running primary; start the upgrade again", leader.Name), "nothing was changed")
-		}
-
-		// 3. stop, replicas first
-		order := append([]spec.Server(nil), dbs...)
-		sort.SliceStable(order, func(i, j int) bool { return order[j].Name == leader.Name && order[i].Name != leader.Name })
-		startOld := func() string {
-			var bad []string
-			for i := len(order) - 1; i >= 0; i-- {
-				if err := uc.conn.Nodes[order[i].Name].ComposeUp(context.Background(), "postgres", false); err != nil {
-					bad = append(bad, order[i].Name)
-				}
-			}
-			if len(bad) > 0 {
-				return "could not start " + strings.Join(bad, ", ") + " again; run Apply"
-			}
-			return "every node runs PostgreSQL " + strconv.Itoa(c.PGMajor) + " again"
-		}
-		for _, sv := range order {
-			ev("stop", sv.Name, orchestrator.Started, "Patroni and PostgreSQL")
-			if err := uc.agents[sv.Name].PITRStopPostgres(ctx); err != nil {
-				return fail("stop", sv.Name, err, startOld())
-			}
-			ev("stop", sv.Name, orchestrator.OK, "stopped cleanly")
-		}
-
-		// 4. pg_upgrade on the primary
-		req := agent.UpgradeRequest{Image: bridge, OldMajor: c.PGMajor, NewMajor: b.To, Mode: b.Mode, Preload: preloadOf(next), InitDB: render.InitDBArgs()}
-		ev("pg_upgrade", leader.Name, orchestrator.Started, "%d -> %d (%s)", c.PGMajor, b.To, map[bool]string{true: "link", false: b.Mode}[b.Mode == ""])
-		run, err := uc.agents[leader.Name].UpgradeData(ctx, req)
-		if err == nil {
-			run, err = waitUpgrade(ctx, poll, run.Started, uc.agents[leader.Name].UpgradeStatus)
-		}
-		if err != nil {
-			msg, rerr := uc.agents[leader.Name].UpgradeRevert(context.Background())
-			if rerr != nil {
-				msg = "revert: " + rerr.Error()
-			}
-			return fail("pg_upgrade", leader.Name, err, msg+"; "+startOld())
-		}
-		ev("pg_upgrade", leader.Name, orchestrator.OK, "took %s", run.Timings["pg_upgrade"])
-
-		// 5. new version, files, DCS, start the primary
-		revertAll := func() string {
-			msg, err := uc.agents[leader.Name].UpgradeRevert(context.Background())
-			if err != nil {
-				return "the old data could not be put back (" + err.Error() + "); the primary holds the upgraded data"
-			}
-			if _, err := orchestrator.WriteServerFiles(context.Background(), c, uc.conn.Nodes[leader.Name], leader.Name, uc.secrets); err != nil {
-				return msg + "; the old files could not be written back: " + err.Error()
-			}
-			return msg + "; " + startOld()
-		}
-		newVersion, err := s.Store.PutCluster(ctx, c.Name, text, uc.version, who, "major upgrade to PostgreSQL "+strconv.Itoa(b.To)+": "+reason)
-		if err != nil {
-			return fail("store", "", err, revertAll())
-		}
-		noteStored(ctx, c.Name, uc.version, newVersion)
-		ev("store", "", orchestrator.OK, "version %d (PostgreSQL %d)", newVersion, b.To)
-		undoVersion := func() string {
-			old, _ := yaml.Marshal(c)
-			if v, err := s.Store.PutCluster(context.Background(), c.Name, string(old), newVersion, who, "upgrade reverted before the new major started"); err == nil {
-				return fmt.Sprintf("version %d restores the old desired state", v)
-			}
-			return "store the old desired state again"
-		}
-		for _, n := range []string{leader.Name, uc.repo.Name} {
-			if _, err := orchestrator.WriteServerFiles(ctx, next, uc.conn.Nodes[n], n, uc.secrets); err != nil {
-				return fail("files", n, err, revertAll()+"; "+undoVersion())
-			}
-		}
-		prefix := "/pgforge/" + c.Scope() + "/"
-		if err := dcsReset(ctx, uc.conn, next); err != nil {
-			return fail("dcs", "", err, revertAll()+"; "+undoVersion())
-		}
-		ev("dcs", "", orchestrator.OK, "removed %s", prefix)
-		if err := uc.conn.Nodes[leader.Name].ComposeUp(ctx, "postgres", false); err != nil {
-			return fail("start", leader.Name, err, "the primary holds the upgraded data; the other nodes are stopped")
-		}
-		if err := waitLeader(ctx, ex, leader.Name, poll, upgradeStartLimit); err != nil {
-			return fail("start", leader.Name, err, "the primary holds the upgraded data; the other nodes are stopped")
-		}
-		_ = uc.agents[leader.Name].UpgradeCommit(ctx)
-		ev("start", leader.Name, orchestrator.OK, "primary on PostgreSQL %d", b.To)
-		state := &UpgradeState{From: c.PGMajor, To: b.To, Bridge: b.Bridge, Image: b.Image, Phase: "upgraded", Primary: leader.Name,
-			KeptReplica: kept, OldVersion: uc.version, NewVersion: newVersion, At: time.Now().UTC().Format(time.RFC3339)}
-		if old, _ := s.upgradeState(context.Background(), c.Name); old != nil {
-			state.Rehearsal = old.Rehearsal
-		}
-		_ = s.putUpgradeState(context.Background(), c.Name, who, state)
-		upgraded := fmt.Sprintf("%s runs PostgreSQL %d", leader.Name, b.To)
-		if kept != "" {
-			upgraded += "; " + kept + " stays stopped on PostgreSQL " + strconv.Itoa(c.PGMajor) + " for rollback"
-		}
-
-		// 6. backups on the new major
-		repoNode := uc.conn.Nodes[uc.repo.Name]
-		if err := repoNode.ComposeUp(ctx, uc.c.RepoProject(), false); err != nil {
-			return fail("backup", uc.repo.Name, err, upgraded)
-		}
-		ev("stanza-upgrade", uc.repo.Name, orchestrator.Started, "%s", c.Backup.Stanza)
-		if _, err := repoNode.BackupRun(ctx, agent.BackupRequest{Kind: agent.KindStanzaUpgrade, Wait: true}); err != nil {
-			return fail("stanza-upgrade", uc.repo.Name, err, upgraded)
-		}
-		ev("stanza-upgrade", uc.repo.Name, orchestrator.OK, "the repository accepts PostgreSQL %d", b.To)
-		if err := runBackupAndWait(ctx, repoNode, uc.repo.Name, agent.BackupRequest{Kind: agent.KindFull}, poll, emit); err != nil {
-			return fail("backup", uc.repo.Name, err, upgraded+"; the replicas wait for a full backup")
-		}
-
-		// 7. rebuild the other replicas
-		for _, sv := range order {
-			if sv.Name == leader.Name || sv.Name == kept {
-				continue
-			}
-			if err := s.rebuildReplica(ctx, uc, ex, next, sv.Name, c.PGMajor, poll, ev); err != nil {
-				return fail("replica", sv.Name, err, upgraded)
-			}
-		}
-		if kept != "" {
-			ev("kept", kept, orchestrator.Skipped, "stopped on PostgreSQL %d until finalize (rollback point)", c.PGMajor)
-		}
-		ev("next", "", orchestrator.OK, "verify the application, then finalize; run ALTER EXTENSION ... UPDATE from the Extensions page where an update is offered")
-		return leader.Name, nil
-	}
-}
-
-// rebuildReplica sets a stopped node's old data aside, writes the files of
-// cur and starts it, so Patroni restores it from the newest backup.
-func (s *Server) rebuildReplica(ctx context.Context, uc *upgradeCtx, ex *pgconfig.Executor, cur *spec.Cluster, node string, oldMajor int, poll time.Duration,
-	ev func(stage, node string, st orchestrator.Status, f string, a ...any)) error {
-	ev("replica", node, orchestrator.Started, "set the old data aside and rebuild from the backup")
-	if err := uc.agents[node].PITRStopPostgres(ctx); err != nil {
-		return err
-	}
-	msg, err := uc.agents[node].UpgradeSetAside(ctx, oldMajor)
-	if err != nil {
-		return err
-	}
-	if _, err := orchestrator.WriteServerFiles(ctx, cur, uc.conn.Nodes[node], node, uc.secrets); err != nil {
-		return err
-	}
-	if err := uc.conn.Nodes[node].ComposeUp(ctx, "postgres", false); err != nil {
-		return err
-	}
-	if err := waitState(ctx, ex, poll, pitrRejoinTimeout, func(cl *patroni.Cluster) bool {
-		m, ok := cl.Member(node)
-		return ok && m.Role != "leader" && (m.State == "streaming" || m.State == "running")
-	}, node+" did not rejoin as a replica"); err != nil {
-		return err
-	}
-	ev("replica", node, orchestrator.OK, "%s; streaming", msg)
-	return nil
-}
-
-// upgradeFinalize removes the old major's data and rebuilds the kept replica.
-func (s *Server) upgradeFinalize(w http.ResponseWriter, r *http.Request) {
-	reason, ok := requireReason(w, r)
-	if !ok {
-		return
-	}
-	uc, code, err := s.upgradeContext(r)
-	if err != nil {
-		writeErr(w, code, err)
-		return
-	}
-	st, err := s.upgradeState(r.Context(), uc.c.Name)
-	if err != nil || st.Phase != "upgraded" {
-		writeErr(w, http.StatusConflict, errors.New("no upgrade waits for finalize"))
+	if sv, ok := uc.c.Server(b.KeepReplica); ok && !sv.Promotable() {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("%s may not become the primary (weak network or no failover), so it cannot be the way back", b.KeepReplica))
 		return
 	}
 	who := actor(r)
-	s.startJob(w, r, "upgrade-finalize", uc.c.Name, uc.version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
-		ev := func(stage, node string, s orchestrator.Status, f string, a ...any) {
-			emit(orchestrator.Event{Stage: stage, Node: node, Status: s, Detail: fmt.Sprintf(f, a...)})
+	run := &UpgradeState{From: uc.c.PGMajor, To: b.To, Bridge: b.Bridge, Image: b.Image, Mode: b.Mode, KeptReplica: b.KeepReplica,
+		Rehearsal: st.Rehearsal, By: who, Reason: reason}
+	s.startJob(w, r, "upgrade", uc.c.Name, uc.version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+		x := s.upgradeSteps(uc, run, emit)
+		if err := x.prepare(ctx); err != nil {
+			return "", err
 		}
-		ex := s.executor(uc.c, uc.c, pgconfig.Plan{}, uc.conn, uc.secrets, emit)
-		if st.KeptReplica != "" {
-			if err := s.rebuildReplica(ctx, uc, ex, uc.c, st.KeptReplica, st.From, s.pitrPoll(), ev); err != nil {
-				ev("replica", st.KeptReplica, orchestrator.Failed, "%v", err)
-				return "", err
-			}
-		}
-		for _, sv := range uc.c.With(spec.RoleDB) {
-			msg, err := uc.agents[sv.Name].UpgradeFinalize(ctx, st.From, st.To)
-			if err != nil {
-				ev("finalize", sv.Name, orchestrator.Failed, "%v", err)
-				return "", err
-			}
-			ev("finalize", sv.Name, orchestrator.OK, "%s", msg)
-		}
-		st.Phase, st.KeptReplica = "finalized", ""
-		return "", s.putUpgradeState(context.Background(), uc.c.Name, who, st)
+		return x.run(ctx)
 	})
 }
 
-// upgradeRollback goes back to the kept replica on the old major. Data
-// written after the upgrade is lost; the request says so.
-func (s *Server) upgradeRollback(w http.ResponseWriter, r *http.Request) {
-	reason, ok := requireReason(w, r)
-	if !ok {
-		return
+func firstUpgradeBlocker(fs []pgupgrade.Finding) string {
+	for _, f := range fs {
+		if f.Severity == pgupgrade.Blocker {
+			return f.Message
+		}
 	}
-	uc, code, err := s.upgradeContext(r)
-	if err != nil {
-		writeErr(w, code, err)
-		return
+	return ""
+}
+
+// wayBack picks the replica that stays on the old major. After a rollback it
+// has to lead, which Patroni never gives a server that is not promotable.
+func wayBack(dbs []spec.Server, leader string) string {
+	for _, sv := range dbs {
+		if sv.Name != leader && sv.Promotable() {
+			return sv.Name
+		}
 	}
-	st, err := s.upgradeState(r.Context(), uc.c.Name)
-	if err != nil || st.Phase != "upgraded" || st.KeptReplica == "" {
-		writeErr(w, http.StatusConflict, errors.New("rollback needs an unfinalized upgrade with a kept replica"))
-		return
-	}
-	ov, err := s.Store.GetVersion(r.Context(), uc.c.Name, st.OldVersion)
-	if err != nil {
-		writeStoreErr(w, err)
-		return
-	}
-	old, _, err := parseSpec(strings.NewReader(ov.Spec))
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	who := actor(r)
-	s.startJob(w, r, "upgrade-rollback", uc.c.Name, uc.version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
-		ev := func(stage, node string, s orchestrator.Status, f string, a ...any) {
-			emit(orchestrator.Event{Stage: stage, Node: node, Status: s, Detail: fmt.Sprintf(f, a...)})
-		}
-		fail := func(stage, node string, err error) (string, error) {
-			ev(stage, node, orchestrator.Failed, "%v", err)
-			return "", err
-		}
-		ev("warning", "", orchestrator.OK, "writes made after the upgrade (%s) are lost", st.At)
-		ex := s.executor(old, old, pgconfig.Plan{}, uc.conn, uc.secrets, emit)
-		for _, sv := range uc.c.With(spec.RoleDB) {
-			if err := uc.agents[sv.Name].PITRStopPostgres(ctx); err != nil {
-				return fail("stop", sv.Name, err)
-			}
-			ev("stop", sv.Name, orchestrator.OK, "stopped")
-		}
-		text, _ := yaml.Marshal(old)
-		v, err := s.Store.PutCluster(ctx, uc.c.Name, string(text), uc.version, who, "rollback of the upgrade to PostgreSQL "+strconv.Itoa(st.To)+": "+reason)
-		if err != nil {
-			return fail("store", "", err)
-		}
-		noteStored(ctx, uc.c.Name, uc.version, v)
-		ev("store", "", orchestrator.OK, "version %d (PostgreSQL %d)", v, st.From)
-		if err := dcsReset(ctx, uc.conn, old); err != nil {
-			return fail("dcs", "", err)
-		}
-		kept := st.KeptReplica
-		if _, err := orchestrator.WriteServerFiles(ctx, old, uc.conn.Nodes[kept], kept, uc.secrets); err != nil {
-			return fail("files", kept, err)
-		}
-		if err := uc.conn.Nodes[kept].ComposeUp(ctx, "postgres", false); err != nil {
-			return fail("start", kept, err)
-		}
-		if err := waitLeader(ctx, ex, kept, s.pitrPoll(), upgradeStartLimit); err != nil {
-			return fail("start", kept, err)
-		}
-		ev("start", kept, orchestrator.OK, "primary on PostgreSQL %d", st.From)
-		repoNode := uc.conn.Nodes[uc.repo.Name]
-		if _, err := orchestrator.WriteServerFiles(ctx, old, repoNode, uc.repo.Name, uc.secrets); err != nil {
-			return fail("files", uc.repo.Name, err)
-		}
-		if err := repoNode.ComposeUp(ctx, uc.c.RepoProject(), false); err != nil {
-			return fail("backup", uc.repo.Name, err)
-		}
-		if _, err := repoNode.BackupRun(ctx, agent.BackupRequest{Kind: agent.KindStanzaUpgrade, Wait: true}); err != nil {
-			return fail("stanza-upgrade", uc.repo.Name, err)
-		}
-		if err := runBackupAndWait(ctx, repoNode, uc.repo.Name, agent.BackupRequest{Kind: agent.KindFull}, s.pitrPoll(), emit); err != nil {
-			return fail("backup", uc.repo.Name, err)
-		}
-		for _, sv := range uc.c.With(spec.RoleDB) {
-			if sv.Name == kept {
-				continue
-			}
-			// The upgraded data is set aside as pgdata.pg<new>.
-			if err := s.rebuildReplica(ctx, uc, ex, old, sv.Name, st.To, s.pitrPoll(), ev); err != nil {
-				return fail("replica", sv.Name, err)
-			}
-		}
-		st.Phase = "rolled-back"
-		_ = s.putUpgradeState(context.Background(), uc.c.Name, who, st)
-		return kept, nil
-	})
+	return ""
 }

@@ -97,6 +97,44 @@ second person:
 
 The kept copies use disk until you drop them.
 
+A restore is held back so that it does not hurt the live cluster. It pauses while the WAL it
+wrote waits for the backup repository or for a replica, and goes on by itself; the Backups page
+says what it waits for. It does not start unless every database server has room for the data and
+10 GB more, and it stops itself when one of them falls below 5 GB. Rows can only be replaced
+inside a table (`overwrite`, for tables that views or foreign keys use) up to half of the archive
+queue, because that is one transaction: for a larger table restore a copy and change the rows
+from there in parts.
+
+With a synchronous replica every commit of every application waits until the replica has all WAL
+written before it, so there the restore runs in slices of a second or less and pauses while the
+replica is further behind than the link carries in four seconds (at most 64 MB). Before each compressed chunk it waits until the replica has
+caught up, and compresses one chunk at a time. Rows inside a live table are then replaced up to 512
+MB only. Two things cannot be paused: the compression of a single chunk and the build of a single index.
+PGForge does them one at a time, each after the replica has caught up. It measures the link first: when
+one of them would make commits wait more than 20 seconds, the restore stops before it changes anything and
+says how long the wait would be. Start it again with **Go on even if applications have to wait**
+(`slow_ok:=true`), at a quiet hour if possible, or restore into another cluster.
+
+PostgreSQL writes new pages to the WAL once more when they are first read. Over a slow link the restore does
+that at the speed of the link, before the indexes, so it takes about twice as long as the data alone.
+
+## Limits
+
+- A backup reads everything from one moment: it holds one snapshot on the primary until it ends. For
+  a table of 1 TB that is hours, in which dead rows are not cleaned up, and `ALTER` or `DROP` of
+  the chosen tables waits. When the link breaks for long the run fails and starts again from the
+  beginning; parts that are stored already are not stored twice. Large tables are better covered by the
+  whole-server backup, with single tables here for quick restores.
+- A part whose rows did not change is stored once and shared by the backups. When a restore test finds
+  such a part damaged on the disk, the test fails and the part is put aside (`.damaged`), so the next
+  backup stores it again. Backups that shared it are whole again then.
+- When the agent restarts during a run, the run fails, and its programs and files are removed within
+  a minute.
+- With a schedule the key `logical_cipher` is in a file (mode 0600) on the storing server, because
+  the agent works without the controller. The encryption protects copies of the backup files, not
+  against someone who has root on that server. A database backup is in clear text in the
+  work directory (mode 0700) until it is encrypted at the end of the run.
+
 ## Command line
 
 ```sh

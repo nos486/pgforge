@@ -37,6 +37,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -181,7 +182,7 @@ Commands:
                             add, remove or rebuild a node (plan §11.25)
   etcd set -cluster NAME -members a,b,c[,d,e] -reason TEXT [-dry-run]
                             etcd membership, one member at a time (plan §11.12)
-  upgrade plan|rehearse|run|finalize|rollback -cluster NAME -to MAJOR [-reason TEXT]
+  upgrade plan|rehearse|run|continue|undo|finalize|rollback|drop -cluster NAME [-to MAJOR] [-without NODE,...] [-reason TEXT]
            [-bridge-image IMG] [-image IMG] [-keep-replica NODE]
                             PostgreSQL major upgrade: plan, rehearsal on a backup
                             copy, cut-over (four-eyes), finalize or rollback
@@ -247,6 +248,8 @@ Commands:
   controller promote -data DIR -reason TEXT -confirm-old-stopped -confirm-address-moved -confirm-loss
                      [-skip-demote] [-dry-run]    make this standby the active controller
   controller demote -data DIR -reason TEXT        fence a stopped controller (read-only)
+  controller activate -data DIR -reason TEXT -confirm-other-stopped
+                                                  make a fenced controller active again when its successor is gone
   gitops plan -dir DIR [-format text|markdown|json] [-o FILE] [-detailed-exitcode]
   gitops apply -dir DIR -reason TEXT [-cluster a,b] [-store-only] [-no-follow]
                             plan or store and roll out the cluster.yaml / *.cluster.yaml
@@ -263,7 +266,7 @@ Commands:
     member restart|reinit     job show       scheduled list|cancel   hba simulate
     drift show|resolve        config effective|suggestions|tuning
     replication show|set
-    activity list|cancel|terminate   wal   diskguard   metrics
+    activity list|cancel|terminate   wal [free-reserve]   diskguard   metrics
     queries list|reset        correlation list|show
     backup list|run           pitr status|check|side|side-drop|in-place|approve|continue|cancel
     logical list|catalog|backup|test|restore|delete|cancel   (tables and databases)
@@ -358,8 +361,9 @@ func cmdServe(args []string) error {
 	if err != nil {
 		return err
 	}
-	cert, key, err := serverCert(*dataDir, *tlsCert, *tlsKey, append(names, split(os.Getenv("PGFORGE_PANEL_HOSTS"))...))
-	if err != nil {
+	panelHosts := append(names, split(os.Getenv("PGFORGE_PANEL_HOSTS"))...)
+	panelCert := &ownCert{log: log, name: "panel", files: func() (string, string, error) { return serverCert(*dataDir, *tlsCert, *tlsKey, panelHosts) }}
+	if err := panelCert.renew(); err != nil {
 		return err
 	}
 	root, err := ca.Load(filepath.Join(*dataDir, "ca"))
@@ -368,16 +372,17 @@ func cmdServe(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	go panelCert.keep(ctx)
+	var running atomic.Pointer[controller.Server]
 	build := func(st *store.Store) (http.Handler, error) {
 		srv := &controller.Server{Store: st, Compat: cf, Catalogs: cats, Token: token, Version: version.Version, Log: log, CA: root,
-			Connect: func(c *spec.Cluster) (*orchestrator.Conn, error) {
-				return orchestrator.Connect(c, root)
-			},
+			Connect: (&orchestrator.Connector{CA: root}).Connect,
 			ConnectRescue: func(c *spec.Cluster) (*orchestrator.Conn, error) {
 				return orchestrator.ConnectRescue(c, root)
 			},
-			ServedCert: servedCert}
+			ServedCert: servedCert, OperatorCheck: true}
 		srv.Restart = stop // docker starts it again
+		running.Store(srv)
 		render.SameController = srv.SameController
 		if *gitopsRepo != "" {
 			srv.GitOps = &controller.GitOpsConfig{Repo: *gitopsRepo, Ref: *gitopsRef, Interval: *gitopsEvery, Store: *gitopsStore}
@@ -394,7 +399,7 @@ func cmdServe(args []string) error {
 		}
 		srv.RegistryDataDir = cbf.registry // also the disk usage metric
 		srv.Packages = *packages
-		gw, err := rg.server(*dataDir, *registryURL, srv, log)
+		gw, err := rg.server(ctx, *dataDir, *registryURL, srv, log)
 		if err != nil {
 			return nil, err
 		}
@@ -413,13 +418,33 @@ func cmdServe(args []string) error {
 				}
 			}()
 		}
+		if err := ctlha.RecordPromotion(ctx, *dataDir, st); err != nil {
+			log.Warn("the promotion of this controller is not in the audit log", "err", err)
+		}
 		if srv.HA, err = controller.NewControllerHA(*dataDir, filepath.Dir(*compatPath), cbf.registry); err != nil {
 			return nil, err
+		}
+		if role.Hold != "" && srv.HA.Writable() {
+			if err := srv.HoldOperations(ctx, role.Hold); err != nil {
+				return nil, fmt.Errorf("hold the unfinished operations of the restored state: %w", err)
+			}
+			if err := ctlha.Held(*dataDir); err != nil {
+				return nil, err
+			}
+		}
+		if err := st.StrictAudit(ctx); err != nil {
+			log.Error("audit log", "err", err)
+		}
+		if err := srv.CloseInterruptedJobs(ctx, role.Hold != ""); err != nil {
+			log.Error("could not close the jobs of the previous run", "err", err)
 		}
 		// Jobs that change anything stop when this controller is fenced (a
 		// standby was promoted); the API then refuses every change.
 		wctx, fence := context.WithCancel(ctx)
-		srv.HA.OnFence = fence
+		srv.HA.OnFence = func() {
+			fence()
+			go srv.EndJobs(errors.New("another controller has taken over"), 0)
+		}
 		agent.SetControllerEpoch(role.Epoch, srv.AgentFenced)
 		if !srv.HA.Writable() {
 			fence()
@@ -427,19 +452,26 @@ func cmdServe(args []string) error {
 		}
 		go srv.DriftLoop(wctx, *driftEvery)
 		go srv.SchedulerLoop(wctx, 30*time.Second)
+		go srv.LateLoop(wctx, 30*time.Second)
 		if v := os.Getenv(ca.LabLeafValidityEnv); v != "" {
 			log.Warn("lab setting: new leaf certificates are short-lived", ca.LabLeafValidityEnv, v, "validity", ca.DefaultLeafValidity().String())
 		}
 		go srv.CertRenewLoop(wctx, *certRenewEvery)
 		go srv.MigrationLoop(wctx, 30*time.Second)
 		go srv.MoveLoop(wctx, 30*time.Second)
+		go srv.SupersededLoop(wctx, 30*time.Second)
+		go srv.SiteSwitchLoop(wctx, 15*time.Second)
+		go srv.EntryLoop(wctx, 15*time.Second)
 		go srv.InPlaceLoop(wctx, 30*time.Second)
+		go srv.UpgradeLoop(wctx, 30*time.Second)
+		go srv.DirectBackupLoop(wctx, 5*time.Minute)
 		go srv.ReadinessLoop(wctx, *driftEvery+time.Minute, 15*time.Minute)
 		go srv.ProbeLoop(wctx, 15*time.Second)
 		go srv.VaultSyncLoop(wctx, cbf.stateSync)
 		go srv.ExtensionImageLoop(wctx, cbf.stateSync)
 		if srv.CtlBackup != nil && cbf.at != "off" {
 			go srv.CtlBackup.Loop(wctx)
+			srv.BackupNewSecrets(time.Minute)
 		}
 		go srv.CorrelateLoop(wctx, time.Minute)
 		go srv.AnnounceLoop(wctx, 5*time.Minute)
@@ -461,7 +493,7 @@ func cmdServe(args []string) error {
 	default:
 		return err
 	}
-	hs := &http.Server{Addr: *listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	hs := &http.Server{Addr: *listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, ConnContext: controller.ConnContext, TLSConfig: panelCert.tls()}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -469,8 +501,11 @@ func cmdServe(args []string) error {
 		_ = hs.Shutdown(sctx)
 	}()
 	log.Info("pgforge controller listening", "addr", *listen, "version", version.Version, "catalogs", len(cats))
-	if err := hs.ListenAndServeTLS(cert, key); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err := hs.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
+	}
+	if srv := running.Load(); srv != nil { // docker gives the process 10 seconds
+		srv.EndJobs(errors.New("the controller is stopping"), 6*time.Second)
 	}
 	return nil
 }
@@ -513,39 +548,6 @@ func serverCert(dir, cert, key string, hosts []string) (string, string, error) {
 		}
 	}
 	return issuedCert(dir, "panel", req)
-}
-
-// issuedCert keeps dir/ca/NAME.crt and NAME.key issued from the internal CA
-// (created on first start) and renews them 30 days before they expire or
-// when a requested address is missing.
-func issuedCert(dir, name string, req ca.Request) (string, string, error) {
-	caDir := filepath.Join(dir, "ca")
-	root, err := ca.Load(caDir)
-	if err != nil {
-		if root, err = ca.New("PGForge Internal CA"); err != nil {
-			return "", "", err
-		}
-		if err := root.Save(caDir); err != nil {
-			return "", "", err
-		}
-	}
-	cert, key := filepath.Join(caDir, name+".crt"), filepath.Join(caDir, name+".key")
-	if b, err := os.ReadFile(cert); err == nil {
-		if soon, _, _ := ca.ExpiresWithin(b, 30*24*time.Hour); !soon && covers(b, req) {
-			return cert, key, nil
-		}
-	}
-	if req.Validity == 0 {
-		req.Validity = ca.LeafValidity // not shortened by the lab setting
-	}
-	leaf, err := root.Issue(req)
-	if err != nil {
-		return "", "", err
-	}
-	if err := os.WriteFile(cert, leaf.CertPEM, 0o644); err != nil {
-		return "", "", err
-	}
-	return cert, key, os.WriteFile(key, leaf.KeyPEM, 0o600)
 }
 
 // covers reports whether the certificate is valid for every address of req.

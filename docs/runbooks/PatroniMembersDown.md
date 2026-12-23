@@ -2,7 +2,7 @@
 
 > Two or more Patroni members are down at the same time.
 
-**Severity:** critical · **Fires when:** at least two members have a down Patroni target or stopped PostgreSQL for 1m · **Plan:** §11.4
+**Severity:** critical · **Fires when:** at least two members have a down Patroni target or stopped PostgreSQL for 1m; not for a server behind a weak network that is unreachable as a whole · **Plan:** §11.4
 
 ## What it means
 

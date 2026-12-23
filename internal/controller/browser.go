@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -8,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -114,6 +116,9 @@ type BrowserCompressionRequest struct {
 	OrderBy       string   `json:"order_by,omitempty"`
 	PolicyDays    int      `json:"policy_days,omitempty"`   // compress: keep compressing chunks older than this
 	RemovePolicy  bool     `json:"remove_policy,omitempty"` // decompress: stop the automatic compression
+	// SlowOK goes on where commits of applications would wait long for the
+	// synchronous replica.
+	SlowOK bool `json:"slow_ok,omitempty"`
 }
 
 func (s *Server) browserRoutes(api *http.ServeMux) {
@@ -549,7 +554,11 @@ func (s *Server) browseTableOp(w http.ResponseWriter, r *http.Request) {
 		what := op.Op + " on " + op.Schema + "." + op.Table + " in " + op.Database
 		s.startTableJob(w, r, t, s.tableSlot(t.c.Name, op.Database, op.Schema, op.Table), "table."+op.Op, reason+" "+string(args), func(ctx context.Context, _ func() string, emit func(orchestrator.Event)) error {
 			emit(orchestrator.Event{Stage: "table", Node: t.primary, Status: orchestrator.Started, Detail: what})
-			if err := t.waitTableOp(ctx, op); err != nil {
+			err := t.holdSlow(ctx, op, nil)
+			if err == nil {
+				err = t.waitTableOp(ctx, op)
+			}
+			if err != nil {
 				emit(orchestrator.Event{Stage: "table", Node: t.primary, Status: orchestrator.Failed, Detail: err.Error()})
 				return err
 			}
@@ -647,6 +656,9 @@ func (t *browserTarget) checkSpace(ctx context.Context, need uint64) error {
 			return err
 		}
 		u, err := n.DataSpace(ctx)
+		if err != nil && weakReplica(t.c, name) {
+			continue // its link may be down for a while; the work does not wait for it
+		}
 		if err != nil {
 			return fmt.Errorf("the free space on %s could not be read: %w", name, err)
 		}
@@ -740,27 +752,46 @@ func (t *browserTarget) compression(ctx context.Context, ts timescaleNode, req B
 	if table.Hypertable == nil {
 		return fmt.Errorf("%s.%s is not a hypertable: TimescaleDB compresses only hypertables", req.Schema, req.Table)
 	}
-	policy := agent.TSOp{Database: req.Database, Schema: req.Schema, Table: req.Table}
-	if req.Action == "compress" && !table.Hypertable.Enabled {
-		if err := ts.TimescaleOp(ctx, enable); err != nil {
-			return err
-		}
-		ev(orchestrator.OK, "compression set up (segment by %q, order by %q)", strings.Join(req.SegmentBy, ", "), req.OrderBy)
-	}
-	if req.Action == "decompress" && req.RemovePolicy {
-		policy.Op = "remove_compression_policy"
-		if err := ts.TimescaleOp(ctx, policy); err != nil {
-			return err
-		}
-		ev(orchestrator.OK, "automatic compression removed")
-	}
-
 	var all []browserChunk
 	if err := get("chunks", &all); err != nil {
 		return err
 	}
 	todo := pickChunks(all, req)
 	every := len(todo)/100 + 1
+	chunkOp := func(k browserChunk) agent.TableOp {
+		return agent.TableOp{Database: req.Database, Schema: req.Schema, Table: req.Table, Op: req.Action + "_chunk", ChunkIn: k.Schema, Chunk: k.Name, SlowOK: req.SlowOK}
+	}
+	var rate *agent.SyncRate
+	if len(todo) > 0 {
+		// The largest chunk decides before anything is changed.
+		largest := slices.MaxFunc(todo, func(a, b browserChunk) int { return cmp.Compare(a.needBytes(), b.needBytes()) })
+		n, ok := t.conn.Nodes[t.primary].(slowNode)
+		if !ok {
+			return fmt.Errorf("the agent of the primary %s cannot measure the synchronous replica; update it", t.primary)
+		}
+		var err error
+		if rate, err = n.SyncRate(ctx); err != nil {
+			return slowErr(t.primary, err)
+		}
+		if err := t.holdSlow(ctx, chunkOp(largest), rate); err != nil {
+			return fmt.Errorf("nothing was changed: %w", err)
+		}
+	}
+	policy := agent.TSOp{Database: req.Database, Schema: req.Schema, Table: req.Table}
+	if req.Action == "compress" && !table.Hypertable.Enabled {
+		if err := retryLock(ctx, "the table", ev, func() error { return ts.TimescaleOp(ctx, enable) }); err != nil {
+			return err
+		}
+		ev(orchestrator.OK, "compression set up (segment by %q, order by %q)", strings.Join(req.SegmentBy, ", "), req.OrderBy)
+	}
+	if req.Action == "decompress" && req.RemovePolicy {
+		policy.Op = "remove_compression_policy"
+		if err := retryLock(ctx, "the table", ev, func() error { return ts.TimescaleOp(ctx, policy) }); err != nil {
+			return err
+		}
+		ev(orchestrator.OK, "automatic compression removed")
+	}
+
 	for i, k := range todo {
 		if stopped() {
 			return fmt.Errorf("stopped on request after %d of %d chunks", i, len(todo))
@@ -768,23 +799,17 @@ func (t *browserTarget) compression(ctx context.Context, ts timescaleNode, req B
 		if err := t.checkSpace(ctx, k.needBytes()); err != nil {
 			return err
 		}
+		if err := t.waitWAL(ctx, stopped, ev); err != nil {
+			return fmt.Errorf("%w; %d of %d chunks are done", err, i, len(todo))
+		}
 		if i%every == 0 {
 			ev(orchestrator.Started, "chunk %d of %d: %s", i+1, len(todo), k.Name)
 		}
-		op := agent.TableOp{Database: req.Database, Schema: req.Schema, Table: req.Table, Op: req.Action + "_chunk", ChunkIn: k.Schema, Chunk: k.Name}
-		var err error
-		for try := 1; ; try++ {
-			if err = t.waitTableOp(ctx, op); err == nil || !strings.Contains(err.Error(), "lock timeout") || try == 5 {
-				break
-			}
-			ev(orchestrator.Started, "%s is in use, trying again (%d of 5)", k.Name, try+1)
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(10 * time.Second):
-			}
+		op := chunkOp(k)
+		if err := t.holdSlow(ctx, op, rate); err != nil {
+			return fmt.Errorf("%w; %d of %d chunks are done", err, i, len(todo))
 		}
-		if err != nil {
+		if err := retryLock(ctx, k.Name, ev, func() error { return t.waitTableOp(ctx, op) }); err != nil {
 			return fmt.Errorf("%s (%d of %d chunks are done): %w", k.Name, i, len(todo), err)
 		}
 	}

@@ -56,9 +56,15 @@ type ClusterDrift struct {
 
 // ClusterAlerts counts the alerts firing now.
 type ClusterAlerts struct {
-	Firing   int    `json:"firing"`
-	Critical int    `json:"critical"`
-	Error    string `json:"error,omitempty"`
+	Firing   int `json:"firing"`
+	Critical int `json:"critical"`
+	// Broken counts the rules that are not evaluated: what they watch is
+	// unknown, not healthy.
+	Broken int `json:"broken,omitempty"`
+	// Unsent: nobody is told, because the cluster has no receiver. A new
+	// cluster starts that way.
+	Unsent bool   `json:"unsent,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
 
 // JobBrief is a job on the overview.
@@ -144,7 +150,16 @@ func healthOf(cl *patroni.Cluster, expected int) ClusterHealth {
 }
 
 // jobsOf returns the running and the newest job of a cluster.
-func (s *Server) jobsOf(name string) (running, last *JobBrief) {
+func (s *Server) jobsOf(ctx context.Context, name string) (running, last *JobBrief) {
+	defer func() {
+		if last != nil {
+			return
+		}
+		if l, err := s.Store.Jobs(ctx, name, 1); err == nil && len(l) > 0 { // before the last restart
+			j := storedJob(l[0])
+			last = &JobBrief{ID: j.ID, Kind: j.Kind, Version: j.Version, Actor: j.Actor, Started: j.Started, Finished: j.Finished, Running: j.Running, Error: j.Error}
+		}
+	}()
 	s.jobs.mu.Lock()
 	defer s.jobs.mu.Unlock()
 	for _, j := range s.jobs.byID {
@@ -164,11 +179,12 @@ func (s *Server) jobsOf(name string) (running, last *JobBrief) {
 
 // liveAlerts counts the firing alerts of a cluster.
 func (s *Server) liveAlerts(ctx context.Context, c *spec.Cluster) *ClusterAlerts {
+	unsent := !c.Monitoring.HasReceiver()
 	a, err := s.countAlerts(ctx, c.Name)
 	if err != nil {
-		return &ClusterAlerts{Error: err.Error()}
+		return &ClusterAlerts{Error: err.Error(), Unsent: unsent}
 	}
-	return &ClusterAlerts{Firing: a.Firing, Critical: a.Critical}
+	return &ClusterAlerts{Firing: a.Firing, Critical: a.Critical, Broken: a.Broken, Unsent: unsent}
 }
 
 // liveHealth reads Patroni through the cluster's agents.
@@ -199,7 +215,7 @@ func (s *Server) clusterOverview(ctx context.Context, row store.ClusterRow, appl
 	if a, ok := applied[row.Name]; ok {
 		o.AppliedVersion = a.Version
 	}
-	o.Jobs.Running, o.Jobs.Last = s.jobsOf(row.Name)
+	o.Jobs.Running, o.Jobs.Last = s.jobsOf(ctx, row.Name)
 	if l, err := s.Store.Scheduled(ctx, row.Name, true); err == nil {
 		o.Jobs.Scheduled = len(l)
 	}

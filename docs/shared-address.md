@@ -48,14 +48,16 @@ must use the shared address before the switch.
    route changes. Then the waiting queries go on at the new cluster. Clients stay connected, except
    with session pooling, where they connect again.
 4. The old copy refuses connections and stays until you press **Drop the old copy**. Take a full
-   backup of the new cluster first.
+   backup of the new cluster first: without a backup from after the move you have to say that you
+   accept it, and with two approvers the second person confirms. If the old cluster is lost for
+   good, **Forget the old copy** removes the record, so that the database can move again.
 
 If a transaction stays open too long, the pause gets longer than the limit, something still uses
 the old database directly, or the comparison finds a difference, the switch is taken back and the
 application goes on at the old cluster. After the route has changed a move only goes forward,
 because the application may have written to the new cluster. To go back then, drop the old copy and
 move the database in the other direction. When the controller restarts in the middle, it finishes the
-switch or takes it back by itself.
+switch or takes it back by itself, and it tries again after an error while the application waits.
 
 What to know:
 
@@ -63,6 +65,9 @@ What to know:
   because a query that waits longer fails. Once every row is copied, the switch may take up to five
   minutes more, for triggers, foreign keys and materialized views, rather than throw the copy away.
 - One database moves at a time. Do not change its schema during the copy.
+- A move can take days. If somebody saves other settings of one of its clusters in that time, the end
+  of the move does not apply them: it stores its own change beside them and lists the cluster under
+  "To do by hand". The switch waits until the changes of the home cluster are applied.
 - A user that exists on the new cluster with another password stops the move.
 - The [limits of the copy](migration.md#what-to-know) apply: large objects, publications and your
   own TimescaleDB jobs do not move. The page lists what is left to do by hand.
@@ -76,13 +81,24 @@ What to know:
 
 - A planned switchover, a failback and a switchover drill are refused while a database moves from or
   to that cluster. Finish or cancel the move first.
-- After a DR operation the shared address does not follow by itself. If a route leads to the cluster
-  that is now the standby site, choose the new primary site for those databases, save, and apply the
-  clusters in the order the page shows. After a drill nothing needs a change.
-- If the home cluster becomes the standby site, its shared address stays on. Routes to other clusters
-  work as before; send its own databases to the new primary site. If the home site is lost, turn the
-  shared address off there (that only needs the controller), turn it on at the new primary site, and
-  point the applications at the new address.
+- After a DR role change (switchover, promotion, failback, drill) the shared address follows by
+  itself. The home's own databases and those behind a route go to the site that takes the writes, in
+  the same job or within about 15 seconds. The names in the routes stay as they are. Waiting queries
+  go on there if that is within the longest wait.
+- For that the other site must let the shared address in. Saving the shared address stores it for the
+  DR site of the home and of every cluster with a route; apply those sites too, in the order the page
+  shows. A DR site that you add later needs the same: save again and apply. The page and the
+  validation name a site that is not ready.
+- **Also at the other DR site** runs the shared address on the load balancers of both sites, with the
+  same routes. Either address works at any time, so the applications name both, the primary site
+  first, for example
+  `host=10.50.0.100,10.60.0.100 port=5435 dbname=app connect_timeout=5`. When the home site is lost,
+  nothing has to change after the promotion but the order. Change routes at the site that is the
+  primary; the other one copies them.
+- Without that, a lost home site takes the shared address with it: turn it on at the new primary site
+  and point the applications there.
+- A load balancer that does not answer during the role change gets the new addresses when it is back.
+- During a move, use the address of the primary site: only that one makes the queries wait.
 - A promotion is never refused because of a move. When a move lost one of its clusters, **Abandon the
   move** undoes what PGForge can reach, opens the old database again if the switch had closed it, and
   lists the rest in the job. No database is dropped.

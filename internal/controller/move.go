@@ -23,6 +23,7 @@ import (
 	"github.com/nos486/pgforge/internal/pgobjects"
 	"github.com/nos486/pgforge/internal/scram"
 	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgforge/internal/store"
 )
 
 // Moving a database to another cluster behind the shared address. The
@@ -68,8 +69,16 @@ type dbMove struct {
 	// Stopped: the copy waits for the user, who stopped it or must read Error.
 	Stopped bool   `json:"stopped,omitempty"`
 	Error   string `json:"error,omitempty"`
+	// Held: only a person goes on with it (HoldOperations).
+	Held bool `json:"held,omitempty"`
 	// Roles were created on the target by this move.
 	Roles []string `json:"roles,omitempty"`
+	// Stored are the versions this move saved, by cluster: only those it may
+	// apply without asking.
+	Stored map[string]int `json:"stored,omitempty"`
+	// Tries and Retry space the attempts of MoveLoop to end a switch.
+	Tries int        `json:"tries,omitempty"`
+	Retry *time.Time `json:"retry,omitempty"`
 	// Job is the running or last job.
 	Job          string     `json:"job,omitempty"`
 	Switched     *time.Time `json:"switched,omitempty"`
@@ -78,6 +87,9 @@ type dbMove struct {
 }
 
 func (m *dbMove) active() bool { return m.Phase != moveDone }
+
+// halfway is true while the application may be waiting in the shared address.
+func (m *dbMove) halfway() bool { return m.Phase == moveSwitch || m.Phase == moveRoute }
 
 // moveNode is what a move needs from an agent.
 type moveNode interface {
@@ -285,7 +297,11 @@ func (s *Server) checkMove(ctx context.Context, home, database, to string) (*mov
 		}
 	}
 	if to != home {
-		if why := cannotServe(h.c, dst.c); why != "" {
+		sx, err := s.sites(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if why := sx.cannotServe(h.c, dst.c); why != "" {
 			return nil, fmt.Errorf("cluster %s cannot take the database: %s", to, why)
 		}
 	}
@@ -393,14 +409,37 @@ func listNames(l []string) string {
 	return strings.Join(l, ", ")
 }
 
-// moveRollout changes a cluster's spec and rolls it out. It does nothing when
-// the spec stays the same and is applied.
-func (s *Server) moveRollout(ctx context.Context, name, who, reason string, emit func(orchestrator.Event), change func(c *spec.Cluster)) error {
+// mayApply says whether version of a cluster holds nothing but what is applied
+// already or what this move saved.
+func (r *moveRun) mayApply(ctx context.Context, name string, version int) (bool, error) {
+	applied, _, err := r.s.Store.LatestApplies(ctx)
+	return err == nil && (applied[name].Version == version || r.m.Stored[name] == version), err
+}
+
+func (r *moveRun) stored(ctx context.Context, name string, version int) error {
+	if r.m.Stored == nil {
+		r.m.Stored = map[string]int{}
+	}
+	r.m.Stored[name] = version
+	return r.save(ctx, r.m.Phase)
+}
+
+// rollout stores a change of one cluster of the move and applies it, or takes
+// up the rollout that an earlier attempt did not finish. A move can take days:
+// settings that somebody saved in that time are not its to apply. When the
+// move cannot go on without the rollout it stops there (must); otherwise the
+// change is stored and waits for the next Apply too.
+func (r *moveRun) rollout(ctx context.Context, name, reason string, must bool, change func(c *spec.Cluster)) error {
+	s, who, emit := r.s, r.who, r.emit
 	side, err := s.moveSide(ctx, name)
 	if err != nil {
 		return err
 	}
 	c, version := side.c, side.version
+	ours, err := r.mayApply(ctx, name, version)
+	if err != nil {
+		return err
+	}
 	before, err := yaml.Marshal(c)
 	if err != nil {
 		return err
@@ -411,7 +450,11 @@ func (s *Server) moveRollout(ctx context.Context, name, who, reason string, emit
 	if err != nil {
 		return err
 	}
-	if string(before) != string(text) {
+	changed := string(before) != string(text)
+	if !ours && must {
+		return fmt.Errorf("cluster %s has saved changes that are not applied, and the move would apply them too: apply them first, then try again", name)
+	}
+	if changed {
 		if rep := s.report(ctx, c); rep.Blocked {
 			for _, f := range rep.Findings {
 				if f.Severity == spec.Blocker {
@@ -422,7 +465,12 @@ func (s *Server) moveRollout(ctx context.Context, name, who, reason string, emit
 		if version, err = s.Store.PutCluster(ctx, name, string(text), version, who, reason); err != nil {
 			return err
 		}
-	} else {
+		if ours {
+			if err := r.stored(ctx, name, version); err != nil {
+				return err
+			}
+		}
+	} else if ours {
 		applied, _, err := s.Store.LatestApplies(ctx)
 		if err != nil {
 			return err
@@ -430,6 +478,14 @@ func (s *Server) moveRollout(ctx context.Context, name, who, reason string, emit
 		if applied[name].Version == version {
 			return nil
 		}
+	}
+	if !ours {
+		note := "apply cluster " + name + ": it has saved changes of its own, so the move did not apply it"
+		if !slices.Contains(r.m.Notes, note) {
+			r.m.Notes = append(r.m.Notes, note)
+		}
+		emit(orchestrator.Event{Stage: "apply", Node: name, Status: orchestrator.Skipped, Detail: "it has saved changes of its own; the change of the move waits for its next Apply"})
+		return nil
 	}
 	if err := s.storeSecretsFor(ctx, name, c); err != nil {
 		return err
@@ -472,6 +528,9 @@ func (r *moveRun) event(st orchestrator.Status, stage, format string, a ...any) 
 
 func (r *moveRun) save(ctx context.Context, phase string) error {
 	r.m.Phase = phase
+	if !r.m.halfway() {
+		r.m.Tries, r.m.Retry = 0, nil
+	}
 	return r.s.putMove(ctx, r.home, r.m.Database, r.m)
 }
 
@@ -494,13 +553,18 @@ func (s *Server) launchMove(ctx context.Context, home string, m *dbMove, kind, w
 	started := make(chan string, 1)
 	id, err := s.launchJobOn(ctx, r.clusters(), who, "move."+kind, home, h.version, m.Database+": "+reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		r.emit = emit
-		m.Job, m.Error = <-started, "" // an interrupted job is one without an error
+		m.Job, m.Error, m.Held = <-started, "", false // an interrupted job is one without an error
 		err := s.putMove(ctx, home, m.Database, m)
 		if err == nil {
 			err = fn(ctx, r)
 		}
 		if err != nil {
 			m.Error = err.Error()
+			if m.halfway() {
+				m.Tries++
+				at := time.Now().UTC().Add(min(time.Duration(m.Tries)*30*time.Second, 10*time.Minute))
+				m.Retry = &at
+			}
 			if perr := s.putMove(ctx, home, m.Database, m); perr != nil {
 				err = errors.Join(err, perr)
 			}
@@ -518,11 +582,15 @@ func (r *moveRun) prepare(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	sx, err := s.sites(ctx)
+	if err != nil {
+		return err
+	}
 	route := entryRouteOf(h, m.Database)
 	why := "database " + m.Database + " moves here"
-	if err := s.moveRollout(ctx, m.To, r.who, why+": "+r.reason, r.emit, func(c *spec.Cluster) {
+	if err := r.rollout(ctx, m.To, why+": "+r.reason, true, func(c *spec.Cluster) {
 		if c.Name != r.home {
-			c.Network.EntrySources = h.EntryAddresses()
+			c.Network.EntrySources = sx.entryFrom(h)
 		}
 		// The pool settings move along, whatever the defaults here are.
 		if !slices.ContainsFunc(c.PgBouncer.Databases, func(d spec.PgBouncerDB) bool { return d.Name == m.Database }) {
@@ -535,7 +603,7 @@ func (r *moveRun) prepare(ctx context.Context) error {
 	for _, sv := range to.With(spec.RoleDB) {
 		readers = append(readers, sv.IP)
 	}
-	if err := s.moveRollout(ctx, m.From, r.who, "database "+m.Database+" is copied from here: "+r.reason, r.emit, func(c *spec.Cluster) { c.Network.MoveReaders = readers }); err != nil {
+	if err := r.rollout(ctx, m.From, "database "+m.Database+" is copied from here: "+r.reason, true, func(c *spec.Cluster) { c.Network.MoveReaders = readers }); err != nil {
 		return err
 	}
 	if m.To != r.home {
@@ -687,6 +755,13 @@ func (r *moveRun) switchOver(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if row, err := s.Store.GetCluster(ctx, r.home); err != nil {
+		return err
+	} else if ok, err := r.mayApply(ctx, r.home, row.Version); err != nil {
+		return err
+	} else if !ok {
+		return fmt.Errorf("cluster %s has saved changes that are not applied, and the switch writes its shared address: apply them first", r.home)
+	}
 	if err := r.takeRoles(ctx, sn, to); err != nil {
 		return err
 	}
@@ -790,8 +865,8 @@ func (r *moveRun) goBack(ctx context.Context, cause error) error {
 	r.m.Back = true
 	var err error
 	for i := range 6 {
-		if i > 0 {
-			time.Sleep(time.Duration(i) * movePoll * 4)
+		if i > 0 && !pause(ctx, time.Duration(i)*movePoll*4) {
+			break
 		}
 		if err = r.save(ctx, moveSwitch); err == nil {
 			err = r.reopen(ctx)
@@ -828,41 +903,76 @@ func (r *moveRun) reopen(ctx context.Context) error {
 	return r.resume(ctx, h)
 }
 
-// route sends the application to the new cluster. It only goes forward, and
-// can run again.
-func (r *moveRun) route(ctx context.Context, start time.Time) error {
+// pause waits, unless the job ends first.
+func pause(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
+	}
+}
+
+// storeRoute saves the database's new route in the shared address.
+func (r *moveRun) storeRoute(ctx context.Context) (h *spec.Cluster, want spec.EntryRoute, secrets map[string]string, err error) {
 	s, m := r.s, r.m
-	r.event(orchestrator.Started, "route", "%s leads to cluster %s", m.Database, m.To)
 	side, err := s.moveSide(ctx, r.home)
 	if err != nil {
-		return err
+		return nil, want, nil, err
 	}
-	h := side.c
+	h = side.c
 	to, err := s.loadSpec(ctx, m.To)
 	if err != nil {
-		return err
+		return nil, want, nil, err
 	}
-	want := resolveRoute(m.Database, to)
+	want = resolveRoute(m.Database, to)
 	routes := slices.DeleteFunc(slices.Clone(h.Entry.Routes), func(x spec.EntryRoute) bool { return x.Database == m.Database })
 	if m.To != r.home {
 		routes = append(routes, want)
 	}
 	if !slices.Equal(routes, h.Entry.Routes) {
+		ours, err := r.mayApply(ctx, r.home, side.version)
+		if err != nil {
+			return nil, want, nil, err
+		}
 		h.Entry.Routes = routes
 		text, err := yaml.Marshal(h)
 		if err != nil {
-			return err
+			return nil, want, nil, err
 		}
-		if _, err := s.Store.PutCluster(ctx, r.home, string(text), side.version, r.who, "database "+m.Database+" moved: "+r.reason); err != nil {
-			return err
+		v, err := s.Store.PutCluster(ctx, r.home, string(text), side.version, r.who, "database "+m.Database+" moved: "+r.reason)
+		if err != nil {
+			return nil, want, nil, err
+		}
+		if ours {
+			if err := r.stored(ctx, r.home, v); err != nil {
+				return nil, want, nil, err
+			}
 		}
 	}
 	if err := s.storeSecretsFor(ctx, r.home, h); err != nil {
-		return err
+		return nil, want, nil, err
 	}
-	secrets, err := s.Store.Secrets(ctx, r.home)
+	secrets, err = s.Store.Secrets(ctx, r.home)
+	return h, want, secrets, err
+}
+
+// route sends the application to the new cluster. It only goes forward, and
+// can run again.
+func (r *moveRun) route(ctx context.Context, start time.Time) error {
+	m := r.m
+	r.event(orchestrator.Started, "route", "%s leads to cluster %s", m.Database, m.To)
+	// The application waits: an error that can pass is tried again at once.
+	h, want, secrets, err := r.storeRoute(ctx)
+	for i := 1; err != nil && i < 6; i++ {
+		r.event(orchestrator.Failed, "route", "%v", err)
+		if !pause(ctx, time.Duration(i)*movePoll*2) {
+			break
+		}
+		h, want, secrets, err = r.storeRoute(ctx)
+	}
 	if err != nil {
-		return err
+		return fmt.Errorf("the database is on cluster %s now, but its route could not be saved: %w. PGForge tries again by itself", m.To, err)
 	}
 	push := func(ctx context.Context, sv spec.Server, n orchestrator.Node, x moveNode) error {
 		if err := orchestrator.WriteEntry(ctx, h, n, sv, secrets); err != nil {
@@ -874,8 +984,8 @@ func (r *moveRun) route(ctx context.Context, start time.Time) error {
 		return x.EntryPause(ctx, agent.EntryPauseRequest{Database: m.Database, Action: "resume"})
 	}
 	for i := range 5 {
-		if i > 0 {
-			time.Sleep(time.Duration(i) * movePoll * 4)
+		if i > 0 && !pause(ctx, time.Duration(i)*movePoll*4) {
+			break
 		}
 		if err = r.poolers(ctx, h, push); err == nil {
 			break
@@ -883,7 +993,7 @@ func (r *moveRun) route(ctx context.Context, start time.Time) error {
 		r.event(orchestrator.Failed, "route", "%v", err)
 	}
 	if err != nil {
-		return fmt.Errorf("the database is on cluster %s now, but a load balancer does not send it there yet: %w. Continue the move when the server answers", m.To, err)
+		return fmt.Errorf("the database is on cluster %s now, but a load balancer does not send it there yet: %w. PGForge tries again by itself", m.To, err)
 	}
 	now := time.Now().UTC()
 	m.Switched = &now
@@ -957,7 +1067,7 @@ func (r *moveRun) settleCopy(ctx context.Context, to *spec.Cluster) error {
 		case !st.Settled && st.Error == "":
 			return false, r.s.startMoveCopy(ctx, m, false)
 		}
-		m.Notes = st.Problems
+		m.Notes = slices.Clone(st.Problems)
 		if !st.Settled {
 			m.Notes = append(m.Notes, "checking the foreign keys and refreshing the materialized views stopped: "+st.Error)
 		}
@@ -1023,7 +1133,7 @@ func (r *moveRun) moveDeclaration(ctx context.Context, from *spec.Cluster) error
 			}
 		}
 	}
-	if err := s.moveRollout(ctx, m.To, r.who, why, r.emit, func(c *spec.Cluster) {
+	if err := r.rollout(ctx, m.To, why, false, func(c *spec.Cluster) {
 		if decl == nil || slices.ContainsFunc(c.Databases, func(d spec.Database) bool { return d.Name == m.Database }) {
 			return
 		}
@@ -1042,7 +1152,7 @@ func (r *moveRun) moveDeclaration(ctx context.Context, from *spec.Cluster) error
 		if err != nil {
 			return err
 		}
-		if err := s.moveRollout(ctx, name, r.who, why, r.emit, func(c *spec.Cluster) {
+		if err := r.rollout(ctx, name, why, false, func(c *spec.Cluster) {
 			if name != m.From {
 				return
 			}
@@ -1108,7 +1218,7 @@ func (r *moveRun) cancel(ctx context.Context) error {
 		return err
 	}
 	why := "the move of database " + m.Database + " was cancelled: " + r.reason
-	if err := s.moveRollout(ctx, m.From, r.who, why, r.emit, func(c *spec.Cluster) { c.Network.MoveReaders = nil }); err != nil {
+	if err := r.rollout(ctx, m.From, why, false, func(c *spec.Cluster) { c.Network.MoveReaders = nil }); err != nil {
 		return err
 	}
 	unused := m.To != r.home && !slices.ContainsFunc(h.Entry.Routes, func(x spec.EntryRoute) bool { return x.Cluster == m.To })
@@ -1120,7 +1230,7 @@ func (r *moveRun) cancel(ctx context.Context) error {
 			return err
 		}
 	}
-	if err := s.moveRollout(ctx, m.To, r.who, why, r.emit, func(c *spec.Cluster) {
+	if err := r.rollout(ctx, m.To, why, false, func(c *spec.Cluster) {
 		if unused {
 			c.Network.EntrySources = nil
 		}
@@ -1143,6 +1253,55 @@ func (s *Server) lostCluster(ctx context.Context, m *dbMove) string {
 		}
 	}
 	return ""
+}
+
+// lostOld says why the old copy of a finished move cannot be dropped, or
+// nothing when its cluster answers.
+func (s *Server) lostOld(ctx context.Context, m *dbMove) string {
+	c, err := s.loadSpec(ctx, m.From)
+	if errors.Is(err, store.ErrNotFound) {
+		return "cluster " + m.From + " is not managed here any more"
+	}
+	if err == nil {
+		c, err = s.actingPrimary(ctx, c)
+	}
+	if err == nil {
+		_, _, _, err = s.primaryNode(ctx, c)
+	}
+	if err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+// backedUp checks that the new cluster has a backup with the moved database.
+func (s *Server) backedUp(ctx context.Context, m *dbMove) error {
+	to, err := s.loadSpec(ctx, m.To)
+	if err != nil {
+		return err
+	}
+	repos := to.With(spec.RoleRepo)
+	if len(repos) == 0 {
+		return fmt.Errorf("cluster %s has no backup repository", m.To)
+	}
+	conn, err := s.Connect(to)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	n := conn.Nodes[repos[0].Name]
+	if n == nil {
+		return fmt.Errorf("%s of cluster %s has no agent", repos[0].Name, m.To)
+	}
+	raw, err := n.BackupInfo(ctx)
+	if err != nil {
+		return fmt.Errorf("the backups of cluster %s cannot be read: %w", m.To, err)
+	}
+	if m.Switched == nil || !lastBackup(raw).After(*m.Switched) {
+		return fmt.Errorf("cluster %s has no backup from after the move", m.To)
+	}
+	return nil
 }
 
 // abandon ends a move that lost one of its clusters. It undoes what it can
@@ -1317,14 +1476,15 @@ func (s *Server) resumeMoves(ctx context.Context) {
 		}
 		for db, m := range all {
 			switch {
-			case m.Phase == moveDone || s.jobs.busy(row.Name):
+			case m.Phase == moveDone || m.Held || s.jobs.busy(row.Name):
+			case m.halfway() && m.Retry != nil && time.Now().Before(*m.Retry):
 			case m.Phase == moveCopy:
 				if err := s.resumeMoveCopy(ctx, row.Name, m); err != nil {
 					s.Log.Warn("the copy of a move was not continued", "cluster", row.Name, "database", db, "err", err)
 				}
 			// A switch must never stay half done. The other phases wait for
 			// the user after an error; without one they were interrupted.
-			case m.Phase == moveSwitch || m.Error == "":
+			case m.halfway() || m.Error == "":
 				if _, err := s.launchMove(ctx, row.Name, m, "continue", m.By, "taken up again by the controller", func(ctx context.Context, r *moveRun) error { return r.next(ctx) }, nil); err != nil {
 					s.Log.Warn("a move was not continued", "cluster", row.Name, "database", db, "err", err)
 				}
@@ -1420,9 +1580,13 @@ func (s *Server) getMoves(w http.ResponseWriter, r *http.Request) {
 			}
 			cancel()
 		}
-		if m.active() && !v.Running {
+		if !v.Running {
 			ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-			v.Lost = s.lostCluster(ctx, m)
+			if m.active() {
+				v.Lost = s.lostCluster(ctx, m)
+			} else {
+				v.Lost = s.lostOld(ctx, m)
+			}
 			cancel()
 		}
 		out = append(out, v)
@@ -1529,6 +1693,9 @@ type moveAction struct {
 	AcceptProblems bool   `json:"accept_problems"`
 	AcceptSchema   bool   `json:"accept_schema"`
 	Confirm        string `json:"confirm"` // drop_old: the database's name
+	// WithoutBackup drops the old copy although the new cluster has no backup
+	// from after the move.
+	WithoutBackup bool `json:"without_backup"`
 }
 
 func (s *Server) postMoveAction(w http.ResponseWriter, r *http.Request) {
@@ -1621,7 +1788,7 @@ func (s *Server) postMoveAction(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, http.StatusConflict, err)
 				return
 			}
-			m.Stopped, m.Error = false, ""
+			m.Stopped, m.Error, m.Held = false, "", false
 			if err := s.putMove(r.Context(), c.Name, m.Database, m); err != nil {
 				writeErr(w, http.StatusInternalServerError, err)
 				return
@@ -1647,6 +1814,22 @@ func (s *Server) postMoveAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.moveJob(w, r, c.Name, m, "abandon", reason, func(ctx context.Context, run *moveRun) error { return run.abandon(ctx) }, nil)
+	case "forget":
+		switch {
+		case m.Held:
+		case m.active():
+			writeErr(w, http.StatusConflict, errors.New("only a move that this controller found unfinished in its backup can be forgotten: cancel it, or finish it"))
+			return
+		case s.lostOld(r.Context(), m) == "":
+			writeErr(w, http.StatusConflict, fmt.Errorf("cluster %s works: drop the old copy there", m.From))
+			return
+		}
+		if err := s.putMove(r.Context(), c.Name, m.Database, nil); err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		_ = s.Store.Audit(r.Context(), actor(r), "move.forget", c.Name, m.Database+" in phase "+m.Phase+": "+reason)
+		writeJSON(w, http.StatusOK, map[string]any{"forgotten": m.Database})
 	case "drop_old":
 		if m.Phase != moveDone {
 			wrong()
@@ -1656,8 +1839,14 @@ func (s *Server) postMoveAction(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, errors.New("confirm must be the name of the database"))
 			return
 		}
+		if !a.WithoutBackup {
+			if err := s.backedUp(r.Context(), m); err != nil {
+				writeErr(w, http.StatusConflict, fmt.Errorf("%w: take one first, or accept that the old copy is the only other one (without_backup)", err))
+				return
+			}
+		}
 		s.moveJob(w, r, c.Name, m, "drop-old", reason, func(ctx context.Context, run *moveRun) error { return run.dropOld(ctx) }, nil)
 	default:
-		writeErr(w, http.StatusBadRequest, errors.New("action must be switch, stop, continue, cancel, abandon or drop_old"))
+		writeErr(w, http.StatusBadRequest, errors.New("action must be switch, stop, continue, cancel, abandon, forget or drop_old"))
 	}
 }

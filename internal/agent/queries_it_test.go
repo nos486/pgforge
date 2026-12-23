@@ -91,11 +91,11 @@ func TestQueriesIT(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := o.psql(ctx, "app", "CREATE EXTENSION pg_stat_statements; GRANT ALL ON SCHEMA public TO app, other"); err != nil {
+	if _, err := o.psql(ctx, "app", inPublic+"CREATE EXTENSION pg_stat_statements; GRANT ALL ON SCHEMA public TO app, other"); err != nil {
 		t.Fatal(err)
 	}
 	waits := false
-	if _, err := o.psql(ctx, "app", "CREATE EXTENSION pg_wait_sampling"); err == nil {
+	if _, err := o.psql(ctx, "app", inPublic+"CREATE EXTENSION pg_wait_sampling"); err == nil {
 		waits = true
 	}
 	run := func(user, q string) {

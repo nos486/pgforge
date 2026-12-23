@@ -140,11 +140,12 @@ func (p *PITR) StartWALMove(ctx context.Context, req WALMoveRequest) (*PITRRun, 
 		return nil, fmt.Errorf("stop PostgreSQL first: %w", err)
 	}
 	run := &PITRRun{Kind: "wal-move", Status: PITRRunning, Started: time.Now().UTC()}
-	if err := p.begin(&p.restore, run); err != nil {
+	if err := p.begin(&p.restore, run, nil); err != nil {
 		return nil, err
 	}
 	started := copyRun(run)
 	go func() {
+		defer working("move of pg_wal to the WAL disk")()
 		log, err := p.moveWAL(context.Background(), req)
 		p.finish(run, PITRDone, log, err)
 	}()

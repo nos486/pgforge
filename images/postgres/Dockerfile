@@ -31,6 +31,8 @@ RUN groupadd -r -g 999 postgres \
  && useradd -r -u 999 -g 999 -d /var/lib/postgresql -s /bin/bash postgres \
  && mkdir -p /var/lib/postgresql && chown 999:999 /var/lib/postgresql
 
+# Several layers on purpose: a cut link loses only the layer it was in, and an
+# update brings only the layers that changed.
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends ca-certificates curl gnupg lsb-release; \
@@ -45,17 +47,41 @@ RUN set -eux; \
     # Do not let postgresql-common create a cluster inside the image.
     install -d /etc/postgresql-common/createcluster.d; \
     echo 'create_main_cluster = false' > /etc/postgresql-common/createcluster.d/pgforge.conf; \
+    apt-get install -y --no-install-recommends python3 python3-venv tini socat jq less procps iproute2 locales; \
+    apt-get purge -y --auto-remove gnupg; \
+    rm -rf /var/lib/apt/lists/*
+
+RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
       "postgresql-${PG_MAJOR}=${PG_VERSION}*" \
       "postgresql-client-${PG_MAJOR}=${PG_VERSION}*" \
+      pgbackrest; \
+    # backup-standby=prefer, and a lock of its own for each repository.
+    dpkg --compare-versions "$(dpkg-query -W -f='${Version}' pgbackrest)" ge 2.54; \
+    rm -rf /var/lib/apt/lists/*
+
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
       "timescaledb-2-postgresql-${PG_MAJOR}=${TIMESCALEDB_VERSION}*" \
       "timescaledb-2-loader-postgresql-${PG_MAJOR}=${TIMESCALEDB_VERSION}*" \
-      timescaledb-tools \
+      timescaledb-tools; \
+    rm -rf /var/lib/apt/lists/*
+
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
       "postgresql-${PG_MAJOR}-postgis-${POSTGIS_MAJOR}" \
       "postgresql-${PG_MAJOR}-postgis-${POSTGIS_MAJOR}-scripts" \
       "postgresql-${PG_MAJOR}-pgrouting" \
       "postgresql-${PG_MAJOR}-h3" \
+      proj-data; \
+    rm -rf /var/lib/apt/lists/*
+
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
       "postgresql-${PG_MAJOR}-cron" \
       "postgresql-${PG_MAJOR}-pgaudit" \
       "postgresql-${PG_MAJOR}-pg-wait-sampling" \
@@ -65,15 +91,16 @@ RUN set -eux; \
       "postgresql-${PG_MAJOR}-hypopg" \
       "postgresql-${PG_MAJOR}-pg-qualstats" \
       "postgresql-${PG_MAJOR}-pg-stat-kcache" \
-      "postgresql-${PG_MAJOR}-credcheck" \
-      proj-data \
-      pgbackrest \
-      python3 python3-venv python3-dev gcc libpq-dev \
-      tini socat jq less procps iproute2 locales; \
-    # Patroni in a pinned venv (plan §7.1).
+      "postgresql-${PG_MAJOR}-credcheck"; \
+    rm -rf /var/lib/apt/lists/*
+
+# Patroni in a pinned venv (plan §7.1).
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends python3-dev gcc libpq-dev; \
     python3 -m venv /opt/patroni; \
     /opt/patroni/bin/pip install --no-cache-dir "patroni[etcd3,psycopg3]==${PATRONI_VERSION}" "psycopg[binary]"; \
-    apt-get purge -y --auto-remove python3-dev gcc libpq-dev gnupg; \
+    apt-get purge -y --auto-remove python3-dev gcc libpq-dev; \
     rm -rf /var/lib/apt/lists/* /root/.cache
 
 RUN set -eux; \
@@ -91,6 +118,17 @@ RUN set -eux; \
         "postgresql-${PG_OLD_MAJOR}-pg-qualstats" "postgresql-${PG_OLD_MAJOR}-pg-stat-kcache" "postgresql-${PG_OLD_MAJOR}-credcheck"; \
       rm -rf /var/lib/apt/lists/*; \
     fi
+
+# A database that comes from another server keeps its sort order only when its
+# locale exists here (docs/migration.md).
+RUN set -eux; \
+    for l in en_US en_GB en_CA en_AU de_DE de_AT de_CH fr_FR es_ES it_IT pt_BR pt_PT nl_NL sv_SE da_DK nb_NO fi_FI pl_PL cs_CZ sk_SK hu_HU ro_RO \
+             ru_RU uk_UA bg_BG el_GR tr_TR fa_IR ar_SA ar_AE ar_EG he_IL hi_IN en_IN id_ID vi_VN th_TH ja_JP ko_KR zh_CN zh_TW; do \
+      localedef -i "$l" -f UTF-8 "$l.UTF-8"; \
+    done; \
+    # The controller reads it: an image without the locale of a database cannot run it.
+    install -d /usr/share/pgforge; \
+    locale -a > /usr/share/pgforge/locales
 
 # The tiger geocoder is US-only data and not shipped (plan §7.5).
 RUN rm -f /usr/share/postgresql/${PG_MAJOR}/extension/postgis_tiger_geocoder*

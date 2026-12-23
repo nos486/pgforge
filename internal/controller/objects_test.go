@@ -132,6 +132,48 @@ func TestObjectsSync(t *testing.T) {
 	if len(out["ops"].([]any)) != 0 {
 		t.Fatalf("still pending: %v", out["ops"])
 	}
+	// Nothing was rolled out yet, so the sync alone does not make version 1 "applied".
+	applied := func() int {
+		t.Helper()
+		v, err := s.appliedVersion(context.Background(), "main")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if applied() != 0 {
+		t.Fatalf("version %d counts as applied after a sync without any rollout", applied())
+	}
+	// Version 1 is rolled out. A version that adds only a user is applied by
+	// Sync now; a version that also changes a file is not (final review, D9).
+	if err := st.AddApply(context.Background(), store.Apply{Job: "j1", Cluster: "main", Version: 1, Kind: "apply", Started: time.Now().Add(-time.Minute), Finished: time.Now().Add(-time.Minute), OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	sync := func() {
+		t.Helper()
+		resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/main/objects/sync", nil, map[string]string{"X-PGForge-Reason": "sync"})
+		if resp.StatusCode != 202 {
+			t.Fatalf("sync: %d %v", resp.StatusCode, out)
+		}
+		if j := waitJob(t, ts.URL, out["job"].(string)); j["error"] != nil {
+			t.Fatalf("job: %v", j)
+		}
+	}
+	more := strings.Replace(good, "  - {name: readers, nologin: true}\n", "  - {name: readers, nologin: true}\n  - {name: reports, connection_limit: 5}\n", 1)
+	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", []byte(more), why("1")); resp.StatusCode != 200 {
+		t.Fatalf("put v2: %d %v", resp.StatusCode, out)
+	}
+	if sync(); applied() != 2 {
+		t.Fatalf("a version that only adds a user: applied %d after the sync, want 2", applied())
+	}
+	other := strings.Replace(more, "  - {name: readers, nologin: true}\n", "  - {name: readers, nologin: true}\n  - {name: batch}\n", 1)
+	other = strings.Replace(other, "pgbouncer:\n", "pgbouncer:\n  default_pool_size: 31\n", 1)
+	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", []byte(other), why("2")); resp.StatusCode != 200 {
+		t.Fatalf("put v3: %d %v", resp.StatusCode, out)
+	}
+	if sync(); applied() != 2 {
+		t.Fatalf("a version that also changes the pooler: applied %d after the sync, want 2", applied())
+	}
 	// Password rotation returns the new password once and stores it.
 	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/users/app/password", nil, map[string]string{"X-PGForge-Reason": "rotate"})
 	secrets2, _ := st.Secrets(context.Background(), "main")

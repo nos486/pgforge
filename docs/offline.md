@@ -50,6 +50,27 @@ If a firewall is active on the server, open port 443 for your own network; `sudo
 setup` shows the command for firewalld. The setup of a cluster that includes this server then manages
 its firewall.
 
+That firewall lets SSH and the panel in only from the servers' own network and from the networks you
+enter under "Networks you manage from" in the setup. The address your browser uses is always kept, and
+the new rules on this server are confirmed only after your browser reached the panel through them;
+otherwise the server puts the old rules back by itself within a minute.
+
+An address that changes from day to day (a home or mobile line) is locked out again the next day when
+only that one address is allowed. Manage through a VPN or a jump host with a fixed address, or allow a
+network wide enough. The networks are changed later under Configuration, Networks.
+
+### Locked out
+
+If nobody can reach the panel or SSH any more, log in on the console of the server (or from a machine
+in the servers' own network) and take PGForge's rules away on that server:
+
+    sudo nft delete table inet pgforge
+
+On a server that uses firewalld instead: `sudo rm /etc/firewalld/policies/pgforge.xml && sudo firewall-cmd --reload`.
+
+The server is open to its network until the next Apply, which loads the rules again. So first open the
+panel, correct "People who manage" under Configuration, Networks, save, and then press Apply version.
+
 ## Update
 
 1. With internet: `git pull && KIT=docker make offline`, with the same `pgforge-signing.key`.
@@ -63,9 +84,26 @@ its firewall.
      one server at a time, with a switchover. Choose a quiet hour for it. A service whose image is the
      same in the new bundle is not restarted.
 
+The servers fetch the images first, however long a slow link takes, and go on after a cut. Until every
+server has them nothing restarts and no new version is saved, so a failure there leaves nothing to undo.
+The update does not start while a backup, a restore or a table copy runs that a restart would cut; one
+that starts meanwhile holds up the next restart for an hour at most, then the update stops and can be
+resumed.
+
+If glibc or ICU change with the PostgreSQL image, text may sort in another order, and indexes built in
+the old order miss rows or let duplicates in. The plan compares both versions and stops until you confirm
+that you planned a `REINDEX`. After the update the page names the databases that need it.
+An image without a locale that a database uses is refused, also on the way back: PostgreSQL could not open
+that database.
+
 An agent that does not start with the new image goes back to its previous one by itself. Images in the
 registry are never replaced: a new PostgreSQL image gets a new tag, so a cluster changes only when you
 update it, and can go back.
+
+The kit's key is trusted the first time you install from it, and must stay the same after that. If the kit
+came to you over a way you do not trust, compare `sha256sum pgforge-signing.pub` with the same file where it
+was built, before you run `install.sh`. Uploads need free space of about 2.5
+times their size on the controller server; delete old bundles in the panel.
 
 On the command line, as root on the controller server: `pgforge update plan -cluster NAME -bundle ID
 -agents-only`, then `run` with a `-reason`; `pgforge bundle list` shows the IDs.

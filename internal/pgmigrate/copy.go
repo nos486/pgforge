@@ -50,7 +50,7 @@ func (e *Engine) passN(ctx context.Context, final, unlogged bool) (int, error) {
 	if out, err := e.Dst.Query(ctx, `SELECT pg_catalog.pg_is_in_recovery();`); err != nil {
 		return 0, fmt.Errorf("target: %w", err)
 	} else if out != "f" {
-		return 0, fatal{errors.New("this node is not the primary any more; the migration continues on the new one")}
+		return 0, fatal{ErrNotPrimary}
 	}
 	if err := e.checkShapes(ctx); err != nil {
 		return 0, err
@@ -59,8 +59,14 @@ func (e *Engine) passN(ctx context.Context, final, unlogged bool) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	e.last = cat
 	if cat.timescale != "" && e.dstTS == "" {
 		if err := e.lookUp(ctx); err != nil {
+			return 0, err
+		}
+	}
+	if !final {
+		if err := e.lookAhead(ctx); err != nil {
 			return 0, err
 		}
 	}
@@ -78,8 +84,10 @@ func (e *Engine) passN(ctx context.Context, final, unlogged bool) (int, error) {
 		}
 		st.LogicalBehind = logical.behind
 		problems := e.problems()
-		if logical.stuck != "" {
-			problems = append(problems, logical.stuck)
+		for _, p := range []string{logical.stuck, logical.keeping()} {
+			if p != "" {
+				problems = append(problems, p)
+			}
 		}
 		e.set(func(s *Status) { s.Problems = problems })
 	}
@@ -176,6 +184,17 @@ func (e *Engine) passN(ctx context.Context, final, unlogged bool) (int, error) {
 		st.Pauses = append(st.Pauses, *p)
 		st.PauseSeconds += p.Seconds
 	}
+	if n := len(e.run.Logical); n > 0 {
+		size := int64(0)
+		for _, u := range cat.units {
+			if slices.Contains(e.run.Logical, u.key) {
+				size += u.Size
+			}
+		}
+		t := min(countBudget.Seconds(), float64(size)/countSpeed)
+		st.Pauses = append(st.Pauses, Pause{Table: "counting the replicated rows (estimate)", Bytes: size, Seconds: t})
+		st.PauseSeconds += t
+	}
 	if t := e.refreshSeconds(); t > 0 {
 		st.Pauses = append(st.Pauses, Pause{Table: "materialized views", Seconds: t})
 		st.PauseSeconds += t
@@ -189,6 +208,23 @@ func (e *Engine) passN(ctx context.Context, final, unlogged bool) (int, error) {
 	})
 	slices.SortStableFunc(jobs, func(a, b job) int { return int(min(max(b.size-a.size, -1), 1)) })
 	return len(jobs) + pending, e.runJobs(ctx, jobs, final)
+}
+
+// lookAhead tells the user early what would be missing after the switch or
+// stop it: changed functions, and sessions that stay on the source.
+func (e *Engine) lookAhead(ctx context.Context) error {
+	if err := e.checkDefinitions(ctx); err != nil {
+		return err
+	}
+	var who []string
+	if e.run.Phase == PhaseFollowing {
+		var err error
+		if who, err = e.sessions(ctx); err != nil {
+			return err
+		}
+	}
+	e.set(func(s *Status) { s.Connected, s.Problems = who[:min(len(who), 30)], e.problems() })
+	return nil
 }
 
 func orStart(s string) string {
@@ -258,7 +294,15 @@ func (e *Engine) runJobs(ctx context.Context, jobs []job, final bool) error {
 			defer e.active(j.name, false)
 			var err error
 			for try := 0; ; try++ {
-				if err = j.run(ctx); err == nil || ctx.Err() != nil || try == 2 {
+				if err = e.hold.wait(ctx); err != nil {
+					break
+				}
+				err = j.run(ctx)
+				if errors.Is(err, errLongHold) {
+					try = -1
+					continue
+				}
+				if err == nil || ctx.Err() != nil || try == 2 {
 					break
 				}
 				e.Log.Warn("migration piece failed", "piece", j.name, "err", err)
@@ -328,7 +372,7 @@ func (e *Engine) stream(ctx context.Context, snap *pgcopy.Snapshot, u *unit, p p
 	dg := pgcopy.NewDigestWriter()
 	out := make(chan error, 1)
 	go func() {
-		err := e.Src.CopyOut(ctx, snap, u.Table, p, io.MultiWriter(dg, &heldWriter{ctx, &e.hold, pw}))
+		err := e.Src.CopyOut(ctx, snap, u.Table, p, io.MultiWriter(dg, &heldWriter{ctx, e, pw}))
 		_ = pw.CloseWithError(err) // nil becomes io.EOF
 		out <- err
 	}()
@@ -438,7 +482,7 @@ func (e *Engine) compress(ctx context.Context, u *unit, p pgcopy.Piece) error {
 	if !p.Compressed {
 		return nil
 	}
-	if _, err := e.Dst.Query(ctx, p.CompressRangeSQL(e.dstTS, u.into)+";"); err != nil {
+	if err := e.Dst.CompressRange(ctx, e.dstTS, u.into, p, e.compressTurn); err != nil {
 		return fmt.Errorf("compress: %w", err)
 	}
 	return nil
@@ -540,9 +584,22 @@ func (e *Engine) copyWhole(ctx context.Context, u *unit, fp fingerprint) error {
 		pieces = l[0].Pieces
 	}
 	t := u.target()
-	got, err := e.each(ctx, pieces, func(ctx context.Context, p pgcopy.Piece) (pgcopy.Digest, error) { return e.digest(ctx, e.Dst, t, p) })
-	if err != nil {
-		return err
+	read := func(ctx context.Context, p pgcopy.Piece) (pgcopy.Digest, error) { return e.digest(ctx, e.Dst, t, p) }
+	var got pgcopy.Digest
+	if len(u.Pieces) > 1 {
+		if got, err = e.each(ctx, pieces, read); err != nil {
+			return err
+		}
+	} else {
+		// This job holds a worker. When the table is over the size limit here,
+		// waiting for more of them could block all of them.
+		for _, p := range pieces {
+			d, err := read(ctx, p)
+			if err != nil {
+				return err
+			}
+			got.Add(d)
+		}
 	}
 	// Whatever the comparison says, these parts are used up.
 	if _, err := e.Dst.Query(ctx, deleteParts(u.key)+";"); err != nil {
@@ -601,9 +658,17 @@ func (e *Engine) buildIndexes(ctx context.Context, table string) error {
 	if done {
 		return nil
 	}
-	failed, err := e.restore(ctx, e.run.Indexes[table])
-	if err != nil {
-		return err
+	// One at a time, because each can write as much WAL as the rows did.
+	failed := map[string]string{}
+	for _, id := range e.run.Indexes[table] {
+		if err := e.hold.wait(ctx); err != nil {
+			return err
+		}
+		f, err := e.restore(ctx, []string{id})
+		if err != nil {
+			return err
+		}
+		maps.Copy(failed, f)
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -615,6 +680,10 @@ func (e *Engine) buildIndexes(ctx context.Context, table string) error {
 
 // finishCopy creates what had to wait for the first copy.
 func (e *Engine) finishCopy(ctx context.Context) error {
+	if e.Pause != nil {
+		stop := e.watchPause(ctx)
+		defer stop()
+	}
 	failed, err := e.restore(ctx, e.run.Late)
 	if err != nil {
 		return err

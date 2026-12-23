@@ -2,7 +2,7 @@
 
 > An etcd member does not answer.
 
-**Severity:** warning · **Fires when:** the etcd scrape target is down for 1m · **Plan:** §11.12
+**Severity:** warning · **Fires when:** the etcd scrape target is down for 1m; not for a server behind a weak network that is unreachable as a whole · **Plan:** §11.12
 
 ## What it means
 
@@ -33,10 +33,12 @@ None while the others are healthy, but no margin is left.
 
 1. Container stopped: `docker compose -f /app/etcd/docker-compose.yml up -d`.
 2. Disk full, expired certificate or clock skew: fix the cause and start it again.
-3. Data directory damaged or node lost: **replace the member**, one step at a time:
-   `member remove` the old ID, clear its data directory, `member add --learner`, start it with
-   `initial-cluster-state: existing`, then `member promote`. After the change, every
-   `patroni.yml` gets the new `etcd3.hosts` list and Patroni is reloaded (Apply does this).
+3. Data directory damaged, or the server is lost: move the member. Under **Nodes and
+   components**, tab **Nodes and etcd**, pick three servers without this one; pick it again later
+   the same way. A server that is gone for good is rebuilt with **Replace** on the same page. PGForge removes the broken
+   member first, adds the new one as a learner, promotes it when it is in sync and gives every
+   Patroni the new list. If the change stops in the middle, the Overview page offers to finish it
+   or to take it back.
 
 ## Prevent
 

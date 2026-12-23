@@ -34,6 +34,44 @@ func hostPackages() string {
 	return dir
 }
 
+// controllerCA is the CA of the controller on this machine, "" when there is
+// none. Agents trust only that CA.
+func controllerCA() string {
+	dir := filepath.Join(controllerData, "ca")
+	if _, err := os.Stat(filepath.Join(dir, "ca.crt")); err != nil {
+		return ""
+	}
+	return dir
+}
+
+// defaultCA is the CA directory a command uses when -ca is not given: the
+// controller's own when this machine has one, else ./ca.
+func defaultCA() string {
+	if dir := controllerCA(); dir != "" {
+		return dir
+	}
+	return "ca"
+}
+
+// loadOrCreateCA loads the CA of dir. A new one is made only where no
+// controller's CA exists on this machine: certificates of a second CA would
+// be refused by the controller, and the new server could not be managed.
+func loadOrCreateCA(dir string) (*ca.CA, error) {
+	root, err := ca.Load(dir)
+	if err == nil {
+		return root, nil
+	}
+	if own := controllerCA(); own != "" {
+		return nil, fmt.Errorf("no CA in %q (%v). The controller on this machine keeps its CA in %s: run the command with -ca %s, or leave -ca out. A new CA is not created, because the controller would not trust its certificates", dir, err, own, own)
+	}
+	root, created, err := ca.LoadOrCreate(dir, "PGForge Internal CA")
+	if err != nil || !created {
+		return root, err
+	}
+	fmt.Fprintln(os.Stderr, "created a new internal CA in", dir, "- keep this directory: every later command for this cluster needs it")
+	return root, nil
+}
+
 // cmdBootstrap prepares servers over SSH: doctor, Standards step, certificates,
 // agent (plan §5, §5c, §1b.3). Host key fingerprints are pinned by
 // address in <ca-dir>/hostkeys.json on first contact.
@@ -44,7 +82,7 @@ func cmdBootstrap(args []string) error {
 	user := fs.String("ssh-user", "root", "SSH user (non-root users need passwordless sudo)")
 	key := fs.String("ssh-key", "", "SSH private key")
 	port := fs.Int("ssh-port", 22, "SSH port")
-	caDir := fs.String("ca", "ca", "internal CA directory (created if missing)")
+	caDir := fs.String("ca", defaultCA(), "internal CA directory (default: the controller's on this machine, else ./ca, created if this machine has no controller)")
 	force := fs.Bool("force", false, "continue past failed required prerequisites")
 	pull := fs.Bool("pull", true, "pull the agent image from the registry")
 	skipStd := fs.Bool("skip-standards", false, "do not touch host settings")
@@ -68,15 +106,9 @@ func cmdBootstrap(args []string) error {
 	if err != nil {
 		return err
 	}
-	root, err := ca.Load(*caDir)
+	root, err := loadOrCreateCA(*caDir)
 	if err != nil {
-		if root, err = ca.New("PGForge Internal CA"); err != nil {
-			return err
-		}
-		if err := root.Save(*caDir); err != nil {
-			return err
-		}
-		fmt.Fprintln(os.Stderr, "created internal CA in", *caDir)
+		return err
 	}
 	cf, err := compat.Parse(pgforge.CompatYAML)
 	if err != nil {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/nos486/pgforge/internal/agent"
 	"github.com/nos486/pgforge/internal/catalog"
+	"github.com/nos486/pgforge/internal/dialer"
 	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/patroni"
 	"github.com/nos486/pgforge/internal/render"
@@ -58,6 +59,16 @@ type Executor struct {
 	Options  Options
 	Emit     func(stage, node string, st orchestrator.Status, detail string)
 
+	// Kept is the replica that a major upgrade keeps stopped on the previous
+	// major. Nothing writes the files of PostgreSQL there.
+	Kept string
+
+	// Left are the servers the change went on without.
+	Left map[string]orchestrator.Left
+	// InForce: the cluster has the new values, also when Apply ended with an
+	// error after that. ErrReverted takes them back.
+	InForce bool
+
 	poolsDone map[string]bool // servers whose pgbouncer.ini was written
 	recreated string          // server whose new PostgreSQL container is not healthy yet
 }
@@ -77,17 +88,16 @@ func (e *Executor) State(ctx context.Context) (*patroni.Cluster, error) { return
 
 // state reads GET /cluster from the first member that answers.
 func (e *Executor) state(ctx context.Context) (*patroni.Cluster, error) {
-	var last error
-	for _, s := range e.Cluster.With(spec.RoleDB) {
-		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		cl, err := e.Patroni.Cluster(cctx, e.base(s))
-		cancel()
-		if err == nil {
-			return cl, nil
-		}
-		last = err
+	dbs := e.Cluster.With(spec.RoleDB)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cl, err := dialer.First(ctx, len(dbs), func(ctx context.Context, i int) (*patroni.Cluster, error) {
+		return e.Patroni.Cluster(ctx, e.base(dbs[i]))
+	})
+	if err != nil {
+		return nil, noMember(err)
 	}
-	return nil, noMember(last)
+	return cl, nil
 }
 
 func (e *Executor) server(name string) (spec.Server, bool) {
@@ -106,8 +116,12 @@ func (e *Executor) Apply(ctx context.Context) error {
 	if e.Plan.Blocked() {
 		return errors.New("plan has problems: " + strings.Join(e.Plan.Problems, "; "))
 	}
-	if _, err := e.state(ctx); err != nil {
+	cl, err := e.state(ctx)
+	if err != nil {
 		// Plan §8b.8: no partial apply and no local edits while the DCS is unreachable.
+		return err
+	}
+	if err := e.reach(ctx, cl); err != nil {
 		return err
 	}
 	// Huge pages first: PostgreSQL may restart with the new shared_buffers at
@@ -141,6 +155,7 @@ func (e *Executor) Apply(ctx context.Context) error {
 		}
 		e.emit("dcs", "", orchestrator.OK, fmt.Sprintf("%d cluster-wide changes written", e.clusterChanges()))
 	}
+	e.InForce = true
 	if err := e.converge(ctx); err != nil {
 		return err
 	}
@@ -172,7 +187,7 @@ func (e *Executor) patch(ctx context.Context, body map[string]any) error {
 func (e *Executor) writeNodes(ctx context.Context, c *spec.Cluster) error {
 	for _, name := range e.Plan.Nodes {
 		s, found := c.Server(name)
-		if !found {
+		if !found || name == e.Kept {
 			continue
 		}
 		e.emit("node-config", name, orchestrator.Started, "")
@@ -236,6 +251,9 @@ func (e *Executor) desired(s spec.Server) map[string]string {
 func (e *Executor) converge(ctx context.Context) error {
 	db := e.Cluster.With(spec.RoleDB)
 	done := map[string]bool{}
+	for name := range e.Left {
+		done[name] = true
+	}
 	deadline := time.Now().Add(e.Options.ConvergeTimeout)
 	pending := map[string][]string{}
 	lastErr := map[string]string{}
@@ -302,9 +320,17 @@ func (e *Executor) converge(ctx context.Context) error {
 		if time.Now().After(deadline) {
 			var missing []string
 			for _, s := range db {
-				if !done[s.Name] {
-					missing = append(missing, s.Name+" ("+lastErr[s.Name]+")")
+				if done[s.Name] {
+					continue
 				}
+				if err := e.answers(ctx, s.Name); err != nil && !e.own(s.Name) && !e.leads(ctx, s.Name) {
+					e.holdAway(s.Name, err) // its link was cut meanwhile
+					continue
+				}
+				missing = append(missing, s.Name+" ("+lastErr[s.Name]+")")
+			}
+			if len(missing) == 0 {
+				return e.waitPending(ctx, pending)
 			}
 			// Plan §8b.8: an offline node picks the DCS value up when it returns.
 			return fmt.Errorf("%w: %d of %d nodes confirmed; not confirmed: %s", ErrIncomplete, len(done), len(db), strings.Join(missing, ", "))

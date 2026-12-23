@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -28,10 +29,20 @@ type active struct {
 	fenced bool
 }
 
-func newActive(t *testing.T) *active {
+func newActive(t *testing.T) *active { return newActiveIn(t, "") }
+
+// newActiveIn seals the master key when there is a passphrase.
+func newActiveIn(t *testing.T, passphrase string) *active {
 	t.Helper()
 	dir := t.TempDir()
 	st, err := store.Open(dir)
+	if err == nil && passphrase != "" {
+		st.Close()
+		if err := store.Seal(dir, passphrase); err != nil {
+			t.Fatal(err)
+		}
+		st, err = store.OpenWithPassphrase(dir, passphrase)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +213,7 @@ func TestStandbyPullAndPromote(t *testing.T) {
 
 	// The standby is now the active controller with the full state.
 	r, err := ctlha.LoadRole(sdir)
-	if err != nil || r.Role != ctlha.RoleActive || r.Epoch != 2 || r.CACert != "" {
+	if err != nil || r.Role != ctlha.RoleActive || r.Epoch != 2 || r.CACert != "" || r.Hold == "" {
 		t.Fatalf("new role %+v %v", r, err)
 	}
 	if _, err := os.Stat(filepath.Join(sdir, ctlha.TokenFile)); err == nil {
@@ -271,5 +282,123 @@ func TestFenceAndInitRules(t *testing.T) {
 		if ctlha.ValidName(n) == nil {
 			t.Errorf("name %q accepted", n)
 		}
+	}
+}
+
+// newStandby registers a standby of a and pulls one archive.
+func newStandby(t *testing.T, a *active) (*ctlha.Standby, string) {
+	t.Helper()
+	dir := t.TempDir()
+	if _, err := ctlha.Init(ctlha.InitOptions{DataDir: dir, Name: "ctl2", Primary: a.ts.URL, CACert: a.pem}); err != nil {
+		t.Fatal(err)
+	}
+	reg, _ := os.ReadFile(filepath.Join(dir, ctlha.RegistrationFile))
+	if code, b := a.call(t, "POST", "/api/v1/controller/standbys", "t0ken", reg, map[string]string{"X-PGForge-Reason": "test"}); code != 200 {
+		t.Fatalf("add: %d %s", code, b)
+	}
+	sb, err := ctlha.Open(dir, "test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sb, dir
+}
+
+var confirmed = ctlha.Checklist{OldStopped: true, AddressMoved: true, LossAccepted: true}
+
+func TestPromoteSealed(t *testing.T) {
+	ctx, pass := context.Background(), "a long passphrase"
+	a := newActiveIn(t, pass)
+	sb, dir := newStandby(t, a)
+	// No archive was pulled yet: the promotion fetches one first.
+	if _, err := sb.Promote(ctx, ctlha.PromoteOptions{Checklist: confirmed, Reason: "planned", Actor: "ops"}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := ctlha.LoadRole(dir)
+	if err != nil || r.Role != ctlha.RoleActive || r.Epoch != 2 || r.Unrecorded == nil {
+		t.Fatalf("%+v %v", r, err)
+	}
+	st, err := store.OpenWithPassphrase(dir, pass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for range 2 { // once
+		if err := ctlha.RecordPromotion(ctx, dir, st); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l, err := st.AuditLog(ctx, 100)
+	n := 0
+	for _, e := range l {
+		if e.Action == "controller.promote" && e.Actor == "ops" && strings.Contains(e.Detail, "planned") {
+			n++
+		}
+	}
+	if v, _ := st.Setting(ctx, ctlha.StandbysSetting); err != nil || n != 1 || strings.Contains(v, "ctl2") {
+		t.Fatalf("%d entries, standbys %s, %v", n, v, err)
+	}
+	if r, _ := ctlha.LoadRole(dir); r.Unrecorded != nil || r.Role != ctlha.RoleActive {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestPromoteChecksBeforeItDemotes(t *testing.T) {
+	ctx := context.Background()
+	a := newActive(t)
+	sb, dir := newStandby(t, a)
+	if _, err := sb.SyncOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rd := filepath.Join(dir, ctlha.ReplicaDir)
+	names, _ := ctlha.Archives(rd)
+	if err := os.WriteFile(filepath.Join(rd, names[len(names)-1]), []byte("half a file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sb.Promote(ctx, ctlha.PromoteOptions{Checklist: confirmed, Reason: "x"}); err == nil || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Fatal(err)
+	}
+	if r, _ := ctlha.LoadRole(dir); a.fenced || r.Role != ctlha.RoleStandby {
+		t.Fatalf("fenced %t, role %+v", a.fenced, r)
+	}
+	// An older one that restores is enough.
+	if _, err := sb.SyncOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	broken := "replica-99991231T000000Z.pgfbak"
+	if err := os.WriteFile(filepath.Join(rd, broken), []byte("half a file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := sb.Promote(ctx, ctlha.PromoteOptions{Checklist: confirmed, Reason: "x", DryRun: true})
+	if err != nil || !slices.Equal(res.Unusable, []string{broken}) || res.Archive == broken {
+		t.Fatalf("%+v %v", res, err)
+	}
+}
+
+func TestActivateAFencedController(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := ctlha.Activate(dir, "ops", "x"); err == nil {
+		t.Fatal("an active controller was activated")
+	}
+	if _, err := ctlha.Fence(dir, 5, "an agent follows epoch 5"); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := ctlha.RaiseEpoch(dir); err != nil || r.Role != ctlha.RoleFenced {
+		t.Fatalf("a restore woke a fenced controller: %+v %v", r, err)
+	}
+	if _, err := ctlha.Activate(dir, "ops", "ctl2 is gone"); err != nil {
+		t.Fatal(err)
+	}
+	r, err := ctlha.LoadRole(dir)
+	if err != nil || !r.Writable() || r.Epoch != 6 || r.FencedBy != 0 || r.Unrecorded == nil || r.Hold == "" {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if err := ctlha.Held(dir); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ = ctlha.LoadRole(dir); r.Hold != "" || r.Epoch != 6 {
+		t.Fatalf("%+v", r)
+	}
+	if r, err = ctlha.RaiseEpoch(dir); err != nil || r.Epoch != 7 || r.Hold == "" {
+		t.Fatalf("%+v %v", r, err)
 	}
 }

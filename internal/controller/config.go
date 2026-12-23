@@ -9,10 +9,12 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/nos486/pgforge/internal/agent"
 	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/patroni"
 	"github.com/nos486/pgforge/internal/pgconfig"
@@ -317,12 +319,14 @@ func (s *Server) runChangeSet(w http.ResponseWriter, r *http.Request, kind, name
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	newVersion, err := s.Store.PutCluster(r.Context(), name, string(text), base, actor(r), reason)
-	if err != nil {
-		writeStoreErr(w, err)
-		return
-	}
-	s.startJob(w, r, kind, name, newVersion, reason, s.changeJob(old, cur, plan, conn, secrets, newVersion, actor(r), reason, restart, after))
+	who, newVersion := actor(r), 0
+	s.startJobStoring(w, r, kind, name, reason, func(ctx context.Context) (int, error) {
+		var err error
+		newVersion, err = s.Store.PutCluster(ctx, name, string(text), base, who, reason)
+		return newVersion, err
+	}, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+		return s.changeJob(old, cur, plan, conn, secrets, newVersion, who, reason, restart, after)(ctx, emit)
+	})
 }
 
 // changeJob applies a stored parameter change (see runChangeSet).
@@ -349,6 +353,9 @@ func (s *Server) changeJob(old, cur *spec.Cluster, plan pgconfig.Plan, conn *orc
 			}
 		} else if err == nil && plan.Restart {
 			emit(orchestrator.Event{Stage: "restart", Status: orchestrator.Skipped, Detail: "a restart is pending; run a rolling restart to finish this change"})
+		}
+		if ex.InForce && !errors.Is(err, pgconfig.ErrReverted) {
+			err = errors.Join(err, s.keepLateSettings(ctx, cur, newVersion, newVersion-1, ex.Left, emit))
 		}
 		noteStored(ctx, name, newVersion-1, newVersion) // counts only when the job succeeds
 		if errors.Is(err, pgconfig.ErrReverted) {
@@ -446,7 +453,38 @@ func (s *Server) clusterStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sort.Slice(st.Members, func(i, j int) bool { return st.Members[i].Name < st.Members[j].Name })
-	writeJSON(w, http.StatusOK, map[string]any{"cluster": c.Name, "version": row.Version, "patroni": st})
+	late, err := s.late(r.Context(), c.Name)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"cluster": c.Name, "version": row.Version, "patroni": st, "copies": copies(ctx, st, conn.Nodes), "late": late.view(), "newer": s.newerVersion(c.Name), "rotation": s.rotationView(r.Context(), c.Name), "servers": s.serversView(r.Context(), c.Name)})
+}
+
+// copies asks the members whose database is being copied how far that is.
+func copies(ctx context.Context, st *patroni.Cluster, nodes map[string]orchestrator.Node) map[string]*agent.CloneProgress {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	out := map[string]*agent.CloneProgress{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, m := range st.Members {
+		n, ok := nodes[m.Name].(interface {
+			Clone(ctx context.Context) (*agent.CloneProgress, error)
+		})
+		if m.State != patroni.CreatingReplica || !ok {
+			continue
+		}
+		wg.Go(func() {
+			if p, err := n.Clone(ctx); err == nil && p.Method != "" {
+				mu.Lock()
+				out[m.Name] = p
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	return out
 }
 
 func (s *Server) connect(ctx context.Context, c *spec.Cluster) (*orchestrator.Conn, map[string]string, error) {
@@ -466,8 +504,12 @@ func (s *Server) executor(old, cur *spec.Cluster, plan pgconfig.Plan, conn *orch
 	if api == nil {
 		api = &patroni.Client{HTTP: conn.HTTP, Username: "patroni", Password: secrets["patroni_rest"]}
 	}
+	kept, err := s.keptServer(context.Background(), cur.Name)
+	if err != nil {
+		s.Log.Warn("major upgrade", "cluster", cur.Name, "err", err)
+	}
 	return &pgconfig.Executor{
-		Previous: old, Cluster: cur, Plan: plan, Catalog: s.Catalogs[cur.PGMajor],
+		Previous: old, Cluster: cur, Plan: plan, Kept: kept, Catalog: s.Catalogs[cur.PGMajor],
 		Nodes: conn.Nodes, Patroni: api, Secrets: secrets, Options: s.ConfigOptions,
 		Emit: func(stage, node string, st orchestrator.Status, detail string) {
 			if emit != nil {
@@ -536,6 +578,6 @@ func (s *Server) restartMember(w http.ResponseWriter, r *http.Request) {
 func (s *Server) reinitMember(w http.ResponseWriter, r *http.Request) {
 	m := r.PathValue("member")
 	s.memberJob(w, r, "reinit", func(ctx context.Context, ex *pgconfig.Executor) (string, error) {
-		return "", ex.Reinit(ctx, m, 12*time.Hour)
+		return "", ex.Reinit(ctx, m, 12*time.Hour, func() { onlyWaits(ctx) })
 	})
 }

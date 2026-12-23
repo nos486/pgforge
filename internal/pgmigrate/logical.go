@@ -1,6 +1,7 @@
 package pgmigrate
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nos486/pgforge/internal/pgcopy"
@@ -44,6 +46,10 @@ type logicalState struct {
 	lost            bool // the source dropped WAL the slot needs
 	progress        syncProgress
 	stuck           string // why it does not get on, "" while it does
+	// kept is the WAL the source keeps for the slot, limit the most it may
+	// ("-1" is no limit, "" unknown).
+	kept  int64
+	limit string
 }
 
 // syncProgress tells whether replication gets on between two passes.
@@ -172,6 +178,34 @@ func (e *Engine) syncLogical(ctx context.Context, want []string, tl string) erro
 	return nil
 }
 
+// holdLogical stops the subscription until a schema change is made here too
+// and accepted. Otherwise it would write into a new column that the user may
+// have to drop again. The slot keeps the changes.
+func (e *Engine) holdLogical(ctx context.Context, changed []string) error {
+	if len(e.run.Logical) == 0 {
+		return nil
+	}
+	st, err := e.logicalState(ctx)
+	if err != nil || !st.exists || !st.enabled {
+		return err
+	}
+	src, err := shapes(ctx, e.Src, true)
+	if err != nil {
+		return err
+	}
+	dst, err := shapes(ctx, e.Dst, true)
+	if err != nil {
+		return err
+	}
+	if _, err := e.Dst.Query(ctx, "ALTER SUBSCRIPTION "+Publication+" DISABLE;"); err != nil {
+		return err
+	}
+	for _, t := range e.run.Logical {
+		e.run.Applied = e.run.Applied || slices.Contains(changed, t) && src[t] == dst[t]
+	}
+	return e.saveRun(ctx)
+}
+
 // copyAgain goes back to the first copy, because tables are missing rows now.
 func (e *Engine) copyAgain() {
 	if e.run.Phase == PhaseFollowing {
@@ -255,17 +289,35 @@ FROM pg_catalog.pg_subscription s JOIN pg_catalog.pg_database d ON d.oid = s.sub
 	if !st.exists || e.run.Slot == "" {
 		return st, nil
 	}
-	out, err := e.Src.Query(ctx, `SELECT coalesce(wal_status, '') || ' ' || coalesce(pg_catalog.pg_wal_lsn_diff(pg_catalog.pg_current_wal_lsn(), confirmed_flush_lsn), 0)::pg_catalog.int8 || ' ' || coalesce(confirmed_flush_lsn::text, '-') FROM pg_catalog.pg_replication_slots WHERE slot_name = `+pgcopy.Literal(e.run.Slot)+`;`)
+	out, err := e.Src.Query(ctx, `SELECT coalesce(wal_status, '') || ' ' || coalesce(pg_catalog.pg_wal_lsn_diff(pg_catalog.pg_current_wal_lsn(), confirmed_flush_lsn), 0)::pg_catalog.int8 || ' ' || coalesce(confirmed_flush_lsn::text, '-')
+ || ' ' || coalesce(pg_catalog.pg_wal_lsn_diff(pg_catalog.pg_current_wal_lsn(), restart_lsn), 0)::pg_catalog.int8 || ' ' || coalesce(pg_catalog.current_setting('max_slot_wal_keep_size', true), '') FROM pg_catalog.pg_replication_slots WHERE slot_name = `+pgcopy.Literal(e.run.Slot)+`;`)
 	if err != nil {
 		return nil, err
 	}
 	f := strings.Split(out, " ")
-	st.lost = len(f) != 3 || f[0] == "lost"
-	if len(f) == 3 {
+	st.lost = len(f) < 5 || f[0] == "lost"
+	if len(f) == 5 {
+		st.kept, _ = strconv.ParseInt(f[3], 10, 64)
+		st.limit = f[4]
 		st.behind, _ = strconv.ParseInt(f[1], 10, 64)
 		st.progress = syncProgress{sub.Errors, f[2], len(sub.Ready)}
 	}
 	return st, nil
+}
+
+// keepMuch is how much WAL the source may keep before the page says so.
+const keepMuch = 5 << 30
+
+// keeping warns about the source's disk.
+func (s *logicalState) keeping() string {
+	if s.kept < keepMuch {
+		return ""
+	}
+	limit := "It has no limit there (max_slot_wal_keep_size), so it can fill the disk"
+	if s.limit != "-1" && s.limit != "" {
+		limit = "Beyond max_slot_wal_keep_size (" + s.limit + ") it is dropped, and the replicated tables start again"
+	}
+	return fmt.Sprintf("the source keeps %d GB of WAL for logical replication. %s", s.kept>>30, limit)
 }
 
 // checkLogical is the part of a pass for the replicated tables. It returns
@@ -315,6 +367,13 @@ func stillStuck(n int, last, now syncProgress) int {
 	return n
 }
 
+// countBudget is what counting the replicated tables may add to the switch,
+// countSpeed what a server reads of them in a second, in bytes.
+const (
+	countBudget = time.Minute
+	countSpeed  = 300 << 20
+)
+
 // catchUp waits until every change of the source is applied here, and
 // compares the number of rows. Nobody writes to the source any more.
 func (e *Engine) catchUp(ctx context.Context) error {
@@ -345,16 +404,41 @@ func (e *Engine) catchUp(ctx context.Context) error {
 	}
 	e.step("counting the replicated rows")
 	var jobs []job
+	size := map[string]int64{}
+	for _, u := range e.last.units {
+		size[u.key] = u.Size
+	}
+	end := time.Now().Add(countBudget)
+	var mu sync.Mutex
+	var skipped []string
 	for _, t := range e.run.Logical {
-		jobs = append(jobs, job{name: "count " + t, run: func(ctx context.Context) error {
-			q := "SET max_parallel_workers_per_gather = 4;\nSELECT pg_catalog.count(*) FROM " + t + ";"
-			a, err := e.Src.Query(ctx, q)
+		jobs = append(jobs, job{name: "count " + t, size: size[t], run: func(ctx context.Context) error {
+			count := func(d pgcopy.DB) (string, error) {
+				left := time.Until(end).Milliseconds()
+				if left <= 0 {
+					return "", nil
+				}
+				n, err := d.Query(ctx, fmt.Sprintf("SET max_parallel_workers_per_gather = 4;\nSET statement_timeout = %d;\nSELECT pg_catalog.count(*) FROM %s;", left, t))
+				if err != nil && ctx.Err() == nil && strings.Contains(err.Error(), "statement timeout") {
+					return "", nil
+				}
+				return n, err
+			}
+			a, err := count(e.Src)
 			if err != nil {
 				return err
 			}
-			b, err := e.Dst.Query(ctx, q)
-			if err != nil {
-				return err
+			b := ""
+			if a != "" {
+				if b, err = count(e.Dst); err != nil {
+					return err
+				}
+			}
+			if b == "" {
+				mu.Lock()
+				defer mu.Unlock()
+				skipped = append(skipped, t)
+				return nil
 			}
 			if a != b {
 				return fmt.Errorf("the source has %s rows, the target %s", a, b)
@@ -362,5 +446,14 @@ func (e *Engine) catchUp(ctx context.Context) error {
 			return nil
 		}})
 	}
-	return e.runJobs(ctx, jobs, true)
+	// The small ones first, so that as many as possible are counted.
+	slices.SortStableFunc(jobs, func(a, b job) int { return cmp.Compare(a.size, b.size) })
+	if err := e.runJobs(ctx, jobs, true); err != nil {
+		return err
+	}
+	if len(skipped) > 0 {
+		slices.Sort(skipped)
+		e.note("logical replication", fmt.Errorf("all changes arrived, but counting these large tables would have made the write stop longer than a minute more, so their rows were not counted: %s", listSome(skipped, 10)))
+	}
+	return nil
 }

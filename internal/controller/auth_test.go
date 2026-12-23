@@ -260,7 +260,10 @@ func TestFourEyes(t *testing.T) {
 	if _, out := call(t, carol, "GET", ts.URL+"/api/v1/me", nil, nil); out["four_eyes"] != true {
 		t.Fatalf("four-eyes not active: %v", out)
 	}
-	if code, _ := call(t, carol, "PUT", ts.URL+"/api/v1/templates/dry?dry_run=1", body, why); code == 202 {
+	if code, _ := call(t, carol, "PUT", ts.URL+"/api/v1/templates/dry?dry_run=1", body, why); code != 202 {
+		t.Fatal("dry_run=1 passed a route that ignores it")
+	}
+	if code, _ := call(t, carol, "DELETE", ts.URL+"/api/v1/clusters/main/nodes/lb-b?dry_run=1", nil, nil); code == 202 {
 		t.Fatal("a dry run was held")
 	}
 	code, out := call(t, carol, "PUT", ts.URL+"/api/v1/templates/held", body, why)
@@ -315,6 +318,22 @@ func TestFourEyes(t *testing.T) {
 	}
 	if code, _ := call(t, dave, "POST", ts.URL+"/api/v1/approvals/"+id+"/approve", nil, nil); code != 409 {
 		t.Fatalf("canceled request approved: %d", code)
+	}
+
+	// An approval is not used up when the operation could not start (this
+	// server has no agent connections).
+	code, out = call(t, carol, "PUT", ts.URL+"/api/v1/clusters/main/etcd", []byte(`{"members":["pg-node1","pg-node2","repo"]}`), why)
+	if code != 202 {
+		t.Fatalf("etcd change: %d %v", code, out)
+	}
+	id = out["approval"].(map[string]any)["id"].(string)
+	for range 2 {
+		if code, out := call(t, dave, "POST", ts.URL+"/api/v1/approvals/"+id+"/approve", nil, nil); code != 503 {
+			t.Fatalf("approve without agents: %d %v", code, out)
+		}
+		if _, out := call(t, carol, "GET", ts.URL+"/api/v1/approvals/"+id, nil, nil); out["approval"].(map[string]any)["status"] != "pending" {
+			t.Fatalf("the approval is used up: %v", out["approval"])
+		}
 	}
 	for _, n := range []string{"rej", "can"} {
 		if code, _ := call(t, carol, "GET", ts.URL+"/api/v1/templates/"+n, nil, nil); code != 404 {

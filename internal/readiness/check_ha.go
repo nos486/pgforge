@@ -121,25 +121,32 @@ func init() {
 	)
 }
 
-func promotable(s spec.Server) bool { return !s.NoFailover && s.FailoverPriority >= 0 }
-
 func members(e *Evidence) Result {
 	cl, ok := e.Patroni.Get()
 	if !ok {
 		return unknown("the state of the database servers (%s).", e.Patroni.Err())
 	}
-	var down []string
+	var down, catching []string
 	db := e.Cluster.With(spec.RoleDB)
 	for _, s := range db {
-		if m, found := cl.Member(s.Name); !found || !m.Healthy() {
+		switch m, found := cl.Member(s.Name); {
+		case !found || !m.Up():
 			down = append(down, s.Name)
+		case !m.Healthy():
+			catching = append(catching, s.Name)
+			if !s.WeakNetwork {
+				down = append(down, s.Name+" (it catches up from the archive)")
+			}
 		}
 	}
 	if _, found := cl.Leader(); !found {
 		return fail("There is no primary: the database accepts no writes.")
 	}
 	if len(down) > 0 {
-		return fail("Not running: %s.", strings.Join(down, ", "))
+		return fail("Not running as they should: %s.", strings.Join(down, ", "))
+	}
+	if len(catching) > 0 {
+		return pass("All %d database servers are running. Behind a weak network, %s catches up from the archive.", len(db), strings.Join(catching, ", "))
 	}
 	return pass("All %d database servers are running.", len(db))
 }
@@ -162,7 +169,7 @@ func standbyReady(e *Evidence) Result {
 	var ready, unsure []string
 	for _, s := range e.Cluster.With(spec.RoleDB) {
 		m, found := cl.Member(s.Name)
-		if !found || m.IsLeader() || !m.Healthy() || !promotable(s) || m.Tags["nofailover"] == true {
+		if !found || m.IsLeader() || !m.Healthy() || !s.Promotable() || m.Tags["nofailover"] == true {
 			continue
 		}
 		switch lag := m.LagBytes(); {
@@ -216,7 +223,7 @@ func anyServer(e *Evidence) Result {
 	var bad []string
 	for _, s := range c.Servers {
 		var why []string
-		if s.Has(spec.RoleDB) && left(c.With(spec.RoleDB), s.Name, promotable) == 0 {
+		if s.Has(spec.RoleDB) && left(c.With(spec.RoleDB), s.Name, spec.Server.Promotable) == 0 {
 			why = append(why, "no other database server can take over")
 		}
 		if s.Has(spec.RoleEtcd) && left(etcd, s.Name, anyOf) < len(etcd)/2+1 {

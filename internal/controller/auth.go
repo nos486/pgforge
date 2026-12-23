@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nos486/pgforge/internal/ctlha"
+	"github.com/nos486/pgforge/internal/dialer"
 	"github.com/nos486/pgforge/internal/store"
 	"github.com/nos486/pgforge/internal/totp"
 )
@@ -64,6 +65,12 @@ var routePerms = map[string]string{
 	"PUT /api/v1/clusters/{name}/access/{user}":    PermAdmin,
 	"DELETE /api/v1/clusters/{name}/access/{user}": PermAdmin,
 
+	// Which clusters depend on this one, and the end of its management.
+	"GET /api/v1/clusters/{name}/remove":           PermAdmin,
+	"POST /api/v1/clusters/{name}/remove":          PermAdmin,
+	"GET /api/v1/removed-clusters":                 PermAdmin,
+	"POST /api/v1/removed-clusters/{id}/take-back": PermAdmin,
+
 	// The first setup logs in to servers over SSH and creates a cluster.
 	"POST /api/v1/setup/probe":   PermAdmin,
 	"POST /api/v1/setup/propose": PermAdmin,
@@ -110,6 +117,7 @@ var routePerms = map[string]string{
 	"POST /api/v1/clusters/{name}/logical/{server}/cancel":   PermOps,
 	"DELETE /api/v1/clusters/{name}/scheduled/{id}":          PermOps,
 	"POST /api/v1/clusters/{name}/activity/{pid}/{action}":   PermOps,
+	"DELETE /api/v1/clusters/{name}/wal/reserve":             PermOps,
 	"POST /api/v1/clusters/{name}/queries/reset":             PermOps,
 	"POST /api/v1/clusters/{name}/timescale/jobs/{id}":       PermOps,
 	"POST /api/v1/clusters/{name}/restore-points":            PermOps,
@@ -118,14 +126,16 @@ var routePerms = map[string]string{
 	"POST /api/v1/clusters/{name}/drills":                    PermOps,
 	"POST /api/v1/clusters/{name}/drills/stop":               PermOps,
 
-	"PUT /api/v1/clusters/{name}":          PermConfigEdit,
-	"PUT /api/v1/templates/{tname}":        PermConfigEdit,
-	"DELETE /api/v1/templates/{tname}":     PermConfigEdit,
-	"POST /api/v1/templates/import":        PermConfigEdit,
-	"PUT /api/v1/templates/{tname}/shared": PermConfigEdit,
-	"POST /api/v1/gitops/poll":             PermConfigEdit,
+	"PUT /api/v1/clusters/{name}":                PermConfigEdit,
+	"POST /api/v1/clusters/{name}/newer-version": PermConfigEdit,
+	"PUT /api/v1/templates/{tname}":              PermConfigEdit,
+	"DELETE /api/v1/templates/{tname}":           PermConfigEdit,
+	"POST /api/v1/templates/import":              PermConfigEdit,
+	"PUT /api/v1/templates/{tname}/shared":       PermConfigEdit,
+	"POST /api/v1/gitops/poll":                   PermConfigEdit,
 
 	"POST /api/v1/clusters/{name}/apply":                       PermConfigApply,
+	"POST /api/v1/clusters/{name}/jobs/{job}/stop":             PermConfigApply,
 	"POST /api/v1/clusters/{name}/config/apply":                PermConfigApply,
 	"POST /api/v1/clusters/{name}/drift/resolve":               PermConfigApply,
 	"POST /api/v1/clusters/{name}/objects/sync":                PermConfigApply,
@@ -144,10 +154,14 @@ var routePerms = map[string]string{
 	"POST /api/v1/clusters/{name}/pitr/in-place/{id}/approve":  PermApprove,
 	"POST /api/v1/clusters/{name}/pitr/in-place/{id}/continue": PermConfigApply,
 	"POST /api/v1/clusters/{name}/nodes":                       PermConfigApply,
+	"POST /api/v1/clusters/{name}/nodes/prepare":               PermAdmin,
 	"DELETE /api/v1/clusters/{name}/nodes/{node}":              PermConfigApply,
 	"POST /api/v1/clusters/{name}/nodes/{node}/replace":        PermConfigApply,
 	"POST /api/v1/clusters/{name}/upgrade/rehearse":            PermConfigApply,
 	"POST /api/v1/clusters/{name}/upgrade":                     PermConfigApply,
+	"DELETE /api/v1/clusters/{name}/upgrade":                   PermConfigApply,
+	"POST /api/v1/clusters/{name}/upgrade/continue":            PermConfigApply,
+	"POST /api/v1/clusters/{name}/upgrade/undo":                PermConfigApply,
 	"POST /api/v1/clusters/{name}/upgrade/finalize":            PermConfigApply,
 	"POST /api/v1/clusters/{name}/upgrade/rollback":            PermConfigApply,
 	"PUT /api/v1/clusters/{name}/replication":                  PermConfigApply,
@@ -155,6 +169,9 @@ var routePerms = map[string]string{
 	"POST /api/v1/clusters/{name}/dr/sync":                     PermConfigApply,
 	"POST /api/v1/clusters/{name}/dr/promote":                  PermConfigApply,
 	"POST /api/v1/clusters/{name}/dr/failback":                 PermConfigApply,
+	"POST /api/v1/clusters/{name}/dr/replaced":                 PermConfigApply,
+	"POST /api/v1/clusters/{name}/dr/drop-copy":                PermConfigApply,
+	"POST /api/v1/clusters/{name}/dr/finish":                   PermConfigApply,
 	"POST /api/v1/clusters/{name}/dr/rebuild":                  PermConfigApply,
 	"POST /api/v1/clusters/{name}/dr/switchover":               PermConfigApply,
 	"POST /api/v1/clusters/{name}/dr/drills":                   PermOps,
@@ -329,13 +346,20 @@ func (s *Server) auth(api *http.ServeMux) http.Handler {
 			return
 		}
 		_, pattern := api.Handler(r)
-		r = r.WithContext(withPrincipal(r.Context(), p))
+		ctx := withPrincipal(r.Context(), p)
+		if r.Method == http.MethodGet || permFor(r.Method, pattern) == PermRead {
+			ctx = dialer.Read(ctx)
+		}
+		r = r.WithContext(ctx)
 		setPathValues(r, pattern)
 		if err := s.authorize(p, r, pattern); err != nil {
 			writeAccessErr(w, err)
 			return
 		}
 		if s.refuseWhenFenced(w, r, pattern) {
+			return
+		}
+		if s.refuseOldVersion(w, r, pattern) {
 			return
 		}
 		if s.holdForApproval(w, r, p, pattern) {
@@ -505,8 +529,7 @@ func (s *Server) changeOwnPassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	u, err := s.Store.CheckLogin(r.Context(), p.User, req.Current)
-	if err != nil {
+	if _, err := s.Store.CheckLogin(r.Context(), p.User, req.Current); err != nil {
 		writeErr(w, http.StatusForbidden, errors.New("the current password is wrong (or the account is not local)"))
 		return
 	}
@@ -514,8 +537,8 @@ func (s *Server) changeOwnPassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	u.Clusters = nil // keep them
-	if err := s.Store.PutUser(r.Context(), *u, req.New, p.User); err != nil {
+	tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if err := s.Store.ChangePassword(r.Context(), p.User, req.New, tok); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}

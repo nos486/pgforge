@@ -25,6 +25,35 @@ type Profile struct {
 	Packages   Installed         `json:"packages"`
 	Extensions []Extension       `json:"extensions"`
 	Keys       map[string][]byte `json:"keys"`
+	// Versioned are the libraries with a version in their name (TimescaleDB).
+	// A profile from before this field has null here.
+	Versioned []string `json:"versioned"`
+	// Locales are the image's locales as "locale -a" writes them. Images from
+	// before the list have none but C.
+	Locales []string `json:"locales,omitempty"`
+}
+
+const localesFile = "usr/share/pgforge/locales"
+
+// HasLocale reports whether PostgreSQL can use a locale with the image. glibc
+// ignores the case and the punctuation of the encoding: UTF-8 is utf8.
+func (p *Profile) HasLocale(name string) bool {
+	norm := func(l string) string {
+		lang, enc, _ := strings.Cut(l, ".")
+		enc, mod, _ := strings.Cut(enc, "@")
+		return lang + "." + strings.ToLower(strings.NewReplacer("-", "", "_", "").Replace(enc)) + "@" + mod
+	}
+	switch n := norm(name); n {
+	case ".@", "C.@", "POSIX.@", "C.utf8@":
+		return true
+	default:
+		for _, l := range p.Locales {
+			if norm(l) == n {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Has finds an extension for a PostgreSQL major.
@@ -63,8 +92,8 @@ var keyFiles = []struct {
 
 func wanted(p string) bool {
 	switch {
-	case p == "var/lib/dpkg/status", p == "usr/lib/os-release", p == "etc/os-release",
-		strings.HasPrefix(p, "var/lib/dpkg/status.d/"), extPathRE.MatchString(p):
+	case p == localesFile, p == "var/lib/dpkg/status", p == "usr/lib/os-release", p == "etc/os-release",
+		strings.HasPrefix(p, "var/lib/dpkg/status.d/"), extPathRE.MatchString(p), versionedRE.MatchString(p):
 		return true
 	}
 	for _, k := range keyFiles {
@@ -79,23 +108,10 @@ func wanted(p string) bool {
 // io.EOF after the last one. Only the few files it needs are kept.
 func ReadProfile(next func() (io.ReadCloser, error)) (*Profile, error) {
 	files := map[string][]byte{}
-	for {
-		rc, err := next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return nil, err
-		}
-		err = readLayer(rc, files)
-		if cerr := rc.Close(); err == nil {
-			err = cerr
-		}
-		if err != nil {
-			return nil, err
-		}
+	if err := readLayers(next, files, wanted, 32<<20); err != nil {
+		return nil, err
 	}
-	p := &Profile{Packages: Installed{}, Extensions: []Extension{}, Keys: map[string][]byte{}}
+	p := &Profile{Packages: Installed{}, Extensions: []Extension{}, Keys: map[string][]byte{}, Versioned: []string{}}
 	for name, body := range files {
 		switch {
 		case name == "var/lib/dpkg/status" || strings.HasPrefix(name, "var/lib/dpkg/status.d/"):
@@ -114,6 +130,10 @@ func ReadProfile(next func() (io.ReadCloser, error)) (*Profile, error) {
 					p.Codename = strings.Trim(v, `"' `)
 				}
 			}
+		case name == localesFile:
+			p.Locales = strings.Fields(string(body))
+		case versionedRE.MatchString(name):
+			p.Versioned = append(p.Versioned, name)
 		default:
 			if m := extPathRE.FindStringSubmatch(name); m != nil {
 				if strings.Contains(m[2], "--") {
@@ -134,6 +154,7 @@ func ReadProfile(next func() (io.ReadCloser, error)) (*Profile, error) {
 	if len(p.Packages) == 0 || p.Codename == "" {
 		return nil, errors.New("not a Debian based image: extensions can only be added to pgforge/postgres images")
 	}
+	sort.Strings(p.Versioned)
 	sort.Slice(p.Extensions, func(i, j int) bool {
 		a, b := p.Extensions[i], p.Extensions[j]
 		if a.PGMajor != b.PGMajor {
@@ -144,7 +165,27 @@ func ReadProfile(next func() (io.ReadCloser, error)) (*Profile, error) {
 	return p, nil
 }
 
-func readLayer(r io.Reader, files map[string][]byte) error {
+// readLayers collects the wanted files up to a size from an image's layers.
+func readLayers(next func() (io.ReadCloser, error), files map[string][]byte, wanted func(string) bool, limit int64) error {
+	for {
+		rc, err := next()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		err = readLayer(rc, files, wanted, limit)
+		if cerr := rc.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func readLayer(r io.Reader, files map[string][]byte, wanted func(string) bool, limit int64) error {
 	zr, done, err := decompress(r)
 	if err != nil {
 		return err
@@ -180,7 +221,7 @@ func readLayer(r io.Reader, files map[string][]byte) error {
 			}
 			continue
 		}
-		if hdr.Typeflag != tar.TypeReg || !wanted(p) || hdr.Size > 32<<20 {
+		if hdr.Typeflag != tar.TypeReg || !wanted(p) || hdr.Size > limit {
 			continue
 		}
 		b, err := io.ReadAll(tr)

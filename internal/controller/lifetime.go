@@ -220,7 +220,8 @@ func (s *Server) setLifetime(w http.ResponseWriter, r *http.Request) {
 				req.Chunks = append(req.Chunks, x.Name)
 				freed += x.Bytes
 			}
-			if err := n.DropChunks(ctx, req); err != nil {
+			say := func(st orchestrator.Status, f string, a ...any) { ev("delete", st, f, a...) }
+			if err := retryLock(ctx, "the table", say, func() error { return n.DropChunks(ctx, req) }); err != nil {
 				return fail("delete", fmt.Errorf("%w; %d of %d chunks are deleted and no policy is set", err, done, len(drops)))
 			}
 			done += len(batch)
@@ -244,7 +245,8 @@ func (s *Server) setLifetime(w http.ResponseWriter, r *http.Request) {
 
 // waitReplicas holds the next batch back while a standby is far behind. It
 // does not wait for one marked weak_network: that one is expected to fall
-// behind, and the WAL limit protects the primary from it.
+// behind, and the WAL limit protects the primary from it. Nor for others that
+// read WAL, a DR site or a logical subscriber: deleting chunks writes little.
 func (s *Server) waitReplicas(ctx context.Context, c *spec.Cluster, n lifetimeNode, ev func(string, orchestrator.Status, string, ...any)) error {
 	deadline := time.Now().Add(lifetimeWait)
 	said := false
@@ -255,7 +257,7 @@ func (s *Server) waitReplicas(ctx context.Context, c *spec.Cluster, n lifetimeNo
 		}
 		behind := ""
 		for _, r := range rs {
-			if !r.Slot && r.LagBytes > dropLag && !weakReplica(c, r.Name) {
+			if sv, ok := c.Server(r.Name); ok && !sv.WeakNetwork && !r.Slot && r.LagBytes > dropLag {
 				behind = r.Name
 			}
 		}

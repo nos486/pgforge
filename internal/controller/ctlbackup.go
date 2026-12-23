@@ -3,7 +3,9 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -11,7 +13,9 @@ import (
 
 	"github.com/nos486/pgforge/internal/agent"
 	"github.com/nos486/pgforge/internal/ctlbackup"
+	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgforge/internal/store"
 )
 
 // Controller backup and recovery (plan §11.15): the nightly encrypted archive
@@ -31,6 +35,22 @@ type VaultSync struct {
 	Version  int               `json:"version"`
 	SyncedAt string            `json:"synced_at,omitempty"`
 	Nodes    map[string]string `json:"nodes"` // node -> "ok" or the error
+	// Newer is a later version that a server holds. It is not overwritten
+	// before a person decides.
+	Newer *NewerCopy `json:"newer,omitempty"`
+
+	// saved is when Version was saved: a cluster that was removed and
+	// installed again has the same version numbers.
+	saved string
+}
+
+// NewerCopy is a version of a cluster that was saved after the newest one of
+// this controller, which came back from an older backup.
+type NewerCopy struct {
+	Node      string `json:"node"`
+	Version   int    `json:"version"`
+	UpdatedAt string `json:"updated_at"`
+	spec      string
 }
 
 type vaultState struct {
@@ -58,6 +78,15 @@ func (v *vaultState) set(s *VaultSync) {
 		v.status = map[string]*VaultSync{}
 	}
 	v.status[s.Cluster] = s
+}
+
+// newerVersion is the version of a cluster that its servers hold and this
+// controller does not, or nil.
+func (s *Server) newerVersion(cluster string) *NewerCopy {
+	if vs := s.vault.get(cluster); vs != nil {
+		return vs.Newer
+	}
+	return nil
 }
 
 func (v *vaultState) all() []VaultSync {
@@ -95,7 +124,8 @@ func (s *Server) SyncDesiredState(ctx context.Context) {
 		return
 	}
 	for _, row := range l {
-		if prev := s.vault.get(row.Name); prev != nil && prev.Version == row.Version && allOK(prev.Nodes) {
+		prev := s.vault.get(row.Name)
+		if prev != nil && prev.Version == row.Version && prev.saved == row.UpdatedAt && allOK(prev.Nodes) {
 			continue
 		}
 		full, err := s.Store.GetCluster(ctx, row.Name)
@@ -111,11 +141,34 @@ func (s *Server) SyncDesiredState(ctx context.Context) {
 			s.Log.Warn("desired-state copy", "cluster", row.Name, "err", err)
 			continue
 		}
+		// The first look of this process, or the last one found a newer version.
+		if prev == nil || prev.Newer != nil {
+			if n := newerCopy(ctx, c, conn, full); n != nil {
+				if prev == nil {
+					s.Log.Warn("the servers hold a newer version of this cluster than this controller", "cluster", c.Name, "version", n.Version, "saved", n.UpdatedAt, "ours", full.Version)
+				}
+				s.vault.set(&VaultSync{Cluster: c.Name, Version: full.Version, Nodes: map[string]string{}, Newer: n})
+				continue
+			}
+		}
 		st := agent.ControllerState{Cluster: c.Name, Version: full.Version, UpdatedAt: full.UpdatedAt, Spec: full.Spec}
-		res := &VaultSync{Cluster: c.Name, Version: full.Version, Nodes: map[string]string{}}
+		res := &VaultSync{Cluster: c.Name, Version: full.Version, Nodes: map[string]string{}, saved: full.UpdatedAt}
 		var mu sync.Mutex
 		var wg sync.WaitGroup
+		// The copy on a server says whose data it holds, so it goes only to
+		// servers that are this cluster's.
+		bad, err := s.strangers(ctx, c, conn)
+		if err != nil {
+			s.Log.Warn("desired-state copy", "cluster", row.Name, "err", err)
+			continue
+		}
 		for _, sv := range c.Servers {
+			if bad[sv.Name] != nil {
+				mu.Lock()
+				res.Nodes[sv.Name] = "not copied: " + bad[sv.Name].Detail
+				mu.Unlock()
+				continue
+			}
 			n, ok := conn.Nodes[sv.Name].(vaultNode)
 			if !ok {
 				mu.Lock()
@@ -143,6 +196,124 @@ func (s *Server) SyncDesiredState(ctx context.Context) {
 	}
 }
 
+// newerCopy asks the servers for a version that was saved after ours.
+func newerCopy(ctx context.Context, c *spec.Cluster, conn *orchestrator.Conn, ours *store.ClusterRow) *NewerCopy {
+	since, err := time.Parse(time.RFC3339Nano, ours.UpdatedAt)
+	if err != nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	var best *NewerCopy
+	for _, sv := range c.Servers {
+		n, ok := conn.Nodes[sv.Name].(interface {
+			ControllerStates(ctx context.Context) ([]agent.ControllerState, error)
+		})
+		if !ok {
+			continue
+		}
+		wg.Go(func() {
+			l, err := n.ControllerStates(ctx)
+			if err != nil {
+				return
+			}
+			for _, st := range l {
+				at, err := time.Parse(time.RFC3339Nano, st.UpdatedAt)
+				if err != nil || st.Cluster != c.Name || !at.After(since) || st.Spec == ours.Spec {
+					continue
+				}
+				mu.Lock()
+				if best == nil || st.UpdatedAt > best.UpdatedAt {
+					best = &NewerCopy{Node: sv.Name, Version: st.Version, UpdatedAt: st.UpdatedAt, spec: st.Spec}
+				}
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	return best
+}
+
+// refuseOldVersion refuses work on a cluster while its servers hold a newer
+// version than this controller, which came back from an older backup. The old
+// version can have another primary site, other servers and older passwords.
+// Saving a version of the cluster is the way to keep what this controller has.
+func (s *Server) refuseOldVersion(w http.ResponseWriter, r *http.Request, pattern string) bool {
+	action, ok := strings.CutPrefix(pattern, "POST /api/v1/clusters/{name}/")
+	if !ok || permFor(r.Method, pattern) == PermRead || r.URL.Query().Get("dry_run") == "1" ||
+		action == "newer-version" || action == "backups" || strings.HasSuffix(action, "/stop") {
+		return false
+	}
+	name := r.PathValue("name")
+	vs := s.vault.get(name)
+	if vs == nil || vs.Newer == nil {
+		return false
+	}
+	row, err := s.Store.GetCluster(r.Context(), name)
+	if err != nil || row.Version != vs.Version {
+		return false
+	}
+	writeErr(w, http.StatusConflict, fmt.Errorf("the servers hold version %d of this cluster, saved %s, and this controller came back from an older backup with version %d. Nothing was changed. Take the newer version over on the Overview page first, or save this controller's version again to keep it",
+		vs.Newer.Version, vs.Newer.UpdatedAt, row.Version))
+	return true
+}
+
+// takeNewerCopy makes the version that the servers hold the newest one of
+// this controller. It changes no server.
+func (s *Server) takeNewerCopy(w http.ResponseWriter, r *http.Request) {
+	reason, ok := requireReason(w, r)
+	if !ok {
+		return
+	}
+	name := r.PathValue("name")
+	row, err := s.Store.GetCluster(r.Context(), name)
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	vs := s.vault.get(name)
+	if vs == nil || vs.Newer == nil || vs.Version != row.Version {
+		writeErr(w, http.StatusConflict, errors.New("the servers hold no newer version than this controller"))
+		return
+	}
+	n := vs.Newer
+	c, text, err := parseSpec(strings.NewReader(n.spec))
+	if err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, fmt.Errorf("version %d on %s: %w", n.Version, n.Node, err))
+		return
+	}
+	if c.Name != name {
+		writeErr(w, http.StatusUnprocessableEntity, fmt.Errorf("the copy on %s is of cluster %q", n.Node, c.Name))
+		return
+	}
+	need, err := generatedSecrets(c)
+	if err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, err)
+		return
+	}
+	have, err := s.Store.Secrets(r.Context(), name)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	need = slices.DeleteFunc(need, func(x string) bool { _, ok := have[x]; return ok })
+	if len(need) > 0 {
+		// New values would not match the ones the servers use.
+		writeErr(w, http.StatusConflict, fmt.Errorf("version %d uses %s, and the backup of this controller is older than that. Keep the version of this controller and make the change again, or bring the cluster in with \"pgforge adopt\" on a controller that does not know it: it reads the passwords from the servers",
+			n.Version, strings.Join(need, ", ")))
+		return
+	}
+	v, err := s.Store.PutCluster(r.Context(), name, text, row.Version, actor(r), fmt.Sprintf("version %d of %s, taken over from %s: %s", n.Version, n.UpdatedAt, n.Node, reason))
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	s.vault.set(&VaultSync{Cluster: name, Version: row.Version, Nodes: map[string]string{}})
+	writeJSON(w, http.StatusOK, map[string]any{"version": v})
+}
+
 func allOK(m map[string]string) bool {
 	for _, v := range m {
 		if v != "ok" {
@@ -152,6 +323,15 @@ func allOK(m map[string]string) bool {
 	return len(m) > 0
 }
 
+// versionToCopy reports whether a cluster has another version than the last look.
+func (s *Server) versionToCopy(ctx context.Context) bool {
+	l, err := s.Store.ListClusters(ctx)
+	return err == nil && slices.ContainsFunc(l, func(row store.ClusterRow) bool {
+		prev := s.vault.get(row.Name)
+		return prev == nil || prev.Version != row.Version
+	})
+}
+
 // VaultSyncLoop runs SyncDesiredState every interval (and once at start).
 func (s *Server) VaultSyncLoop(ctx context.Context, every time.Duration) {
 	if every <= 0 || s.Connect == nil {
@@ -159,12 +339,21 @@ func (s *Server) VaultSyncLoop(ctx context.Context, every time.Duration) {
 	}
 	t := time.NewTicker(every)
 	defer t.Stop()
+	// A new version goes to the servers at once. A controller that is lost
+	// a moment later is restored without it, and learns of it only there.
+	quick := time.NewTicker(min(every, 3*time.Second))
+	defer quick.Stop()
+	s.SyncDesiredState(ctx)
 	for {
-		s.SyncDesiredState(ctx)
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			s.SyncDesiredState(ctx)
+		case <-quick.C:
+			if s.versionToCopy(ctx) {
+				s.SyncDesiredState(ctx)
+			}
 		}
 	}
 }

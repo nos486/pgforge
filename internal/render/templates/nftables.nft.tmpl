@@ -77,6 +77,8 @@ table inet pgforge {
     ip daddr {{ .C.Network.VIP }} tcp dport {{ .P.RWDirect }} ip saddr @dr_site_nets accept
 {{- end }}
     tcp dport {{ .P.HAStats }} ip saddr @controller accept
+    # the load balancers ask each other whether they reach the primary
+    tcp dport {{ .P.HAStats }} ip saddr @lb_nodes accept
     ip protocol 112 ip saddr @lb_nodes accept
 {{- end }}
 {{- if .S.Has "db" }}

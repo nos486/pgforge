@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http/httptest"
@@ -33,7 +34,11 @@ type pitrWorld struct {
 	backups map[string]*agent.BackupRun
 	check   agent.PITRCheck
 	fail    string // the call that fails
-	busy    int    // how many more status answers show a running full backup
+	// lsnProblem is what a check of an LSN finds.
+	lsnProblem string
+	rebuilt    map[string]int
+	neverLeads string // a server whose PostgreSQL does not start
+	busy       int    // how many more status answers show a running full backup
 }
 
 func (w *pitrWorld) log(s string) {
@@ -50,11 +55,13 @@ func (w *pitrWorld) Cluster(context.Context, string) (*patroni.Cluster, error) {
 		if !w.up[n] {
 			continue
 		}
-		role := "replica"
-		if n == w.leader {
+		role, state := "replica", "running"
+		if n == w.neverLeads {
+			state = "start failed"
+		} else if n == w.leader {
 			role = "leader"
 		}
-		cl.Members = append(cl.Members, patroni.Member{Name: n, Role: role, State: "running", Timeline: 2})
+		cl.Members = append(cl.Members, patroni.Member{Name: n, Role: role, State: state, Timeline: 2})
 	}
 	return cl, nil
 }
@@ -65,7 +72,18 @@ func (w *pitrWorld) Restart(context.Context, string, bool) error               {
 func (w *pitrWorld) Switchover(context.Context, string, string, string) error  { return nil }
 func (w *pitrWorld) Reinitialize(_ context.Context, base string) error {
 	w.log("reinit " + base)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.rebuilt == nil {
+		w.rebuilt = map[string]int{}
+	}
+	w.rebuilt[base]++
 	return nil
+}
+func (w *pitrWorld) Node(_ context.Context, base string) (*patroni.Node, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return &patroni.Node{State: "running", Started: fmt.Sprint("start ", w.rebuilt[base])}, nil
 }
 
 type pitrNode struct {
@@ -117,6 +135,9 @@ func (n pitrNode) PITRCheck(_ context.Context, t agent.PITRTarget) (*agent.PITRC
 	defer n.w.mu.Unlock()
 	c := n.w.check
 	c.Target = t
+	if t.Type == agent.TargetLSN && n.w.lsnProblem != "" {
+		c.OK, c.Problems = false, []string{n.w.lsnProblem}
+	}
 	return &c, nil
 }
 
@@ -136,6 +157,15 @@ func (n pitrNode) PITRSideStatus(context.Context) (*agent.PITRRun, error) {
 }
 
 func (n pitrNode) PITRSideDrop(context.Context) error { n.w.log("drop side"); return nil }
+
+func (n pitrNode) PITRReady(context.Context) error {
+	n.w.mu.Lock()
+	defer n.w.mu.Unlock()
+	if n.w.fail == "ready "+n.name {
+		return errors.New("the container x still works on the data directory")
+	}
+	return nil
+}
 
 func (n pitrNode) PITRStopPostgres(context.Context) error {
 	n.w.log("stop " + n.name)
@@ -177,7 +207,9 @@ func (n pitrNode) RestorePoint(_ context.Context, name string) (string, error) {
 	return "1/2000090", nil
 }
 
-func TestPITR(t *testing.T) {
+// pitrServer is a controller with the cluster main and faked servers.
+func pitrServer(t *testing.T) (*pitrWorld, *Server, *httptest.Server) {
+	t.Helper()
 	st, _ := store.Open(t.TempDir())
 	t.Cleanup(func() { st.Close() })
 	cf, _ := compat.Load("../../compat.yaml")
@@ -185,11 +217,9 @@ func TestPITR(t *testing.T) {
 		restore: map[string]*agent.PITRRun{}, backups: map[string]*agent.BackupRun{},
 		check: agent.PITRCheck{OK: true, Problems: []string{}, Backup: &agent.PITRBackup{Label: "20261220-010000F"},
 			Backups: []agent.PITRBackup{{Label: "20261220-010000F"}}, Timelines: []agent.PITRTimeline{{ID: 1}, {ID: 2}}}}
-	var dcs []string
 	saved := dcsDeletePrefix
 	dcsDeletePrefix = func(_ context.Context, _ *orchestrator.Conn, _ *spec.Cluster, prefix string) error {
 		w.log("dcs " + prefix)
-		dcs = append(dcs, prefix)
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		w.up, w.leader = map[string]bool{}, ""
@@ -200,7 +230,9 @@ func TestPITR(t *testing.T) {
 		w.log("dcs-config " + strconv.Itoa(c.PGMajor))
 		return nil
 	}
-	t.Cleanup(func() { dcsDeletePrefix, dcsPutConfig = saved, savedPut })
+	savedLeader := dcsLeader
+	dcsLeader = func(context.Context, *orchestrator.Conn, *spec.Cluster) (string, error) { return "", nil }
+	t.Cleanup(func() { dcsDeletePrefix, dcsPutConfig, dcsLeader = saved, savedPut, savedLeader })
 
 	s := &Server{Store: st, Compat: cf, Token: "t0ken", Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)), BackupPoll: time.Millisecond,
 		ConfigOptions: pgconfig.Options{PollInterval: time.Millisecond, ConvergeTimeout: time.Second},
@@ -215,6 +247,12 @@ func TestPITR(t *testing.T) {
 	t.Cleanup(ts.Close)
 	body, _ := os.ReadFile("../../examples/standard.yaml")
 	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"})
+	return w, s, ts
+}
+
+func TestPITR(t *testing.T) {
+	w, s, ts := pitrServer(t)
+	st := s.Store
 	u := ts.URL + "/api/v1/clusters/main"
 	target := `{"type":"time","time":"2026-12-21T09:00:00Z"}`
 
@@ -269,7 +307,16 @@ func TestPITR(t *testing.T) {
 		t.Fatalf("%d %v", resp.StatusCode, out)
 	}
 	id := out["request"].(map[string]any)["id"].(string)
-	if resp, _ := req(t, "POST", u+"/pitr/in-place/"+id+"/approve", nil, alice); resp.StatusCode != 403 {
+	// Alone, alice has to type the name again; with two approvers she can not.
+	if resp, _ := req(t, "POST", u+"/pitr/in-place/"+id+"/approve", []byte(`{"confirm":"mian"}`), alice); resp.StatusCode != 400 {
+		t.Fatalf("self-approval without the name: %d", resp.StatusCode)
+	}
+	for _, n := range []string{"alice", "bob"} {
+		if err := st.PutUser(context.Background(), store.User{Name: n, Role: "admin"}, "correct horse battery", "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if resp, _ := req(t, "POST", u+"/pitr/in-place/"+id+"/approve", []byte(`{"confirm":"main"}`), alice); resp.StatusCode != 403 {
 		t.Fatalf("self-approval: %d", resp.StatusCode)
 	}
 	_, out = req(t, "GET", u+"/pitr", nil, nil)
@@ -423,5 +470,89 @@ func TestPITR(t *testing.T) {
 	resp, out = req(t, "POST", u+"/restore-points", []byte(`{"name":"before_upgrade"}`), map[string]string{"X-PGForge-Reason": "upgrade"})
 	if resp.StatusCode != 200 || out["node"] != "pg-node1" || out["lsn"] != "1/2000090" {
 		t.Fatalf("%d %v", resp.StatusCode, out)
+	}
+}
+
+// One operator, and a way back that has to be in the repository first.
+func TestPITROneOperator(t *testing.T) {
+	w, s, ts := pitrServer(t)
+	saved := pitrUndoTimeout
+	pitrUndoTimeout = 5 * time.Millisecond
+	t.Cleanup(func() { pitrUndoTimeout = saved })
+	u := ts.URL + "/api/v1/clusters/main"
+	alice := map[string]string{"X-PGForge-Reason": "bad migration", "X-PGForge-Actor": "alice"}
+	w.lsnProblem = "the newest archived WAL is older"
+	ask := func(more string) string {
+		resp, out := req(t, "POST", u+"/pitr/in-place", []byte(`{"target":{"type":"time","time":"2026-12-21T09:00:00Z"},"node":"pg-node1","confirm":"main"`+more+`}`), alice)
+		if resp.StatusCode != 202 {
+			t.Fatalf("%d %v", resp.StatusCode, out)
+		}
+		resp, out = req(t, "POST", u+"/pitr/in-place/"+out["request"].(map[string]any)["id"].(string)+"/approve", []byte(`{"confirm":"main"}`), alice)
+		if resp.StatusCode != 202 {
+			t.Fatalf("%d %v", resp.StatusCode, out)
+		}
+		msg, _ := waitJob(t, ts.URL, out["job"].(string))["error"].(string)
+		return msg
+	}
+	if msg := ask(""); !strings.Contains(msg, "the way back is not safe") {
+		t.Fatal(msg)
+	}
+	if got := strings.Join(w.calls, ","); strings.Contains(got, "stop") {
+		t.Fatalf("servers were stopped: %s", got)
+	}
+	if st, _ := s.inPlaceState(context.Background(), "main"); st != nil {
+		t.Fatalf("%+v", st)
+	}
+	w.fail = "ready pg-node1"
+	if msg := ask(`,"no_undo":true`); !strings.Contains(msg, "still works on the data") || strings.Contains(strings.Join(w.calls, ","), "stop") {
+		t.Fatal(msg, w.calls)
+	}
+	w.fail = ""
+	if msg := ask(`,"no_undo":true`); msg != "" {
+		t.Fatal(msg)
+	}
+	l, err := s.Store.AuditLog(context.Background(), 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, e := range l {
+		found = found || e.Action == "pitr-inplace.approve" && strings.Contains(e.Detail, "no second person")
+	}
+	if !found {
+		t.Fatal("not in the audit log")
+	}
+
+	// The restore failed while the controller was away: only a person starts it again.
+	ctx := context.Background()
+	at := time.Now().UTC().Add(-time.Minute)
+	w.mu.Lock()
+	w.up, w.leader = map[string]bool{}, ""
+	w.restore["pg-node1"] = &agent.PITRRun{Kind: "in-place", Set: "20261220-010000F", Status: agent.PITRFailed, Error: "WAL is missing", Started: at}
+	w.calls = nil
+	w.mu.Unlock()
+	run := &inPlaceRun{PITRRequest: PITRRequest{ID: "r1", Cluster: "main", Node: "pg-node1", Set: "20261220-010000F", Actor: "alice"}, By: "alice", Phase: inPlaceRestore, PhaseAt: at, RunAt: at}
+	if err := s.putInPlace(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	s.resumeInPlace(ctx)
+	for i := 0; i < 500 && s.jobs.busy("main"); i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if st, _ := s.inPlaceState(ctx, "main"); st == nil || !strings.Contains(st.Error, "WAL is missing") {
+		t.Fatalf("%+v", st)
+	}
+	w.mu.Lock()
+	got := strings.Join(w.calls, ",")
+	w.mu.Unlock()
+	if strings.Contains(got, "restore pg-node1") {
+		t.Fatalf("started again without a person: %s", got)
+	}
+	resp, out := req(t, "POST", u+"/pitr/in-place/r1/continue", nil, alice)
+	if resp.StatusCode != 202 {
+		t.Fatalf("%d %v", resp.StatusCode, out)
+	}
+	if j := waitJob(t, ts.URL, out["job"].(string)); j["error"] != nil {
+		t.Fatalf("%v", j)
 	}
 }

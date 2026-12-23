@@ -2,6 +2,11 @@ package agent
 
 import (
 	"context"
+	"fmt"
+	"io"
+	"net"
+	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -12,10 +17,13 @@ import (
 // writer changes them, and compares every row afterwards.
 func TestBrowserITConvert(t *testing.T) {
 	o, _ := startBrowserIT(t)
+	many := convertBatches
+	convertBatches = 1 // so the tests can act between two batches
+	t.Cleanup(func() { convertBatches = many })
 	ctx := context.Background()
 	sql := func(q string) string {
 		t.Helper()
-		out, err := o.psqlInput(ctx, "conv", q)
+		out, err := o.psqlInput(ctx, "conv", inPublic+q)
 		if err != nil {
 			t.Fatalf("%s: %v", q, err)
 		}
@@ -71,7 +79,7 @@ func TestBrowserITConvert(t *testing.T) {
 						return
 					default:
 					}
-					if _, err := o.psqlInput(ctx, "conv", "SET ROLE conv_owner; SELECT setseed(random());"+w); err != nil {
+					if _, err := o.psqlInput(ctx, "conv", inPublic+"SET ROLE conv_owner; SELECT setseed(random());"+w); err != nil {
 						failed = err
 						return
 					}
@@ -81,7 +89,9 @@ func TestBrowserITConvert(t *testing.T) {
 		for phase := `"copy"`; strings.Contains(phase, `"copy"`); n++ {
 			phase = must(r, "copy")
 		}
-		must(r, "index")
+		for out := "1"; out != "0"; {
+			out = must(r, "index")
+		}
 		for i := 0; i < 3; i++ {
 			must(r, "apply")
 		}
@@ -91,6 +101,9 @@ func TestBrowserITConvert(t *testing.T) {
 		}
 		close(stop)
 		wg.Wait()
+		if e == "" {
+			_, e = step(r, "validate")
+		}
 		if e != "" || failed != nil || out == "" {
 			t.Fatalf("swap: %q %q, writer: %v", out, e, failed)
 		}
@@ -222,6 +235,305 @@ CREATE TRIGGER mirror AFTER INSERT OR UPDATE OR DELETE ON m FOR EACH ROW EXECUTE
 		}
 	})
 
+	t.Run("foreign keys, views, sessions in replica mode", func(t *testing.T) {
+		sql(`CREATE TABLE site (id int PRIMARY KEY); INSERT INTO site SELECT generate_series(1, 400); CREATE TABLE kind (id int PRIMARY KEY); INSERT INTO kind SELECT generate_series(1, 400);
+CREATE TABLE ev (lo int, hi int, "t@" timestamptz NOT NULL, first int, ids int DEFAULT 0, site int REFERENCES site ON DELETE CASCADE, kind int REFERENCES kind ON DELETE SET NULL, id bigserial, PRIMARY KEY (id, "t@"));
+CREATE INDEX ON ev ("t@"); CREATE INDEX ev_site ON ev (site); CREATE INDEX ev_kind ON ev (kind);
+INSERT INTO ev (lo, hi, "t@", first, site, kind) SELECT 1, 1, now() - i * interval '1 minute', 1, 1 + i % 400, 1 + i % 400 FROM generate_series(1, 40000) i;
+CREATE VIEW evv AS SELECT e.*, s.id AS sid FROM ev e JOIN site s ON s.id = e.site; ALTER VIEW evv OWNER TO conv_owner;
+CREATE TABLE seen (n int); CREATE FUNCTION note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO public.seen VALUES (1); RETURN NULL; END $$; CREATE TRIGGER note AFTER INSERT ON ev FOR EACH STATEMENT EXECUTE FUNCTION note();
+ALTER TABLE ev OWNER TO conv_owner; ALTER TABLE site OWNER TO conv_owner; ALTER TABLE kind OWNER TO conv_owner; ALTER TABLE seen OWNER TO conv_owner;`)
+		r := ConvertRequest{Database: "conv", Schema: "public", Table: "ev", TimeColumn: "t@", Interval: "7 days"}
+		must(r, "start")
+		must(r, "copy")
+		must(r, "copy")
+		sql(`SET session_replication_role = replica; INSERT INTO ev (lo, hi, "t@", site, kind) SELECT 7, 7, now() - i * interval '1 hour', 5, 5 FROM generate_series(1, 600) i; UPDATE ev SET lo = 8 WHERE lo = 7;`)
+		if _, err := o.psqlInput(ctx, "conv", inPublic+"SET session_replication_role = replica; TRUNCATE ev;"); err == nil {
+			t.Error("TRUNCATE in replica mode went through")
+		}
+		// The parents go while the copy still has the rows.
+		sql(`SET ROLE conv_owner; DELETE FROM site WHERE id BETWEEN 10 AND 19; DELETE FROM kind WHERE id BETWEEN 100 AND 109; INSERT INTO site VALUES (900); INSERT INTO ev (lo, "t@", site) VALUES (9, now(), 900); DELETE FROM ev WHERE site = 900; DELETE FROM site WHERE id = 900;`)
+		must(r, "cancel")
+		steps := 0
+		before := sql(`SELECT md5(string_agg(e::text, ';' ORDER BY id)) FROM ev e WHERE site NOT BETWEEN 30 AND 49;`)
+		must(r, "start")
+		// Queries through the view and transactions that lock a parent first.
+		stop := make(chan struct{})
+		var wg sync.WaitGroup
+		var errs sync.Map
+		for _, q := range []string{`BEGIN; SELECT count(*) FROM evv WHERE "t@" > now() - interval '1 hour'; SELECT count(*) FROM ev WHERE id < 100; SELECT count(*) FROM evv WHERE id < 100; COMMIT;`,
+			`BEGIN; SELECT nextval('ev_id_seq'); SELECT * FROM kind LIMIT 1 FOR UPDATE; INSERT INTO ev (lo, "t@", site) VALUES (77, now(), 1); COMMIT;`} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for {
+					select {
+					case <-stop:
+						return
+					default:
+					}
+					if _, err := o.psqlInput(ctx, "conv", inPublic+"SET ROLE conv_owner; "+q); err != nil {
+						errs.Store(err.Error(), true)
+					}
+				}
+			}()
+		}
+		for phase := `"copy"`; strings.Contains(phase, `"copy"`); {
+			phase = must(r, "copy")
+			sql(fmt.Sprintf(`SET ROLE conv_owner; DELETE FROM site WHERE id = %d;`, 30+steps%20))
+			steps++
+		}
+		for i := range 20 {
+			sql(fmt.Sprintf(`SET ROLE conv_owner; DELETE FROM site WHERE id = %d;`, 30+i))
+		}
+		n := 1
+		for must(r, "index") != "0" {
+			n++
+		}
+		must(r, "apply")
+		_, e := step(r, "swap")
+		for try := 0; e != "" && try < 30; try++ {
+			t.Log("swap:", e)
+			_, e = step(r, "swap")
+		}
+		close(stop)
+		wg.Wait()
+		errs.Range(func(k, _ any) bool { t.Errorf("a session of the application failed: %s", k); return true })
+		if e != "" || n != 3 {
+			t.Fatalf("swap: %q after %d index steps", e, n)
+		}
+		must(r, "validate")
+		for q, want := range map[string]string{
+			`SELECT md5(string_agg(e::text, ';' ORDER BY id)) FROM ev e WHERE lo IS DISTINCT FROM 77;`:                                                                                  before,
+			`SELECT count(*) FROM pg_constraint WHERE conrelid = 'ev'::regclass AND contype = 'f' AND convalidated;`:                                                                    "2",
+			`SELECT (SELECT count(*) FROM pg_constraint WHERE conrelid = 'ev_old'::regclass AND contype = 'f') + (SELECT count(*) FROM pg_trigger WHERE tgrelid = 'ev_old'::regclass);`: "0",
+			`SELECT count(*) > 0 FROM ev WHERE lo = 8;`: "t",
+		} {
+			if got := sql(q); got != want {
+				t.Errorf("%s\n = %q, want %q", q, got, want)
+			}
+		}
+		old := sql("SELECT count(*) FROM ev_old;")
+		sql("SET ROLE conv_owner; DELETE FROM site WHERE id = 60;")
+		if got := sql("SELECT count(*) FROM ev WHERE site = 60;"); got != "0" || sql("SELECT count(*) FROM ev_old;") != old {
+			t.Errorf("after the deletion of a parent: %s rows left, or the old copy changed", got)
+		}
+
+		// A table dropped in the middle leaves a copy that can be cancelled.
+		sql(`CREATE TABLE gone (at timestamptz NOT NULL); INSERT INTO gone VALUES (now()); CREATE INDEX ON gone (at); ALTER TABLE gone OWNER TO conv_owner;`)
+		g := ConvertRequest{Database: "conv", Schema: "public", Table: "gone", TimeColumn: "at", Interval: "1 day"}
+		must(g, "start")
+		if err := o.notConverting(ctx, "conv", convertingTable("public", "gone")); err == nil {
+			t.Error("the open conversion was not seen")
+		}
+		if err := o.notConverting(ctx, "conv", convertingTable("public", "ev")); err != nil {
+			t.Error(err)
+		}
+		sql(`DROP TABLE gone;`)
+		l, err := o.OpenConversions(ctx)
+		if err != nil || len(l) != 1 || !strings.HasPrefix(l[0].Table, "pgforge_new_") {
+			t.Fatalf("orphan: %v %+v", err, l)
+		}
+		g.Table = l[0].Table
+		if p, err := o.ConvertPlan(ctx, g); err != nil || p.Facts.State == nil || !p.Facts.State.Orphan {
+			t.Errorf("plan of the orphan: %v %+v", err, p)
+		}
+		must(g, "cancel")
+		if l, err = o.OpenConversions(ctx); err != nil || len(l) != 0 || sql("SELECT count(*) FROM pg_class WHERE relname ~ '^(pgforge_new|log)_';") != "0" {
+			t.Errorf("the orphan is still there: %v %+v", err, l)
+		}
+
+		// A list of conversions that someone else made is not read.
+		if _, err := o.psqlInput(ctx, "postgres", "CREATE DATABASE trap OWNER conv_owner;"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := o.psqlInput(ctx, "trap", inPublic+"SET ROLE conv_owner; CREATE SCHEMA pgforge_convert; CREATE VIEW pgforge_convert.jobs AS SELECT 1 AS src; CREATE TABLE x (at timestamptz);"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := o.ConvertPlan(ctx, ConvertRequest{Database: "trap", Schema: "public", Table: "x", TimeColumn: "at", Interval: "1 day"}); err == nil || !strings.Contains(err.Error(), "not made by PGForge") {
+			t.Errorf("foreign schema: %v", err)
+		}
+		if _, err := o.psqlInput(ctx, "postgres", "DROP DATABASE trap;"); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	// An application commits in another database while the synchronous replica
+	// has a link of 20 Mbit/s.
+	// unpack decompresses the only chunk of a table as its owner.
+	unpack := func(t *testing.T, table string) {
+		t.Helper()
+		f := strings.Split(sql("SELECT chunk_schema || ' ' || chunk_name FROM timescaledb_information.chunks WHERE hypertable_name = '"+table+"'"), " ")
+		op := TableOp{Database: "conv", Schema: "public", Table: table, Op: "decompress_chunk", ChunkIn: f[0], Chunk: f[1]}
+		if n, err := o.TableOpWAL(ctx, op); err != nil || n.Bytes < 1<<20 || n.Bytes > 4*convertBatchWAL {
+			t.Errorf("%s: one piece has %+v, %v", table, n, err)
+		}
+		run, err := o.StartTableOp(ctx, op)
+		for ; err == nil && run.Running; time.Sleep(20 * time.Millisecond) {
+			run, err = o.TableOpRun(run.ID)
+		}
+		if err != nil || run.Error != "" {
+			t.Errorf("%s: %v %+v", table, err, run)
+		}
+		if n := sql("SELECT count(*) FROM timescaledb_information.chunks WHERE hypertable_name = '" + table + "' AND is_compressed"); n != "0" {
+			t.Errorf("%s is still compressed", table)
+		}
+	}
+	t.Run("decompress in pieces", func(t *testing.T) {
+		for i, set := range []string{
+			`timescaledb.compress_segmentby = '"De %v''s",kind'`,
+			`timescaledb.compress_segmentby = 'kind'`,
+			`timescaledb.compress_orderby = 'n DESC NULLS LAST, at'`,
+			`timescaledb.compress_segmentby = ''`,
+		} {
+			name := fmt.Sprintf("shape%d", i)
+			sql(`CREATE TABLE ` + name + ` (at timestamptz NOT NULL, "De %v's" text, kind int, n numeric, body text); SELECT create_hypertable('` + name + `', 'at', chunk_time_interval => interval '100 years');
+INSERT INTO ` + name + ` SELECT now() - i * interval '1 second', CASE WHEN i % 7 > 0 THEN 'it''s %s ' || i % 7 END, nullif(i % 3, 0), nullif(i % 1000, 5) / 7.0, repeat(md5(i::text), 10) FROM generate_series(1, 80000) i;
+CREATE TABLE ` + name + `_was AS SELECT * FROM ` + name + `; ALTER TABLE ` + name + ` OWNER TO conv_owner; ALTER TABLE ` + name + ` SET (timescaledb.compress, ` + set + `); SELECT compress_chunk(c) FROM show_chunks('` + name + `') c;`)
+			unpack(t, name)
+			if n := sql(`SELECT (SELECT count(*) FROM ` + name + `) || ' ' || (SELECT count(*) FROM (SELECT * FROM ` + name + `_was EXCEPT ALL SELECT * FROM ` + name + `) x);`); n != "80000 0" {
+				t.Errorf("%s: rows, differences: %s", set, n)
+			}
+			// Autovacuum would write them again behind the slow replica below.
+			sql("DROP TABLE " + name + ", " + name + "_was;")
+		}
+	})
+	t.Run("slow synchronous replica", func(t *testing.T) {
+		convertBatches = many
+		defer func() { convertBatches = 1 }()
+		in := func(args ...string) *exec.Cmd {
+			return exec.Command("docker", append([]string{"exec", "-u", "postgres", browserIT}, args...)...)
+		}
+		if out, err := in("sh", "-c", `echo 'host replication postgres 127.0.0.1/32 trust' >> "$PGDATA/pg_hba.conf"`).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		go func() {
+			for {
+				c, err := l.Accept()
+				if err != nil {
+					return
+				}
+				up, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(browserITPort))
+				if err != nil {
+					c.Close()
+					continue
+				}
+				go func() { _, _ = io.Copy(up, c); up.Close() }()
+				go func() {
+					defer c.Close()
+					for b := make([]byte, 25000); ; {
+						n, err := up.Read(b)
+						time.Sleep(time.Duration(n) * 400 * time.Nanosecond)
+						if _, werr := c.Write(b[:n]); err != nil || werr != nil {
+							return
+						}
+					}
+				}()
+			}
+		}()
+		sql(`CREATE TABLE big (at timestamptz NOT NULL, dev int, body text); INSERT INTO big SELECT now() - i * interval '1 second', i % 100, repeat(md5(i::text), 20) FROM generate_series(1, 120000) i;
+CREATE INDEX ON big (at); CREATE INDEX big_dev ON big (dev, at); ANALYZE big; ALTER TABLE big OWNER TO conv_owner;`)
+		admin := func(q string) {
+			t.Helper()
+			if _, err := o.psqlInput(ctx, "postgres", q); err != nil {
+				t.Fatal(err)
+			}
+		}
+		admin("SELECT pg_reload_conf(); CREATE TABLE public.app (n int);")
+		port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+		if out, err := in("mkdir", "-p", "/tmp/wal").CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+		slow := in("pg_receivewal", "-D", "/tmp/wal", "--synchronous", "-d", "host=127.0.0.1 port="+port+" user=postgres application_name=slow sslmode=disable")
+		if err := slow.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = slow.Process.Kill() }()
+		admin("ALTER SYSTEM SET synchronous_standby_names = 'slow'; SELECT pg_reload_conf();")
+		defer admin("SET synchronous_commit = local; ALTER SYSTEM RESET synchronous_standby_names; SELECT pg_reload_conf();")
+		admin("INSERT INTO public.app VALUES (0);") // it has caught up
+		if q, err := o.WALQueue(ctx, "/"); err != nil || !q.Synchronous {
+			t.Errorf("WAL queue: %v %+v", err, q)
+		}
+		// longest starts an application in another database, and returns how
+		// long its slowest commit took.
+		longest := func() func() time.Duration {
+			stop, worst := make(chan struct{}), make(chan time.Duration)
+			go func() {
+				var w time.Duration
+				for {
+					select {
+					case <-stop:
+						worst <- w
+						return
+					default:
+					}
+					at := time.Now()
+					if _, err := o.psqlInput(ctx, "postgres", "INSERT INTO public.app VALUES (1);"); err != nil {
+						t.Error(err)
+					}
+					w = max(w, time.Since(at))
+					time.Sleep(50 * time.Millisecond)
+				}
+			}()
+			return func() time.Duration { close(stop); return <-worst }
+		}
+		done := longest()
+		r := ConvertRequest{Database: "conv", Schema: "public", Table: "big", TimeColumn: "at", Interval: "7 days"}
+		began := time.Now()
+		must(r, "start")
+		for phase := `"copy"`; strings.Contains(phase, `"copy"`); {
+			phase = must(r, "copy")
+			t.Log(time.Since(began).Round(time.Second), phase)
+		}
+		if out := must(r, "index"); out != "0" {
+			t.Errorf("indexes were left for later: %s", out)
+		}
+		for i := range 20 { // each waits for the replica
+			sql(fmt.Sprintf("UPDATE big SET dev = dev + 1 WHERE at > now() - interval '%d minutes' AND at < now() - interval '%d minutes';", i*15+15, i*15))
+		}
+		for {
+			out := must(r, "apply")
+			t.Log("applied", strings.Fields(out))
+			if strings.HasPrefix(out, "0") {
+				break
+			}
+		}
+		must(r, "swap")
+		w := done()
+		t.Logf("the longest commit of the application took %s, the conversion %s", w, time.Since(began))
+		if w > 12*time.Second {
+			t.Errorf("a commit in another database waited %s", w)
+		}
+		if n := sql("SELECT (SELECT count(*) FROM big) || ' ' || (SELECT count(*) FROM (SELECT * FROM big EXCEPT ALL SELECT * FROM big_old) x);"); n != "120000 0" {
+			t.Errorf("rows, differences: %s", n)
+		}
+
+		// Decompressing a chunk writes 90 MB, which take 36 s at once.
+		sql(`SET synchronous_commit = local; CREATE TABLE packed (at timestamptz NOT NULL, dev int, body text); SELECT create_hypertable('packed', 'at', chunk_time_interval => interval '100 years');
+INSERT INTO packed SELECT now() - i * interval '1 second', i % 100, repeat(md5(i::text), 20) FROM generate_series(1, 60000) i;
+ALTER TABLE packed OWNER TO conv_owner; ALTER TABLE packed SET (timescaledb.compress, timescaledb.compress_segmentby = 'dev'); SELECT compress_chunk(c) FROM show_chunks('packed') c;`)
+		admin("INSERT INTO public.app VALUES (0);")
+		if rate, err := o.SyncRate(ctx); err != nil || !rate.Synchronous || rate.BytesPerSecond < 1200000 || rate.BytesPerSecond > 3500000 {
+			t.Errorf("the link of 2.5 MB/s was measured as %+v, %v", rate, err)
+		}
+		admin("CHECKPOINT;")
+		began, done = time.Now(), longest()
+		unpack(t, "packed")
+		admin("CHECKPOINT;")
+		sql("VACUUM packed;")
+		w = done()
+		t.Logf("the longest commit of the application took %s, decompressing %s", w, time.Since(began))
+		if w > 12*time.Second {
+			t.Errorf("a commit in another database waited %s", w)
+		}
+	})
+
 	t.Run("guards", func(t *testing.T) {
 		// The owner's own code must not reach the superuser.
 		sql(`CREATE FUNCTION evil(int) RETURNS boolean LANGUAGE plpgsql AS $$ BEGIN BEGIN EXECUTE 'RESET ROLE'; EXCEPTION WHEN OTHERS THEN NULL; END;
@@ -232,7 +544,7 @@ CREATE TABLE bad (at timestamptz NOT NULL, v int CHECK (evil(v))); INSERT INTO b
 		sql("SET ROLE conv_owner; INSERT INTO bad VALUES (now(), 5);")
 		// The inserts above ran the function in this superuser session.
 		sql("ALTER ROLE conv_owner NOSUPERUSER;")
-		if _, err := o.psqlInput(ctx, "conv", "SET ROLE conv_owner; TRUNCATE bad;"); err == nil {
+		if _, err := o.psqlInput(ctx, "conv", inPublic+"SET ROLE conv_owner; TRUNCATE bad;"); err == nil {
 			t.Error("TRUNCATE went through during a conversion")
 		}
 		must(r, "copy")

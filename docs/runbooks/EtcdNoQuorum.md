@@ -24,7 +24,22 @@ No failover is possible. The primary stays up only in failsafe mode; otherwise i
 ## Fix
 
 1. Bring back enough members for a majority; start with hosts and network.
-2. If the data of a majority is lost for good, restore etcd from the controller's node and etcd section with help from the plan §11.12. Do not wipe the data directory of the last member.
+2. Only if the data of a majority is lost for good, make the surviving member a cluster of its own. It keeps what Patroni stored. Never wipe its data directory.
+   ```sh
+   # on the surviving member
+   cd /app/etcd && docker compose stop
+   cp -a data "data.before-$(date +%F)"
+   echo 'force-new-cluster: true' >> config/etcd.yml
+   docker compose up -d
+   # as soon as it answers with one member, take the line out again
+   docker exec etcd etcdctl --endpoints=https://127.0.0.1:2379 \
+     --cacert=/etc/etcd/certs/ca.crt --cert=/etc/etcd/certs/server.crt --key=/etc/etcd/certs/server.key \
+     member list -w table
+   sed -i '/^force-new-cluster/d' config/etcd.yml && docker compose restart
+   ```
+   Leave the line in for no longer than that: each start with it throws the other members out again.
+3. Patroni finds its leader lock again within a minute. Check the primary on the **Overview** page before anything else.
+4. The lost members no longer belong to this cluster. In the panel, **Nodes and components**, take them out of the etcd members, move their old `/app/etcd/data` aside, and add them back one at a time, each after the one before is healthy.
 
 ## Prevent
 

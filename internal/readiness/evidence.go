@@ -62,7 +62,11 @@ type Rollout struct {
 
 // Alerts are the alerts firing now. Broken counts the alert rules that did
 // not run, or failed: what they watch is not known.
-type Alerts struct{ Firing, Critical, Broken int }
+type Alerts struct {
+	Firing, Critical, Broken int
+	// Controller counts the critical alerts about the controller itself.
+	Controller int
+}
 
 // FSUsage is the use of one disk.
 type FSUsage = agent.FSUsage

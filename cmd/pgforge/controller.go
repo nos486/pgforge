@@ -19,11 +19,11 @@ import (
 	"github.com/nos486/pgforge/internal/version"
 )
 
-// Controller standby (plan §11.15): pgforge controller standby|promote|demote|status.
+// Controller standby (plan §11.15): pgforge controller standby|promote|demote|activate|status.
 
 func cmdController(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: pgforge controller standby|promote|demote|status ...")
+		return errors.New("usage: pgforge controller standby|promote|demote|activate|status ...")
 	}
 	sub, args := args[0], args[1:]
 	switch sub {
@@ -33,6 +33,8 @@ func cmdController(args []string) error {
 		return cmdControllerPromote(args)
 	case "demote":
 		return cmdControllerDemote(args)
+	case "activate":
+		return cmdControllerActivate(args)
 	case "status":
 		return cmdControllerStatus(args)
 	}
@@ -154,6 +156,7 @@ func cmdControllerPromote(args []string) error {
 	moved := fs.Bool("confirm-address-moved", false, "the controller name/address (panel, registry name, NTP) moves to this host")
 	loss := fs.Bool("confirm-loss", false, "changes after the newest archive may be lost when the old controller cannot be demoted")
 	skipDemote := fs.Bool("skip-demote", false, "do not try to demote the old controller (it is gone)")
+	interrupt := fs.Bool("interrupt", false, "take over although the old controller is in the middle of an operation, which is cut off")
 	dry := fs.Bool("dry-run", false, "check and show what would happen")
 	fs.Parse(args)
 	defer keepOwner(*data)()
@@ -187,7 +190,7 @@ func cmdControllerPromote(args []string) error {
 	defer stop()
 	res, err := sb.Promote(ctx, ctlha.PromoteOptions{
 		Checklist: ctlha.Checklist{OldStopped: *oldStopped, AddressMoved: *moved, LossAccepted: *loss},
-		Reason:    *reason, Actor: *actorName, ConfigDir: *cfg, SkipDemote: *skipDemote, DryRun: *dry})
+		Reason:    *reason, Actor: *actorName, ConfigDir: *cfg, SkipDemote: *skipDemote, Interrupt: *interrupt, DryRun: *dry})
 	if err != nil {
 		return err
 	}
@@ -200,6 +203,9 @@ func cmdControllerPromote(args []string) error {
 	if res.FinalSyncError != "" {
 		fmt.Printf("final archive failed: %s\n", res.FinalSyncError)
 	}
+	if len(res.Unusable) > 0 {
+		fmt.Printf("these newer archives do not restore, so an older one is used: %s\n", strings.Join(res.Unusable, ", "))
+	}
 	fmt.Printf("archive: %s (created %s)\nlost changes: %s\n", res.Archive, res.ArchiveCreated, res.LossWindow)
 	if res.DryRun {
 		fmt.Printf("dry run: would become active with epoch %d\n", res.Epoch)
@@ -207,6 +213,9 @@ func cmdControllerPromote(args []string) error {
 	}
 	if res.MovedAside != "" {
 		fmt.Printf("files of the standby that were in the way: %s\n", res.MovedAside)
+	}
+	for _, w := range res.Restore.Warnings {
+		fmt.Printf("WARNING: %s\n", w)
 	}
 	fmt.Printf("\nThis controller is now ACTIVE with epoch %d.\n", res.Epoch)
 	fmt.Println("A running pgforge serve on this host restarts itself as active within a minute; otherwise start it.")
@@ -239,6 +248,31 @@ func cmdControllerDemote(args []string) error {
 	}
 	fmt.Printf("controller fenced (superseded by epoch %d): it serves reads only and changes nothing.\n", r.FencedBy)
 	fmt.Println("Make it the standby of the active controller with: pgforge controller standby init -force ...")
+	return nil
+}
+
+// cmdControllerActivate is the way back for a fenced controller when the one
+// that superseded it is gone.
+func cmdControllerActivate(args []string) error {
+	fs := flag.NewFlagSet("controller activate", flag.ExitOnError)
+	data := fs.String("data", "/app/pgforge/data", "state directory of this fenced controller")
+	reason := fs.String("reason", "", "why (recorded in the audit log)")
+	stopped := fs.Bool("confirm-other-stopped", false, "no other controller of these clusters runs, or it may turn read-only")
+	who := fs.String("actor", "cli", "your name for the audit log")
+	fs.Parse(args)
+	defer keepOwner(*data)()
+	if strings.TrimSpace(*reason) == "" {
+		return errors.New("-reason is required")
+	}
+	if !*stopped {
+		return errors.New("two active controllers would work against each other: stop the other one, then add -confirm-other-stopped")
+	}
+	r, err := ctlha.Activate(*data, *who, *reason)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("This controller is active again with epoch %d. Restart it: cd /app/pgforge && docker compose restart pgforge\n", r.Epoch)
+	fmt.Println("Every agent follows it from its first call and refuses any controller with a lower epoch.")
 	return nil
 }
 
