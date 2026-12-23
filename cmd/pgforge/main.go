@@ -37,6 +37,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -370,6 +371,7 @@ func cmdServe(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	var running atomic.Pointer[controller.Server]
 	build := func(st *store.Store) (http.Handler, error) {
 		srv := &controller.Server{Store: st, Compat: cf, Catalogs: cats, Token: token, Version: version.Version, Log: log, CA: root,
 			Connect: (&orchestrator.Connector{CA: root}).Connect,
@@ -378,6 +380,7 @@ func cmdServe(args []string) error {
 			},
 			ServedCert: servedCert, OperatorCheck: true}
 		srv.Restart = stop // docker starts it again
+		running.Store(srv)
 		render.SameController = srv.SameController
 		if *gitopsRepo != "" {
 			srv.GitOps = &controller.GitOpsConfig{Repo: *gitopsRepo, Ref: *gitopsRef, Interval: *gitopsEvery, Store: *gitopsStore}
@@ -427,10 +430,16 @@ func cmdServe(args []string) error {
 				return nil, err
 			}
 		}
+		if err := srv.CloseInterruptedJobs(ctx, role.Hold != ""); err != nil {
+			log.Error("could not close the jobs of the previous run", "err", err)
+		}
 		// Jobs that change anything stop when this controller is fenced (a
 		// standby was promoted); the API then refuses every change.
 		wctx, fence := context.WithCancel(ctx)
-		srv.HA.OnFence = fence
+		srv.HA.OnFence = func() {
+			fence()
+			go srv.EndJobs(errors.New("another controller has taken over"), 0)
+		}
 		agent.SetControllerEpoch(role.Epoch, srv.AgentFenced)
 		if !srv.HA.Writable() {
 			fence()
@@ -484,6 +493,9 @@ func cmdServe(args []string) error {
 	log.Info("pgforge controller listening", "addr", *listen, "version", version.Version, "catalogs", len(cats))
 	if err := hs.ListenAndServeTLS(cert, key); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
+	}
+	if srv := running.Load(); srv != nil { // docker gives the process 10 seconds
+		srv.EndJobs(errors.New("the controller is stopping"), 6*time.Second)
 	}
 	return nil
 }

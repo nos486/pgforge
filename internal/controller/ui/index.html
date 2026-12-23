@@ -1428,10 +1428,15 @@
     </section>
 
     <section id="jobBox" data-page="c:history">
-      <h2>Job</h2>
-      <p class="help">The progress of the operation you started last, step by step and per server.</p>
-      <p id="jobHead" class="muted">No job started from this page yet.</p>
-      <table id="events"><thead><tr><th>Time</th><th>Stage</th><th>Node</th><th>Status</th><th>Detail</th></tr></thead><tbody></tbody></table>
+      <h2>Operations</h2>
+      <p class="help">What was done on this cluster and how it ended. Pick an operation to see its steps.</p>
+      <table id="jobs"><thead><tr><th>Started</th><th>Operation</th><th>By</th><th>Reason</th><th>Result</th><th></th></tr></thead><tbody></tbody></table>
+      <div id="jobSteps" hidden>
+        <h3>Steps</h3>
+        <p id="jobHead" class="muted"></p>
+        <div class="row"><button id="jobStop" data-need="config.apply" hidden>Stop at the next step</button></div>
+        <table id="events"><thead><tr><th>Time</th><th>Stage</th><th>Node</th><th>Status</th><th>Detail</th></tr></thead><tbody></tbody></table>
+      </div>
     </section>
 
     <section data-page="c:history">

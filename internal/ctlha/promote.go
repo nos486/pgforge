@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -58,6 +59,8 @@ type PromoteOptions struct {
 	// SkipDemote does not try to demote the old controller and take a
 	// final archive (it is known to be gone).
 	SkipDemote bool
+	// Interrupt takes over while the old controller runs an operation.
+	Interrupt bool
 	// DryRun checks everything and stops before changing files.
 	DryRun bool
 }
@@ -77,13 +80,29 @@ type PromoteResult struct {
 	DryRun         bool                     `json:"dry_run,omitempty"`
 }
 
+// ErrWorking means that the old controller runs an operation, which a takeover
+// would cut off.
+var ErrWorking = errors.New("the old controller is in the middle of an operation")
+
 // Demote asks the active controller to fence itself in favour of epoch.
-func (s *Standby) Demote(ctx context.Context, epoch int64, reason string) error {
-	resp, err := s.post(ctx, "/api/v1/controller/demote", DemoteRequest{Standby: s.Role.Name, Epoch: epoch, Reason: reason})
+func (s *Standby) Demote(ctx context.Context, epoch int64, reason string, interrupt bool) error {
+	resp, err := s.post(ctx, "/api/v1/controller/demote", DemoteRequest{Standby: s.Role.Name, Epoch: epoch, Reason: reason, Interrupt: interrupt})
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == 409 {
+		var e struct {
+			Error   string   `json:"error"`
+			Running []string `json:"running"`
+		}
+		if b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16)); json.Unmarshal(b, &e) == nil {
+			if len(e.Running) > 0 {
+				return fmt.Errorf("%w: %s", ErrWorking, strings.Join(e.Running, "; "))
+			}
+			return errors.New(e.Error)
+		}
+	}
 	if resp.StatusCode != 200 {
 		return httpError(resp)
 	}
@@ -151,8 +170,11 @@ func (s *Standby) Promote(ctx context.Context, o PromoteOptions) (*PromoteResult
 
 	if !o.SkipDemote && !o.DryRun {
 		dctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		err := s.Demote(dctx, res.Epoch, o.Reason)
+		err := s.Demote(dctx, res.Epoch, o.Reason, o.Interrupt)
 		cancel()
+		if errors.Is(err, ErrWorking) {
+			return nil, fmt.Errorf("nothing was changed: %w. Wait until it is done or stop it there, or take over anyway with -interrupt", err)
+		}
 		if err != nil {
 			res.DemoteError = err.Error()
 		} else {

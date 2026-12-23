@@ -142,6 +142,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/clusters/{name}/plan", s.plan)
 	api.HandleFunc("POST /api/v1/clusters/{name}/apply", s.apply)
 	api.HandleFunc("GET /api/v1/jobs/{id}", s.getJob)
+	api.HandleFunc("GET /api/v1/clusters/{name}/jobs", s.listJobs)
+	api.HandleFunc("POST /api/v1/clusters/{name}/jobs/{job}/stop", s.stopJob)
 	api.HandleFunc("POST /api/v1/clusters/{name}/config/plan", s.configPlan)
 	api.HandleFunc("POST /api/v1/clusters/{name}/config/apply", s.configApply)
 	api.HandleFunc("POST /api/v1/clusters/{name}/restart", s.rollingRestart)

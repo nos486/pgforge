@@ -102,7 +102,7 @@ const READS = [
   ["compForms", "loadComponents", "form"], ["nodesTable", "loadNodes", "live"], ["rotation", "loadRotation", "live"], ["clusterAccess", "loadClusterAccess"],
   ["backupRuns", "loadBackups", "live"], ["logical", "loadLogical"], ["repo2Page", "loadRepo2"], ["pitr", "loadPITR"],
   ["migration", "loadMigration"], ["replBox", "loadReplication", "form"], ["netBox", "loadNetworks", "form"], ["drills", "loadDrills"], ["drBox", "loadDR"],
-  ["updates", "loadUpdates"], ["upgradeBox", "loadUpgrade"], ["history", "loadHistory", "live"],
+  ["updates", "loadUpdates"], ["upgradeBox", "loadUpgrade"], ["jobs", "loadJobs", "live"], ["history", "loadHistory", "live"],
 ];
 // The same for the pages that belong to no cluster; they are read again when
 // they are opened later.
@@ -221,15 +221,6 @@ new MutationObserver(() => {
   const m = $("statusMsg");
   if (m.textContent && !$("reasonDlg").open && m.offsetParent === null && /\b(err|ok|warn)\b/.test(m.className)) toast(m.textContent, m.className);
 }).observe($("statusMsg"), { childList: true, characterData: true, subtree: true });
-
-new MutationObserver(() => {
-  const h = $("jobHead"), pill = $("jobPill");
-  pill.hidden = !h.textContent || h.textContent.startsWith("No job");
-  pill.textContent = h.textContent;
-  pill.title = h.textContent;
-  pill.className = "badge update " + (h.className === "muted" ? "" : h.className);
-  if (cluster) pill.href = pageHref("c:history");
-}).observe($("jobHead"), { childList: true, characterData: true, subtree: true, attributes: true });
 
 new MutationObserver(() => {
   const n = $("apprFilter").value === "pending" ? [...$("approvals").querySelectorAll("tbody tr")].filter((tr) => tr.children.length > 1).length : 0;
