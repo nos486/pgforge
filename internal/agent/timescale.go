@@ -86,7 +86,7 @@ const tsQuery = `SELECT json_build_object(
  'hypertables', (SELECT coalesce(json_agg(json_build_object(
     'schema', h.hypertable_schema, 'name', h.hypertable_name, 'chunks', h.num_chunks,
     'compression_enabled', h.compression_enabled,
-    'total_bytes', {ts}.hypertable_size(format('%I.%I', h.hypertable_schema, h.hypertable_name)::regclass),
+    'total_bytes', {ts}.hypertable_approximate_size(format('%I.%I', h.hypertable_schema, h.hypertable_name)::regclass),
     'chunk_interval', (SELECT coalesce(d.time_interval::text, d.integer_interval::text) FROM timescaledb_information.dimensions d
        WHERE d.hypertable_schema = h.hypertable_schema AND d.hypertable_name = h.hypertable_name AND d.dimension_number = 1),
     'compressed_chunks', coalesce(s.number_compressed_chunks, 0),

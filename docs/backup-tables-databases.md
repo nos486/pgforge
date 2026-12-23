@@ -119,6 +119,11 @@ large tables at a quiet hour, or restore into another cluster.
   the chosen tables waits. When the link breaks for long the run fails and starts again from the
   beginning; parts that are stored already are not stored twice. Large tables are better covered by the
   whole-server backup, with single tables here for quick restores.
+- A part whose rows did not change is stored once and shared by the backups. When a restore test finds
+  such a part damaged on the disk, the test fails and the part is put aside (`.damaged`), so the next
+  backup stores it again. Backups that shared it are whole again then.
+- When the agent restarts during a run, the run fails, and its programs and files are removed within
+  a minute.
 - With a schedule the key `logical_cipher` is in a file (mode 0600) on the storing server, because
   the agent works without the controller. The encryption protects copies of the backup files, not
   against someone who has root on that server. A database backup is in clear text in the

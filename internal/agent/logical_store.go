@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 
 	"github.com/klauspost/compress/zstd"
 )
@@ -26,11 +27,14 @@ import (
 //	store/<id>/schema.dump        definitions of the whole database (table level)
 //	store/<id>/dump/              pg_dump directory format (database level)
 //	pieces/<ab>/<sha256>[.enc]    table data, named by the hash of its rows
+//	pieces/<ab>/<name>.damaged    a piece that a restore test could not read
 //	work/                         scratch space of the running operation
 //
 // Pieces are shared: a chunk that did not change since the last backup gives
 // the same hash and takes no more disk.
 const logicalDir = "/app/pgforge-backups"
+
+const damagedSuffix = ".damaged"
 
 // root is where this instance keeps its backups.
 func (l *Logical) root() string {
@@ -362,7 +366,7 @@ func (l *Logical) sweep() error {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
-		if err != nil || d.IsDir() || used[d.Name()] {
+		if err != nil || d.IsDir() || used[strings.TrimSuffix(d.Name(), damagedSuffix)] {
 			return err
 		}
 		return os.Remove(path)

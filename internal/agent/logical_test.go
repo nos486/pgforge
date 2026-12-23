@@ -2,11 +2,14 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -138,6 +141,74 @@ func TestLogicalRetention(t *testing.T) {
 	}
 }
 
+// A piece that a test cannot read is put aside: every later backup with the
+// same rows would refer to it.
+func TestLogicalDamagedPiece(t *testing.T) {
+	for _, pass := range []string{"", "secret"} {
+		for name, harm := range map[string]func([]byte) []byte{
+			"cut":     func(b []byte) []byte { return b[:len(b)/2] },
+			"empty":   func(b []byte) []byte { return nil },
+			"changed": func(b []byte) []byte { b[len(b)-20] ^= 0x40; return b },
+		} {
+			l := &Logical{B: &Backup{X: OSExec{}, Root: t.TempDir()}}
+			o := &op{l: l, run: &LogicalRun{}, conn: LogicalConn{Cipher: pass}}
+			rows := strings.Repeat("some rows of a table\n", 5000)
+			store := func() StoredPiece {
+				dw := pgcopy.NewDigestWriter()
+				size, err := writeStored(filepath.Join(l.B.Root, "tmp"), pass, true, func(w io.Writer) error {
+					_, err := io.WriteString(io.MultiWriter(dw, w), rows)
+					return err
+				}, func() string { return l.piecePath(dw.SHA256(), pass != "") })
+				if err != nil {
+					t.Fatal(err)
+				}
+				return StoredPiece{SHA256: dw.SHA256(), Size: size, Digest: dw.Digest()}
+			}
+			sp := store()
+			m := &LogicalManifest{ID: "20260101-000000-aaaaaa", Level: LevelTable, Encrypted: pass != "", Tables: []*TableBackup{{Table: &pgcopy.Table{}, Stored: []StoredPiece{sp}}}}
+			if err := os.MkdirAll(l.dir(m.ID), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := l.writeManifest(m); err != nil {
+				t.Fatal(err)
+			}
+			read := func() error { return o.readPieces(t.Context(), m, nil, 1) }
+			if err := read(); err != nil {
+				t.Fatal(err)
+			}
+			p := l.piecePath(sp.SHA256, pass != "")
+			raw, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, harm(raw), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err = l.setAside(m, read()); err == nil || !strings.Contains(err.Error(), "damaged") || !strings.Contains(err.Error(), "stores it again") {
+				t.Fatalf("%s (%q): %v", name, pass, err)
+			}
+			if err := l.sweep(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(p + damagedSuffix); err != nil {
+				t.Fatalf("%s: removed while a backup refers to it: %v", name, err)
+			}
+			if err = l.setAside(m, read()); err == nil || !strings.Contains(err.Error(), "damaged") {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if store(); read() != nil { // the next backup
+				t.Fatalf("%s: not whole again", name)
+			}
+			// A read that was stopped says nothing about the piece.
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			if err := l.setAside(m, o.readPieces(ctx, m, nil, 1)); err == nil || strings.Contains(err.Error(), "damaged") {
+				t.Fatalf("%s: %v", name, err)
+			}
+		}
+	}
+}
+
 func TestLogicalRequests(t *testing.T) {
 	good := LogicalConn{Hosts: []string{"10.0.0.1"}, Port: 5432, Password: "p", Image: "reg/pg:18"}
 	for _, r := range []LogicalBackupRequest{
@@ -248,10 +319,40 @@ func TestLogicalSchedules(t *testing.T) {
 	if l.WriteMetrics(&m, at); m.Len() != 0 {
 		t.Fatal("metrics of a removed schedule")
 	}
-	// After a restart, an operation that was running has failed.
+	// After a restart, an operation that was running has failed, and its
+	// programs and files are gone once Docker answers.
 	l.run.Status = PITRRunning
 	l.save()
-	again := &Logical{B: l.B}
+	work := l.B.path(l.work())
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	l.Tick(at.Add(time.Minute))
+	if _, err := os.Stat(work); err != nil {
+		t.Fatal("the files of a running operation are removed")
+	}
+	up := false
+	var calls []string
+	again := &Logical{B: l.B, Docker: func(ctx context.Context, args ...string) *exec.Cmd {
+		calls = append(calls, strings.Join(args, " "))
+		if !up {
+			return exec.CommandContext(ctx, "false")
+		}
+		return exec.CommandContext(ctx, "true")
+	}}
+	again.Tick(at.Add(time.Minute))
+	if _, err := os.Stat(work); err != nil {
+		t.Fatal("cleaned without Docker")
+	}
+	up = true
+	again.Tick(at.Add(time.Minute))
+	if _, err := os.Stat(work); err == nil || !slices.Contains(calls, "rm -f "+logicalContainer) {
+		t.Fatalf("left behind: %v, calls %q", err, calls)
+	}
+	n := len(calls)
+	if again.Tick(at.Add(time.Minute)); len(calls) != n {
+		t.Fatal("cleans again")
+	}
 	if r := again.Status(at).Run; r.Status != PITRFailed || !strings.Contains(r.Error, "restarted") {
 		t.Fatalf("%+v", r)
 	}

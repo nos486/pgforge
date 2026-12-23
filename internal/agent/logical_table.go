@@ -377,17 +377,20 @@ func (o *op) loadTables(ctx context.Context, m *LogicalManifest, dst pgcopy.DB, 
 		t, piece := tables[jobs[n].table], tables[jobs[n].table].Pieces[jobs[n].piece]
 		into := ddl[jobs[n].table].into
 		sp := t.Stored[jobs[n].piece]
-		r, err := openStored(o.l.piecePath(sp.SHA256, m.Encrypted), o.cipher(m), true)
+		f, err := o.openPiece(m, sp)
 		if err != nil {
 			return fmt.Errorf("%s: %w", piece, err)
 		}
-		defer r.Close()
+		defer f.Close()
 		dw := pgcopy.NewDigestWriter()
-		if err := dst.CopyIn(ctx, pgcopy.Load{Into: into, Columns: t.CopyColumns()}, io.TeeReader(r, dw)); err != nil {
+		r := &errReader{r: f}
+		if err := dst.CopyIn(ctx, pgcopy.Load{Into: into, Columns: t.CopyColumns()}, io.TeeReader(r, dw)); r.err != nil && ctx.Err() == nil {
+			return &damagedPiece{sha: sp.SHA256, of: piece.String(), why: r.err}
+		} else if err != nil {
 			return err
 		}
 		if dw.SHA256() != sp.SHA256 {
-			return fmt.Errorf("the stored data of %s is damaged", piece)
+			return &damagedPiece{sha: sp.SHA256, of: piece.String()}
 		}
 		if piece.Compressed && piece.Kind == pgcopy.PieceRange {
 			if _, err := dst.Query(ctx, piece.CompressRangeSQL(ts, into)+";"); err != nil {
@@ -477,6 +480,24 @@ func (o *op) loadTables(ctx context.Context, m *LogicalManifest, dst pgcopy.DB, 
 // testTables restores into a throwaway PostgreSQL: every definition, and all
 // data up to limit bytes (random pieces, at least one per table, beyond it).
 func (o *op) testTables(ctx context.Context, m *LogicalManifest, t *LogicalTest, limit int64, workers int) error {
+	return o.l.setAside(m, o.loadTest(ctx, m, t, limit, workers))
+}
+
+// setAside renames the piece that a test found damaged. A backup writes only
+// pieces that the store does not have, so every later one would refer to it.
+func (l *Logical) setAside(m *LogicalManifest, err error) error {
+	var d *damagedPiece
+	if !errors.As(err, &d) {
+		return err
+	}
+	p := l.piecePath(d.sha, m.Encrypted)
+	if rerr := os.Rename(p, p+damagedSuffix); rerr != nil {
+		return fmt.Errorf("%w (it cannot be put aside: %v)", err, rerr)
+	}
+	return fmt.Errorf("%w. It is put aside, so the next backup stores it again", err)
+}
+
+func (o *op) loadTest(ctx context.Context, m *LogicalManifest, t *LogicalTest, limit int64, workers int) error {
 	o.step("start a separate PostgreSQL for the restore test", 0)
 	if err := o.startScratch(ctx, m.Info, "definitions"); err != nil {
 		return err
@@ -506,6 +527,54 @@ func (o *op) testTables(ctx context.Context, m *LogicalManifest, t *LogicalTest,
 		return nil
 	}
 	return o.readPieces(ctx, m, only, workers)
+}
+
+// damagedPiece is a stored piece that cannot be read back as it was written.
+type damagedPiece struct {
+	sha, of string
+	why     error
+}
+
+func (d *damagedPiece) Error() string {
+	s := "the stored data of " + d.of + " is damaged"
+	if d.why != nil {
+		s += ": " + d.why.Error()
+	}
+	return s
+}
+
+func (d *damagedPiece) Unwrap() error { return d.why }
+
+// errReader remembers why its reader failed.
+type errReader struct {
+	r   io.Reader
+	err error
+}
+
+func (e *errReader) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	if err != nil && err != io.EOF {
+		e.err = err
+	}
+	return n, err
+}
+
+// openPiece opens a stored piece, whose file exists or is known to be damaged.
+func (o *op) openPiece(m *LogicalManifest, sp StoredPiece) (io.ReadCloser, error) {
+	p := o.l.piecePath(sp.SHA256, m.Encrypted)
+	r, err := openStored(p, o.cipher(m), true)
+	var file *os.PathError
+	switch {
+	case err == nil:
+		return r, nil
+	case !errors.As(err, &file): // it opens, but does not begin like a stored piece
+		return nil, &damagedPiece{sha: sp.SHA256, of: "piece " + sp.SHA256, why: err}
+	case errors.Is(err, os.ErrNotExist):
+		if _, serr := os.Stat(p + damagedSuffix); serr == nil {
+			return nil, errors.New("the stored data is damaged; the next backup stores it again if the table still has these rows")
+		}
+	}
+	return nil, err
 }
 
 func (o *op) stopScratch() {
@@ -557,17 +626,19 @@ func (o *op) readPieces(ctx context.Context, m *LogicalManifest, except map[load
 	}
 	o.step("read the rest of the backup", total)
 	return parallel(ctx, workers, len(todo), func(ctx context.Context, i int) error {
-		r, err := openStored(o.l.piecePath(todo[i].SHA256, m.Encrypted), o.cipher(m), true)
+		r, err := o.openPiece(m, todo[i])
 		if err != nil {
 			return err
 		}
 		defer r.Close()
 		dw := pgcopy.NewDigestWriter()
-		if _, err := io.Copy(dw, ctxReader{ctx, r}); err != nil {
-			return fmt.Errorf("piece %s: %w", todo[i].SHA256, err)
+		if _, err := io.Copy(dw, ctxReader{ctx, r}); err != nil && ctx.Err() != nil {
+			return err
+		} else if err != nil {
+			return &damagedPiece{sha: todo[i].SHA256, of: "piece " + todo[i].SHA256, why: err}
 		}
 		if dw.SHA256() != todo[i].SHA256 || !dw.Digest().Same(todo[i].Digest) {
-			return fmt.Errorf("piece %s is damaged", todo[i].SHA256)
+			return &damagedPiece{sha: todo[i].SHA256, of: "piece " + todo[i].SHA256}
 		}
 		o.progress(todo[i].Size)
 		return nil

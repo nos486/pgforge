@@ -71,13 +71,15 @@ type StorageHypertable struct {
 const tsCompressProcs = `('policy_compression', 'policy_columnstore')`
 
 // tsChunks lists the chunks of the hypertable r (a regclass expression)
-// named by s and n, with sizes. total_bytes includes the compressed data. {ts}
-// is the schema of the extension (superuser.go).
+// named by s and n, with sizes. total_bytes includes the compressed data, with
+// the size it had when it was compressed: chunks_detailed_size would measure
+// that too, but takes seconds for thousands of chunks. {ts} is the schema of the
+// extension (superuser.go).
 func tsChunks(r, s, n string) string {
-	return `(SELECT c.chunk_schema, c.chunk_name, c.range_start, c.range_end, c.is_compressed, z.total_bytes,
+	return `(SELECT c.chunk_schema, c.chunk_name, c.range_start, c.range_end, c.is_compressed,
+      coalesce(pg_total_relation_size(to_regclass(format('%I.%I', c.chunk_schema, c.chunk_name))), 0) + coalesce(k.after_compression_total_bytes, 0) AS total_bytes,
       coalesce(k.before_compression_total_bytes, 0) AS before_bytes, coalesce(k.after_compression_total_bytes, 0) AS after_bytes
     FROM timescaledb_information.chunks c
-    JOIN {ts}.chunks_detailed_size(` + r + `) z ON z.chunk_schema = c.chunk_schema AND z.chunk_name = c.chunk_name
     LEFT JOIN {ts}.chunk_compression_stats(` + r + `) k ON k.chunk_schema = c.chunk_schema AND k.chunk_name = c.chunk_name AND k.compression_status = 'Compressed'
     WHERE c.hypertable_schema = ` + s + ` AND c.hypertable_name = ` + n + `)`
 }
