@@ -81,7 +81,7 @@ func siteRole(c *spec.Cluster) string {
 func (s *Server) sameMajor(ctx context.Context, c *spec.Cluster) error {
 	newest, _, stored, err := s.storedCluster(ctx, c.Name)
 	if err == nil && newest.PGMajor != c.PGMajor {
-		err = fmt.Errorf("this version has PostgreSQL %d, but the cluster was upgraded to %d with version %d", c.PGMajor, newest.PGMajor, stored)
+		err = fmt.Errorf("this version has PostgreSQL %d, and the newest one, version %d, has PostgreSQL %d. Only a major upgrade or its rollback changes that", c.PGMajor, stored, newest.PGMajor)
 	}
 	return err
 }

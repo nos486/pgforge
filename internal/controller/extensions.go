@@ -789,6 +789,11 @@ func (x *extRun) store(ctx context.Context, next *spec.Cluster, why string) erro
 // image brings another PostgreSQL image to the servers, stores the version
 // that names it and rolls it out.
 func (x *extRun) image(ctx context.Context, ref, why string) error {
+	if kept, err := x.s.keptServer(ctx, x.c.Name); err != nil {
+		return err
+	} else if kept != "" {
+		return errKept(kept, "the PostgreSQL image cannot change now")
+	}
 	next := cloneSpec(x.c)
 	next.Images.Postgres = ref
 	u := x.s.minorUpdate(x.c, next, x.conn, x.secrets, orchestrator.UpdateOptions{})

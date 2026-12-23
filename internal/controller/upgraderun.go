@@ -109,8 +109,10 @@ type upgradeRunner struct {
 }
 
 func (s *Server) upgradeSteps(uc *upgradeCtx, st *UpgradeState, emit func(orchestrator.Event)) *upgradeRunner {
+	ex := s.executor(uc.c, uc.c, pgconfig.Plan{}, uc.conn, uc.secrets, emit)
+	ex.Kept = "" // the upgrade itself decides about it
 	return &upgradeRunner{s: s, uc: uc, st: st, emit: emit, poll: s.pitrPoll(), dbs: uc.c.With(spec.RoleDB),
-		ex: s.executor(uc.c, uc.c, pgconfig.Plan{}, uc.conn, uc.secrets, emit), bridge: uc.c.Images.Registry + "/" + st.Bridge}
+		ex: ex, bridge: uc.c.Images.Registry + "/" + st.Bridge}
 }
 
 func (x *upgradeRunner) ev(stage, node string, st orchestrator.Status, f string, a ...any) {
@@ -966,6 +968,7 @@ func (x *upgradeRunner) replicas(ctx context.Context) error {
 		return err
 	}
 	if st.Phase == upgradeBack {
+		x.ev("next", "", orchestrator.OK, "users, passwords and tables are as they were before the upgrade. Press Sync on the Databases page when users changed since then")
 		return x.enter(ctx, upgradeWentBack, "")
 	}
 	if kept != "" {
@@ -1241,6 +1244,16 @@ func (x *upgradeRunner) backStart(ctx context.Context) error {
 		return err
 	}
 	x.ev("start", x.st.KeptReplica, orchestrator.OK, "primary on PostgreSQL %d", x.st.From)
+	// Passwords that changed since the upgrade are in the files, not in this data.
+	if _, ok := x.node(x.st.KeptReplica).(orchestrator.RotateNode); !ok {
+		x.ev("passwords", x.st.KeptReplica, orchestrator.Skipped, "the agent cannot set service passwords (upgrade it)")
+	} else if err := x.patiently(ctx, func() error {
+		return x.s.setServicePasswords(ctx, x.uc.c.Name, x.node(x.st.KeptReplica), x.uc.secrets, "ended by the rollback of the major upgrade")
+	}); err != nil {
+		return x.fail("passwords", x.st.KeptReplica, err)
+	} else {
+		x.ev("passwords", x.st.KeptReplica, orchestrator.OK, "the service roles have the passwords in use")
+	}
 	x.appliedBack(ctx)
 	x.st.PrimaryAt, x.st.Joined, x.st.Copying = x.s.now().UTC(), nil, nil
 	return x.enter(ctx, upgradeBack, stepRepo)

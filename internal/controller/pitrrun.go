@@ -211,6 +211,12 @@ func (s *Server) inPlaceJob(pc *pitrCtx, run *inPlaceRun) jobFunc {
 		x := &inPlaceJob{s: s, pc: pc, run: run, emit: emit, poll: s.pitrPoll(),
 			ex: s.executor(pc.c, pc.c, pgconfig.Plan{}, pc.conn, pc.secrets, emit), agents: map[string]pitrAgent{}}
 		for _, sv := range pc.c.With(spec.RoleDB) {
+			if sv.Name == x.ex.Kept { // it stays the way back of the major upgrade
+				if sv.Name == run.Node {
+					return "", errKept(sv.Name, "it cannot be restored now")
+				}
+				continue
+			}
 			ag, ok := pc.conn.Nodes[sv.Name].(pitrAgent)
 			if !ok {
 				return "", fmt.Errorf("the agent on %s does not support point-in-time restore; upgrade it", sv.Name)

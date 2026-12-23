@@ -199,6 +199,10 @@ func (s *Server) membership(w http.ResponseWriter, r *http.Request, kind string,
 		x = &serverChange{state: serverState{In: row.Version}, now: before, versions: []*spec.Cluster{before}}
 	}
 	x.change = x.change.With(ch).Of(x.now)
+	if err := s.refuseKept(r.Context(), name, x); err != nil {
+		writeErr(w, http.StatusConflict, err)
+		return
+	}
 	plan := MembershipPlan{Change: x.change, Steps: x.change.Steps(x.now, after), Report: s.report(r.Context(), after)}
 	if plan.Report.Blocked {
 		writeJSON(w, http.StatusUnprocessableEntity, plan)

@@ -176,6 +176,8 @@ type Rollout struct {
 	Only []string
 	// Unattended: nobody watches, so the primary does not move for it.
 	Unattended bool
+	// Kept is the replica that is stopped on the previous major (kept.go).
+	Kept string
 	// OnEvent, when set, receives every event as it happens.
 	OnEvent func(Event)
 	// Previous is the version before this one, if any: it decides whether a
@@ -241,11 +243,17 @@ func (r *Rollout) run(ctx context.Context) (string, error) {
 			return "", fmt.Errorf("no agent connection for server %s", s.Name)
 		}
 	}
-	files, err := render.Cluster(c)
+	files, err := r.render(c)
 	if err != nil {
 		return "", err
 	}
 	running := r.currentPrimary(ctx)
+	if r.Kept != "" {
+		if running == "" {
+			return "", errors.New("nothing was changed: no primary answers, and " + r.Kept + " waits on the previous major as the way back of the upgrade. Bring the primary back, or roll the upgrade back")
+		}
+		r.emit("kept", r.Kept, Skipped, keptDetail)
+	}
 	if err := r.reach(ctx, running); err != nil {
 		return "", err
 	}
@@ -691,6 +699,9 @@ func (r *Rollout) postgres(ctx context.Context, changed map[string]map[string]bo
 		order = append(order, p)
 	}
 	for _, s := range r.here(order) {
+		if s.Name == r.Kept {
+			continue
+		}
 		if err := stopped(ctx); err != nil {
 			return primary, err
 		}
@@ -791,7 +802,7 @@ func (r *Rollout) handOver(ctx context.Context, s spec.Server, changed map[strin
 	if !r.newContainer(ctx, s, changed) {
 		return s.Name, nil
 	}
-	others := slices.ContainsFunc(r.Cluster.With(spec.RoleDB), func(o spec.Server) bool { return o.Name != s.Name && o.Promotable() })
+	others := slices.ContainsFunc(r.Cluster.With(spec.RoleDB), func(o spec.Server) bool { return o.Name != s.Name && o.Name != r.Kept && o.Promotable() })
 	if !others || r.Patroni == nil {
 		r.emit("postgres", s.Name, Started, "a new container for the primary, with no other server that may take over: short outage")
 		return s.Name, nil

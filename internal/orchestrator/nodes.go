@@ -434,7 +434,7 @@ func (m *Membership) down(ctx context.Context, name, project string, removeData 
 
 // write sends the files of c to servers and records what changed.
 func (m *Membership) write(ctx context.Context, stage string, c *spec.Cluster, servers []spec.Server) error {
-	files, err := render.Cluster(c)
+	files, err := m.render(c)
 	if err != nil {
 		return err
 	}
