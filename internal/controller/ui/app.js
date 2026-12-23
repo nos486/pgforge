@@ -109,6 +109,7 @@ async function selectCluster(name, keepTyped) {
   $("clusterVer").textContent = "version " + cluster.version + ", updated " + new Date(cluster.updated_at).toLocaleString();
   $("paramHint").textContent = hint;
   forgetReads(keepTyped && same);
+  findRunningJob(cluster.name);
   await loadPage();
 }
 
@@ -163,8 +164,10 @@ async function loadStatus(again) {
       const act = el("td");
       act.appendChild(actionButton("Restart", () => run("POST", base("/members/" + encodeURIComponent(m.name) + "/restart"),
         m.role === "leader" ? "Restart the PRIMARY " + m.name + " in place? Clients see a short outage." : "Restart " + m.name + "?")));
+      // A server marked as never leading (weak network, DR copy) is not offered as the new primary.
+      const never = (((cluster.spec_json || {}).servers || []).find((x) => x.name === m.name) || {}).nofailover;
       if (m.role !== "leader") {
-        act.appendChild(actionButton("Switch over here", () => run("POST", base("/switchover?candidate=" + encodeURIComponent(m.name)), "Make " + m.name + " the primary?")));
+        if (!never) act.appendChild(actionButton("Switch over here", () => run("POST", base("/switchover?candidate=" + encodeURIComponent(m.name)), "Make " + m.name + " the primary?")));
         act.appendChild(actionButton("Reinit", () => run("POST", base("/members/" + encodeURIComponent(m.name) + "/reinit"), copy ? m.name + " is being copied already. Follow that copy?" :
           "Rebuild " + m.name + "? Its data is replaced by a new copy of the whole database. The cluster keeps working; until the copy is done " + m.name + " cannot take over.")));
       }
@@ -301,8 +304,26 @@ async function run(method, path, question, body, headers) {
     const r = await api(method, path, body, h);
     followJob(r.job);
   } catch (e) {
+    // Busy: show the operation that is in the way instead of only refusing.
+    if (e.status === 409 && e.data && e.data.job) {
+      report("Another operation is running on this cluster, so this one was not started. Its progress is shown under Jobs and versions; try again when it is done.", "err");
+      followJob(e.data.job);
+      return;
+    }
     report(e.message, "err");
   }
+}
+
+// findRunningJob picks up a job that runs on this cluster, so its progress is
+// there again after a reload and in a second tab.
+async function findRunningJob(name) {
+  if (pollTimer) return;
+  try {
+    const o = await api("GET", "/api/v1/overview?live=0");
+    const row = ((o && o.clusters) || []).find((c) => c.name === name);
+    const j = row && row.jobs && row.jobs.running;
+    if (j && j.id && !pollTimer && cluster && cluster.name === name) followJob(j.id);
+  } catch (e) { /* the overview is not needed for anything else here */ }
 }
 
 // ---- jobs ------------------------------------------------------------------
@@ -337,6 +358,7 @@ function followJob(id) {
       $("jobHead").className = "err";
       return;
     }
+    pollTimer = null; // nothing is followed any more
     try { await selectCluster(cluster.name, true); } catch (e) { report(e.message, "err"); }
   };
   tick();
