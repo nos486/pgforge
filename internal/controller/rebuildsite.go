@@ -325,8 +325,18 @@ func (s *Server) cloneRest(ctx context.Context, sc *siteCtx, how rebuildHow, lea
 		}
 		if m, ok := cl.Member(sv.Name); stopped || !ok || !m.Up() && m.State != patroni.CreatingReplica {
 			// Patroni does not rewind a replica of a standby_leader. After a
-			// clone there is nothing left to set aside.
-			if how.Rewind {
+			// clone there is nothing left to set aside. In a job that goes on
+			// for another one, nobody knows which of the two that one did.
+			if !stopped {
+				ag, err := sc.agentOf(sv.Name)
+				if err == nil {
+					err = ag.StopForRebuild(ctx)
+				}
+				if err != nil {
+					return fail(sv.Name, err)
+				}
+			}
+			if how.Rewind || !stopped {
 				if err := s.setAside(ctx, sc, sv.Name, how, ev); err != nil {
 					return err
 				}

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nos486/pgforge/internal/agent"
 	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/spec"
 	"github.com/nos486/pgforge/internal/store"
@@ -32,6 +33,13 @@ func (n drBreak) ComposeUp(ctx context.Context, project string, recreate bool) e
 		return err
 	}
 	return n.drNode.ComposeUp(ctx, project, recreate)
+}
+
+func (n drBreak) BackupRun(ctx context.Context, r agent.BackupRequest) (*agent.BackupRun, error) {
+	if err := n.hook("backup", n.name); err != nil {
+		return nil, err
+	}
+	return n.drNode.BackupRun(ctx, r)
 }
 
 type drCalls struct {
@@ -184,6 +192,21 @@ func TestFailbackGoesOn(t *testing.T) {
 			t.Error(got)
 		}
 	})
+	t.Run("another server still has its old data", func(t *testing.T) {
+		// The first failback was a rewind, which leaves that to the end.
+		c := broken(t)
+		c.set(func() {
+			st := c.w.sites["10.10."]
+			st.leader, st.role, st.down, st.off = "pg-node1", "standby_leader", false, "pg-node3"
+			c.w.calls = nil
+		})
+		if code, e := c.post("main/dr/failback", back); code != 202 || e != "" {
+			t.Fatal(code, e)
+		}
+		if got := c.calls(); !strings.HasPrefix(got, "stop pg-node3, set-aside pg-node3, up pg-node3") || strings.Contains(got, "pg-node1") {
+			t.Error(got)
+		}
+	})
 	t.Run("a replica fails", func(t *testing.T) {
 		c := broken(t)
 		c.hook = func(step, node string) error {
@@ -250,5 +273,54 @@ func TestSwitchoverGivesUpALostPrimarySite(t *testing.T) {
 	}
 	if time.Since(t0) > 5*time.Second {
 		t.Error("it waited for the demotion")
+	}
+}
+
+func TestSwitchoverStoppedAfterTheRolesWereStored(t *testing.T) {
+	c := newDRCalls(t)
+	c.w.sites["10.30."].lsn = c.w.sites["10.10."].lsn
+	bg := context.Background()
+	d, err := c.s.siteContext(bg, "dr", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := c.s.siteContext(bg, "main", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The controller stops before the first backup of the new primary site.
+	ctx, cancel := context.WithCancel(bg)
+	c.hook = func(step, _ string) error {
+		if step == "backup" {
+			cancel()
+			return ctx.Err()
+		}
+		return nil
+	}
+	if _, err := c.s.siteSwitch(ctx, d, p, "admin", "t", true, evFunc(func(orchestrator.Event) {})); err == nil {
+		t.Fatal("no error")
+	}
+	if dr, _, _ := c.s.loadDRSpec(bg, "dr"); dr.IsStandbyCluster() {
+		t.Fatal("the roles were not stored")
+	}
+	if x, err := c.s.siteChangeOf(bg, "dr"); err != nil || x == nil {
+		t.Fatalf("nothing is left to end: %v", err)
+	}
+	c.hook = nil
+	c.set(func() { c.w.calls = nil })
+	c.s.endSwitches(bg)
+	for i := 0; c.s.jobs.busy("dr") && i < 1000; i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if x, _ := c.s.siteChangeOf(bg, "dr"); x != nil {
+		t.Errorf("%+v", x)
+	}
+	if got := c.calls(); !strings.Contains(got, "backup incr") || strings.Contains(got, "promote") {
+		t.Error(got)
+	}
+	for _, n := range []string{"main", "dr"} {
+		if l := c.s.drEvents(bg, n); len(l) != 1 || l[0].Kind != "switchover" {
+			t.Errorf("%s: %+v", n, l)
+		}
 	}
 }
