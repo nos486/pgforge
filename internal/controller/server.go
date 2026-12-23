@@ -172,6 +172,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/v1/clusters/{name}/members/{member}/move-wal", s.moveMemberWAL)
 	api.HandleFunc("GET /api/v1/clusters/{name}/nodes", s.listNodes)
 	api.HandleFunc("POST /api/v1/clusters/{name}/nodes", s.addNode)
+	api.HandleFunc("POST /api/v1/clusters/{name}/nodes/prepare", s.prepareNode)
 	api.HandleFunc("DELETE /api/v1/clusters/{name}/nodes/{node}", s.removeNode)
 	api.HandleFunc("POST /api/v1/clusters/{name}/nodes/{node}/replace", s.replaceNode)
 	api.HandleFunc("PUT /api/v1/clusters/{name}/etcd", s.setEtcdMembers)

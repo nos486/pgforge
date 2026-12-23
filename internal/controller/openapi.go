@@ -196,6 +196,8 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/v1/clusters/{name}/nodes": {Tag: "membership", Summary: "Every server with its agent, Patroni member and etcd member"},
 	"POST /api/v1/clusters/{name}/nodes": {Tag: "membership", Summary: "Add a bootstrapped node", Reason: true, Job: true, DryRun: true,
 		Body: "`{server: {...}, nofailover_until_synced?, max_lag_bytes?}`"},
+	"POST /api/v1/clusters/{name}/nodes/prepare": {Tag: "membership", Summary: "Prepare a machine over SSH (Docker, directories, certificate, agent) so that it can be added or take the place of a server; the cluster does not change and the login is never stored", Reason: true, Job: true,
+		Body: "`{server: {...} | replace, ip?, ssh: {user, port?, key | password}, host_key, small?}`"},
 	"DELETE /api/v1/clusters/{name}/nodes/{node}": {Tag: "membership", Summary: "Remove a node", Reason: true, Job: true, DryRun: true,
 		Query: []string{"wipe: 1 also removes PostgreSQL data"}},
 	"POST /api/v1/clusters/{name}/nodes/{node}/replace": {Tag: "membership", Summary: "Rebuild a failed node on a new machine", Body: "`{ip?}`",
