@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 850" role="img" aria-label="PGForge architecture: the controller manages a highly available PostgreSQL cluster, its backups and a second site" font-family="-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif">
+<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#7da2ff"/></marker></defs>
+<rect width="1120" height="850" rx="16" fill="#0d1117"/>
+<rect x="20" y="16" width="255" height="60" rx="10" fill="#1c232d" stroke="#3d444d"/>
+<text x="147.5" y="41" font-size="16" fill="#f0f3f6" font-weight="600" text-anchor="middle">Web panel</text>
+<text x="147.5" y="62" font-size="14" fill="#9aa4b0" text-anchor="middle">simple or detailed view</text>
+<path d="M147 76V102" fill="none" stroke="#7da2ff" stroke-width="2.2" marker-end="url(#a)"/>
+<rect x="295" y="16" width="255" height="60" rx="10" fill="#1c232d" stroke="#3d444d"/>
+<text x="422.5" y="41" font-size="16" fill="#f0f3f6" font-weight="600" text-anchor="middle">Command line and API</text>
+<text x="422.5" y="62" font-size="14" fill="#9aa4b0" text-anchor="middle">every panel action</text>
+<path d="M422 76V102" fill="none" stroke="#7da2ff" stroke-width="2.2" marker-end="url(#a)"/>
+<rect x="570" y="16" width="255" height="60" rx="10" fill="#1c232d" stroke="#3d444d"/>
+<text x="697.5" y="41" font-size="16" fill="#f0f3f6" font-weight="600" text-anchor="middle">Git repository</text>
+<text x="697.5" y="62" font-size="14" fill="#9aa4b0" text-anchor="middle">cluster.yaml, reviewed</text>
+<path d="M697 76V102" fill="none" stroke="#7da2ff" stroke-width="2.2" marker-end="url(#a)"/>
+<rect x="845" y="16" width="255" height="60" rx="10" fill="#1c232d" stroke="#3d444d"/>
+<text x="972.5" y="41" font-size="16" fill="#f0f3f6" font-weight="600" text-anchor="middle">One offline file</text>
+<text x="972.5" y="62" font-size="14" fill="#9aa4b0" text-anchor="middle">signed images and packages</text>
+<path d="M972 76V102" fill="none" stroke="#7da2ff" stroke-width="2.2" marker-end="url(#a)"/>
+<rect x="20" y="106" width="1080" height="226" rx="14" fill="#1b2540"/>
+<text x="42" y="138" font-size="20" fill="#ffffff" font-weight="600">PGForge controller</text>
+<text x="1078" y="138" font-size="14" fill="#b3bfd6" text-anchor="end">Not in the path of the data: databases keep running and fail over without it</text>
+<rect x="42" y="156" width="200" height="72" rx="9" fill="#2a3759" stroke="#435483"/>
+<text x="56" y="186" font-size="17" fill="#ffffff" font-weight="600">Guided setup</text>
+<text x="56" y="209" font-size="14" fill="#b3bfd6">blank servers to cluster</text>
+<rect x="251" y="156" width="200" height="72" rx="9" fill="#2a3759" stroke="#435483"/>
+<text x="265" y="186" font-size="17" fill="#ffffff" font-weight="600">Safe rollouts</text>
+<text x="265" y="209" font-size="14" fill="#b3bfd6">one server at a time</text>
+<rect x="460" y="156" width="200" height="72" rx="9" fill="#2a3759" stroke="#435483"/>
+<text x="474" y="186" font-size="17" fill="#ffffff" font-weight="600">Monitoring</text>
+<text x="474" y="209" font-size="14" fill="#b3bfd6">alerts with runbooks</text>
+<rect x="669" y="156" width="200" height="72" rx="9" fill="#2a3759" stroke="#435483"/>
+<text x="683" y="186" font-size="17" fill="#ffffff" font-weight="600">Backup control</text>
+<text x="683" y="209" font-size="14" fill="#b3bfd6">restores are tested</text>
+<rect x="878" y="156" width="200" height="72" rx="9" fill="#2a3759" stroke="#435483"/>
+<text x="892" y="186" font-size="17" fill="#ffffff" font-weight="600">Failover drills</text>
+<text x="892" y="209" font-size="14" fill="#b3bfd6">measured, with report</text>
+<rect x="42" y="240" width="200" height="72" rx="9" fill="#2a3759" stroke="#435483"/>
+<text x="56" y="270" font-size="17" fill="#ffffff" font-weight="600">Migration</text>
+<text x="56" y="293" font-size="14" fill="#b3bfd6">from another PostgreSQL</text>
+<rect x="251" y="240" width="200" height="72" rx="9" fill="#2a3759" stroke="#435483"/>
+<text x="265" y="270" font-size="17" fill="#ffffff" font-weight="600">Database browser</text>
+<text x="265" y="293" font-size="14" fill="#b3bfd6">tables, rows, queries</text>
+<rect x="460" y="240" width="200" height="72" rx="9" fill="#2a3759" stroke="#435483"/>
+<text x="474" y="270" font-size="17" fill="#ffffff" font-weight="600">Updates</text>
+<text x="474" y="293" font-size="14" fill="#b3bfd6">rolling, with a way back</text>
+<rect x="669" y="240" width="200" height="72" rx="9" fill="#2a3759" stroke="#435483"/>
+<text x="683" y="270" font-size="17" fill="#ffffff" font-weight="600">Access control</text>
+<text x="683" y="293" font-size="14" fill="#b3bfd6">roles, LDAP, four-eyes</text>
+<rect x="878" y="240" width="200" height="72" rx="9" fill="#2a3759" stroke="#435483"/>
+<text x="892" y="270" font-size="17" fill="#ffffff" font-weight="600">Audit log</text>
+<text x="892" y="293" font-size="14" fill="#b3bfd6">hash chain, SIEM export</text>
+<path d="M560 332V376" fill="none" stroke="#7da2ff" stroke-width="2.2" marker-end="url(#a)"/>
+<text x="576" y="361" font-size="14" fill="#9aa4b0">mutual TLS to an agent on every server</text>
+<rect x="200" y="380" width="610" height="452" rx="14" fill="#151b23" stroke="#3d444d"/>
+<text x="220" y="410" font-size="18" fill="#f0f3f6" font-weight="600">Highly available cluster</text>
+<text x="790" y="410" font-size="14" fill="#5fd39a" font-weight="600" text-anchor="end">automatic failover</text>
+<rect x="220" y="426" width="570" height="40" rx="9" fill="#1c2d57" stroke="#7da2ff"/>
+<text x="505" y="452" font-size="16" fill="#7da2ff" font-weight="600" text-anchor="middle">One address for applications: 5432 writes, 5433 reads</text>
+<path d="M355 466V486" fill="none" stroke="#7da2ff" stroke-width="2.2" marker-end="url(#a)"/>
+<path d="M655 466V486" fill="none" stroke="#7da2ff" stroke-width="2.2" marker-end="url(#a)"/>
+<rect x="220" y="490" width="275" height="58" rx="10" fill="#1c232d" stroke="#3d444d"/>
+<text x="357.5" y="515" font-size="16" fill="#f0f3f6" font-weight="600" text-anchor="middle">Load balancer</text>
+<text x="357.5" y="536" font-size="14" fill="#9aa4b0" text-anchor="middle">HAProxy, keepalived</text>
+<rect x="515" y="490" width="275" height="58" rx="10" fill="#1c232d" stroke="#3d444d"/>
+<text x="652.5" y="515" font-size="16" fill="#f0f3f6" font-weight="600" text-anchor="middle">Load balancer</text>
+<text x="652.5" y="536" font-size="14" fill="#9aa4b0" text-anchor="middle">HAProxy, keepalived</text>
+<path d="M313 548V578" fill="none" stroke="#7da2ff" stroke-width="2.2" marker-end="url(#a)"/>
+<path d="M455 548V578" fill="none" stroke="#7da2ff" stroke-width="2.2" marker-end="url(#a)"/>
+<path d="M555 548V578" fill="none" stroke="#7da2ff" stroke-width="2.2" marker-end="url(#a)"/>
+<path d="M697 548V578" fill="none" stroke="#7da2ff" stroke-width="2.2" marker-end="url(#a)"/>
+<rect x="220" y="582" width="186" height="150" rx="10" fill="#1c232d" stroke="#7da2ff" stroke-width="2"/>
+<rect x="268" y="594" width="90" height="26" rx="13" fill="#12382a"/>
+<text x="313" y="612" font-size="14" fill="#5fd39a" font-weight="600" text-anchor="middle">Primary</text>
+<text x="313" y="645" font-size="17" fill="#f0f3f6" font-weight="600" text-anchor="middle">PostgreSQL</text>
+<text x="313" y="669" font-size="14" fill="#9aa4b0" text-anchor="middle">PgBouncer pool</text>
+<text x="313" y="690" font-size="14" fill="#9aa4b0" text-anchor="middle">Patroni, etcd vote</text>
+<text x="313" y="711" font-size="14" fill="#9aa4b0" text-anchor="middle">disk guard</text>
+<rect x="412" y="582" width="186" height="150" rx="10" fill="#1c232d" stroke="#3d444d"/>
+<rect x="460" y="594" width="90" height="26" rx="13" fill="#151b23"/>
+<text x="505" y="612" font-size="14" fill="#9aa4b0" font-weight="600" text-anchor="middle">Replica</text>
+<text x="505" y="645" font-size="17" fill="#f0f3f6" font-weight="600" text-anchor="middle">PostgreSQL</text>
+<text x="505" y="669" font-size="14" fill="#9aa4b0" text-anchor="middle">PgBouncer pool</text>
+<text x="505" y="690" font-size="14" fill="#9aa4b0" text-anchor="middle">Patroni, etcd vote</text>
+<text x="505" y="711" font-size="14" fill="#9aa4b0" text-anchor="middle">disk guard</text>
+<rect x="604" y="582" width="186" height="150" rx="10" fill="#1c232d" stroke="#3d444d"/>
+<rect x="652" y="594" width="90" height="26" rx="13" fill="#151b23"/>
+<text x="697" y="612" font-size="14" fill="#9aa4b0" font-weight="600" text-anchor="middle">Replica</text>
+<text x="697" y="645" font-size="17" fill="#f0f3f6" font-weight="600" text-anchor="middle">PostgreSQL</text>
+<text x="697" y="669" font-size="14" fill="#9aa4b0" text-anchor="middle">PgBouncer pool</text>
+<text x="697" y="690" font-size="14" fill="#9aa4b0" text-anchor="middle">Patroni, etcd vote</text>
+<text x="697" y="711" font-size="14" fill="#9aa4b0" text-anchor="middle">disk guard</text>
+<rect x="220" y="748" width="570" height="66" rx="9" fill="#1c232d" stroke="#3d444d"/>
+<text x="505" y="774" font-size="15" fill="#f0f3f6" font-weight="600" text-anchor="middle">TimescaleDB · PostGIS · pgvector · pg_cron · pgaudit</text>
+<text x="505" y="797" font-size="14" fill="#9aa4b0" text-anchor="middle">any other signed extension, tried on a replica first</text>
+<rect x="20" y="416" width="150" height="60" rx="10" fill="#1c232d" stroke="#3d444d"/>
+<text x="95.0" y="441" font-size="16" fill="#f0f3f6" font-weight="600" text-anchor="middle">Applications</text>
+<text x="95.0" y="462" font-size="14" fill="#9aa4b0" text-anchor="middle">one address</text>
+<path d="M170 446H216" fill="none" stroke="#7da2ff" stroke-width="2.2" marker-end="url(#a)"/>
+<rect x="20" y="610" width="150" height="98" rx="10" fill="#1c232d" stroke="#3d444d"/>
+<text x="95.0" y="635" font-size="16" fill="#f0f3f6" font-weight="600" text-anchor="middle">Old database</text>
+<text x="95.0" y="656" font-size="14" fill="#9aa4b0" text-anchor="middle">PostgreSQL,</text>
+<text x="95.0" y="675" font-size="14" fill="#9aa4b0" text-anchor="middle">copied while it</text>
+<text x="95.0" y="694" font-size="14" fill="#9aa4b0" text-anchor="middle">keeps running</text>
+<path d="M170 659H216" fill="none" stroke="#7da2ff" stroke-width="2.2" marker-end="url(#a)"/>
+<rect x="850" y="416" width="250" height="98" rx="10" fill="#1c232d" stroke="#3d444d"/>
+<text x="975.0" y="441" font-size="16" fill="#f0f3f6" font-weight="600" text-anchor="middle">Backup repository</text>
+<text x="975.0" y="462" font-size="14" fill="#9aa4b0" text-anchor="middle">pgBackRest, encrypted</text>
+<text x="975.0" y="481" font-size="14" fill="#9aa4b0" text-anchor="middle">full, incremental, WAL</text>
+<text x="975.0" y="500" font-size="14" fill="#9aa4b0" text-anchor="middle">point-in-time restore</text>
+<path d="M810 465H846" fill="none" stroke="#7da2ff" stroke-width="2.2" marker-end="url(#a)"/>
+<path d="M975 514V540" fill="none" stroke="#7da2ff" stroke-width="2.2" marker-end="url(#a)"/>
+<rect x="850" y="544" width="250" height="60" rx="10" fill="#1c232d" stroke="#3d444d"/>
+<text x="975.0" y="569" font-size="16" fill="#f0f3f6" font-weight="600" text-anchor="middle">Second copy</text>
+<text x="975.0" y="590" font-size="14" fill="#9aa4b0" text-anchor="middle">S3 or MinIO</text>
+<rect x="850" y="650" width="250" height="98" rx="10" fill="#1c232d" stroke="#3d444d"/>
+<text x="975.0" y="675" font-size="16" fill="#f0f3f6" font-weight="600" text-anchor="middle">Second site</text>
+<text x="975.0" y="696" font-size="14" fill="#9aa4b0" text-anchor="middle">standby cluster, own etcd</text>
+<text x="975.0" y="715" font-size="14" fill="#9aa4b0" text-anchor="middle">switchover, failback</text>
+<text x="975.0" y="734" font-size="14" fill="#9aa4b0" text-anchor="middle">and regular drills</text>
+<path d="M810 699H846" fill="none" stroke="#7da2ff" stroke-width="2.2" marker-end="url(#a)"/>
+</svg>
