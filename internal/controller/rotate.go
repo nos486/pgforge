@@ -274,10 +274,14 @@ func (s *Server) finishThese(ctx context.Context, c *spec.Cluster, conn *orchest
 }
 
 // settle finishes the unfinished rotations before a rollout, and tells it which
-// server a major upgrade keeps stopped.
+// server a major upgrade keeps stopped. It refuses a new server that holds the
+// data of another cluster.
 func (s *Server) settle(ctx context.Context, ro *orchestrator.Rollout, conn *orchestrator.Conn, next jobAhead, emit func(orchestrator.Event)) error {
 	var err error
 	if ro.Kept, err = s.keptServer(ctx, ro.Cluster.Name); err != nil {
+		return err
+	}
+	if err := s.refuseStrangers(ctx, ro.Cluster, conn, emit); err != nil {
 		return err
 	}
 	if err := s.finishRotations(ctx, ro.Cluster, conn, next, ro.Secrets, emit); err != nil {

@@ -64,8 +64,12 @@ are deleted.
 
 When you add a cluster or a server, PGForge checks every machine first. One that holds the data of a
 cluster it does not manage is refused under **Data of another cluster**, with commands that stop the
-old services and move the data away. Run them as root on that server. Nothing is deleted: the data is
-then in `/app/postgres/data/pgdata.old-…`, `/app/postgres/data/wal.old-…` and
+old services and move the data away. Run them as root on that server. The first Apply looks again
+before it writes anything, also for a cluster that came from a file or from git, and names the same
+commands. A new cluster with the name of the removed one is another cluster too.
+
+Nothing is deleted: the data is then in `/app/postgres/data/pgdata.old-…`,
+`/app/postgres/data/wal.old-…` and
 `/app/etcd/data.old-…`, and uses its space until you delete it. If a data directory is a mounted disk
 of its own, it cannot be moved. Move what is in it to another place, or empty the disk.
 

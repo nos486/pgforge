@@ -29,6 +29,8 @@ type PullState struct {
 	Attempt int       `json:"attempt,omitempty"`
 	Error   string    `json:"error,omitempty"` // of the last attempt
 	Started time.Time `json:"started"`
+
+	ended time.Time
 }
 
 type pullRuns struct {
@@ -37,7 +39,8 @@ type pullRuns struct {
 }
 
 // PullImages starts the pull of these images, or says how it goes. The outcome
-// is told once; after a failure the next call starts again.
+// is told once; after a failure the next call starts again. A caller that is
+// new to the pull does not get the failure of one that did not wait for it.
 func (o *Ops) PullImages(r PullRequest) (PullState, error) {
 	for _, ref := range r.Images {
 		if !imageRefRE.MatchString(ref) {
@@ -47,7 +50,7 @@ func (o *Ops) PullImages(r PullRequest) (PullState, error) {
 	key := strings.Join(r.Images, " ")
 	o.pulls.mu.Lock()
 	defer o.pulls.mu.Unlock()
-	if st := o.pulls.runs[key]; st != nil {
+	if st := o.pulls.runs[key]; st != nil && !(r.First && st.stale()) {
 		if st.State != "running" {
 			delete(o.pulls.runs, key)
 		}
@@ -68,12 +71,18 @@ func (o *Ops) PullImages(r PullRequest) (PullState, error) {
 		})
 		o.pulls.mu.Lock()
 		defer o.pulls.mu.Unlock()
-		st.State, st.Error = "done", ""
+		st.State, st.Error, st.ended = "done", "", time.Now()
 		if err != nil {
 			st.State, st.Error = "failed", err.Error()
 		}
 	}()
 	return *st, nil
+}
+
+// stale: the next job has to pull again. An image can be gone some time after
+// a pull that nobody waited for.
+func (st *PullState) stale() bool {
+	return st.State == "failed" || st.State == "done" && time.Since(st.ended) > pullSilence
 }
 
 func (o *Ops) pullPatiently(ctx context.Context, images []string, set func(func(*PullState))) error {
@@ -131,6 +140,7 @@ func (s *Server) pullImages(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	req.First = r.URL.Query().Has("first")
 	st, err := s.Ops.PullImages(req)
 	s.reply(w, r, "", st, err)
 }
@@ -143,11 +153,13 @@ const pullSilence = 30 * time.Minute
 func (c *Client) Pull(ctx context.Context, images []string) error {
 	wait := 100 * time.Millisecond
 	var answered time.Time
+	first := "?first" // in the address: agents refuse a body field that they do not know
 	for {
 		var st PullState
 		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		err := c.do(cctx, http.MethodPost, "/v1/images/fetch", PullRequest{Images: images}, &st)
+		err := c.do(cctx, http.MethodPost, "/v1/images/fetch"+first, PullRequest{Images: images}, &st)
 		cancel()
+		first = ""
 		var lost *url.Error
 		switch {
 		case ctx.Err() != nil:

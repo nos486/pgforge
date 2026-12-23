@@ -898,7 +898,7 @@ func (s *Server) setupInstall(w http.ResponseWriter, r *http.Request) {
 	dial, login, pins := s.setupDial(), in.SSH, in.HostKeys
 	opts := bootstrap.Options{Force: in.Force, AllowSmall: in.Small, Packages: s.Packages}
 	s.startJob(w, r, "setup", c.Name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
-		if err := s.openShared(ctx, c, conn, emit); err != nil {
+		if err := s.openShared(ctx, c, conn, opt, emit); err != nil {
 			return "", err
 		}
 		var failed []string
@@ -929,21 +929,29 @@ func (s *Server) setupInstall(w http.ResponseWriter, r *http.Request) {
 }
 
 // openShared lets the new servers reach a controller server that already
-// serves another cluster: its firewall knows only the servers of that one,
-// and the new ones pull their agent from its registry.
-func (s *Server) openShared(ctx context.Context, c *spec.Cluster, conn *orchestrator.Conn, emit func(orchestrator.Event)) error {
+// serves another cluster, or did before that one was removed: its firewall
+// knows only the servers of that one, and the new ones pull their agent from
+// its registry. first are the options of the first rollout.
+func (s *Server) openShared(ctx context.Context, c *spec.Cluster, conn *orchestrator.Conn, first orchestrator.Options, emit func(orchestrator.Event)) error {
 	if render.SameController == nil {
 		return nil
 	}
-	if others, err := render.SameController(c); err != nil || len(others) == 0 {
+	others, err := render.SameController(c)
+	if err != nil {
 		return err
 	}
-	return s.openController(ctx, c, conn, emit)
+	if len(others) > 0 { // the networks of the others stay in
+		return s.openController(ctx, c, conn, s.ApplyOptions, emit)
+	}
+	if served, err := s.servedRemoved(ctx, c); err != nil || !served {
+		return err
+	}
+	return s.openController(ctx, c, conn, first, emit)
 }
 
 // openController writes the firewall of the controller server of c, so that
 // servers that are new in c reach its registry.
-func (s *Server) openController(ctx context.Context, c *spec.Cluster, conn *orchestrator.Conn, emit func(orchestrator.Event)) error {
+func (s *Server) openController(ctx context.Context, c *spec.Cluster, conn *orchestrator.Conn, opt orchestrator.Options, emit func(orchestrator.Event)) error {
 	for _, sv := range c.With(spec.RoleController) {
 		n := conn.Nodes[sv.Name]
 		if n == nil {
@@ -956,7 +964,7 @@ func (s *Server) openController(ctx context.Context, c *spec.Cluster, conn *orch
 			continue // the server is prepared from the start
 		}
 		emit(orchestrator.Event{Stage: "firewall", Node: sv.Name, Status: orchestrator.Started, Detail: "open the controller server for the new servers"})
-		if err := orchestrator.WriteFirewall(ctx, c, n, sv, s.ApplyOptions); err != nil {
+		if err := orchestrator.WriteFirewall(ctx, c, n, sv, opt); err != nil {
 			emit(orchestrator.Event{Stage: "firewall", Node: sv.Name, Status: orchestrator.Failed, Detail: err.Error()})
 			return fmt.Errorf("the firewall of the controller server %s could not be opened for the new servers: %w", sv.Name, err)
 		}

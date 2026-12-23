@@ -464,12 +464,19 @@ func WriteFirewall(ctx context.Context, c *spec.Cluster, n Node, s spec.Server, 
 	if _, err := applyFiles(ctx, n, fs, nil); err != nil {
 		return err
 	}
-	return loadFirewall(ctx, n, c.FirewallOn(s), opt.FirewallConfirmSeconds)
+	return loadFirewall(ctx, n, c, s, opt)
 }
 
-func loadFirewall(ctx context.Context, n Node, backend string, seconds int) error {
-	if err := applyFirewall(ctx, n, backend, seconds); err != nil {
+// loadFirewall loads the ruleset that is on the server and confirms it.
+func loadFirewall(ctx context.Context, n Node, c *spec.Cluster, s spec.Server, opt Options) error {
+	seconds := opt.FirewallConfirmSeconds
+	if err := applyFirewall(ctx, n, c.FirewallOn(s), seconds); err != nil {
 		return err
+	}
+	if opt.BeforeFirewallConfirm != nil {
+		if err := opt.BeforeFirewallConfirm(ctx, s); err != nil {
+			return err
+		}
 	}
 	if err := n.ConfirmFirewall(ctx); err != nil {
 		return fmt.Errorf("controller lost access after the new ruleset; it rolls back in %ds: %w", seconds, err)
@@ -486,21 +493,8 @@ func (r *Rollout) firewall(ctx context.Context) error {
 func (r *Rollout) firewallOn(ctx context.Context, servers []spec.Server) error {
 	return r.forEach(ctx, "firewall", servers, func(ctx context.Context, s spec.Server) (string, error) {
 		defer lockServer(s)()
-		n, check := r.Nodes[s.Name], r.Options.BeforeFirewallConfirm
-		if check == nil {
-			if err := loadFirewall(ctx, n, r.Cluster.FirewallOn(s), r.Options.FirewallConfirmSeconds); err != nil {
-				return "", err
-			}
-			return "applied and confirmed", nil
-		}
-		if err := applyFirewall(ctx, n, r.Cluster.FirewallOn(s), r.Options.FirewallConfirmSeconds); err != nil {
+		if err := loadFirewall(ctx, r.Nodes[s.Name], r.Cluster, s, r.Options); err != nil {
 			return "", err
-		}
-		if err := check(ctx, s); err != nil {
-			return "", err
-		}
-		if err := n.ConfirmFirewall(ctx); err != nil {
-			return "", fmt.Errorf("controller lost access after the new ruleset; it rolls back in %ds: %w", r.Options.FirewallConfirmSeconds, err)
 		}
 		return "applied and confirmed", nil
 	})

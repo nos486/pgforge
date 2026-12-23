@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nos486/pgforge/internal/agent"
 	"github.com/nos486/pgforge/internal/doctor"
 	"github.com/nos486/pgforge/internal/spec"
 )
@@ -71,12 +72,36 @@ func TestLeftover(t *testing.T) {
 		}
 	}
 
+	// The version and its time say which main it is.
+	v, err := s.Store.GetVersion(ctx, "main", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine := "data db\ndata etcd\nstate main 1 " + v.CreatedAt + "\n"
+	if ch := check(mine, "10.10.0.99"); ch != nil {
+		t.Errorf("it was taken out of main: %s", ch.Detail)
+	}
+	if ch := check("data db\nstate main 1 2020-01-01T00:00:00Z\n", "10.10.0.99"); ch == nil {
+		t.Error("another main was not noticed")
+	}
+
 	// After the removal the same server is a stranger, and the way back is named.
 	if resp, out := req(t, "POST", api+"/clusters/main/remove", []byte(`{"confirm":"main"}`), retireWhy); resp.StatusCode != 200 {
 		t.Fatal(resp.StatusCode, out)
 	}
 	if ch := check(all, "10.10.0.11"); ch == nil || !strings.Contains(ch.Detail, "take main back") {
 		t.Errorf("after the removal: %+v", ch)
+	}
+	// Also when a new cluster on other servers has the name.
+	b, _ := os.ReadFile("../../examples/standard.yaml")
+	if resp, out := req(t, "PUT", api+"/clusters/main", []byte(ownServers(string(b), "main", 1)), map[string]string{"If-Match": "0", "X-PGForge-Reason": "again"}); resp.StatusCode != 200 {
+		t.Fatal(resp.StatusCode, out)
+	}
+	if ch := check(mine, "10.10.0.11"); ch == nil || !strings.Contains(ch.Detail, "take main back") {
+		t.Errorf("a new main: %+v", ch)
+	}
+	if resp, out := req(t, "POST", api+"/clusters/main/remove", []byte(`{"confirm":"main"}`), retireWhy); resp.StatusCode != 200 {
+		t.Fatal(resp.StatusCode, out)
 	}
 	s.SetupDial = func(context.Context, string, SetupSSH, string) (*SetupRemote, error) {
 		return &SetupRemote{Remote: leftoverRemote(all), HostKey: "SHA256:x"}, nil
@@ -111,7 +136,10 @@ func TestLeftoverCommands(t *testing.T) {
 		write(filepath.Join(app, "postgres/data/pgdata/PG_VERSION"), "18", 0o644)
 		write(filepath.Join(app, "postgres/data/wal/000000010000000000000001"), "x", 0o644)
 		write(filepath.Join(app, "etcd/data/member/snap/db"), "x", 0o644)
-		write(filepath.Join(app, "pgforge-agent/data/controller/state/main.json"), "{}", 0o644)
+		v := agent.ControllerVault{Dir: filepath.Join(app, "pgforge-agent/data/controller")}
+		if err := v.PutState(agent.ControllerState{Cluster: "main", Version: 12, UpdatedAt: "2026-12-23T07:25:00.5Z", Spec: "name: main\n  \"version\": 7,\n"}); err != nil {
+			t.Fatal(err)
+		}
 		write(filepath.Join(bin, "docker"), "#!/bin/sh\necho \"$@\" >> "+root+"/log\n[ ! -e "+root+"/fail ]\n", 0o755)
 		run := func(script string) (string, error) {
 			cmd := exec.Command("sh", "-c", strings.ReplaceAll(script, "/app/", app+"/"))
@@ -120,7 +148,7 @@ func TestLeftoverCommands(t *testing.T) {
 			return string(out), err
 		}
 		found, err := run(leftoverScript)
-		if err != nil || found != "data db\ndata etcd\nstate main\n" {
+		if err != nil || found != "data db\ndata etcd\nstate main 12 2026-12-23T07:25:00.5Z\n" {
 			t.Fatalf("found %q %v", found, err)
 		}
 		ch := leftoverCheck([]spec.Role{spec.RoleDB, spec.RoleEtcd}, []string{"main"}, nil, controller)
@@ -140,7 +168,7 @@ func TestLeftoverCommands(t *testing.T) {
 		if out, err := run(ch.Fix); err != nil {
 			t.Fatalf("%s: %v", out, err)
 		}
-		if again, _ := run(leftoverScript); again != "state main\n" {
+		if again, _ := run(leftoverScript); again != "state main 12 2026-12-23T07:25:00.5Z\n" {
 			t.Errorf("still there: %q", again)
 		}
 		for _, p := range []string{"postgres/data/pgdata.old-*/PG_VERSION", "postgres/data/wal.old-*/000000010000000000000001", "etcd/data.old-*/member/snap/db"} {

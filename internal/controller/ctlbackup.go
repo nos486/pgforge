@@ -155,7 +155,20 @@ func (s *Server) SyncDesiredState(ctx context.Context) {
 		res := &VaultSync{Cluster: c.Name, Version: full.Version, Nodes: map[string]string{}, saved: full.UpdatedAt}
 		var mu sync.Mutex
 		var wg sync.WaitGroup
+		// The copy on a server says whose data it holds, so it goes only to
+		// servers that are this cluster's.
+		bad, err := s.strangers(ctx, c, conn)
+		if err != nil {
+			s.Log.Warn("desired-state copy", "cluster", row.Name, "err", err)
+			continue
+		}
 		for _, sv := range c.Servers {
+			if bad[sv.Name] != nil {
+				mu.Lock()
+				res.Nodes[sv.Name] = "not copied: " + bad[sv.Name].Detail
+				mu.Unlock()
+				continue
+			}
 			n, ok := conn.Nodes[sv.Name].(vaultNode)
 			if !ok {
 				mu.Lock()

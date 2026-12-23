@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/nos486/pgforge/internal/doctor"
@@ -16,10 +17,10 @@ import (
 // it would start PostgreSQL with that data and other passwords.
 
 // leftoverScript prints what is there: "data db", "data etcd", and
-// "state NAME" for every cluster whose settings the agent keeps.
+// "state NAME VERSION SAVED" for every cluster whose settings the agent keeps.
 const leftoverScript = `[ ! -e /app/postgres/data/pgdata/PG_VERSION ] || echo "data db"
 [ ! -e /app/etcd/data/member ] || echo "data etcd"
-for f in /app/pgforge-agent/data/controller/state/*.json; do [ ! -e "$f" ] || { f=${f##*/}; echo "state ${f%.json}"; }; done`
+for f in /app/pgforge-agent/data/controller/state/*.json; do [ ! -e "$f" ] || { n=${f##*/}; echo "state ${n%.json}" $(sed -n 's/^  "version": \([0-9]*\),*$/\1/p' "$f") $(sed -n 's/^  "updated_at": "\([^"]*\)",*$/\1/p' "$f"); }; done`
 
 // leftover is the check of a server for such data, nil when there is none.
 func (s *Server) leftover(ctx context.Context, rm interface {
@@ -61,25 +62,35 @@ func (s *Server) leftover(ctx context.Context, rm interface {
 			}
 		}
 	}
-	states = slices.DeleteFunc(states, func(n string) bool {
-		_, err := s.Store.GetCluster(ctx, n)
-		if err == nil && !known {
-			roles = nil // it belongs to that cluster
+	var names []string
+	for _, st := range states {
+		f := append(strings.Fields(st), "", "", "")
+		_, err := s.Store.GetCluster(ctx, f[0])
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			continue
 		}
-		return !errors.Is(err, store.ErrNotFound)
-	})
+		// After a removal another cluster can have the name.
+		version, _ := strconv.Atoi(f[1])
+		if err == nil && (f[2] == "" || s.savedHere(ctx, f[0], version, f[2])) {
+			if !known {
+				roles = nil // it belongs to that cluster
+			}
+			continue
+		}
+		names = append(names, f[0])
+	}
 	if len(roles) == 0 {
 		return nil
 	}
 	var removed []string
 	if l, err := s.Store.RemovedClusters(ctx); err == nil {
 		for _, rec := range l {
-			if slices.Contains(states, rec.Name) && !slices.Contains(removed, rec.Name) {
+			if slices.Contains(names, rec.Name) && !slices.Contains(removed, rec.Name) {
 				removed = append(removed, rec.Name)
 			}
 		}
 	}
-	return leftoverCheck(roles, states, removed, controller)
+	return leftoverCheck(roles, names, removed, controller)
 }
 
 func leftoverCheck(roles []spec.Role, states, removed []string, controller bool) *doctor.Check {
@@ -98,7 +109,7 @@ func leftoverCheck(roles []spec.Role, states, removed []string, controller bool)
 	}
 	need := ""
 	if len(removed) > 0 {
-		need = " If you need it, take " + strings.Join(removed, " or ") + " back (Clusters, Removed clusters, in the detailed view)."
+		need = " If you need it, take " + strings.Join(removed, " or ") + " back (Clusters, Removed clusters, in the detailed view; a new cluster with that name has to go first)."
 	}
 	list := "/app/*/"
 	if controller {
