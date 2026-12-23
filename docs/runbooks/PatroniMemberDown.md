@@ -2,7 +2,7 @@
 
 > One Patroni member or its PostgreSQL is not running.
 
-**Severity:** warning · **Fires when:** the Patroni scrape target is down or `patroni_postgres_running == 0` for 1m · **Plan:** §11.4
+**Severity:** warning · **Fires when:** the Patroni scrape target is down or `patroni_postgres_running == 0` for 1m; not for a server behind a weak network that is unreachable as a whole · **Plan:** §11.4
 
 ## What it means
 
@@ -17,12 +17,12 @@ stopped. If the member was the primary, Patroni fails over after the leader key 
 
 ## Diagnose
 
-1. Panel **Status**: state of the member (stopped, starting, crashed, rewinding, restoring).
+1. Panel **Overview**: state of the member (stopped, starting, crashed, rewinding, restoring).
 2. Is the whole node down? `NodeDown` for the same node means host or network, see [NodeDown](NodeDown.md).
 3. On the node:
    ```sh
    docker ps -a --filter name=postgres
-   docker logs --since 30m postgres | tail -200
+   tail -200 /app/postgres/logs/patroni/patroni.log
    docker exec postgres patronictl -c /etc/patroni/patroni.yml list
    tail -200 /app/postgres/logs/postgresql/postgresql-*.log
    ```

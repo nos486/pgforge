@@ -14,7 +14,7 @@ Point-in-time restore cannot reach the newest changes: this is your backup RPO. 
 
 ## Diagnose
 
-1. Panel, WAL section: the archive backlog and the last error.
+1. Panel **Activity and locks**, section WAL and disk: the archive backlog and the last error.
 2. On the node:
    ```sh
    tail -50 /app/pgbackrest/logs/*archive-push*.log

@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/nos486/pgforge/internal/spec"
 )
 
 // series maps `name{labels}` to its value; m is minutes before the moment the
@@ -152,17 +154,18 @@ func healthySeries() series {
 			add("pgforge_pg_replica_lag_bytes", `node="pg-node1",replica="`+n+`"`, flat(1000))
 			// Replicas keep a copy of the slots; nobody uses it.
 			add("pgforge_pg_replication_slot_active", l+`,slot="pg_node1"`, flat(0))
-			add("pgforge_pg_replication_slot_active", `node="pg-node1",slot="`+n+`"`, flat(1))
-			add("pgforge_pg_replication_slot_lost", `node="pg-node1",slot="`+n+`"`, flat(0))
-			add("pgforge_pg_replication_slot_retained_bytes", `node="pg-node1",slot="`+n+`"`, flat(1000))
-			add("pgforge_replica_streamable", `node="pg-node1",slot="`+n+`"`, flat(1))
-			add("pgforge_replica_wal_left_bytes", `node="pg-node1",slot="`+n+`"`, flat(49*gb))
+			add("pgforge_pg_replication_slot_active", `node="pg-node1",slot="`+strings.ReplaceAll(n, "-", "_")+`"`, flat(1))
+			add("pgforge_pg_replication_slot_lost", `node="pg-node1",slot="`+strings.ReplaceAll(n, "-", "_")+`"`, flat(0))
+			add("pgforge_pg_replication_slot_retained_bytes", `node="pg-node1",slot="`+strings.ReplaceAll(n, "-", "_")+`"`, flat(1000))
+			add("pgforge_replica_streamable", `node="pg-node1",slot="`+strings.ReplaceAll(n, "-", "_")+`"`, flat(1))
+			add("pgforge_replica_wal_left_bytes", `node="pg-node1",slot="`+strings.ReplaceAll(n, "-", "_")+`"`, flat(49*gb))
 		}
 	}
 	add("pgforge_pg_replica_lag_bytes", `node="pg-node1",replica="dr-node1"`, flat(5*gb)) // a DR site may be far behind
 	for _, j := range []string{"1000", "1001"} {
-		l := `node="pg-node1",datname="app",job="` + j + `",proc="policy_refresh_continuous_aggregate"`
+		l := `node="pg-node1",datname="app",job_id="` + j + `",proc="policy_refresh_continuous_aggregate"`
 		add("pgforge_tsdb_job_failed", l, flat(0))
+		add("pgforge_tsdb_job_paused", l, flat(0))
 		add("pgforge_tsdb_job_late_seconds", l, flat(2))
 		add("pgforge_tsdb_job_interval_seconds", l, flat(3600))
 		add("pgforge_tsdb_job_since_success_seconds", l, flat(1800))
@@ -181,6 +184,7 @@ func healthySeries() series {
 		add("pgforge_backup_last_success_timestamp_seconds", `node="repo",repo="1",kind="`+k+`"`, ago(3600))
 		add("pgforge_backup_last_run_ok", `node="repo",repo="1",kind="`+k+`"`, flat(1))
 	}
+	add("pgforge_backup_running", `node="repo"`, flat(0))
 	add("pg_stat_archiver_archived_count", `node="pg-node1"`, func(_, m float64) float64 { return m + 10000 })
 	add("pgforge_archive_missing_segments", `node="repo",repo="1"`, flat(0))
 	add("pgforge_archive_newest_timestamp_seconds", `node="repo",repo="1"`, ago(60))
@@ -206,6 +210,8 @@ func healthySeries() series {
 	s[`pgforge_registry_disk_used_ratio{cluster="main"}`] = flat(0.3)
 	s[`pgforge_controller_standby_last_sync_timestamp_seconds{standby="ctl2"}`] = ago(60)
 	s[`pgforge_controller_standby_registry_errors{standby="ctl2"}`] = flat(0)
+	s[`pgforge_controller_backup_timestamp_seconds{job="pgforge-controller"}`] = ago(3600)
+	s[`pgforge_controller_backup_ok{job="pgforge-controller"}`] = flat(1)
 	s[`pgforge_controller_role{role="active"}`] = flat(1)
 	s[`alertmanager_notifications_failed_total{integration="webhook",job="alertmanager"}`] = flat(4)
 	s[`vmalert_alerting_rules_errors_total{job="vmalert",alertname="x"}`] = flat(4)
@@ -231,26 +237,12 @@ func TestRulesIT(t *testing.T) {
 	if image == "" {
 		image = "victoriametrics/victoria-metrics:v1.159.0"
 	}
-	all, err := Cluster(example(t))
-	if err != nil {
-		t.Fatal(err)
+	exprs := ruleExprs(t, example(t))
+	weak := example(t) // pg-node3 stands behind a weak network
+	for i := range weak.Servers {
+		weak.Servers[i].WeakNetwork = weak.Servers[i].Name == "pg-node3"
 	}
-	exprs := map[string]string{}
-	for _, file := range []string{"main.yml", controllerRules} {
-		var doc struct {
-			Groups []struct {
-				Rules []struct{ Alert, Expr string }
-			}
-		}
-		if err := yaml.Unmarshal(find(all["controller"], "/app/vmalert/config/rules/"+file).Content, &doc); err != nil {
-			t.Fatal(err)
-		}
-		for _, g := range doc.Groups {
-			for _, r := range g.Rules {
-				exprs[r.Alert] = r.Expr
-			}
-		}
-	}
+	weakExprs := ruleExprs(t, weak)
 
 	const gb = 1 << 30
 	set := func(f func(now, m float64) float64, keys ...string) series {
@@ -268,7 +260,7 @@ func TestRulesIT(t *testing.T) {
 		return name + `{cluster="main",node="` + node + `"` + more + `}`
 	}
 	p := func(name string) string { return n("pgforge_pg_"+name, "pg-node1", "") }
-	ts := `datname="app",job="1000",proc="policy_refresh_continuous_aggregate"`
+	ts := `datname="app",job_id="1000",proc="policy_refresh_continuous_aggregate"`
 	fs := `fstype="xfs",mountpoint="/app"`
 	ct := `container="exporters",project="exporters"`
 	replica := func(r string) string { return n("pgforge_pg_replica_lag_bytes", "pg-node1", `replica="`+r+`"`) }
@@ -286,6 +278,7 @@ func TestRulesIT(t *testing.T) {
 
 	cases := map[string]series{
 		"PatroniNoLeader":            set(flat(0), n("patroni_primary", "pg-node1", "")),
+		"PatroniTwoPrimaries":        set(flat(0), n("pgforge_pg_in_recovery", "pg-node2", "")),
 		"PatroniMemberDown":          set(flat(0), n("up", "pg-node2", `job="patroni"`)),
 		"PatroniMembersDown":         set(flat(0), n("up", "pg-node2", `job="patroni"`), n("patroni_postgres_running", "pg-node3", "")),
 		"PatroniDcsUnreachable":      set(ago(60), n("patroni_dcs_last_seen", "pg-node1", "")),
@@ -302,12 +295,12 @@ func TestRulesIT(t *testing.T) {
 		"PgReplicationLagSecondsCritical": set(flat(600), n("pg_replication_lag_seconds", "pg-node2", "")),
 		"PgArchiveFailing":                set(perMin(1), n("pg_stat_archiver_failed_count", "pg-node1", "")),
 		"PgSlotRetainedBytes":             set(flat(60*gb), n("pgforge_pg_replication_slot_retained_bytes", "pg-node1", `slot="dr_site"`)),
-		"ReplicaWalLow":                   set(flat(15*gb), n("pgforge_replica_wal_left_bytes", "pg-node1", `slot="pg-node2"`)),
-		"ReplicaWalLowCritical":           set(flat(1200), n("pgforge_replica_wal_left_seconds", "pg-node1", `slot="pg-node2"`)),
+		"ReplicaWalLow":                   set(flat(15*gb), n("pgforge_replica_wal_left_bytes", "pg-node1", `slot="pg_node2"`)),
+		"ReplicaWalLowCritical":           set(flat(1200), n("pgforge_replica_wal_left_seconds", "pg-node1", `slot="pg_node2"`)),
 		"WalArchiveGap":                   set(flat(3), n("pgforge_archive_missing_segments", "repo", `repo="1"`)),
 		"WalArchiveStalled":               set(ago(2*3600), n("pgforge_archive_newest_timestamp_seconds", "repo", `repo="1"`)),
 		"LogicalBackupFailed":             set(flat(0), n("pgforge_logical_backup_last_run_ok", "repo", `schedule="nightly"`)),
-		"ReplicaWalMissing":               set(flat(0), n("pgforge_replica_streamable", "pg-node1", `slot="pg-node2"`)),
+		"ReplicaWalMissing":               set(flat(0), n("pgforge_replica_streamable", "pg-node1", `slot="pg_node2"`)),
 		"PgConnectionsUsage":              set(flat(170), n("pg_stat_activity_count", "pg-node1", `state="active"`)),
 		"PgConnectionsUsageCritical":      set(flat(195), n("pg_stat_activity_count", "pg-node1", `state="active"`)),
 		"PgXidAge":                        set(flat(1.2e9), n("pg_database_wraparound_age_datfrozenxid_seconds", "pg-node1", `datname="app"`)),
@@ -319,8 +312,8 @@ func TestRulesIT(t *testing.T) {
 		"PgReplicaCountLow":               {replica("pg-node2"): nil},
 		"PgSyncRepWaiters":                set(flat(2), p("sync_waiters")),
 		"PgRecoveryConflicts":             set(perMin(20), n("pg_stat_database_conflicts", "pg-node2", `datname="app"`)),
-		"PgSlotInactive":                  set(flat(0), n("pgforge_pg_replication_slot_active", "pg-node1", `slot="pg-node2"`)),
-		"PgSlotLost":                      set(flat(1), n("pgforge_pg_replication_slot_lost", "pg-node1", `slot="pg-node2"`)),
+		"PgSlotInactive":                  set(flat(0), n("pgforge_pg_replication_slot_active", "pg-node1", `slot="pg_node2"`)),
+		"PgSlotLost":                      set(flat(1), n("pgforge_pg_replication_slot_lost", "pg-node1", `slot="pg_node2"`)),
 		"PgArchiveLagSeconds":             set(flat(900), p("archive_oldest_ready_seconds")),
 		"PgWalDirSize":                    set(flat(75*gb), p("wal_dir_bytes")),
 		"PgWalDirSizeCritical":            set(flat(90*gb), p("wal_dir_bytes")),
@@ -394,6 +387,7 @@ func TestRulesIT(t *testing.T) {
 		"BackupFullTooOld":      set(ago(9*86400), n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="full"`)),
 		"BackupAnyTooOld":       set(ago(30*3600), n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="full"`), n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="diff"`), n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="incr"`)),
 		"BackupFailed":          set(flat(0), n("pgforge_backup_last_run_ok", "repo", `repo="1",kind="diff"`)),
+		"RestoreTestFailed":     set(flat(0), n("pgforge_backup_last_run_ok", "repo", `repo="1",kind="restore-test"`)),
 		"RestoreTestStale":      set(ago(20*86400), n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="restore-test"`)),
 		"MinioDown":             set(flat(0), n("pgforge_minio_up", "repo", "")),
 		"RepoDiskUsage":         set(flat(200*gb), n("pgforge_repo_fs_avail_bytes", "repo", `repo="1"`)),
@@ -404,6 +398,7 @@ func TestRulesIT(t *testing.T) {
 		"ChaosFaultNotUndone":   set(flat(1), n("pgforge_chaos_undo_failed", "pg-node1", "")),
 
 		"TsdbJobFailing":            set(flat(1), n("pgforge_tsdb_job_failed", "pg-node1", ts)),
+		"TsdbPolicyPaused":          set(flat(1), n("pgforge_tsdb_job_paused", "pg-node1", ts)),
 		"TsdbJobsLagging":           set(flat(4000), n("pgforge_tsdb_job_late_seconds", "pg-node1", ts)),
 		"TsdbUncompressedBacklog":   set(flat(12), n("pgforge_tsdb_uncompressed_chunks", "pg-node1", `datname="app",hypertable="public.h"`)),
 		"TableConversionUnfinished": set(flat(0), n("pgforge_convert_running", "pg-node1", `datname="app",table="public.t"`)),
@@ -418,12 +413,53 @@ func TestRulesIT(t *testing.T) {
 		"RegistryDiskFilling":    set(flat(0.8), `pgforge_registry_disk_used_ratio{cluster="main"}`),
 		"RegistryDiskFull":       set(flat(0.95), `pgforge_registry_disk_used_ratio{cluster="main"}`),
 		"ControllerStandbyStale": set(ago(3600), `pgforge_controller_standby_last_sync_timestamp_seconds{standby="ctl2"}`),
+		"ControllerBackupStale":  set(ago(3*86400), `pgforge_controller_backup_timestamp_seconds{job="pgforge-controller"}`),
 		"ControllerFenced":       set(flat(1), `pgforge_controller_role{role="fenced"}`),
 		"ControllerDown":         set(flat(0), `up{job="pgforge-controller"}`),
 		"AlertDeliveryFailing":   set(perMin(1), `alertmanager_notifications_failed_total{integration="webhook",job="alertmanager"}`),
 		"AlertRulesFailing":      set(perMin(1), `vmalert_alerting_rules_errors_total{job="vmalert",alertname="x"}`),
 		"MonitoringServiceDown":  set(flat(0), `up{job="alertmanager"}`),
 		"AuditExportFailing":     set(flat(3), `pgforge_audit_export_failures{sink="syslog"}`),
+	}
+	// lost is what the controller sees of pg-node3 while its link is cut.
+	lost := series{}
+	for k := range healthySeries() {
+		switch {
+		case strings.HasPrefix(k, "up{") && strings.Contains(k, `node="pg-node3"`):
+			lost[k] = flat(0)
+		case strings.Contains(k, `node="pg-node3"`) || strings.Contains(k, `replica="pg-node3"`):
+			lost[k] = nil
+		}
+	}
+	lost[n("pgforge_pg_replication_slot_active", "pg-node1", `slot="pg_node3"`)] = flat(0)
+	lost[n("pgforge_pg_replication_slot_lost", "pg-node1", `slot="pg_node3"`)] = flat(1)
+	lost[n("pgforge_replica_streamable", "pg-node1", `slot="pg_node3"`)] = flat(0)
+	oldBackup := maps.Clone(cases["BackupFullTooOld"])
+	maps.Copy(oldBackup, cases["BackupAnyTooOld"])
+	running := n("pgforge_backup_running", "repo", "")
+	plus := func(s series, k string, f func(now, m float64) float64) series {
+		s = maps.Clone(s)
+		s[k] = f
+		return s
+	}
+	// Whole situations: exactly these alerts match, and no other.
+	situations := []struct {
+		name  string
+		exprs map[string]string
+		over  series
+		days  int
+		want  []string
+	}{
+		{"weak link cut", weakExprs, lost, 2, []string{"PgSlotInactive", "WeakNodeDown"}},
+		{"weak replica far behind", weakExprs, set(flat(5000), n("pg_replication_lag_seconds", "pg-node3", ""), replica("pg-node3")), 2, []string{"WeakReplicaBehind"}},
+		{"PostgreSQL down behind a weak link", weakExprs, set(flat(0), n("pg_up", "pg-node3", "")), 2, []string{"PgDown"}},
+		{"late backup is running", exprs, plus(oldBackup, running, step(0, 1)), 4, nil},
+		{"backup runs for days", exprs, plus(set(ago(80*3600), slices.Collect(maps.Keys(cases["BackupAnyTooOld"]))...), running, flat(1)), 4, []string{"BackupAnyTooOld"}},
+		{"first backup is running", exprs, series{n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="full"`): nil, running: step(0, 1)}, 4, nil},
+		{"no full backup", exprs, series{n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="full"`): nil}, 2, []string{"BackupFullTooOld"}},
+		{"backup fills the disk", exprs, plus(cases["NodeDiskWillFill"], running, flat(1)), 2, nil},
+		{"restore never tested", exprs, series{n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="restore-test"`): nil}, 15, []string{"RestoreTestStale"}},
+		{"new cluster, restore not tested yet", exprs, series{n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="restore-test"`): nil}, 2, nil},
 	}
 	// Things that look like a problem but must stay quiet.
 	quiet := map[string]series{
@@ -470,9 +506,9 @@ func TestRulesIT(t *testing.T) {
 
 	// Every case gets its own days in the past, far enough apart that no
 	// rule sees the case before it.
-	const slot = 4 * 24 * time.Hour
-	start := time.Now().Add(-2 * 365 * 24 * time.Hour).Truncate(time.Minute)
-	load := func(i int, over series) time.Time {
+	const slot = 20 * 24 * time.Hour
+	start := time.Now().Add(-9 * 365 * 24 * time.Hour).Truncate(time.Minute)
+	load := func(i int, over series, days int) time.Time {
 		at := start.Add(time.Duration(i) * slot)
 		s := healthySeries()
 		maps.Copy(s, over)
@@ -488,10 +524,10 @@ func TestRulesIT(t *testing.T) {
 				lk, lv, _ := strings.Cut(l, `="`)
 				metric[lk] = strings.TrimSuffix(lv, `"`)
 			}
-			// A point per minute for two hours, before that one per 5 minutes for two days.
+			// A point per minute for two hours, before that one per 5 minutes.
 			var vals []float64
 			var tss []int64
-			for m := -2 * 24 * 60; m <= 0; m++ {
+			for m := -days * 24 * 60; m <= 0; m++ {
 				if m < -120 && m%5 != 0 {
 					continue
 				}
@@ -529,7 +565,7 @@ func TestRulesIT(t *testing.T) {
 		return ""
 	}
 
-	healthy := load(0, nil)
+	healthy := load(0, nil, 2)
 	at := map[string]time.Time{}
 	names := slices.Sorted(maps.Keys(exprs))
 	for i, a := range names {
@@ -537,11 +573,15 @@ func TestRulesIT(t *testing.T) {
 			t.Errorf("alert %s has no case here", a)
 			continue
 		}
-		at[a] = load(i+1, cases[a])
+		at[a] = load(i+1, cases[a], 2)
 	}
 	quietAt := map[string]time.Time{}
 	for i, a := range slices.Sorted(maps.Keys(quiet)) {
-		quietAt[a] = load(len(names)+1+i, quiet[a])
+		quietAt[a] = load(len(names)+1+i, quiet[a], 2)
+	}
+	situationAt := make([]time.Time, len(situations))
+	for i, x := range situations {
+		situationAt[i] = load(len(names)+len(quiet)+1+i, x.over, x.days)
 	}
 	res, err := http.Post(base+"/internal/force_flush", "", nil)
 	if err != nil {
@@ -561,4 +601,41 @@ func TestRulesIT(t *testing.T) {
 			t.Errorf("%s matches where it should stay quiet: %s", a, r)
 		}
 	}
+	for i, x := range situations {
+		var got []string
+		for _, a := range slices.Sorted(maps.Keys(x.exprs)) {
+			if query(x.exprs[a], situationAt[i]) != "" {
+				got = append(got, a)
+			}
+		}
+		if !slices.Equal(got, x.want) {
+			t.Errorf("%s: %v match, want %v", x.name, got, x.want)
+		}
+	}
+}
+
+// ruleExprs are the rendered alert expressions by name.
+func ruleExprs(t *testing.T, c *spec.Cluster) map[string]string {
+	t.Helper()
+	all, err := Cluster(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exprs := map[string]string{}
+	for _, file := range []string{"main.yml", controllerRules} {
+		var doc struct {
+			Groups []struct {
+				Rules []struct{ Alert, Expr string }
+			}
+		}
+		if err := yaml.Unmarshal(find(all["controller"], "/app/vmalert/config/rules/"+file).Content, &doc); err != nil {
+			t.Fatal(err)
+		}
+		for _, g := range doc.Groups {
+			for _, r := range g.Rules {
+				exprs[r.Alert] = r.Expr
+			}
+		}
+	}
+	return exprs
 }

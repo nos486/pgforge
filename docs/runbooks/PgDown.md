@@ -2,7 +2,7 @@
 
 > PostgreSQL on a node does not answer the exporter.
 
-**Severity:** critical · **Fires when:** `pg_up == 0` or the postgres exporter target is down for 30s · **Plan:** §11.4
+**Severity:** critical · **Fires when:** `pg_up == 0` or the postgres exporter target is down for 30s; not for a server behind a weak network that is unreachable as a whole · **Plan:** §11.4
 
 ## What it means
 

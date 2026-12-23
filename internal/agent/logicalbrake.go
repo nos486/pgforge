@@ -1,0 +1,208 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/nos486/pgforge/internal/pgcopy"
+)
+
+// The brake of a restore into the live cluster. The rows of a large table are
+// written at the speed of the local disk, much faster than a link carries the
+// WAL to the backup repository and the replicas. While too much of it waits,
+// the container with the client programs is frozen: its sessions stay where
+// they are, and the server gets no new rows and no next statement.
+
+// brakeEvery is how often the server is asked.
+var brakeEvery = 10 * time.Second
+
+const brakeGrace = 3 * time.Second
+
+// gate holds new programs back while it is closed.
+type gate struct {
+	mu sync.Mutex
+	ch chan struct{} // nil while open
+}
+
+func (g *gate) close() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.ch == nil {
+		g.ch = make(chan struct{})
+	}
+}
+
+func (g *gate) open() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.ch != nil {
+		close(g.ch)
+		g.ch = nil
+	}
+}
+
+func (g *gate) wait(ctx context.Context) {
+	g.mu.Lock()
+	ch := g.ch
+	g.mu.Unlock()
+	if ch != nil {
+		select {
+		case <-ch:
+		case <-ctx.Done():
+		}
+	}
+}
+
+// LogicalBrake are the limits of the cluster, when they are not the usual ones.
+type LogicalBrake struct {
+	// QueueMax is archive-push-queue-max in bytes.
+	QueueMax int64 `json:"queue_max,omitempty"`
+	// IgnoreSlots are replicas over a weak link, which hold nothing back.
+	IgnoreSlots []string `json:"ignore_slots,omitempty"`
+}
+
+func (b *LogicalBrake) queueMax() int64 {
+	if b != nil && b.QueueMax > 0 {
+		return b.QueueMax
+	}
+	return migrationQueueMax
+}
+
+// wal reads what waits on the primary.
+func (b *LogicalBrake) wal(ctx context.Context, db pgcopy.DB) (migrationWAL, error) {
+	q := migrationWALSQL
+	if b != nil && len(b.IgnoreSlots) > 0 {
+		var l []string
+		for _, s := range b.IgnoreSlots {
+			l = append(l, quoteLiteral(s))
+		}
+		q = strings.Replace(q, "WHERE slot_type = 'physical'", "WHERE slot_type = 'physical' AND slot_name <> ALL (ARRAY["+strings.Join(l, ", ")+"]::text[])", 1)
+	}
+	var w migrationWAL
+	out, err := db.Query(ctx, q+";")
+	if err != nil {
+		return w, err
+	}
+	return w, json.Unmarshal([]byte(out), &w)
+}
+
+// brake holds the restore back until the returned function is called.
+func (o *op) brake(ctx context.Context, b *LogicalBrake) (stop func(), err error) {
+	client := o.l.B.own(logicalContainer)
+	name := client + "-brake"
+	if err := o.runClient(ctx, name); err != nil {
+		return nil, err
+	}
+	db := pgcopy.DB{Tool: o.tool(name), Name: "postgres"}
+	if _, err := b.wal(ctx, db); err != nil {
+		return nil, fmt.Errorf("the WAL that waits on the primary cannot be read: %w", err)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		held := false
+		var since time.Time
+		set := func(on bool) {
+			if on == held {
+				return
+			}
+			if !on {
+				if err := o.l.docker(context.Background(), "unpause", client).Run(); err == nil {
+					held = false
+					o.gate.open()
+				}
+				return
+			}
+			// Nothing can start in a frozen container, so new programs wait, and those
+			// that were just started get a moment to begin.
+			o.gate.close()
+			select {
+			case <-ctx.Done():
+			case <-time.After(brakeGrace):
+			}
+			if err := o.l.docker(context.Background(), "pause", client).Run(); err != nil {
+				o.gate.open()
+				return
+			}
+			held = true
+		}
+		defer func() {
+			set(false)
+			o.setWaiting("")
+		}()
+		var total time.Duration
+		t := time.NewTicker(brakeEvery)
+		defer t.Stop()
+		for {
+			w, err := b.wal(ctx, db)
+			why := ""
+			if err == nil { // the restore itself tells when the server is down
+				why = w.why(b.queueMax())
+			}
+			if ctx.Err() == nil && err == nil {
+				if why != "" && !held {
+					since = time.Now()
+				}
+				if why == "" && held {
+					total += time.Since(since)
+				}
+				set(why != "")
+				o.setWaiting(why)
+			}
+			select {
+			case <-ctx.Done():
+				if held {
+					total += time.Since(since)
+				}
+				if total > time.Minute {
+					o.logf("waited %s for the backup repository or a replica", total.Round(time.Minute))
+				}
+				return
+			case <-t.C:
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+	}, nil
+}
+
+func (o *op) setWaiting(why string) {
+	o.l.mu.Lock()
+	defer o.l.mu.Unlock()
+	o.run.Waiting = why
+}
+
+// overwriteFits refuses to replace so many rows inside a live table that the
+// replicas are lost: one transaction writes all of it at once, and nothing can
+// hold it back.
+func (o *op) overwriteFits(ctx context.Context, b *LogicalBrake, tables []*TableBackup, plan []replacePlan) error {
+	w, err := b.wal(ctx, o.db("postgres"))
+	if err != nil {
+		return err
+	}
+	limit := b.queueMax() / 2
+	if w.Limit > 0 {
+		limit = min(limit, w.Limit/2)
+	}
+	var big []string
+	var sum int64
+	for i, t := range tables {
+		if len(plan[i].uses) > 0 {
+			sum += t.Size
+			big = append(big, fmt.Sprintf("%s (%s)", t.Rel, sizeText(t.Size)))
+		}
+	}
+	if sum <= limit {
+		return nil
+	}
+	return errors.New("cannot replace the rows inside " + strings.Join(big, ", ") + ": views or foreign keys use it, so it is one transaction that locks the table and writes more WAL than the archive queue and the replicas can take (" +
+		sizeText(limit) + "). Restore a copy, and change the rows from there in parts")
+}

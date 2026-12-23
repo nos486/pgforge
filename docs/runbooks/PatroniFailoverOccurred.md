@@ -23,7 +23,7 @@ restart, drain) and a sign of trouble when nobody asked for it.
    ```sh
    docker exec postgres patronictl -c /etc/patroni/patroni.yml history
    docker exec postgres patronictl -c /etc/patroni/patroni.yml list
-   docker logs --since 30m postgres | grep -iE 'demot|promot|lock|watchdog'
+   grep -iE 'demot|promot|lock|watchdog' /app/postgres/logs/patroni/patroni.log | tail -50
    ```
    Check the alerts of the old primary around that time: `NodeOomKill`, `NodeDown`,
    `PatroniDcsUnreachable`, disk alerts.

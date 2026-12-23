@@ -14,7 +14,7 @@ At the limit new clients get `no more connections allowed`.
 
 ## Diagnose
 
-1. Panel, Activity: PgBouncer pools, by database and user.
+1. Panel **Activity and locks**: PgBouncer pools, by database and user.
 2. Look for an application that opens connections and never closes them.
 
 ## Fix

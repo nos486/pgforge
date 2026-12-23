@@ -20,7 +20,7 @@ The kernel will kill a process soon, on a database server most likely PostgreSQL
    docker stats --no-stream
    ps aux --sort=-rss | head
    ```
-2. Panel, Activity: the sessions that run now.
+2. Panel **Activity and locks**: the sessions that run now.
 
 ## Fix
 

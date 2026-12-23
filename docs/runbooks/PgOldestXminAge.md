@@ -2,7 +2,7 @@
 
 > Something keeps vacuum from cleaning up.
 
-**Severity:** warning · **Fires when:** the oldest snapshot or prepared transaction is over 1 hour old for 5m · **Plan:** §11.19
+**Severity:** warning · **Fires when:** the oldest snapshot or prepared transaction is over 1 hour old for 5m; PGForge's own table backups, migrations and conversions count only after a day · **Plan:** §11.19
 
 ## What it means
 

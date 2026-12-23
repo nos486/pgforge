@@ -16,7 +16,7 @@ Connections to this node were cut. On the primary, clients saw errors until it o
 
 1. On the node:
    ```sh
-   docker logs --since 30m postgres | tail -80
+   tail -80 /app/postgres/logs/patroni/patroni.log
    grep -hE 'terminated by signal|shutting down|starting PostgreSQL' /app/postgres/logs/postgresql/*.log | tail
    last -x reboot | head -3
    ```

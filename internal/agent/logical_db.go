@@ -566,7 +566,12 @@ func (o *op) restoreDatabaseLive(ctx context.Context, m *LogicalManifest, r Logi
 	if _, err := admin.Query(ctx, m.Info.createDatabaseSQL(target)); err != nil {
 		return err
 	}
-	rows, err := o.loadDatabase(ctx, m, o.db(target), nil, r.Workers, r.Mode == RestoreReplace)
+	release, err := o.brake(ctx, r.Brake)
+	var rows int64
+	if err == nil {
+		rows, err = o.loadDatabase(ctx, m, o.db(target), nil, r.Workers, r.Mode == RestoreReplace)
+		release()
+	}
 	if err == nil {
 		_, err = admin.Query(ctx, m.Info.propertiesSQL(target)+"SELECT 1;")
 	}

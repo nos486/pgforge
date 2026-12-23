@@ -189,6 +189,7 @@ func TestReadinessAlerts(t *testing.T) {
 		{"a rule never ran", fakeVMAlert(t, good+","+never, ""), readiness.Unknown},
 		{"critical and a rule fails", fakeVMAlert(t, good+","+failing, crit), readiness.Fail},
 		{"critical", fakeVMAlert(t, good, crit), readiness.Fail},
+		{"critical about the controller", fakeVMAlert(t, good, `{"state":"firing","labels":{"severity":"critical"}}`), readiness.Fail},
 		{"quiet", fakeVMAlert(t, good, pending+","+foreign), readiness.Pass},
 	} {
 		r := &readinessRun{s: &Server{MonitoringURLs: MonitoringURLs{Rules: c.url}}, c: &spec.Cluster{Name: "main"}, ev: &readiness.Evidence{Cluster: &spec.Cluster{Name: "main"}}}
