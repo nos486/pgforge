@@ -101,12 +101,14 @@ type ProbedServer struct {
 	OK    bool   `json:"ok"`
 	Error string `json:"error,omitempty"`
 	// HostKey is the SSH host key fingerprint; install connects only to it.
-	HostKey   string `json:"host_key,omitempty"`
-	Name      string `json:"name,omitempty"`
-	OS        string `json:"os,omitempty"`
-	CPUs      int    `json:"cpus,omitempty"`
-	RAMMB     int    `json:"ram_mb,omitempty"`
-	Interface string `json:"interface,omitempty"`
+	HostKey string `json:"host_key,omitempty"`
+	Name    string `json:"name,omitempty"`
+	OS      string `json:"os,omitempty"`
+	CPUs    int    `json:"cpus,omitempty"`
+	RAMMB   int    `json:"ram_mb,omitempty"`
+	// DiskFreeGB is the free space where PGForge keeps its data (/app).
+	DiskFreeGB int    `json:"disk_free_gb,omitempty"`
+	Interface  string `json:"interface,omitempty"`
 	// CIDR is the network of IP as the server has it configured.
 	CIDR string `json:"cidr,omitempty"`
 	// Controller is true for the server this controller runs on.
@@ -205,11 +207,28 @@ func (s *Server) probeOne(ctx context.Context, ip string, login SetupSSH) Probed
 	if out, err := rm.Run(ctx, "ip -o -4 addr show", nil); err == nil {
 		p.Interface, p.CIDR = ifaceOf(out, ip)
 	}
+	if out, err := rm.Run(ctx, "df -Pk /app 2>/dev/null || df -Pk /", nil); err == nil {
+		p.DiskFreeGB = dfFreeGB(out)
+	}
 	if out, err := rm.Run(ctx, "if [ -d /app/pgforge/data ]; then echo yes; fi", nil); err == nil {
 		p.Controller = strings.TrimSpace(out) == "yes"
 	}
 	p.OK = true
 	return p
+}
+
+// dfFreeGB reads the available space from "df -Pk" of one path.
+func dfFreeGB(out string) int {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	f := strings.Fields(lines[len(lines)-1])
+	if len(f) < 4 {
+		return 0
+	}
+	kb, err := strconv.ParseInt(f[3], 10, 64)
+	if err != nil || kb < 0 {
+		return 0
+	}
+	return int(kb >> 20)
 }
 
 // sshHint turns the common SSH failures into something a person can act on.
@@ -267,6 +286,7 @@ type SetupServer struct {
 	Name       string `json:"name,omitempty"`
 	CPUs       int    `json:"cpus,omitempty"`
 	RAMMB      int    `json:"ram_mb,omitempty"`
+	DiskFreeGB int    `json:"disk_free_gb,omitempty"`
 	Interface  string `json:"interface,omitempty"`
 	CIDR       string `json:"cidr,omitempty"`
 	Controller bool   `json:"controller,omitempty"`
@@ -568,6 +588,26 @@ func Propose(in SetupRequest) (*Proposal, error) {
 	c.ApplyDefaults()
 	if len(c.Maintenance.Windows) == 0 {
 		c.Maintenance.Windows = []string{spec.DefaultMaintenanceWindow}
+	}
+	// Where the backups and the data go, with the room that is there: both
+	// were decided above by memory size alone.
+	free := map[string]int{}
+	for _, sv := range in.Servers {
+		free[sv.IP] = sv.DiskFreeGB
+	}
+	for _, sv := range c.With(spec.RoleRepo) {
+		if g := free[sv.IP]; g > 0 {
+			note("%s keeps the backups and has %d GB free. Every full backup that is kept needs about the size of the database, so check that this is enough; another server can be chosen with Change the details.", sv.Name, g)
+		}
+	}
+	least, where := 0, ""
+	for _, sv := range c.With(spec.RoleDB) {
+		if g := free[sv.IP]; g > 0 && (least == 0 || g < least) {
+			least, where = g, sv.Name
+		}
+	}
+	if least > 0 && len(c.With(spec.RoleDB)) > 1 {
+		note("Every database server holds a full copy of the data. The one with the least room is %s with %d GB free, and that is the limit for the database.", where, least)
 	}
 	backups := ""
 	if len(c.With(spec.RoleRepo)) > 0 {
