@@ -42,7 +42,7 @@ var imageRE = regexp.MustCompile(`^[a-z0-9][A-Za-z0-9._/@:-]*$`)
 
 func (c *Cluster) checkTexts(add func(Severity, string, string, ...any)) {
 	walkTexts(reflect.ValueOf(c).Elem(), "", func(p, s string) {
-		if p == "extra_hba" { // people copy these lines from a file with tabs; HBA prints a space
+		if p == "extra_hba" || p == "extra_ident" { // people copy these lines from a file with tabs; HBA prints a space
 			s = strings.ReplaceAll(s, "\t", " ")
 		}
 		if strings.ContainsFunc(s, unicode.IsControl) {

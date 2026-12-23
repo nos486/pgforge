@@ -99,12 +99,13 @@ function addPgbRow(d) {
 
 function parseHBALine(l) {
   const f = l.trim().split(/\s+/);
-  if (f[0] === "local") return { type: "local", database: f[1] || "", user: f[2] || "", address: "", method: f[3] || "" };
-  return { type: f[0] || "hostssl", database: f[1] || "", user: f[2] || "", address: f[3] || "", method: f[4] || "" };
+  if (f[0] === "local") return { type: "local", database: f[1] || "", user: f[2] || "", address: "", method: f[3] || "", options: f.slice(4).join(" ") };
+  return { type: f[0] || "hostssl", database: f[1] || "", user: f[2] || "", address: f[3] || "", method: f[4] || "", options: f.slice(5).join(" ") };
 }
 
 function hbaRow(r, editable) {
   const tr = el("tr", null, editable ? "extra" : "managed");
+  if (r.options) { tr.dataset.options = r.options; tr.title = "Also: " + r.options; } // such as map= or clientcert=
   tr.appendChild(el("td", ""));
   if (!editable) {
     for (const v of [r.type, r.database, r.user, r.address || "", r.method]) tr.appendChild(el("td", v));
@@ -138,7 +139,7 @@ function numberHBA() {
 function extraHBA() {
   return [...$("hbaRules").querySelectorAll("tbody tr.extra")].map((tr) => {
     const v = [...tr.querySelectorAll("input,select")].map((i) => i.value.trim() || "all");
-    return (v[0] === "local" ? [v[0], v[1], v[2], v[4]] : v).join(" ");
+    return (v[0] === "local" ? [v[0], v[1], v[2], v[4]] : v).concat(tr.dataset.options || []).join(" ");
   });
 }
 
