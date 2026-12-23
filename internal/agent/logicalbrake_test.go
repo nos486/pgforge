@@ -89,7 +89,7 @@ func TestLogicalLiveBrake(t *testing.T) {
 		t.Fatal(err)
 	}
 	stopped := false
-	for i := 0; i < 400; i++ {
+	for i := 0; i < 2000; i++ {
 		st := l.Status(time.Now()).Run
 		if st == nil || st.Status != PITRRunning {
 			t.Fatalf("not held back: %+v", st)

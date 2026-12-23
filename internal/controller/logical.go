@@ -251,7 +251,9 @@ type logicalRestoreBody struct {
 	Database  string   `json:"database,omitempty"`
 	Tables    []string `json:"tables,omitempty"`
 	Overwrite bool     `json:"overwrite,omitempty"`
-	Workers   int      `json:"workers,omitempty"`
+	// SlowOK goes on although commits wait long for a slow synchronous replica.
+	SlowOK  bool `json:"slow_ok,omitempty"`
+	Workers int  `json:"workers,omitempty"`
 	// Confirm must repeat the cluster's name when mode is replace.
 	Confirm string `json:"confirm,omitempty"`
 }
@@ -436,7 +438,7 @@ func (s *Server) logicalRestore(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	req := agent.LogicalRestoreRequest{Conn: conn, ID: r.PathValue("id"), Mode: b.Mode, Database: b.Database, Tables: tables, Overwrite: b.Overwrite, Workers: b.Workers, Brake: restoreBrake(lc.c)}
+	req := agent.LogicalRestoreRequest{Conn: conn, ID: r.PathValue("id"), Mode: b.Mode, Database: b.Database, Tables: tables, Overwrite: b.Overwrite, SlowOK: b.SlowOK, Workers: b.Workers, Brake: restoreBrake(lc.c)}
 	if err := req.Validate(); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return

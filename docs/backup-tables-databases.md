@@ -107,12 +107,16 @@ from there in parts.
 
 With a synchronous replica every commit of every application waits until the replica has all WAL
 written before it, so there the restore runs in slices of a second or less and pauses while the
-replica is more than 64 MB behind. Before each compressed chunk it waits until the replica has
+replica is further behind than the link carries in four seconds (at most 64 MB). Before each compressed chunk it waits until the replica has
 caught up, and compresses one chunk at a time. Rows inside a live table are then replaced up to 512
-MB only. Two things cannot be paused: the compression of a single chunk and the build of a single
-index. PGForge does them one at a time, but on a slow link a large chunk or index (tens of GB) holds
-up commits until its WAL has arrived. Restore very large tables at a quiet hour, or restore into
-another cluster.
+MB only. Two things cannot be paused: the compression of a single chunk and the build of a single index.
+PGForge does them one at a time, each after the replica has caught up. It measures the link first: when
+one of them would make commits wait more than 20 seconds, the restore stops before it changes anything and
+says how long the wait would be. Start it again with **Go on even if applications have to wait**
+(`slow_ok:=true`), at a quiet hour if possible, or restore into another cluster.
+
+PostgreSQL writes new pages to the WAL once more when they are first read. Over a slow link the restore does
+that at the speed of the link, before the indexes, so it takes about twice as long as the data alone.
 
 ## Limits
 

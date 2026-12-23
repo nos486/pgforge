@@ -372,7 +372,16 @@ func (o *op) loadTables(ctx context.Context, m *LogicalManifest, dst pgcopy.DB, 
 			want[i].Add(t.Stored[p].Digest)
 		}
 	}
+	into := make([]pgcopy.Rel, len(ddl))
+	for i := range ddl {
+		into[i] = ddl[i].into
+	}
+	quiet, err := o.holdAutovacuum(ctx, dst, into)
+	if err != nil {
+		return 0, err
+	}
 	o.step("load data", total)
+	unthrottle := o.throttle()
 	err = parallel(ctx, workers, len(jobs), func(ctx context.Context, n int) error {
 		t, piece := tables[jobs[n].table], tables[jobs[n].table].Pieces[jobs[n].piece]
 		into := ddl[jobs[n].table].into
@@ -400,16 +409,23 @@ func (o *op) loadTables(ctx context.Context, m *LogicalManifest, dst pgcopy.DB, 
 		o.progress(piece.Size)
 		return nil
 	})
+	unthrottle()
 	if err != nil {
 		return 0, err
 	}
 
+	if err := o.markLoaded(ctx, dst, into); err != nil {
+		return 0, err
+	}
+	if err := alterEach(ctx, dst, quiet, "RESET (autovacuum_enabled)"); err != nil {
+		return 0, err
+	}
 	o.step("indexes and constraints", 0)
 	err = parallel(ctx, o.indexWorkers(workers), len(tables), func(ctx context.Context, i int) error {
 		var sql strings.Builder
 		sql.WriteString("SET maintenance_work_mem = '512MB';\n")
 		if tables[i].Hyper == nil {
-			sql.WriteString(ddl[i].post + "\n")
+			sql.WriteString(o.apart(ddl[i].post) + "\n")
 		}
 		for _, s := range tables[i].Sequences {
 			if s.Last != nil {
@@ -688,7 +704,7 @@ func (o *op) restoreTablesLive(ctx context.Context, m *LogicalManifest, r Logica
 	}
 
 	if r.Mode == RestoreReplace {
-		if err := o.overwriteFits(ctx, r.Brake, tables, plan); err != nil {
+		if err := o.overwriteFits(ctx, r.Brake, tables, plan, r.SlowOK); err != nil {
 			return err
 		}
 	}
@@ -708,6 +724,11 @@ func (o *op) restoreTablesLive(ctx context.Context, m *LogicalManifest, r Logica
 		return err
 	}
 	o.stopScratch()
+	if what, n := largestPiece(tables, ddl); what != "" {
+		if err := o.slowFits(ctx, what, n, r.SlowOK); err != nil {
+			return err
+		}
+	}
 	made := map[string]bool{}
 	for _, x := range ddl {
 		made[x.into.Schema] = true

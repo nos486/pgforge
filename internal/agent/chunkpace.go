@@ -187,8 +187,12 @@ const syncProbeBytes = 4 << 20
 // SyncRate sends 4 MB through the WAL and measures how long the replica
 // takes. On a slow link commits wait about two seconds for it.
 func (o *Ops) SyncRate(ctx context.Context) (*SyncRate, error) {
+	return measureSync(func(sql string) (string, error) { return o.psqlInput(ctx, "postgres", sql) })
+}
+
+func measureSync(query func(sql string) (string, error)) (*SyncRate, error) {
 	n := strconv.Itoa(syncProbeBytes)
-	out, err := o.psql(ctx, "postgres", `SELECT EXISTS (SELECT 1 FROM pg_stat_replication WHERE sync_state IN ('sync', 'quorum'))`)
+	out, err := query(`SELECT EXISTS (SELECT 1 FROM pg_stat_replication WHERE sync_state IN ('sync', 'quorum'));`)
 	if err != nil {
 		return nil, err
 	}
@@ -196,18 +200,18 @@ func (o *Ops) SyncRate(ctx context.Context) (*SyncRate, error) {
 	if !r.Synchronous {
 		return r, nil
 	}
-	out, err = o.psqlInput(ctx, "postgres", `SET synchronous_commit = local;
-`+convertPauseSQL+`;
-SELECT extract(epoch FROM clock_timestamp()) AS t, pg_current_wal_insert_lsn() + `+n+` AS upto \gset
-SELECT pg_logical_emit_message(true, 'pgforge', (SELECT string_agg(md5(g::text || clock_timestamp()::text), '') FROM generate_series(1, `+n+` / 32) g)) \g /dev/null
+	out, err = query(`SET synchronous_commit = local;
+` + convertPauseSQL + `;
+SELECT extract(epoch FROM clock_timestamp()) AS t, pg_current_wal_insert_lsn() + ` + n + ` AS upto \gset
+SELECT pg_logical_emit_message(true, 'pgforge', (SELECT string_agg(md5(g::text || clock_timestamp()::text), '') FROM generate_series(1, ` + n + ` / 32) g)) \g /dev/null
 SELECT set_config('pgforge.upto', :'upto', false) \g /dev/null
 DO $$ DECLARE t timestamptz := clock_timestamp(); BEGIN
   LOOP
-    EXIT WHEN `+strings.ReplaceAll(syncLagSQL, "pg_current_wal_lsn()", "current_setting('pgforge.upto')::pg_lsn")+` <= 0 OR clock_timestamp() > t + interval '40 s';
+    EXIT WHEN ` + strings.ReplaceAll(syncLagSQL, "pg_current_wal_lsn()", "current_setting('pgforge.upto')::pg_lsn") + ` <= 0 OR clock_timestamp() > t + interval '40 s';
     PERFORM pg_sleep(0.005);
   END LOOP;
 END $$;
-SELECT (`+n+` / greatest(extract(epoch FROM clock_timestamp()) - :t, 0.001))::bigint;
+SELECT (` + n + ` / greatest(extract(epoch FROM clock_timestamp()) - :t, 0.001))::bigint;
 `)
 	if err != nil {
 		return nil, errors.New(psqlErr(err))
