@@ -4,6 +4,7 @@
 // timescale.js (tsTable, tsRow, when) and mgButton of migrate.js.
 
 let lb = null;         // answer of GET .../logical
+let lbDBs = {};
 let lbTables = [];     // tables of the chosen database
 let lbTimer = null;
 let lbWasRunning = false;
@@ -65,6 +66,7 @@ async function lbDatabases() {
   try {
     const c = await api("GET", base("/logical/catalog"));
     sel.replaceChildren(...c.databases.map((d) => { const o = el("option", d.name + " (" + bytes(d.bytes) + ")"); o.value = d.name; return o; }));
+    lbDBs = Object.fromEntries(c.databases.map((d) => [d.name, d.bytes]));
     const big = c.databases.filter((d) => d.name !== "postgres").sort((a, b) => b.bytes - a.bytes)[0];
     if (big) sel.value = big.name;
     await lbLoadTables();
@@ -77,6 +79,7 @@ async function lbDatabases() {
 async function lbLoadTables() {
   const db = $("lbDB").value, box = $("lbTables");
   lbTables = [];
+  lbLarge($("lbLevel").value === "database" ? lbDBs[db] : 0);
   if ($("lbLevel").value !== "table" || !db) return;
   box.replaceChildren(el("p", "Reading the tables...", "muted"));
   try {
@@ -104,6 +107,15 @@ function lbFilter() {
     if (i.checked) { n++; size += lbTables.find((t) => t.schema + "." + t.name === i.value).bytes; }
   }
   $("lbPicked").textContent = n ? n + " selected, " + bytes(size) : "none selected";
+  lbLarge(size);
+}
+
+// Such a backup is not wrong, but it should not be a surprise either.
+function lbLarge(size) {
+  const big = size >= 200 * 2 ** 30;
+  $("lbBig").hidden = !big;
+  $("lbBig").textContent = big ? "This is " + bytes(size) + ". Every run reads all of it, which can take hours, and until it ends the primary cannot clean up dead rows and these tables cannot be altered. " +
+    "The backup of the whole server covers large tables better: it reads only what changed. Read the side copy (More options) or choose a quiet time." : "";
 }
 
 function lbPicked() { return [...$("lbTables").querySelectorAll("input:checked")].map((i) => i.value); }

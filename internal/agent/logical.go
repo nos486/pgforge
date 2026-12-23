@@ -594,15 +594,8 @@ func (l *Logical) start(run *LogicalRun, conn LogicalConn, fn func(ctx context.C
 func (o *op) guarded(ctx context.Context, cancel context.CancelCauseFunc, fn func(context.Context, *op) error) error {
 	l := o.l
 	work := l.B.path(l.work())
-	clean := func() {
-		_ = l.docker(context.Background(), "unpause", l.B.own(logicalContainer)).Run() // left by the brake
-		for _, c := range []string{l.B.own(logicalContainer), l.B.own(logicalScratch), l.B.own(logicalContainer) + "-brake"} {
-			_ = l.docker(context.Background(), "rm", "-f", c).Run()
-		}
-		_ = os.RemoveAll(work)
-	}
-	clean()
-	defer clean()
+	l.clean()
+	defer l.clean()
 	if err := os.MkdirAll(work, 0o700); err != nil {
 		return err
 	}
@@ -638,6 +631,37 @@ func (o *op) guarded(ctx context.Context, cancel context.CancelCauseFunc, fn fun
 		return cause
 	}
 	return err
+}
+
+// clean removes the containers and files of an operation that ended.
+func (l *Logical) clean() {
+	_ = l.docker(context.Background(), "unpause", l.B.own(logicalContainer)).Run() // left by the brake
+	for _, c := range []string{l.B.own(logicalContainer), l.B.own(logicalScratch), l.B.own(logicalContainer) + "-brake"} {
+		_ = l.docker(context.Background(), "rm", "-f", c).Run()
+	}
+	_ = os.RemoveAll(l.B.path(l.work()))
+}
+
+// cleanInterrupted ends what an agent that was restarted left behind. A
+// pg_dump goes on without the agent: it keeps its snapshot on the primary, and
+// nothing stops it before the disk is full.
+func (l *Logical) cleanInterrupted() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.load()
+	if l.run != nil && l.run.Status == PITRRunning {
+		return
+	}
+	// An operation removes its work directory before it ends.
+	if _, err := os.Stat(l.B.path(l.work())); err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := l.dockerRun(ctx, "ps", "-q"); err != nil {
+		return // Docker does not answer yet: the next minute tries again
+	}
+	l.clean()
 }
 
 func (l *Logical) diskOK() error {
@@ -845,6 +869,7 @@ func (l *Logical) jobs() (*render.LogicalJobs, error) {
 // Tick queues the schedules of t's minute. One that comes while another
 // operation runs waits for it instead of being skipped.
 func (l *Logical) Tick(t time.Time) {
+	l.cleanInterrupted()
 	j, err := l.jobs()
 	if err != nil {
 		return
