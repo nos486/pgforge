@@ -19,7 +19,9 @@ under [runbooks](runbooks/README.md).
 | A replica needs WAL that is about to go | agent on the primary | ReplicaWalLow, ReplicaWalLowCritical, ReplicaWalMissing |
 | A certificate expires | agent | CertExpiresSoon |
 | The controller or its monitoring is gone | two servers of each cluster | ControllerUnreachable, sent by those servers |
-| Alerts are not delivered | Alertmanager metrics | AlertDeliveryFailing (panel only, if no other channel works) |
+| The monitoring runs but does no work: metrics not stored, rules not evaluated, alerts not handed over | two servers of each cluster | ControllerUnreachable |
+| Alerts are not delivered | Alertmanager metrics; if no channel works, two servers of each cluster | AlertDeliveryFailing, ControllerUnreachable |
+| Those two servers could not send | their agents, every hour | AlertWatcherCannotSend |
 | A server runs older settings than the others | controller | ServerLeftBehind, ConfigApplyFailed |
 | The controller has no fresh backup | controller | ControllerBackupStale |
 
@@ -34,7 +36,9 @@ With a receiver, critical alerts repeat every hour and the others every four hou
 itself changes a cluster, only critical alerts are sent.
 
 The two servers that report a lost controller use the same receivers and logins. They need their
-own way to the webhook, the mail server or the bot's address, not only the controller.
+own way to the webhook, the mail server or the bot's address, not only the controller. **Send a test
+alert** sends one message from each of them too and shows what failed. A cluster whose only server is
+also the controller has nobody to watch it; the alert settings say so.
 
 ## What stays quiet on purpose
 

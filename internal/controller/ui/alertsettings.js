@@ -128,6 +128,11 @@ async function alLoad(force) {
     $("alPass").value = $("alToken").value = "";
     $("alPass").placeholder = s.smtp_password_set ? "stored; type to replace it" : "";
     $("alToken").placeholder = s.telegram_token_set ? "stored; type to replace it" : "";
+    const w = s.watchers || [];
+    alSay("alWatchers", w.length
+      ? "If the alerting itself stops, or the whole controller is down, " + w.join(" and ") + (w.length > 1 ? " tell you" : " tells you") + " after 5 minutes over the same ways."
+      : "No other server of this cluster can tell you when the controller is down.", w.length ? "muted" : "warn");
+    $("alWatchTest").replaceChildren();
     if (!s.receiver) alSay("alMsg", "Alerts of this cluster are not sent to anybody yet.", "warn");
     else if (force !== "keep") alSay("alMsg", "");
     alShowRules();
@@ -182,7 +187,14 @@ $("alSave").addEventListener("click", async () => {
 
 $("alTest").addEventListener("click", async () => {
   try {
-    alSay("alMsg", (await api("POST", base("/alerts/test"))).status, "ok");
+    $("alWatchTest").replaceChildren();
+    alSay("alMsg", "Sending...");
+    const r = await api("POST", base("/alerts/test"));
+    alSay("alMsg", r.status, "ok");
+    $("alWatchTest").replaceChildren(...(r.watchers || []).map((x) => {
+      const way = x.server + (x.channel ? ", " + x.channel : "");
+      return el("li", x.error ? way + ": cannot send, so it could not tell you about a dead controller (" + x.error + ")" : way + ": sent its own test message", x.error ? "err" : "ok");
+    }));
   } catch (e) {
     alSay("alMsg", e.message, "err");
   }

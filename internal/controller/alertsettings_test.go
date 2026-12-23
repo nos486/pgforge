@@ -3,10 +3,12 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -148,5 +150,43 @@ func TestAlertSettingsApply(t *testing.T) {
 	applied, _, err := st.LatestApplies(t.Context())
 	if err != nil || applied["main"].Version != 2 {
 		t.Errorf("version 2 is not marked as applied: %+v %v", applied["main"], err)
+	}
+}
+
+// watchNode is a server that reports a dead controller.
+type watchNode struct {
+	okNode
+	name string
+}
+
+func (n watchNode) TestWatch(context.Context) ([]agent.WatchDelivery, error) {
+	if n.name == "lb-b" {
+		return nil, errors.New("does not answer")
+	}
+	return []agent.WatchDelivery{{Channel: "webhook"}, {Channel: "mail", Error: "refused"}}, nil
+}
+
+func TestAlertTestAsksTheWatchers(t *testing.T) {
+	b, _ := os.ReadFile("../../examples/standard.yaml")
+	c, _, err := parseSpec(strings.NewReader(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	s := &Server{Store: st, Connect: func(c *spec.Cluster) (*orchestrator.Conn, error) {
+		nodes := map[string]orchestrator.Node{}
+		for _, sv := range c.Servers {
+			nodes[sv.Name] = watchNode{name: sv.Name}
+		}
+		return &orchestrator.Conn{Nodes: nodes}, nil
+	}}
+	got := s.testWatchers(t.Context(), c)
+	want := []watcherTest{{"lb-a", "webhook", ""}, {"lb-a", "mail", "refused"}, {"lb-b", "", "does not answer"}}
+	if !slices.Equal(got, want) {
+		t.Errorf("%v", got)
 	}
 }

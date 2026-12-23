@@ -360,3 +360,101 @@ func secureSMTP(c net.Conn, pair tls.Certificate, mech string) string {
 		}
 	}
 }
+
+// The controller says what does not work, a test message goes every way, and
+// the check of the receivers sends nothing.
+func TestWatchProbeAndTest(t *testing.T) {
+	var gets, posts atomic.Int32
+	var token atomic.Value
+	token.Store("good")
+	bot := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/bot"+token.Load().(string)+"/") {
+			w.WriteHeader(401)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/getMe") {
+			gets.Add(1)
+		} else {
+			posts.Add(1)
+		}
+	}))
+	defer bot.Close()
+	var statuses []string
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.WriteHeader(405) // still an answer
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		if !strings.Contains(string(b), `"alertname":"TestAlert"`) || strings.Contains(string(b), "runbook") {
+			t.Errorf("webhook %s", b)
+		}
+		var m struct{ Status string }
+		_ = json.Unmarshal(b, &m)
+		statuses = append(statuses, m.Status)
+	}))
+	defer hook.Close()
+
+	dir := t.TempDir()
+	w := &Watch{Root: dir, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	metrics := func() string {
+		var b strings.Builder
+		w.WriteMetrics(&b)
+		return b.String()
+	}
+	now := time.Now()
+	w.probe(t.Context(), now)
+	if _, err := w.Test(t.Context()); err == nil || metrics() != "" {
+		t.Fatalf("a server without a job: %v %s", err, metrics())
+	}
+	j := render.WatchJob{Cluster: "main", Node: "lb-a", Controller: "10.0.0.1:5000", Runbooks: "https://ctl/runbooks", WebhookURL: hook.URL, TelegramChat: 5, TelegramAPI: bot.URL}
+	put := func() {
+		b, _ := json.Marshal(j)
+		writeFile(t, filepath.Join(dir, render.WatchJobPath), string(b))
+	}
+	put()
+	writeFile(t, filepath.Join(dir, render.WatchTelegramTokenPath), "good\n")
+	w.probe(t.Context(), now) // a new job is checked at once
+	if m := metrics(); !strings.Contains(m, `{channel="webhook"} 1`) || !strings.Contains(m, `{channel="messenger bot"} 1`) || posts.Load() != 0 || len(statuses) != 0 {
+		t.Fatalf("%s, %d messages", m, posts.Load())
+	}
+	w.probe(t.Context(), now.Add(30*time.Minute))
+	if gets.Load() != 1 {
+		t.Fatal("checked again within the hour")
+	}
+	got, err := w.Test(t.Context())
+	if err != nil || len(got) != 2 || got[0].Error != "" || got[1].Error != "" || posts.Load() != 1 || strings.Join(statuses, " ") != "firing resolved" {
+		t.Fatalf("%v %v %v", got, err, statuses)
+	}
+
+	// Nothing works: checked every five minutes, and no secret in the reason.
+	hook.Close()
+	token.Store("other")
+	w.probe(t.Context(), now.Add(time.Hour))
+	if m := metrics(); strings.Contains(m, "} 1") {
+		t.Fatal(m)
+	}
+	if got, _ := w.Test(t.Context()); got[0].Error == "" || got[1].Error == "" || strings.Contains(got[0].Error+got[1].Error, "good") {
+		t.Fatal(got)
+	}
+	token.Store("good")
+	w.probe(t.Context(), now.Add(time.Hour+6*time.Minute))
+	if m := metrics(); !strings.Contains(m, `{channel="messenger bot"} 1`) {
+		t.Fatal(m)
+	}
+}
+
+func TestWatchTellsProblems(t *testing.T) {
+	root, _ := ca.New("test")
+	ctrl := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(503)
+		_, _ = io.WriteString(w, `{"down":["victoriametrics"],"problems":["VictoriaMetrics has stored no metrics"]}`)
+	}))
+	defer ctrl.Close()
+	pool := root.Pool()
+	pool.AddCert(ctrl.Certificate())
+	err := (&Watch{Roots: pool}).check(t.Context(), ctrl.Listener.Addr().String())
+	if err == nil || !strings.HasPrefix(err.Error(), "VictoriaMetrics has stored no metrics (controller ") {
+		t.Fatal(err)
+	}
+}

@@ -11,6 +11,8 @@ The webhook or the mail server refuses the message or does not answer.
 ## Impact
 
 Nobody is told about other alerts on this channel. Look at them in the panel.
+If nothing at all was delivered for 15 minutes, two servers of each cluster say so themselves, see
+[ControllerUnreachable](ControllerUnreachable.md).
 
 ## Diagnose
 

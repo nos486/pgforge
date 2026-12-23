@@ -171,7 +171,7 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/v1/clusters/{name}/alerts/settings": {Tag: "operations", Summary: "Where the alerts of a cluster are sent, and its changes to single rules (no passwords)"},
 	"PUT /api/v1/clusters/{name}/alerts/settings": {Tag: "operations", Summary: "Store new alert settings and load them on the controller at once",
 		Body: "`{webhook_url, smtp_smarthost, smtp_from, smtp_username, smtp_tls, email_to, telegram, alerts, smtp_password?, telegram_token?}`; an empty or missing password keeps the stored one", Reason: true},
-	"POST /api/v1/clusters/{name}/alerts/test": {Tag: "operations", Summary: "Send a harmless test alert to the cluster's receivers"},
+	"POST /api/v1/clusters/{name}/alerts/test": {Tag: "operations", Summary: "Send a harmless test alert to the cluster's receivers, also from the servers that report a dead controller"},
 	"GET /api/v1/clusters/{name}/silences":     {Tag: "operations", Summary: "Active silences of a cluster"},
 	"POST /api/v1/clusters/{name}/silences": {Tag: "operations", Summary: "Do not send an alert for a while (it still shows in the panel)",
 		Body: "`{alert, node?, minutes}`", Reason: true},
