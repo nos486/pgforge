@@ -195,7 +195,7 @@ func (s *Server) siteSwitch(ctx context.Context, d, p *siteCtx, who, reason stri
 		ev("demote", "", orchestrator.Failed, "%v", err)
 		return undo(err)
 	}
-	old, err := s.waitLeaderRole(ctx, p, "standby_leader", drDemoteLimit)
+	old, err := s.waitOwnRole(ctx, p, "standby_leader")
 	if err != nil {
 		return undo(err)
 	}
@@ -270,7 +270,7 @@ func (s *Server) undoSwitch(ctx context.Context, d, p *siteCtx, why error, ev fu
 	ev("undo", "", orchestrator.Started, "%v: promoting %s again", why, p.c.Name)
 	err := p.patch(ctx, map[string]any{"standby_cluster": nil})
 	if err == nil {
-		_, err = s.waitLeaderRole(ctx, p, "leader", drDemoteLimit)
+		_, err = s.waitOwnRole(ctx, p, "leader")
 	}
 	if err == nil {
 		err = s.endSwitch(ctx, p.c.Name)

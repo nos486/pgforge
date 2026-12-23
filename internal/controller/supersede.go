@@ -27,6 +27,8 @@ type superseded struct {
 	At time.Time `json:"at"`
 	// Running: when the site was last reachable it had a primary.
 	Running bool `json:"running"`
+	// Alone: and the site that took over answers and has none.
+	Alone bool `json:"alone,omitempty"`
 	// Stopped is when PGForge stopped it last.
 	Stopped *time.Time `json:"stopped,omitempty"`
 	// Held: this controller's record may be old, so a person decides
@@ -67,12 +69,18 @@ func (s *Server) putSuperseded(ctx context.Context, name string, x *superseded) 
 
 // supersededJobs may run on a site that was replaced. Everything else could
 // start its PostgreSQL again.
-var supersededJobs = []string{"dr-failback", "dr-rebuild", "dr-promote", "dr-finish", "dr-fence", "move.abandon", "entry-follow"}
+var supersededJobs = []string{"dr-failback", "dr-rebuild", "dr-promote", "dr-finish", "dr-fence", "move.abandon", "entry-follow", "dr-drop-copy"}
 
 // errSuperseded refuses a job on such a site.
-type errSuperseded struct{ name, by string }
+type errSuperseded struct {
+	name, by string
+	failback bool // it is stored as a DR site already
+}
 
 func (e errSuperseded) Error() string {
+	if e.failback {
+		return fmt.Sprintf("the failback of %s to %s has not ended. Run Failback again; it goes on where it stopped", e.name, e.by)
+	}
 	return fmt.Sprintf("%s was replaced by its DR site %s, and this could start a second primary. Run Failback on it, or release it on the DR site page", e.name, e.by)
 }
 
@@ -84,7 +92,8 @@ func (s *Server) refuseSuperseded(ctx context.Context, j jobStart) error {
 		if x, err := s.supersededBy(ctx, n); err != nil {
 			return err
 		} else if x != nil {
-			return errSuperseded{n, x.By}
+			c, _, err := s.loadDRSpec(ctx, n)
+			return errSuperseded{n, x.By, err == nil && c.IsStandbyCluster()}
 		}
 	}
 	return nil
@@ -132,8 +141,14 @@ func (s *Server) stopIfBack(ctx context.Context, name string, x *superseded) err
 	if !known {
 		return nil // the last known state stays
 	}
-	if primary != x.Running {
-		x.Running = primary
+	byKnown, byPrimary := false, false
+	if primary {
+		if by, err := s.siteContext(ctx, x.By, nil); err == nil {
+			_, byKnown, byPrimary = s.sitePrimary(ctx, by)
+		}
+	}
+	if alone := primary && byKnown && !byPrimary; primary != x.Running || alone != x.Alone {
+		x.Running, x.Alone = primary, alone
 		if err := s.putSuperseded(ctx, name, x); err != nil {
 			return err
 		}
@@ -141,11 +156,7 @@ func (s *Server) stopIfBack(ctx context.Context, name string, x *superseded) err
 	if !primary || x.Held {
 		return nil
 	}
-	by, err := s.siteContext(ctx, x.By, nil)
-	if err != nil {
-		return err
-	}
-	if _, _, ok := s.sitePrimary(ctx, by); !ok {
+	if !byPrimary {
 		return fmt.Errorf("%s runs a primary again, and %s has none that answers: nothing was stopped", name, x.By)
 	}
 	_, err = s.launchJob(ctx, "controller", "dr-fence", name, old.version, "came back after "+x.By+" took its place", func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
@@ -174,7 +185,7 @@ func (s *Server) stopSuperseded(ctx context.Context, old *siteCtx, leader string
 		return errors.Join(err, s.putSuperseded(ctx, name, x))
 	}
 	now := time.Now().UTC()
-	x.Running, x.Stopped, x.Error = false, &now, ""
+	x.Running, x.Alone, x.Stopped, x.Error = false, false, &now, ""
 	ev("next", "", orchestrator.OK, "%s. Look for rows you need there before Failback; Failback sets that data aside and does not delete it", note)
 	s.addDREvent(ctx, name, "controller", DREvent{Kind: "fence", At: now.Format(time.RFC3339), Actor: "controller", Reason: "it came back after " + x.By + " took its place", RPONote: note})
 	return s.putSuperseded(ctx, name, x)
@@ -230,6 +241,15 @@ func (s *Server) drReplaced(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusConflict, fmt.Errorf("%s does not answer", name))
 			return
 		}
+		by, err := s.siteContext(ctx, x.By, nil)
+		if err != nil {
+			writeErr(w, http.StatusUnprocessableEntity, err)
+			return
+		}
+		if _, byKnown, byPrimary := s.sitePrimary(ctx, by); byKnown && !byPrimary {
+			writeErr(w, http.StatusConflict, fmt.Errorf("%s runs no primary now, so this would leave none. Release %s if it is to go on as the primary site, or run Promote on %s", x.By, name, x.By))
+			return
+		}
 		s.startJob(w, r, "dr-fence", name, old.version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 			return "", s.stopSuperseded(ctx, old, m.Name, emit)
 		})
@@ -244,10 +264,10 @@ func (s *Server) supersededMetrics(ctx context.Context, w io.Writer) {
 	if err != nil {
 		return
 	}
-	fmt.Fprint(w, "# HELP pgforge_dr_replaced_site_running 1 while a primary site that a DR site replaced runs a primary.\n# TYPE pgforge_dr_replaced_site_running gauge\n")
+	fmt.Fprint(w, "# HELP pgforge_dr_replaced_site_running 1 while a primary site that a DR site replaced runs a primary and is not the only one.\n# TYPE pgforge_dr_replaced_site_running gauge\n")
 	for _, row := range rows {
 		if x, err := s.supersededBy(ctx, row.Name); err == nil && x != nil {
-			fmt.Fprintf(w, "pgforge_dr_replaced_site_running{cluster=%q} %d\n", row.Name, b2i(x.Running))
+			fmt.Fprintf(w, "pgforge_dr_replaced_site_running{cluster=%q} %d\n", row.Name, b2i(x.Running && !x.Alone))
 		}
 	}
 }

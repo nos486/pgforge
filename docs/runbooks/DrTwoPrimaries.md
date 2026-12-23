@@ -20,10 +20,11 @@ Applications that reach the old site write rows that the new site never gets. Th
 
 ## Fix
 
-1. Keep applications away from the old site's VIP.
-2. Press **Stop this site now**. If an agent does not answer, stop PostgreSQL on that server: `cd /app/postgres && docker compose stop -t 1800 postgres`.
-3. Look for rows the old site took after the promotion, then run **Failback** there.
-4. If both sites are meant to run on their own, press **Release this site**.
+1. Look at the new site first: it must run a primary. If it runs none, the old site is the only one that takes writes. Do not stop it; run **Promote** on the new site, or press **Release this site** on the old one.
+2. Keep applications away from the old site's VIP.
+3. Press **Stop this site now**. If an agent does not answer, stop PostgreSQL on that server: `cd /app/postgres && docker compose stop -t 1800 postgres`.
+4. Look for rows the old site took after the promotion, then run **Failback** there.
+5. If both sites are meant to run on their own, press **Release this site**.
 
 ## Prevent
 

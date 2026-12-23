@@ -636,6 +636,25 @@ func servesOther(home, t *spec.Cluster) bool {
 	return t.Entry.Enabled || len(t.Network.EntrySources) > 0 && !sharesAny(t.Network.EntrySources, home.EntryAddresses())
 }
 
+// syncSiteEntries makes the roles for the shared address of c's DR sites. They
+// are on c, and those sites could not reach it in their own Apply.
+func (s *Server) syncSiteEntries(ctx context.Context, x *sites, c *spec.Cluster) error {
+	var errs []error
+	for _, o := range x.others(c.Name) {
+		if !o.Entry.Enabled {
+			continue
+		}
+		secrets, err := s.Store.Secrets(ctx, o.Name)
+		if pw := secrets[spec.EntrySecret(o.Name)]; err == nil && pw != "" {
+			err = s.setEntryRole(ctx, o, pw)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", o.Name, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // syncEntry creates the shared address' role on every cluster it leads to and
 // closes it on those it left. The stored passwords tell where it was.
 func (s *Server) syncEntry(ctx context.Context, c *spec.Cluster, emit func(orchestrator.Event)) error {
@@ -661,6 +680,11 @@ func (s *Server) syncEntry(ctx context.Context, c *spec.Cluster, emit func(orche
 		emit(orchestrator.Event{Stage: "shared-address", Status: st, Detail: fmt.Sprintf(format, a...)})
 	}
 	set := func(t *spec.Cluster, password string) error { return s.setEntryRole(ctx, t, password) }
+	// The roles that a DR site needs are at other sites, and an Apply here must
+	// not wait for those: its primary site may be lost. An Apply of the primary
+	// site makes them too.
+	w := x.writer(c.Name)
+	away := w != nil && w.Name != c.Name
 	var errs []error
 	want := map[string]bool{}
 	if c.Entry.Enabled {
@@ -668,7 +692,16 @@ func (s *Server) syncEntry(ctx context.Context, c *spec.Cluster, emit func(orche
 		if x.writer(c.Name) == nil {
 			event(orchestrator.Skipped, "the primary site of %s is not known", c.Name)
 		} else if err := set(c, secrets[spec.EntrySecret(c.Name)]); err != nil {
-			errs = append(errs, fmt.Errorf("role on %s: %w", c.Name, err))
+			if away {
+				event(orchestrator.Skipped, "the role of the shared address is not on %s yet; the next Apply of either site makes it: %v", w.Name, err)
+			} else {
+				errs = append(errs, fmt.Errorf("role on %s: %w", c.Name, err))
+			}
+		}
+		if w != nil && !away {
+			if err := s.syncSiteEntries(ctx, x, c); err != nil {
+				event(orchestrator.Skipped, "the role of the shared address of the DR site: %v", err)
+			}
 		}
 	}
 	for _, r := range c.EntryTargets() {
@@ -685,7 +718,11 @@ func (s *Server) syncEntry(ctx context.Context, c *spec.Cluster, emit func(orche
 			err = set(t, secrets[spec.EntrySecret(t.Name)])
 		}
 		if err != nil {
-			errs = append(errs, fmt.Errorf("cluster %s: %w", r.Cluster, err))
+			if away {
+				event(orchestrator.Skipped, "cluster %s: %v; the next Apply of either site tries again", r.Cluster, err)
+			} else {
+				errs = append(errs, fmt.Errorf("cluster %s: %w", r.Cluster, err))
+			}
 			continue
 		}
 		event(orchestrator.OK, "cluster %s answers the shared address", r.Cluster)

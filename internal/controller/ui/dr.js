@@ -59,11 +59,13 @@ async function loadDR() {
     $("drReplaced").hidden = !old;
     if (old) {
       $("drReplacedText").textContent = old.by + " took the place of this site on " + when(old.at) + ". " +
-        (old.running ? "This site runs a primary again, so there are two. " + (old.held ? "This controller's record may be old, so PGForge does not stop it by itself." : "PGForge is stopping it.")
+        (old.alone ? "This site runs a primary again and " + old.by + " runs none, so PGForge does not stop it. Release this site if it is to go on as the primary site, or run Promote on " + old.by + "."
+          : dr ? "The failback has not ended. Run Failback again; it goes on where it stopped."
+          : old.running ? "This site runs a primary again, so there are two. " + (old.held ? "This controller's record may be old, so PGForge does not stop it by itself." : "PGForge is stopping it.")
           : old.stopped ? "PGForge stopped it on " + when(old.stopped) + ". Run Failback to make it the DR site." : "It does not run a primary. PGForge stops it if it comes back with one. Run Failback to make it the DR site.") +
         (old.error ? " Last error: " + old.error : "");
       $("drReplacedText").className = old.running ? "err" : "warn";
-      $("drStopOld").hidden = !old.running;
+      $("drStopOld").hidden = !old.running || old.alone;
       if (!$("drNewPrimary").value) $("drNewPrimary").value = old.by;
     }
     const open = st.unfinished;
@@ -76,7 +78,7 @@ async function loadDR() {
     $("drSyncRow").hidden = !dr;
     $("drPromoteBox").hidden = !dr;
     $("drDrillRow").hidden = !dr;
-    $("drFailbackRow").hidden = dr;
+    $("drFailbackRow").hidden = dr && !old;
     $("drChecklist").replaceChildren(...(st.promote_checklist || []).map((c) => el("li", c)));
     $("drNext").textContent = st.next_drill ? "next scheduled drill " + st.next_drill.slice(0, 16).replace("T", " ") : "";
     $("drEvents").replaceChildren(...(st.events || []).slice(0, 10).map((e) =>

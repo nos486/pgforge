@@ -184,21 +184,9 @@ func (s *Server) rebuildSite(ctx context.Context, sc *siteCtx, how rebuildHow, e
 	if err := s.retry(ctx, drStartLimit, func() error { return s.sourceRuns(ctx, sc.c.DR.StandbyOf.Cluster) }); err != nil {
 		return fail("source", "", fmt.Errorf("PostgreSQL is stopped, its data is as it was: %w; run Rebuild when it runs", err))
 	}
-	aside := func(sv spec.Server) error {
-		ag, err := sc.agentOf(sv.Name)
-		if err == nil {
-			var msg string
-			if msg, err = ag.SetAsideData(ctx, "dr-rebuild", how.Discard); err == nil {
-				ev("set-aside", sv.Name, orchestrator.OK, "%s", msg)
-				return nil
-			}
-		}
-		ev("set-aside", sv.Name, orchestrator.Failed, "%v", err)
-		return err
-	}
 	if !how.Rewind {
 		for _, sv := range dbs {
-			if err := aside(sv); err != nil {
+			if err := s.setAside(ctx, sc, sv.Name, how, ev); err != nil {
 				return "", err
 			}
 		}
@@ -236,32 +224,104 @@ func (s *Server) rebuildSite(ctx context.Context, sc *siteCtx, how rebuildHow, e
 			return fail(stage, first.Name, err)
 		}
 	}
-	if _, err := s.waitLeaderRole(ctx, sc, "standby_leader", drCloneLimit); err != nil {
-		return fail(stage, first.Name, err)
+	return s.endCopy(ctx, sc, how, true, ev)
+}
+
+func (s *Server) setAside(ctx context.Context, sc *siteCtx, name string, how rebuildHow, ev func(string, string, orchestrator.Status, string, ...any)) error {
+	ag, err := sc.agentOf(name)
+	if err == nil {
+		var msg string
+		if msg, err = ag.SetAsideData(ctx, "dr-rebuild", how.Discard); err == nil {
+			ev("set-aside", name, orchestrator.OK, "%s", msg)
+			return nil
+		}
 	}
-	ev(stage, first.Name, orchestrator.OK, "standby_leader")
-	for _, sv := range dbs {
-		if sv.Name == first.Name {
+	ev("set-aside", name, orchestrator.Failed, "%v", err)
+	return err
+}
+
+// endCopy waits until the first server has the primary site's data and then
+// clones the others. From then on the site cannot run a primary of its own, so
+// it is no longer marked as replaced: Apply and repairs work again even when
+// one of the others fails.
+func (s *Server) endCopy(ctx context.Context, sc *siteCtx, how rebuildHow, stopped bool, ev func(string, string, orchestrator.Status, string, ...any)) (string, error) {
+	stage := "clone"
+	if how.Rewind {
+		stage = "rewind"
+	}
+	m, err := s.waitLeaderRole(ctx, sc, "standby_leader", drCloneLimit)
+	if err == nil {
+		ev(stage, m.Name, orchestrator.OK, "standby_leader")
+		err = s.putSuperseded(ctx, sc.c.Name, nil)
+	}
+	if err != nil {
+		ev(stage, m.Name, orchestrator.Failed, "%v", err)
+		return "", err
+	}
+	return m.Name, s.cloneRest(ctx, sc, how, m.Name, stopped, ev)
+}
+
+// cloneRest starts the servers besides the standby_leader and waits for them.
+// stopped: all of them are down; otherwise those that run are left as they are.
+func (s *Server) cloneRest(ctx context.Context, sc *siteCtx, how rebuildHow, leader string, stopped bool, ev func(string, string, orchestrator.Status, string, ...any)) error {
+	fail := func(node string, err error) error {
+		ev("replica", node, orchestrator.Failed, "%v", err)
+		return err
+	}
+	for _, sv := range sc.c.With(spec.RoleDB) {
+		if sv.Name == leader {
 			continue
 		}
-		// Patroni does not rewind a replica of a standby_leader.
-		if how.Rewind {
-			if err := aside(sv); err != nil {
-				return "", err
-			}
+		cl, err := sc.ex.State(ctx)
+		if err != nil {
+			return fail(sv.Name, err)
 		}
-		if err := sc.conn.Nodes[sv.Name].ComposeUp(ctx, "postgres", false); err != nil {
-			return fail("replica", sv.Name, err)
+		if m, ok := cl.Member(sv.Name); stopped || !ok || !m.Up() && m.State != patroni.CreatingReplica {
+			// Patroni does not rewind a replica of a standby_leader. After a
+			// clone there is nothing left to set aside.
+			if how.Rewind {
+				if err := s.setAside(ctx, sc, sv.Name, how, ev); err != nil {
+					return err
+				}
+			}
+			if err := sc.conn.Nodes[sv.Name].ComposeUp(ctx, "postgres", false); err != nil {
+				return fail(sv.Name, err)
+			}
 		}
 		if err := waitState(ctx, sc.ex, s.pitrPoll(), drCloneLimit, func(cl *patroni.Cluster) bool {
 			m, ok := cl.Member(sv.Name)
 			return ok && m.Up()
 		}, sv.Name+" did not become a healthy replica"); err != nil {
-			return fail("replica", sv.Name, err)
+			return fail(sv.Name, err)
 		}
 		ev("replica", sv.Name, orchestrator.OK, "following the standby_leader")
 	}
-	return first.Name, nil
+	return nil
+}
+
+// copied tells whether a site whose failback did not end has the data of its
+// primary site already: rebuildSite makes it a standby cluster only after the
+// old data is out of the way.
+func (s *Server) copied(ctx context.Context, sc *siteCtx) bool {
+	m, up := s.leaderRunning(ctx, sc)
+	standby, err := sc.standby(ctx)
+	return up && m.Role == "standby_leader" && err == nil && standby
+}
+
+// copying tells whether Patroni still copies that data. It does so without the
+// controller, and terabytes take days: starting again would lose them.
+func (s *Server) copying(ctx context.Context, sc *siteCtx) bool {
+	first, err := orchestrator.BootstrapNode(sc.c)
+	if err != nil {
+		return false
+	}
+	cl, err := sc.ex.State(ctx)
+	if err != nil {
+		return false
+	}
+	m, _ := cl.Member(first.Name)
+	standby, err := sc.standby(ctx)
+	return m.State == patroni.CreatingReplica && err == nil && standby
 }
 
 var errRewind = errors.New("Patroni could not rewind this server: the WAL from before the sites parted may be gone. Its data is not usable as it is; run Rebuild without the rewind, which copies the whole database")
@@ -294,8 +354,10 @@ func (s *Server) waitRewind(ctx context.Context, sc *siteCtx, name string) error
 }
 
 // newHistory are the jobs that give a primary site a new history, or stop it
-// for good, while its DR site is being copied from it.
-var newHistory = []string{"pitr-inplace", "upgrade", "upgrade-rollback", "dr-switchover", "dr-drill"}
+// for good, while its DR site is being copied from it. An in-place restore is
+// not one of them: whoever needs it cannot wait for days, and its request says
+// that the DR site has to be rebuilt.
+var newHistory = []string{"upgrade", "upgrade-rollback", "dr-switchover", "dr-drill"}
 
 type errCopied struct{ name, dr string }
 

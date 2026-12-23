@@ -90,6 +90,16 @@ func (s *Server) runsNow(ctx context.Context, cluster string) (int, error) {
 	return v, err
 }
 
+// roleStored records the version of a DR role change as applied when the one
+// before it was, without waiting for the end of the job. The servers have the
+// new role already, and a job that fails after this point, or a restart, must
+// not leave the old role as what they run.
+func (s *Server) roleStored(ctx context.Context, cluster string, from, to int) {
+	if err := s.Store.LinkApplied(context.WithoutCancel(ctx), cluster, from, to); err != nil && s.Log != nil {
+		s.Log.Warn("could not record the applied version", "cluster", cluster, "version", to, "err", err)
+	}
+}
+
 func (s *Server) linkApplied(l storedVersions) {
 	for _, v := range l {
 		if err := s.Store.LinkApplied(context.Background(), v.cluster, v.from, v.to); err != nil && s.Log != nil {
