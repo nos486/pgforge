@@ -203,11 +203,11 @@ func measureSync(query func(sql string) (string, error)) (*SyncRate, error) {
 	out, err = query(`SET synchronous_commit = local;
 ` + convertPauseSQL + `;
 SELECT extract(epoch FROM clock_timestamp()) AS t, pg_current_wal_insert_lsn() + ` + n + ` AS upto \gset
-SELECT pg_logical_emit_message(true, 'pgforge', (SELECT string_agg(md5(g::text || clock_timestamp()::text), '') FROM generate_series(1, ` + n + ` / 32) g)) \g /dev/null
-SELECT set_config('pgforge.upto', :'upto', false) \g /dev/null
+SELECT pg_logical_emit_message(true, 'pgfort', (SELECT string_agg(md5(g::text || clock_timestamp()::text), '') FROM generate_series(1, ` + n + ` / 32) g)) \g /dev/null
+SELECT set_config('pgfort.upto', :'upto', false) \g /dev/null
 DO $$ DECLARE t timestamptz := clock_timestamp(); BEGIN
   LOOP
-    EXIT WHEN ` + strings.ReplaceAll(syncLagSQL, "pg_current_wal_lsn()", "current_setting('pgforge.upto')::pg_lsn") + ` <= 0 OR clock_timestamp() > t + interval '40 s';
+    EXIT WHEN ` + strings.ReplaceAll(syncLagSQL, "pg_current_wal_lsn()", "current_setting('pgfort.upto')::pg_lsn") + ` <= 0 OR clock_timestamp() > t + interval '40 s';
     PERFORM pg_sleep(0.005);
   END LOOP;
 END $$;

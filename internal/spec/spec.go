@@ -24,7 +24,7 @@ const (
 	RoleDB         Role = "db"         // PostgreSQL + Patroni + PgBouncer
 	RoleEtcd       Role = "etcd"       // DCS member
 	RoleLB         Role = "lb"         // HAProxy + keepalived
-	RoleController Role = "controller" // PGForge controller
+	RoleController Role = "controller" // PgFort controller
 	RoleRepo       Role = "repo"       // pgBackRest repository host
 )
 
@@ -63,7 +63,7 @@ type Server struct {
 	// never promoted automatically (replication.go).
 	WeakNetwork bool `yaml:"weak_network,omitempty" json:"weak_network,omitempty"`
 	// EtcdJoin marks an etcd member that joined a running etcd cluster
-	// (initial-cluster-state: existing). PGForge sets it when it adds the
+	// (initial-cluster-state: existing). PgFort sets it when it adds the
 	// member (plan §11.12); a member of the first cluster leaves it unset.
 	EtcdJoin bool `yaml:"etcd_join,omitempty" json:"etcd_join,omitempty"`
 	// Firewall overrides network.firewall for this server, for clusters whose
@@ -173,12 +173,12 @@ type Network struct {
 	EntrySources []string `yaml:"entry_sources,omitempty" json:"entry_sources,omitempty"`
 	// MoveReaders are the database servers of another cluster that copy a
 	// database of this one while it moves there. They may use PostgreSQL as
-	// MoveRole. PGForge sets it for the time of the move.
+	// MoveRole. PgFort sets it for the time of the move.
 	MoveReaders    []string `yaml:"move_readers,omitempty" json:"move_readers,omitempty"`
 	EnableRWDirect bool     `yaml:"enable_rw_direct" json:"enable_rw_direct"`
 	Ports          Ports    `yaml:"ports" json:"ports"`
 	// Firewall is the host firewall backend: "nftables" (default, the inet
-	// pgforge table) or "firewalld" (a pgforge policy next to the
+	// pgfort table) or "firewalld" (a pgfort policy next to the
 	// organization's zones, plan §5b.4).
 	Firewall string `yaml:"firewall,omitempty" json:"firewall,omitempty"`
 }
@@ -292,7 +292,7 @@ func (m Monitoring) SendsEmail() bool {
 	return len(m.EmailTo) > 0 && m.SMTPSmarthost != "" && m.SMTPFrom != ""
 }
 
-// Cluster is the full desired state of one PGForge-managed cluster.
+// Cluster is the full desired state of one PgFort-managed cluster.
 type Cluster struct {
 	Name             string            `yaml:"name" json:"name"`
 	Profile          Profile           `yaml:"profile" json:"profile"`
@@ -318,7 +318,7 @@ type Cluster struct {
 	// DBRoleSettings are per-database and per-role settings (plan §8b.5),
 	// applied with ALTER DATABASE/ROLE ... SET on the primary.
 	DBRoleSettings []DBRoleSetting `yaml:"db_role_settings,omitempty" json:"db_role_settings,omitempty"`
-	// Users and Databases are the application roles and databases. PGForge
+	// Users and Databases are the application roles and databases. PgFort
 	// creates them and keeps their attributes; removing one from the list
 	// does not drop it (dropping is a separate, confirmed operation).
 	Users     []User     `yaml:"users,omitempty" json:"users,omitempty"`
@@ -534,34 +534,34 @@ func (c *Cluster) ApplyDefaults() {
 	}
 	im := &c.Images
 	if im.Registry == "" {
-		im.Registry = "registry.pgforge.local:5000"
+		im.Registry = "registry.pgfort.local:5000"
 	}
 	if im.Postgres == "" {
-		im.Postgres = "pgforge/postgres:18"
+		im.Postgres = "pgfort/postgres:18"
 	}
 	if im.Etcd == "" {
-		im.Etcd = "pgforge/etcd:3.6"
+		im.Etcd = "pgfort/etcd:3.6"
 	}
 	if im.HAProxy == "" {
-		im.HAProxy = "pgforge/haproxy:3.2"
+		im.HAProxy = "pgfort/haproxy:3.2"
 	}
 	if im.Keepalived == "" {
-		im.Keepalived = "pgforge/keepalived:2.3"
+		im.Keepalived = "pgfort/keepalived:2.3"
 	}
 	if im.PgBouncer == "" {
-		im.PgBouncer = "pgforge/pgbouncer:1.26"
+		im.PgBouncer = "pgfort/pgbouncer:1.26"
 	}
 	if im.Agent == "" {
-		im.Agent = "pgforge/pgforge-agent:" + version.Version
+		im.Agent = "pgfort/pgfort-agent:" + version.Version
 	}
 	if im.NodeExporter == "" {
-		im.NodeExporter = "pgforge/node-exporter:v1.13.1"
+		im.NodeExporter = "pgfort/node-exporter:v1.13.1"
 	}
 	if im.PostgresExporter == "" {
-		im.PostgresExporter = "pgforge/postgres-exporter:v0.21.1"
+		im.PostgresExporter = "pgfort/postgres-exporter:v0.21.1"
 	}
 	if im.PgBouncerExporter == "" {
-		im.PgBouncerExporter = "pgforge/pgbouncer-exporter:v0.12.1"
+		im.PgBouncerExporter = "pgfort/pgbouncer-exporter:v0.12.1"
 	}
 	if c.Monitoring.ScrapeInterval == "" {
 		c.Monitoring.ScrapeInterval = "15s"
@@ -932,7 +932,7 @@ func (c *Cluster) Validate() []Finding {
 	}
 
 	if c.PGMajor < 17 {
-		add(Blocker, "pg.major", "PGForge v1 supports PostgreSQL 18 only (compat.yaml)")
+		add(Blocker, "pg.major", "PgFort v1 supports PostgreSQL 18 only (compat.yaml)")
 	}
 	switch c.TimescaleLicense {
 	case "timescale", "apache":

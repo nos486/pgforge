@@ -1,14 +1,14 @@
 package controller
 
 // First setup from the panel: the user names a few servers and how to log in
-// to them; PGForge looks at each one, proposes what runs where, and after one
+// to them; PgFort looks at each one, proposes what runs where, and after one
 // review installs everything. Three calls:
 //
 //	POST /api/v1/setup/probe    look at the servers over SSH (nothing changes)
 //	POST /api/v1/setup/propose  roles, network and parameters for those servers
 //	POST /api/v1/setup/install  store version 1, bootstrap every server, roll out
 //
-// SSH is used only here, as in "pgforge bootstrap" (plan §1b.3). The login is
+// SSH is used only here, as in "pgfort bootstrap" (plan §1b.3). The login is
 // part of the request, lives in memory for the length of the job and is never
 // stored or logged. Install is safe to repeat: every step is idempotent, so a
 // failed setup is continued by sending the same request again.
@@ -106,7 +106,7 @@ type ProbedServer struct {
 	OS      string `json:"os,omitempty"`
 	CPUs    int    `json:"cpus,omitempty"`
 	RAMMB   int    `json:"ram_mb,omitempty"`
-	// DiskFreeGB is the free space where PGForge keeps its data (/app).
+	// DiskFreeGB is the free space where PgFort keeps its data (/app).
 	DiskFreeGB int    `json:"disk_free_gb,omitempty"`
 	Interface  string `json:"interface,omitempty"`
 	// CIDR is the network of IP as the server has it configured.
@@ -210,7 +210,7 @@ func (s *Server) probeOne(ctx context.Context, ip string, login SetupSSH) Probed
 	if out, err := rm.Run(ctx, "df -Pk /app 2>/dev/null || df -Pk /", nil); err == nil {
 		p.DiskFreeGB = dfFreeGB(out)
 	}
-	if out, err := rm.Run(ctx, "if [ -d /app/pgforge/data ]; then echo yes; fi", nil); err == nil {
+	if out, err := rm.Run(ctx, "if [ -d /app/pgfort/data ]; then echo yes; fi", nil); err == nil {
 		p.Controller = strings.TrimSpace(out) == "yes"
 	}
 	if ch := s.leftover(ctx, rm.Remote, ip, p.Controller); ch != nil {
@@ -768,7 +768,7 @@ type installRequest struct {
 type errInstalled struct{ name string }
 
 func (e errInstalled) Error() string {
-	return fmt.Sprintf("a cluster named %q is installed and in use. A first setup would replace its description with a fresh one, without its users, databases and later changes. Choose another name for a new cluster, or open %s and use Nodes and components to add or replace a server, or to remove a cluster that is retired from PGForge", e.name, e.name)
+	return fmt.Sprintf("a cluster named %q is installed and in use. A first setup would replace its description with a fresh one, without its users, databases and later changes. Choose another name for a new cluster, or open %s and use Nodes and components to add or replace a server, or to remove a cluster that is retired from PgFort", e.name, e.name)
 }
 
 // tooSmall lists the servers below the size their roles need.
@@ -830,7 +830,7 @@ func (s *Server) setupInstall(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ctx := r.Context()
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	if reason == "" {
 		reason = "first setup from the panel"
 	}

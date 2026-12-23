@@ -1,4 +1,4 @@
-# Rendered by PGForge (plan §9.5). keepalived is the only root container (NET_ADMIN).
+# Rendered by PgFort (plan §9.5). keepalived is the only root container (NET_ADMIN).
 name: keepalived
 services:
   keepalived:
@@ -10,10 +10,10 @@ services:
     # SETGID: keepalived sets the groups of the process of its check. Without it
     # the check never runs, and counts as good for ever.
     cap_add: [NET_ADMIN, NET_BROADCAST, NET_RAW, SETGID]
-    command: ["keepalived", "--dont-fork", "--log-console", "--use-file", "/etc/pgforge/keepalived.conf"]
+    command: ["keepalived", "--dont-fork", "--log-console", "--use-file", "/etc/pgfort/keepalived.conf"]
     volumes:
       # Not /etc/keepalived: the package keeps a file there that keepalived needs.
-      - ./config:/etc/pgforge:ro
+      - ./config:/etc/pgfort:ro
     logging:
       driver: json-file
       options: { max-size: "20m", max-file: "3", compress: "true" }

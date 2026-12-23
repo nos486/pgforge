@@ -13,17 +13,17 @@ import (
 
 // TestRepo2WriterLive: the backup server and the primary start a backup into the same
 // repo2 (a real MinIO) while the data changes. Exactly one writes, and verify
-// finds the backups sound. It needs PGFORGE_IT_PGBR_IMAGE and the MinIO program in
-// PGFORGE_IT_MINIO.
+// finds the backups sound. It needs PGFORT_IT_PGBR_IMAGE and the MinIO program in
+// PGFORT_IT_MINIO.
 func TestRepo2WriterLive(t *testing.T) {
-	image, minio := os.Getenv("PGFORGE_IT_PGBR_IMAGE"), os.Getenv("PGFORGE_IT_MINIO")
+	image, minio := os.Getenv("PGFORT_IT_PGBR_IMAGE"), os.Getenv("PGFORT_IT_MINIO")
 	if image == "" || minio == "" {
-		t.Skip("PGFORGE_IT_PGBR_IMAGE and PGFORGE_IT_MINIO are not set")
+		t.Skip("PGFORT_IT_PGBR_IMAGE and PGFORT_IT_MINIO are not set")
 	}
 	const repoHost = "pgbackrest" // the container of the backup server
 	for _, n := range []string{pgContainer, repoHost} {
 		if exec.Command("docker", "inspect", n).Run() == nil {
-			t.Fatalf("a container named %s exists: this looks like a PGForge server", n)
+			t.Fatalf("a container named %s exists: this looks like a PgFort server", n)
 		}
 	}
 	sh := func(script string) string {
@@ -41,7 +41,7 @@ func TestRepo2WriterLive(t *testing.T) {
 openssl req -x509 -newkey rsa:2048 -nodes -keyout ` + root + `/m/certs/private.key -out ` + root + `/m/certs/public.crt -subj /CN=x -addext subjectAltName=IP:127.0.0.1 -days 1 2>/dev/null
 cp ` + root + `/m/certs/public.crt ` + cfg + `/certs/ca.crt`)
 	srv := exec.Command(minio, "server", "--quiet", "--certs-dir", root+"/m/certs", "--address", "127.0.0.1:19443", "--console-address", "127.0.0.1:19444", root+"/m/data")
-	srv.Env = append(os.Environ(), "MINIO_ROOT_USER=pgforgeuser", "MINIO_ROOT_PASSWORD=pgforgepassword")
+	srv.Env = append(os.Environ(), "MINIO_ROOT_USER=pgfortuser", "MINIO_ROOT_PASSWORD=pgfortpassword")
 	if err := srv.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -53,8 +53,8 @@ repo2-storage-port=19443
 repo2-s3-region=us-east-1
 repo2-s3-bucket=pgbackrest
 repo2-s3-uri-style=path
-repo2-s3-key=pgforgeuser
-repo2-s3-key-secret=pgforgepassword
+repo2-s3-key=pgfortuser
+repo2-s3-key-secret=pgfortpassword
 repo2-storage-ca-file=/etc/pgbackrest/certs/ca.crt
 repo2-path=/pgf
 repo2-retention-full=9

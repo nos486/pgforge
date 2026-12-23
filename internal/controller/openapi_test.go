@@ -115,8 +115,8 @@ func TestOpenAPIDocument(t *testing.T) {
 				t.Errorf("operationId %q is used by %s and %s", id, prev, pattern)
 			}
 			ids[id] = pattern
-			if !routeDocs[pattern].Public && op["x-pgforge-permission"] == nil {
-				t.Errorf("%s has no x-pgforge-permission", pattern)
+			if !routeDocs[pattern].Public && op["x-pgfort-permission"] == nil {
+				t.Errorf("%s has no x-pgfort-permission", pattern)
 			}
 		}
 	}
@@ -124,8 +124,8 @@ func TestOpenAPIDocument(t *testing.T) {
 		t.Errorf("%d operations, %d documented routes", n, len(routeDocs))
 	}
 	del := doc.Paths["/api/v1/clusters/{name}/nodes/{node}"]["delete"]
-	if del["x-pgforge-four-eyes"] != true || del["x-pgforge-permission"] != PermConfigApply {
-		t.Errorf("node removal: %v %v", del["x-pgforge-four-eyes"], del["x-pgforge-permission"])
+	if del["x-pgfort-four-eyes"] != true || del["x-pgfort-permission"] != PermConfigApply {
+		t.Errorf("node removal: %v %v", del["x-pgfort-four-eyes"], del["x-pgfort-permission"])
 	}
 	if _, ok := del["responses"].(map[string]any)["202"]; !ok {
 		t.Error("a four-eyes route documents the 202 answer")
@@ -138,7 +138,7 @@ func TestOpenAPIDocument(t *testing.T) {
 			headers = append(headers, pm["name"].(string))
 		}
 	}
-	if strings.Join(headers, ",") != "X-PGForge-Reason,If-Match" {
+	if strings.Join(headers, ",") != "X-PgFort-Reason,If-Match" {
 		t.Errorf("PUT cluster headers: %v", headers)
 	}
 	if doc.Paths["/healthz"]["get"]["security"] == nil {

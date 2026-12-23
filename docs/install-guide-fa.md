@@ -1,6 +1,6 @@
 <div dir="rtl">
 
-# راهنمای نصب نهایی PGForge
+# راهنمای نصب نهایی PgFort
 
 این صفحه مسیر کامل نصب واقعی است: از آماده کردن سرورها تا انتقال یک دیتابیس حدود ۴ ترابایتی. قدم‌ها را به همین ترتیب انجام بده. قسمت‌هایی که «اختیاری» دارند برای شروع لازم نیستند.
 
@@ -42,15 +42,15 @@
 </div>
 
 ```sh
-git clone https://github.com/nos486/pgforge && cd pgforge
+git clone https://github.com/nos486/pgforge pgfort && cd pgfort
 KIT=docker make offline
 ```
 
 <div dir="rtl">
 
-نتیجه پوشه‌ی <code dir="ltr">offline/pgforge-VERSION-docker/</code> با حجم حدود ۲ گیگابایت است. اگر دانلود وسط کار قطع شد، همان دستور را دوباره بزن تا ادامه بدهد.
+نتیجه پوشه‌ی <code dir="ltr">offline/pgfort-VERSION-docker/</code> با حجم حدود ۲ گیگابایت است. اگر دانلود وسط کار قطع شد، همان دستور را دوباره بزن تا ادامه بدهد.
 
-**فایل <code dir="ltr">pgforge-signing.key</code> را در جای امن نگه دار.** همه‌ی آپدیت‌های بعدی باید با همین کلید ساخته شوند.
+**فایل <code dir="ltr">pgfort-signing.key</code> را در جای امن نگه دار.** همه‌ی آپدیت‌های بعدی باید با همین کلید ساخته شوند.
 
 ## ۳. نصب پنل
 
@@ -59,11 +59,11 @@ KIT=docker make offline
 </div>
 
 ```sh
-cd pgforge-VERSION-docker
+cd pgfort-VERSION-docker
 sha256sum -c SHA256SUMS
-sudo docker load -i pgforge-VERSION.tar.gz
+sudo docker load -i pgfort-VERSION.tar.gz
 sudo docker compose up -d
-sudo cat /app/pgforge/data/admin.token
+sudo cat /app/pgfort/data/admin.token
 ```
 
 <div dir="rtl">
@@ -138,17 +138,17 @@ sudo MGMT_IP=10.0.0.5 docker compose up -d
 اگر سرور کنترلر از دست رفت:
 
 1. یک سرور تازه بگیر و **همان IP قبلی** را به آن بده. فایروال سرورها فقط همان IP را قبول می‌کند.
-2. PGForge را مثل قدم ۳ با همان فایل نصب کن. نسخه نباید قدیمی‌تر از نسخه‌ای باشد که بکاپ را ساخته.
-3. آخرین بکاپ را پیدا کن. اگر دانلودش نکرده‌ای، روی سرور بکاپ یا یکی از سرورهای دیتابیس در <code dir="ltr">/app/pgforge-agent/data/controller/backups/</code> است.
+2. PgFort را مثل قدم ۳ با همان فایل نصب کن. نسخه نباید قدیمی‌تر از نسخه‌ای باشد که بکاپ را ساخته.
+3. آخرین بکاپ را پیدا کن. اگر دانلودش نکرده‌ای، روی سرور بکاپ یا یکی از سرورهای دیتابیس در <code dir="ltr">/app/pgfort-agent/data/controller/backups/</code> است.
 4. وارد پنل شو، **Or bring back a controller that was lost** را انتخاب کن و فایل بکاپ و کلید بازیابی را بده.
 5. ده ثانیه بعد پنل را دوباره باز کن و با کاربر قبلی وارد شو.
 6. سرور تازه هنوز agent ندارد. دستورش در [این بخش](controller-recovery.md#the-new-servers-agent) است.
 
 اگر می‌خواهی کنترلر روی IP دیگری برگردد، باید آن IP را از قبل به کلاسترها معرفی کرده باشی: [آدرس دیگر](controller-recovery.md#another-address).
 
-## ۹. آپدیت PGForge
+## ۹. آپدیت PgFort
 
-1. روی کامپیوتر با اینترنت، با همان <code dir="ltr">pgforge-signing.key</code>:
+1. روی کامپیوتر با اینترنت، با همان <code dir="ltr">pgfort-signing.key</code>:
 
 </div>
 
@@ -183,8 +183,8 @@ git pull && KIT=docker make offline
 </div>
 
 ```sql
-CREATE ROLE pgforge_migration LOGIN PASSWORD '...';
-GRANT pg_read_all_data TO pgforge_migration;
+CREATE ROLE pgfort_migration LOGIN PASSWORD '...';
+GRANT pg_read_all_data TO pgfort_migration;
 ```
 
 <div dir="rtl">

@@ -82,7 +82,7 @@ func moveWorld(t *testing.T) (*Server, string, *moveFake) {
 	t.Cleanup(func() { movePoll = old })
 	ts, s, _, _ := registryServer(t)
 	b, _ := os.ReadFile("../../examples/standard.yaml")
-	reason := map[string]string{"X-PGForge-Reason": "test", "If-Match": "0"}
+	reason := map[string]string{"X-PgFort-Reason": "test", "If-Match": "0"}
 	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/second", []byte(ownServers(string(b), "second", 1)), reason); resp.StatusCode != 200 {
 		t.Fatal(out)
 	}
@@ -220,9 +220,9 @@ func TestMoveSettlesCopy(t *testing.T) {
 func TestMoveAndEntryAfterDR(t *testing.T) {
 	s, url, f := moveWorld(t)
 	ctx := context.Background()
-	reason := map[string]string{"X-PGForge-Reason": "test"}
+	reason := map[string]string{"X-PgFort-Reason": "test"}
 	b, _ := os.ReadFile("../../examples/standard.yaml")
-	if resp, out := req(t, "PUT", url+"/api/v1/clusters/third", []byte(ownServers(string(b), "third", 2)), map[string]string{"X-PGForge-Reason": "test", "If-Match": "0"}); resp.StatusCode != 200 {
+	if resp, out := req(t, "PUT", url+"/api/v1/clusters/third", []byte(ownServers(string(b), "third", 2)), map[string]string{"X-PgFort-Reason": "test", "If-Match": "0"}); resp.StatusCode != 200 {
 		t.Fatal(out)
 	}
 	m := &dbMove{Database: "app", From: "main", To: "second", Phase: moveCopy, By: "t"}
@@ -336,7 +336,7 @@ func TestMoveAndEntryAfterDR(t *testing.T) {
 func TestMoveRequests(t *testing.T) {
 	s, url, f := moveWorld(t)
 	ctx := context.Background()
-	reason := map[string]string{"X-PGForge-Reason": "test"}
+	reason := map[string]string{"X-PgFort-Reason": "test"}
 	post := func(path, body string) (int, string) {
 		resp, out := req(t, "POST", url+"/api/v1/clusters/main/"+path, []byte(body), reason)
 		return resp.StatusCode, stringify(out)
@@ -414,7 +414,7 @@ func TestMoveOldCopy(t *testing.T) {
 	}
 	post := func(body string, want int, text string) {
 		t.Helper()
-		resp, out := req(t, "POST", url+"/api/v1/clusters/main/moves/app", []byte(body), map[string]string{"X-PGForge-Reason": "test"})
+		resp, out := req(t, "POST", url+"/api/v1/clusters/main/moves/app", []byte(body), map[string]string{"X-PgFort-Reason": "test"})
 		if resp.StatusCode != want || !strings.Contains(stringify(out), text) {
 			t.Fatalf("%s: %d %v", body, resp.StatusCode, out)
 		}

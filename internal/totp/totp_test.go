@@ -21,7 +21,7 @@ func TestRFC6238(t *testing.T) {
 	if _, ok := Verify(secret, Code(secret, now.Add(-90*time.Second)), now); ok {
 		t.Fatal("old code accepted")
 	}
-	if u := URI("PGForge", "alice", secret); !strings.HasPrefix(u, "otpauth://totp/PGForge:alice?") || !strings.Contains(u, "secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ") {
+	if u := URI("PgFort", "alice", secret); !strings.HasPrefix(u, "otpauth://totp/PgFort:alice?") || !strings.Contains(u, "secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ") {
 		t.Fatal(u)
 	}
 }

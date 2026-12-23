@@ -54,7 +54,7 @@ func TestArchiveGap(t *testing.T) {
 		t.Fatal("no metric before the first check")
 	}
 	p.B.archive = map[int]*archiveStatus{1: {gap: &ArchiveGap{}}, 2: {gap: &ArchiveGap{Missing: 2, Newest: &now}}}
-	if p.B.writeArchiveGap(&b); !strings.Contains(b.String(), "\npgforge_archive_missing_segments{repo=\"1\"} 0\npgforge_archive_missing_segments{repo=\"2\"} 2\n") {
+	if p.B.writeArchiveGap(&b); !strings.Contains(b.String(), "\npgfort_archive_missing_segments{repo=\"1\"} 0\npgfort_archive_missing_segments{repo=\"2\"} 2\n") {
 		t.Fatal(b.String())
 	}
 }
@@ -150,7 +150,7 @@ func TestGapBackupWaits(t *testing.T) {
 
 	// Without a schedule (a DR site) the agent takes no backup of its own.
 	b, x, now = gapHost(t)
-	p := filepath.Join(b.Root, "/app/pgforge-agent/config/backup.json")
+	p := filepath.Join(b.Root, "/app/pgfort-agent/config/backup.json")
 	if err := os.WriteFile(p, []byte(`{"stanza":"pgf-main"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestGapInRepo2(t *testing.T) {
 		"docker exec pgbackrest pgbackrest --stanza=pgf-main --output=json": string(raw),
 		"docker exec pgbackrest pgbackrest --repo=2 --output=json":          string(lsRaw),
 	}
-	p := filepath.Join(b.Root, "/app/pgforge-agent/config/backup.json")
+	p := filepath.Join(b.Root, "/app/pgfort-agent/config/backup.json")
 	if err := os.WriteFile(p, []byte(`{"stanza":"pgf-main","full":"0 1 * * 0","repo2":"s3"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}

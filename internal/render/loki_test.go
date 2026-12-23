@@ -50,8 +50,8 @@ func TestLokiEnabled(t *testing.T) {
 		lim["retention_period"] != "720h" || lim["ingestion_rate_mb"] != 4 || lim["ingestion_burst_size_mb"] != 8 {
 		t.Fatalf("loki.yml: %v %v", srv, lim)
 	}
-	if !strings.Contains(string(comp.Content), `io.pgforge.config-sha256: "`+conf.SHA256()+`"`) ||
-		!strings.Contains(string(comp.Content), "registry.pgforge.local:5000/pgforge/loki:3.7.0") {
+	if !strings.Contains(string(comp.Content), `io.pgfort.config-sha256: "`+conf.SHA256()+`"`) ||
+		!strings.Contains(string(comp.Content), "registry.pgfort.local:5000/pgfort/loki:3.7.0") {
 		t.Fatalf("loki compose:\n%s", comp.Content)
 	}
 	if vm := string(find(ctrl, "/app/victoriametrics/config/scrape.yml").Content); !strings.Contains(vm, `targets: ["10.10.0.5:3100"]`) {
@@ -103,11 +103,11 @@ func TestLokiEnabled(t *testing.T) {
 		t.Errorf("log mounts per role:\n%s\n%s", pg, lb)
 	}
 
-	nft := string(find(ctrl, "/app/pgforge-agent/config/nftables.nft").Content)
+	nft := string(find(ctrl, "/app/pgfort-agent/config/nftables.nft").Content)
 	if !strings.Contains(nft, "tcp dport 3100 ip saddr @cluster_nodes accept") {
 		t.Errorf("controller nftables:\n%s", nft)
 	}
-	if strings.Contains(string(find(all["pg-node1"], "/app/pgforge-agent/config/nftables.nft").Content), "3100") {
+	if strings.Contains(string(find(all["pg-node1"], "/app/pgfort-agent/config/nftables.nft").Content), "3100") {
 		t.Error("Loki port open on a DB node")
 	}
 

@@ -120,7 +120,7 @@ func (r *Rollout) reach(ctx context.Context, primary string) error {
 	for i, s := range servers {
 		if errs[i] != nil {
 			r.hold(s.Name, WaitAgent, errs[i].Error())
-			r.emit("reach", s.Name, Skipped, "does not answer: "+errs[i].Error()+". The change goes on without it, and PGForge finishes this server by itself when it is back")
+			r.emit("reach", s.Name, Skipped, "does not answer: "+errs[i].Error()+". The change goes on without it, and PgFort finishes this server by itself when it is back")
 		}
 	}
 	return nil

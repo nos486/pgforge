@@ -21,7 +21,7 @@ type streamRemote struct {
 
 // Stream runs the receiving script for real, in a temporary directory.
 func (s *streamRemote) Stream(ctx context.Context, cmd string, stdin io.Reader) (string, error) {
-	c := exec.CommandContext(ctx, "sh", "-c", strings.ReplaceAll(cmd, "/var/tmp/pgforge-packages", s.dir))
+	c := exec.CommandContext(ctx, "sh", "-c", strings.ReplaceAll(cmd, "/var/tmp/pgfort-packages", s.dir))
 	c.Stdin = stdin
 	out, err := c.CombinedOutput()
 	return string(out), err

@@ -309,7 +309,7 @@ func choose(cands []Candidate, cluster, from string) (Candidate, error) {
 		names[c.Cluster] = true
 	}
 	if len(cands) == 0 {
-		return Candidate{}, errors.New("adopt: no node holds a desired state (/app/pgforge-agent/data/controller/state); the agents must run a version that keeps it")
+		return Candidate{}, errors.New("adopt: no node holds a desired state (/app/pgfort-agent/data/controller/state); the agents must run a version that keeps it")
 	}
 	if cluster == "" {
 		if len(names) > 1 {

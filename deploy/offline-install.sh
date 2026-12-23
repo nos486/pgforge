@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs PGForge on a server without internet, or updates the controller
+# Installs PgFort on a server without internet, or updates the controller
 # there. It lies in the folder that `make offline` writes; copy the whole folder
 # to the controller server and run, as root:
 #
@@ -13,7 +13,7 @@
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 WORK=${WORK:-/app/bundle}
-KEYS=/app/pgforge/data/bundle-keys
+KEYS=/app/pgfort/data/bundle-keys
 say() { printf '==> %s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
@@ -34,10 +34,10 @@ FREE=$(df -Pk "$DISK" | awk 'NR==2 {print int($4/1048576)}')
 rm -rf "$WORK/files" "$WORK/tool"
 install -d -m 0700 "$WORK" "$WORK/tool" "$WORK/files"
 trap 'rm -rf "$WORK/files" "$WORK/tool"; rmdir "$WORK" 2>/dev/null || true' EXIT
-install -m 0755 pgforge "$WORK/tool/pgforge"
+install -m 0755 pgfort "$WORK/tool/pgfort"
 
 # An update must be signed with the key of the first installation.
-PUB="$HERE/pgforge-signing.pub"
+PUB="$HERE/pgfort-signing.pub"
 TRUST=$PUB
 if [ -z "${NEW_KEY:-}" ]; then
   OLD=$(ls "$KEYS"/*.pub 2>/dev/null | paste -sd, - || true)
@@ -45,7 +45,7 @@ if [ -z "${NEW_KEY:-}" ]; then
 fi
 say "checking the signature and unpacking"
 # One file, or its parts in the order of their names.
-"$WORK/tool/pgforge" bundle verify -pub "$TRUST" -extract "$WORK/files" pgforge-bundle-*.tar.zst* ||
+"$WORK/tool/pgfort" bundle verify -pub "$TRUST" -extract "$WORK/files" pgfort-bundle-*.tar.zst* ||
   die "the bundle was not accepted. If you built it with a new signing key, run again with NEW_KEY=1"
 [ "$TRUST" = "$PUB" ] && export BUNDLE_PUB="$PUB"
 sh "$WORK/files/deploy/install.sh"

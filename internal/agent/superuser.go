@@ -50,9 +50,9 @@ func (o *Ops) psqlInput(ctx context.Context, db, q string) (string, error) {
 		"psql", "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-h", "/var/run/postgresql", "-d", psqlDB(db), "-f", "-")
 }
 
-// hasConversions is true in a database with PGForge's list of table
+// hasConversions is true in a database with PgFort's list of table
 // conversions. A view of that name would run its owner's code.
-const hasConversions = `EXISTS (SELECT 1 FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner WHERE c.oid = to_regclass('pgforge_convert.jobs') AND c.relkind = 'r' AND r.rolsuper)`
+const hasConversions = `EXISTS (SELECT 1 FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner WHERE c.oid = to_regclass('pgfort_convert.jobs') AND c.relkind = 'r' AND r.rolsuper)`
 
 // psqlOwnPath is psqlInput with the search_path of the database, which says in
 // what schema CREATE EXTENSION puts its objects. q must not call anything.
@@ -100,9 +100,9 @@ func timescaleSchema(db, out string) (string, error) {
 	case r.Schema == "":
 		return "", nil
 	case !plainSchema.MatchString(r.Schema):
-		return "", fmt.Errorf("the timescaledb extension of %s is in the schema %s, a name PGForge does not work with", db, r.Schema)
+		return "", fmt.Errorf("the timescaledb extension of %s is in the schema %s, a name PgFort does not work with", db, r.Schema)
 	case r.Foreign != "":
-		return "", fmt.Errorf("%s has functions with the names of TimescaleDB's own beside them (%s in the schema %s). PGForge does not call them as the superuser: rename or drop the ones that are not part of the extension", db, r.Foreign, r.Schema)
+		return "", fmt.Errorf("%s has functions with the names of TimescaleDB's own beside them (%s in the schema %s). PgFort does not call them as the superuser: rename or drop the ones that are not part of the extension", db, r.Foreign, r.Schema)
 	}
 	return r.Schema, nil
 }

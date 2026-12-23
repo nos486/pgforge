@@ -218,7 +218,7 @@ $("ltApply").addEventListener("click", async () => {
     const why = reason();
     if (!window.confirm("Set the lifetime of " + req.schema + "." + req.table + "?" +
       (preview.drop.length ? " This deletes " + bytes(preview.drop_bytes) + " for good." : ""))) return;
-    const r = await api("POST", base("/timescale/lifetime"), body, { "X-PGForge-Reason": why });
+    const r = await api("POST", base("/timescale/lifetime"), body, { "X-PgFort-Reason": why });
     followJob(r.job);
     ltClose();
     toast("Setting the lifetime of " + req.schema + "." + req.table + ". The job shows the progress.", "ok");

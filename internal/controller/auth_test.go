@@ -97,7 +97,7 @@ func TestRoutePermsCoverRoutes(t *testing.T) {
 func TestRolesSessionsTokens(t *testing.T) {
 	ts := newServer(t)
 	spec, _ := os.ReadFile("../../examples/standard.yaml")
-	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", spec, map[string]string{"If-Match": "0", "X-PGForge-Reason": "init"}); resp.StatusCode != 200 {
+	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", spec, map[string]string{"If-Match": "0", "X-PgFort-Reason": "init"}); resp.StatusCode != 200 {
 		t.Fatal(out)
 	}
 	mkUser(t, ts.URL, "alice", "viewer")
@@ -119,7 +119,7 @@ func TestRolesSessionsTokens(t *testing.T) {
 	if code, _ := call(t, alice, "GET", ts.URL+"/api/v1/clusters", nil, nil); code != 200 {
 		t.Fatalf("viewer read: %d", code)
 	}
-	why := map[string]string{"If-Match": "1", "X-PGForge-Reason": "test"}
+	why := map[string]string{"If-Match": "1", "X-PgFort-Reason": "test"}
 	if code, out := call(t, alice, "PUT", ts.URL+"/api/v1/clusters/main", spec, why); code != 403 {
 		t.Fatalf("viewer wrote a cluster: %d %v", code, out)
 	}
@@ -136,8 +136,8 @@ func TestRolesSessionsTokens(t *testing.T) {
 	if code, _ := call(t, bob, "GET", ts.URL+"/api/v1/users", nil, nil); code != 403 {
 		t.Fatalf("dba listed users: %d", code)
 	}
-	// The audit log names bob, and X-PGForge-Actor does not change that.
-	if code, _ := call(t, bob, "PUT", ts.URL+"/api/v1/clusters/main", spec, map[string]string{"If-Match": "2", "X-PGForge-Reason": "x", "X-PGForge-Actor": "mallory"}); code != 200 {
+	// The audit log names bob, and X-PgFort-Actor does not change that.
+	if code, _ := call(t, bob, "PUT", ts.URL+"/api/v1/clusters/main", spec, map[string]string{"If-Match": "2", "X-PgFort-Reason": "x", "X-PgFort-Actor": "mallory"}); code != 200 {
 		t.Fatal(code)
 	}
 	_, audit := call(t, "t0ken", "GET", ts.URL+"/api/v1/audit?limit=5", nil, nil)
@@ -235,7 +235,7 @@ func TestTOTPLogin(t *testing.T) {
 func TestFourEyes(t *testing.T) {
 	ts := newServer(t)
 	spec, _ := os.ReadFile("../../examples/standard.yaml")
-	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", spec, map[string]string{"If-Match": "0", "X-PGForge-Reason": "init"}); resp.StatusCode != 200 {
+	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", spec, map[string]string{"If-Match": "0", "X-PgFort-Reason": "init"}); resp.StatusCode != 200 {
 		t.Fatal(out)
 	}
 	// A cheap stand-in for a destructive route.
@@ -245,7 +245,7 @@ func TestFourEyes(t *testing.T) {
 	}
 	t.Cleanup(func() { delete(fourEyesRules, route) })
 	body := []byte(`{"pg_major":18,"parameters":{"work_mem":"32MB"}}`)
-	why := map[string]string{"If-Match": "0", "X-PGForge-Reason": "tuned profile"}
+	why := map[string]string{"If-Match": "0", "X-PgFort-Reason": "tuned profile"}
 
 	// One approver: there is no second person, so it runs (and is audited).
 	mkUser(t, ts.URL, "carol", "dba")

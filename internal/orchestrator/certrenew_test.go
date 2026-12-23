@@ -58,7 +58,7 @@ func issueAt(t *testing.T, root *ca.CA, from, to time.Time) tls.Certificate {
 }
 
 func TestRescueTLSAcceptsOnlyExpiredCertificatesOfTheCA(t *testing.T) {
-	root, other := oldCA(t, "PGForge test CA"), oldCA(t, "another CA")
+	root, other := oldCA(t, "PgFort test CA"), oldCA(t, "another CA")
 	client, err := pkiClient(root)
 	if err != nil {
 		t.Fatal(err)
@@ -120,7 +120,7 @@ func oldCA(t *testing.T, cn string) *ca.CA {
 }
 
 func pkiClient(root *ca.CA) (tls.Certificate, error) {
-	l, err := root.Issue(ca.Request{CommonName: "pgforge-controller", Usage: ca.Client})
+	l, err := root.Issue(ca.Request{CommonName: "pgfort-controller", Usage: ca.Client})
 	if err != nil {
 		return tls.Certificate{}, err
 	}

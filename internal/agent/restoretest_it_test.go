@@ -16,12 +16,12 @@ import (
 
 // TestRestoreTestLive runs both restore tests with the real pgBackRest and
 // PostgreSQL, the WAL gap check, and a damaged file. It needs Docker, root and
-// an image with both programs in PGFORGE_IT_PGBR_IMAGE, and uses
+// an image with both programs in PGFORT_IT_PGBR_IMAGE, and uses
 // /app/pgbackrest-repo-it on this machine.
 func TestRestoreTestLive(t *testing.T) {
-	image := os.Getenv("PGFORGE_IT_PGBR_IMAGE")
+	image := os.Getenv("PGFORT_IT_PGBR_IMAGE")
 	if image == "" {
-		t.Skip("PGFORGE_IT_PGBR_IMAGE is not set")
+		t.Skip("PGFORT_IT_PGBR_IMAGE is not set")
 	}
 	b := &Backup{X: OSExec{}, Root: t.TempDir(), Instance: "it"}
 	// The containers mount /app/..., so the instance's directory is there.

@@ -48,7 +48,7 @@ docker logs --since 30m <container>
 ## Golden rules
 
 - Never delete files under `pg_wal`, the pgBackRest repository or the etcd data directory by hand.
-- Do not run `docker stop`, `docker compose down` or `patronictl` writes outside PGForge unless
+- Do not run `docker stop`, `docker compose down` or `patronictl` writes outside PgFort unless
   a runbook says so; the panel reports such changes as drift.
 - One node at a time: never restart, reinit or drain two members together.
 - Every change made through the panel needs a reason and is audited; prefer the panel buttons

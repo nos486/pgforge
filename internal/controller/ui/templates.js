@@ -41,7 +41,7 @@ async function loadTemplates() {
       box.title = "Compare with every cluster of PostgreSQL " + t.pg_major + " under All clusters";
       box.addEventListener("change", async () => {
         try {
-          await api("PUT", "/api/v1/templates/" + encodeURIComponent(t.name) + "/shared", { shared: box.checked }, { "X-PGForge-Reason": reason() });
+          await api("PUT", "/api/v1/templates/" + encodeURIComponent(t.name) + "/shared", { shared: box.checked }, { "X-PgFort-Reason": reason() });
           tplMsg((box.checked ? "Shared " : "Unshared ") + t.name + ".", "ok");
           if (typeof loadOverview === "function") loadOverview(false);
         } catch (e) { box.checked = !box.checked; tplMsg(e.message, "err"); }
@@ -63,7 +63,7 @@ async function loadTemplates() {
         try {
           const why = reason();
           if (!window.confirm("Delete template " + t.name + "?")) return;
-          await api("DELETE", "/api/v1/templates/" + encodeURIComponent(t.name), undefined, { "X-PGForge-Reason": why });
+          await api("DELETE", "/api/v1/templates/" + encodeURIComponent(t.name), undefined, { "X-PgFort-Reason": why });
           tplMsg("Deleted " + t.name + ".", "ok");
           loadTemplates();
         } catch (e) { tplMsg(e.message, "err"); }
@@ -87,7 +87,7 @@ async function saveTemplate() {
     const old = list.find((t) => t.name === name);
     if (old && !window.confirm("Replace template " + name + " (version " + old.version + ")?")) return;
     const r = await api("PUT", "/api/v1/templates/" + encodeURIComponent(name), { from_cluster: cluster.name, description: $("tplDesc").value.trim() },
-      { "If-Match": String(old ? old.version : 0), "X-PGForge-Reason": why });
+      { "If-Match": String(old ? old.version : 0), "X-PgFort-Reason": why });
     tplMsg("Stored " + r.name + " version " + r.version + ".", "ok");
     loadTemplates();
   } catch (e) { tplMsg(problems(e), "err"); }
@@ -97,7 +97,7 @@ async function importTemplate(file) {
   const text = await file.text();
   const send = (q) => fetch("/api/v1/templates/import" + q, {
     method: "POST", body: text,
-    headers: { Authorization: "Bearer " + (sessionStorage.getItem(tokenKey) || ""), "X-PGForge-Reason": reason(), "Content-Type": "application/yaml" },
+    headers: { Authorization: "Bearer " + (sessionStorage.getItem(tokenKey) || ""), "X-PgFort-Reason": reason(), "Content-Type": "application/yaml" },
   }).then(async (r) => ({ status: r.status, data: await r.json().catch(() => ({})) }));
   try {
     let r = await send("");

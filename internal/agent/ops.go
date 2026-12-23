@@ -72,7 +72,7 @@ type Ops struct {
 	// Root is prepended to the data directories; "" on a node.
 	Root string
 	Log  *slog.Logger
-	// NftTable is the only nftables table PGForge manages (never flush ruleset, §6.4).
+	// NftTable is the only nftables table PgFort manages (never flush ruleset, §6.4).
 	NftTable string
 	// RulesPath is where the rendered ruleset lives.
 	RulesPath string
@@ -107,7 +107,7 @@ func composeArgs(project string, rest ...string) []string {
 // ComposeUp runs "docker compose up -d" for an allow-listed project.
 func (o *Ops) ComposeUp(ctx context.Context, r ComposeRequest) (string, error) {
 	if !ManagedProject(r.Project) {
-		return "", fmt.Errorf("project %q is not managed by PGForge", r.Project)
+		return "", fmt.Errorf("project %q is not managed by PgFort", r.Project)
 	}
 	if r.Pull {
 		if _, err := o.X.Exec(ctx, "docker", composeArgs(r.Project, "pull", "--quiet")...); err != nil {
@@ -164,7 +164,7 @@ var recreateRE = regexp.MustCompile(`Container (\S+)\s+Recreate`)
 // Nothing is touched.
 func (o *Ops) ComposeRecreates(ctx context.Context, project string) ([]string, error) {
 	if !ManagedProject(project) {
-		return nil, fmt.Errorf("project %q is not managed by PGForge", project)
+		return nil, fmt.Errorf("project %q is not managed by PgFort", project)
 	}
 	args := composeArgs(project, "up", "-d", "--remove-orphans")
 	args = append([]string{args[0], "--dry-run"}, args[1:]...)
@@ -257,7 +257,7 @@ func unsettled(inspect string, now time.Time) (name, state string) {
 // ComposePS returns the JSON state of the project's containers.
 func (o *Ops) ComposePS(ctx context.Context, project string) (string, error) {
 	if !ManagedProject(project) {
-		return "", fmt.Errorf("project %q is not managed by PGForge", project)
+		return "", fmt.Errorf("project %q is not managed by PgFort", project)
 	}
 	return o.X.Exec(ctx, "docker", composeArgs(project, "ps", "--all", "--format", "json")...)
 }

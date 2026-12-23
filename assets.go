@@ -1,6 +1,6 @@
-// Package pgforge embeds release assets that binaries need without the bundle
-// on disk, such as compat.yaml for the standalone pgforge-check.
-package pgforge
+// Package pgfort embeds release assets that binaries need without the bundle
+// on disk, such as compat.yaml for the standalone pgfort-check.
+package pgfort
 
 import _ "embed"
 

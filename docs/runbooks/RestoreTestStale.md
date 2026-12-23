@@ -23,8 +23,8 @@ None on the cluster. The risk is discovering a broken backup during a real incid
 
 1. Panel **Backups**: the result of the last **Restore test** run and its error.
 2. On the repository host: free space under `/app/pgbackrest/data/restore-test` (a full test needs
-   110% of the data size, a sample at most 22 GB, and 15% of the disk always stays free), and a container `pgforge-restore-test` left over from an
-   interrupted run (`docker ps -a --filter name=pgforge-restore-test`).
+   110% of the data size, a sample at most 22 GB, and 15% of the disk always stays free), and a container `pgfort-restore-test` left over from an
+   interrupted run (`docker ps -a --filter name=pgfort-restore-test`).
 3. Is the restore test scheduled at all? Check the restore test schedule of the cluster's backup
    settings.
 

@@ -187,7 +187,7 @@ func (s *Server) reconfigure(ctx context.Context, sc *siteCtx, ev func(string, s
 		}
 		if err := answers(ctx, sc.conn.Nodes[sv.Name]); err != nil {
 			left[sv.Name] = orchestrator.Left{Wait: orchestrator.WaitAgent, Detail: err.Error()}
-			ev("files", sv.Name, orchestrator.Skipped, "the server does not answer; PGForge finishes it by itself when it is back (%v)", err)
+			ev("files", sv.Name, orchestrator.Skipped, "the server does not answer; PgFort finishes it by itself when it is back (%v)", err)
 			continue
 		}
 		n, err := orchestrator.WriteServerFiles(ctx, sc.c, sc.conn.Nodes[sv.Name], sv.Name, sc.secrets)
@@ -537,7 +537,7 @@ func (s *Server) drPromote(w http.ResponseWriter, r *http.Request) {
 		steps = append(steps, "stop PostgreSQL on every database server of "+pname+" (replicas first, then "+plead.Name+")")
 	}
 	if perr == nil && !alivePrimary {
-		steps = append(steps, "mark "+pname+" as replaced: when it answers and runs a primary, PGForge stops PostgreSQL there")
+		steps = append(steps, "mark "+pname+" as replaced: when it answers and runs a primary, PgFort stops PostgreSQL there")
 	}
 	steps = append(steps, "remove standby_cluster from "+name+"'s DCS: its standby_leader is promoted",
 		"store "+name+" as a primary site with the permanent slot for "+pname,
@@ -1059,7 +1059,7 @@ func (s *Server) switchChecks(ctx context.Context, d, p *siteCtx, maxLag int64) 
 	if _, l, err := s.behindPrimary(ctx, d.c.Name); err != nil {
 		probs = append(probs, "passwords: "+err.Error())
 	} else if len(l) > 0 {
-		probs = append(probs, "the new password "+l[0].Name+" of "+p.c.Name+" is not on "+d.c.Name+" yet; PGForge brings it there by itself, wait for its job")
+		probs = append(probs, "the new password "+l[0].Name+" of "+p.c.Name+" is not on "+d.c.Name+" yet; PgFort brings it there by itself, wait for its job")
 	}
 	for _, n := range []string{d.c.Name, p.c.Name} {
 		if l, _, err := s.pendingRotations(ctx, n); err != nil {

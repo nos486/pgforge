@@ -25,8 +25,8 @@ const (
 )
 
 const (
-	pitrSideFiles    = "pgforge-pitr-restore"      // on the repository host
-	pitrInPlaceFiles = "pgforge-pitr-restore-data" // on a database server
+	pitrSideFiles    = "pgfort-pitr-restore"      // on the repository host
+	pitrInPlaceFiles = "pgfort-pitr-restore-data" // on a database server
 )
 
 // pitrWait is how often a container is looked at.

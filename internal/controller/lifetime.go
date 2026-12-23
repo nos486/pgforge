@@ -140,7 +140,7 @@ func dropBatches(chunks []agent.LifetimeChunk, size int) [][]agent.LifetimeChunk
 }
 
 func (s *Server) setLifetime(w http.ResponseWriter, r *http.Request) {
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	var b LifetimeBody
 	err := decodeLifetime(w, r, &b)
 	if err == nil {
@@ -149,7 +149,7 @@ func (s *Server) setLifetime(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err != nil:
 	case reason == "":
-		err = errors.New("X-PGForge-Reason is required")
+		err = errors.New("X-PgFort-Reason is required")
 	case b.DropAfter != "" && b.Confirm != b.Table:
 		err = fmt.Errorf("deleting data needs confirm to repeat the table's name, %s", b.Table)
 	}

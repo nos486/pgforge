@@ -84,7 +84,7 @@ function showRoute() {
   }
   $("pageTitle").textContent = route.scope === "c" ? route.cluster + " · " + PAGES[key] : PAGES[key];
   $("clusterVer").hidden = route.scope !== "c";
-  document.title = $("pageTitle").textContent + " · PGForge";
+  document.title = $("pageTitle").textContent + " · PgFort";
   window.scrollTo(0, 0);
   loadPage();
 }
@@ -198,7 +198,7 @@ new MutationObserver(() => {
 //                the open cluster (access.js).
 
 function setView(v) {
-  localStorage.setItem("pgforge.view", v);
+  localStorage.setItem("pgfort.view", v);
   document.body.classList.toggle("simple", v !== "detailed");
   $("viewSimple").classList.toggle("on", v !== "detailed");
   $("viewDetailed").classList.toggle("on", v === "detailed");
@@ -206,16 +206,16 @@ function setView(v) {
 }
 $("viewSimple").addEventListener("click", () => setView("simple"));
 $("viewDetailed").addEventListener("click", () => setView("detailed"));
-setView(localStorage.getItem("pgforge.view") || "simple");
+setView(localStorage.getItem("pgfort.view") || "simple");
 
 function setHelp(on) {
-  localStorage.setItem("pgforge.help", on ? "on" : "off");
+  localStorage.setItem("pgfort.help", on ? "on" : "off");
   document.body.classList.toggle("nohelp", !on);
   $("helpBtn").setAttribute("aria-pressed", String(on));
   $("helpBtn").classList.toggle("on", on);
 }
 $("helpBtn").addEventListener("click", () => setHelp(document.body.classList.contains("nohelp")));
-setHelp(localStorage.getItem("pgforge.help") !== "off");
+setHelp(localStorage.getItem("pgfort.help") !== "off");
 
 // ---- toasts and the job pill -------------------------------------------------
 

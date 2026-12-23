@@ -128,7 +128,7 @@ func TestNewClusterOnServersWithData(t *testing.T) {
 	ctx := t.Context()
 	job := func(cluster, path string) string {
 		t.Helper()
-		resp, out := req(t, "POST", api+"/clusters/"+cluster+path, nil, map[string]string{"X-PGForge-Reason": "x"})
+		resp, out := req(t, "POST", api+"/clusters/"+cluster+path, nil, map[string]string{"X-PgFort-Reason": "x"})
 		if resp.StatusCode != 202 {
 			t.Fatalf("%s%s: %d %v", cluster, path, resp.StatusCode, out)
 		}
@@ -144,7 +144,7 @@ func TestNewClusterOnServersWithData(t *testing.T) {
 	b, _ := os.ReadFile("../../examples/standard.yaml")
 	put := func(name, text string) {
 		t.Helper()
-		if resp, out := req(t, "PUT", api+"/clusters/"+name, []byte(text), map[string]string{"If-Match": "0", "X-PGForge-Reason": "new"}); resp.StatusCode != 200 {
+		if resp, out := req(t, "PUT", api+"/clusters/"+name, []byte(text), map[string]string{"If-Match": "0", "X-PgFort-Reason": "new"}); resp.StatusCode != 200 {
 			t.Fatalf("put %s: %d %v", name, resp.StatusCode, out)
 		}
 	}
@@ -168,7 +168,7 @@ func TestNewClusterOnServersWithData(t *testing.T) {
 		w.wrote = nil
 		for range 2 { // the second try is not better
 			e := job(name, "/apply")
-			for _, want := range []string{"nothing was changed", "pg-node1, pg-node2, pg-node3", "a PostgreSQL database and the data of etcd of cluster main, which PGForge does not manage", "take main back", "docker compose"} {
+			for _, want := range []string{"nothing was changed", "pg-node1, pg-node2, pg-node3", "a PostgreSQL database and the data of etcd of cluster main, which PgFort does not manage", "take main back", "docker compose"} {
 				if !strings.Contains(e, want) {
 					t.Fatalf("%s: %q is not in %q", name, want, e)
 				}
@@ -241,7 +241,7 @@ func TestStrangers(t *testing.T) {
 		"this controller took main over":     {db: true, etcd: true, states: []agent.ControllerState{state("main", long, nil)}},
 		"another main of another controller": {db: true, states: []agent.ControllerState{state("main", long, elsewhere)}, want: "a PostgreSQL database of cluster main"},
 		"another cluster":                    {etcd: true, states: []agent.ControllerState{state("shop", long, nil)}, want: "the data of etcd of cluster shop"},
-		"nobody knows":                       {db: true, want: "a PostgreSQL database of a cluster that PGForge does not manage"},
+		"nobody knows":                       {db: true, want: "a PostgreSQL database of a cluster that PgFort does not manage"},
 		"the last one that ran there counts": {db: true, states: []agent.ControllerState{state("main", row.CreatedAt, nil), func() agent.ControllerState {
 			x := state("shop", long, nil)
 			x.PushedAt = "2026-02-02T00:00:00Z"
@@ -329,7 +329,7 @@ func TestClusterThatRanBefore(t *testing.T) {
 		t.Fatalf("%+v", bad)
 	}
 
-	// pgforge adopt, on a controller that removed the cluster before.
+	// pgfort adopt, on a controller that removed the cluster before.
 	if resp, out := req(t, "POST", api+"/clusters/main/remove", []byte(`{"confirm":"main","accept_running":true}`), retireWhy); resp.StatusCode != 200 {
 		t.Fatal(resp.StatusCode, out)
 	}

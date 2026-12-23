@@ -430,7 +430,7 @@ func (s *Server) migrationMetrics(ctx context.Context, w io.Writer) {
 	if err != nil {
 		return
 	}
-	fmt.Fprint(w, "# HELP pgforge_migration_stalled 1 while a migration's copy waits, fails or was stopped by an error.\n# TYPE pgforge_migration_stalled gauge\n")
+	fmt.Fprint(w, "# HELP pgfort_migration_stalled 1 while a migration's copy waits, fails or was stopped by an error.\n# TYPE pgfort_migration_stalled gauge\n")
 	for _, row := range rows {
 		src, err := s.migrationSources(ctx, row.Name)
 		if err != nil {
@@ -445,7 +445,7 @@ func (s *Server) migrationMetrics(ctx context.Context, w io.Writer) {
 			if v, _ := s.migrationTrouble.Load(row.Name + "/" + name); run.Error != "" || run.Want == "run" && v != nil && v != "" {
 				stalled = 1
 			}
-			fmt.Fprintf(w, "pgforge_migration_stalled{cluster=%q,source=%q} %d\n", row.Name, name, stalled)
+			fmt.Fprintf(w, "pgfort_migration_stalled{cluster=%q,source=%q} %d\n", row.Name, name, stalled)
 		}
 	}
 }

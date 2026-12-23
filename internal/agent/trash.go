@@ -16,7 +16,7 @@ import (
 // once, on the same filesystem, and deleted in the background. An agent that
 // restarts goes on with it.
 
-const trashName = ".pgforge-removed"
+const trashName = ".pgfort-removed"
 
 // emptyDir moves everything in dir out of the way and deletes it in the
 // background. dir stays, and so do the mount points below it, which are

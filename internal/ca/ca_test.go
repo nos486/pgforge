@@ -12,7 +12,7 @@ import (
 )
 
 func TestIssueAndVerify(t *testing.T) {
-	root, err := New("PGForge Test CA")
+	root, err := New("PgFort Test CA")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -191,10 +191,10 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 			}
 		}
 		script := standards.ApplyScript(c, h)
-		if err := sshx.Upload(ctx, r, "/app/pgforge-agent/data/standards.sh", []byte(script), 0o700, 0, 0); err != nil {
+		if err := sshx.Upload(ctx, r, "/app/pgfort-agent/data/standards.sh", []byte(script), 0o700, 0, 0); err != nil {
 			return "", err
 		}
-		if _, err := r.Run(ctx, "sh /app/pgforge-agent/data/standards.sh", nil); err != nil {
+		if _, err := r.Run(ctx, "sh /app/pgfort-agent/data/standards.sh", nil); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("%d files, hugepages=%d, overcommit_memory=%d", len(files), k.NrHugepages, k.OvercommitMemory), nil
@@ -225,7 +225,7 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 			return "", err
 		}
 		for _, f := range files {
-			if f.Path == "/app/pgforge-agent/docker-compose.yml" {
+			if f.Path == "/app/pgfort-agent/docker-compose.yml" {
 				if err := sshx.Upload(ctx, r, f.Path, f.Content, f.Mode, f.UID, f.GID); err != nil {
 					return "", err
 				}
@@ -239,7 +239,7 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 				}
 			}
 		}
-		cmd, from := "cd /app/pgforge-agent && ", ""
+		cmd, from := "cd /app/pgfort-agent && ", ""
 		if o.PullImage && o.sendImage(ctx, r, c.Images.Registry+"/"+c.Images.Agent) {
 			from = " (image sent over SSH)"
 		} else if o.PullImage {
@@ -249,7 +249,7 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 		if _, err := r.Run(ctx, cmd, nil); err != nil {
 			return "", err
 		}
-		return "pgforge-agent started" + from, nil
+		return "pgfort-agent started" + from, nil
 	}); err != nil {
 		return res, err
 	}
@@ -259,7 +259,7 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 		if err := step("selinux-probe", func() (string, error) {
 			out, err := r.Run(ctx, "sh -s", []byte(standards.SELinuxProbe(c, s, c.Images.Registry+"/"+c.Images.Agent)))
 			if err != nil {
-				return "", fmt.Errorf("SELinux denies a container on /app (never disable SELinux; check the labels and the pgforge module): %s", strings.TrimSpace(out))
+				return "", fmt.Errorf("SELinux denies a container on /app (never disable SELinux; check the labels and the pgfort module): %s", strings.TrimSpace(out))
 			}
 			return strings.TrimSpace(out), nil
 		}); err != nil {
@@ -293,9 +293,9 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 }
 
 // firewalldFirstPolicy installs the policy from stdin unless there is one.
-// It names only PGForge's own ports, so SSH stays with the server's zones.
+// It names only PgFort's own ports, so SSH stays with the server's zones.
 const firewalldFirstPolicy = `set -e
-p=/etc/firewalld/policies/pgforge.xml
+p=/etc/firewalld/policies/pgfort.xml
 [ ! -e "$p" ] || { cat >/dev/null; exit 0; }
 umask 022
 cat > "$p"

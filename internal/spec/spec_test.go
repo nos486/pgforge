@@ -145,7 +145,7 @@ func TestLokiSettings(t *testing.T) {
 
 func TestUnverifiedImageBlocks(t *testing.T) {
 	c := load(t)
-	c.Images.Postgres = "unverified/pgforge/postgres:18-custom"
+	c.Images.Postgres = "unverified/pgfort/postgres:18-custom"
 	found := false
 	for _, f := range c.Validate() {
 		found = found || (f.Rule == "images.unverified" && f.Severity == Blocker)

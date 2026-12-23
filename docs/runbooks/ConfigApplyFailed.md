@@ -6,7 +6,7 @@
 
 ## What it means
 
-An Apply, a parameter change or a rolling restart failed. PGForge stopped at the failed step, or took the change back.
+An Apply, a parameter change or a rolling restart failed. PgFort stopped at the failed step, or took the change back.
 
 ## Impact
 

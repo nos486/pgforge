@@ -58,9 +58,9 @@ func TestSandboxBlocksApply(t *testing.T) {
 	now := time.Now()
 	_, ts, pg := newLiveServer(t, &reject, &now)
 	body, _ := os.ReadFile("../../examples/standard.yaml")
-	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"})
+	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"})
 	cs := []byte(`{"parameters":{"work_mem":"40MB"}}`)
-	resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/main/config/apply", cs, map[string]string{"If-Match": "1", "X-PGForge-Reason": "x"})
+	resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/main/config/apply", cs, map[string]string{"If-Match": "1", "X-PgFort-Reason": "x"})
 	if resp.StatusCode != 422 || out["sandbox"] == nil {
 		t.Fatalf("sandbox failure not reported: %d %v", resp.StatusCode, out)
 	}
@@ -71,7 +71,7 @@ func TestSandboxBlocksApply(t *testing.T) {
 	if runs, _ := out["sandbox"].([]any); resp.StatusCode != 200 || len(runs) != 1 {
 		t.Fatalf("plan sandbox: %d %v", resp.StatusCode, out)
 	}
-	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/config/apply?sandbox=off", cs, map[string]string{"If-Match": "1", "X-PGForge-Reason": "x"})
+	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/config/apply?sandbox=off", cs, map[string]string{"If-Match": "1", "X-PgFort-Reason": "x"})
 	if resp.StatusCode != 202 {
 		t.Fatalf("sandbox=off: %d %v", resp.StatusCode, out)
 	}
@@ -92,15 +92,15 @@ func TestMaintenanceWindowRestart(t *testing.T) {
 		t.Fatal("the example spec has no Sunday window")
 	}
 	body := []byte(strings.Replace(string(withWindow), "maintenance:\n  windows: [\"sun 02:00-04:00\"]\n", "", 1))
-	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"})
+	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"})
 
-	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/restart?when=window", nil, map[string]string{"X-PGForge-Reason": "x"}); resp.StatusCode != 422 {
+	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/restart?when=window", nil, map[string]string{"X-PgFort-Reason": "x"}); resp.StatusCode != 422 {
 		t.Fatalf("no window but scheduled: %d", resp.StatusCode)
 	}
-	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", withWindow, map[string]string{"If-Match": "1", "X-PGForge-Reason": "window"}); resp.StatusCode != 200 {
+	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", withWindow, map[string]string{"If-Match": "1", "X-PgFort-Reason": "window"}); resp.StatusCode != 200 {
 		t.Fatalf("put: %v", out)
 	}
-	resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/main/restart?when=window", nil, map[string]string{"X-PGForge-Reason": "shared_buffers"})
+	resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/main/restart?when=window", nil, map[string]string{"X-PgFort-Reason": "shared_buffers"})
 	if resp.StatusCode != 201 {
 		t.Fatalf("schedule: %d %v", resp.StatusCode, out)
 	}
@@ -126,15 +126,15 @@ func TestMaintenanceWindowRestart(t *testing.T) {
 	}
 
 	// Cancel a waiting one.
-	_, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/restart?when=window", nil, map[string]string{"X-PGForge-Reason": "again"})
+	_, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/restart?when=window", nil, map[string]string{"X-PgFort-Reason": "again"})
 	id := out["scheduled"].(string)
 	if resp, _ := req(t, "DELETE", ts.URL+"/api/v1/clusters/main/scheduled/"+id, nil, nil); resp.StatusCode != 400 {
 		t.Fatalf("cancel without reason: %d", resp.StatusCode)
 	}
-	if resp, _ := req(t, "DELETE", ts.URL+"/api/v1/clusters/main/scheduled/"+id, nil, map[string]string{"X-PGForge-Reason": "not needed"}); resp.StatusCode != 200 {
+	if resp, _ := req(t, "DELETE", ts.URL+"/api/v1/clusters/main/scheduled/"+id, nil, map[string]string{"X-PgFort-Reason": "not needed"}); resp.StatusCode != 200 {
 		t.Fatalf("cancel: %d", resp.StatusCode)
 	}
-	if resp, _ := req(t, "DELETE", ts.URL+"/api/v1/clusters/main/scheduled/"+id, nil, map[string]string{"X-PGForge-Reason": "again"}); resp.StatusCode != 404 {
+	if resp, _ := req(t, "DELETE", ts.URL+"/api/v1/clusters/main/scheduled/"+id, nil, map[string]string{"X-PgFort-Reason": "again"}); resp.StatusCode != 404 {
 		t.Fatalf("cancel twice: %d", resp.StatusCode)
 	}
 }

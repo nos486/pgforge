@@ -142,7 +142,7 @@ func (s *Server) getActivity(w http.ResponseWriter, r *http.Request) {
 }
 
 // signalSession cancels the query of, or terminates, one session. It is a
-// write: it needs X-PGForge-Reason and is audited with what was signalled.
+// write: it needs X-PgFort-Reason and is audited with what was signalled.
 func (s *Server) signalSession(w http.ResponseWriter, r *http.Request) {
 	action := r.PathValue("action")
 	if action != agent.SignalCancel && action != agent.SignalTerminate {
@@ -154,9 +154,9 @@ func (s *Server) signalSession(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("invalid pid"))
 		return
 	}
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	if reason == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		writeErr(w, http.StatusBadRequest, errors.New("X-PgFort-Reason is required"))
 		return
 	}
 	if r.URL.Query().Get("node") == "" {
@@ -202,9 +202,9 @@ func (s *Server) signalSession(w http.ResponseWriter, r *http.Request) {
 // PostgreSQL on a full WAL disk can start. It works while the server is down
 // and while another operation runs.
 func (s *Server) freeWALReserve(w http.ResponseWriter, r *http.Request) {
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	if reason == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		writeErr(w, http.StatusBadRequest, errors.New("X-PgFort-Reason is required"))
 		return
 	}
 	if r.URL.Query().Get("node") == "" {

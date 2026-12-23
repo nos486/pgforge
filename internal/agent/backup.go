@@ -75,7 +75,7 @@ const (
 	KindRepo2Init = "repo2-init"
 )
 
-const backupStatePath = "/app/pgforge-agent/data/backup-state.json"
+const backupStatePath = "/app/pgfort-agent/data/backup-state.json"
 
 // BackupRun is the outcome of one run.
 type BackupRun struct {
@@ -595,7 +595,7 @@ func foreignStanza(stanza string, err error) error {
 	if err == nil || !strings.Contains(err.Error(), "do not match the database") && !strings.Contains(err.Error(), "unable to load info file") {
 		return err
 	}
-	return fmt.Errorf("%w. The repository probably holds the backups of an earlier cluster with this name. PGForge does not touch them: move the directories archive/%s and backup/%s of the repository away, or use another cluster name, then start again", err, stanza, stanza)
+	return fmt.Errorf("%w. The repository probably holds the backups of an earlier cluster with this name. PgFort does not touch them: move the directories archive/%s and backup/%s of the repository away, or use another cluster name, then start again", err, stanza, stanza)
 }
 
 // stanzaExists reports whether info finds the stanza sound: ok, or ok

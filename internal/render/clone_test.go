@@ -68,7 +68,7 @@ esac
 		}
 	}
 	cmd := exec.Command("sh", append([]string{filepath.Join(dir, "clone.sh")}, args...)...)
-	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "PGFORGE_DATA="+data, "PGFORGE_WAL="+filepath.Join(dir, "wal"))
+	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "PGFORT_DATA="+data, "PGFORT_WAL="+filepath.Join(dir, "wal"))
 	b, err := cmd.CombinedOutput()
 	if err != nil {
 		if cmd.ProcessState == nil {
@@ -259,7 +259,7 @@ func TestCloneStopsWithItsChild(t *testing.T) {
 		}
 	}
 	cmd := exec.Command("sh", filepath.Join(dir, "clone.sh"), "restore", "--stanza=main")
-	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "PGFORGE_DATA="+dir+"/data", "PGFORGE_WAL="+dir+"/wal")
+	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "PGFORT_DATA="+dir+"/data", "PGFORT_WAL="+dir+"/wal")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}

@@ -28,4 +28,4 @@ jobs:
       - run: go test ./...
       - run: make build
       - name: render example cluster
-        run: bin/pgforge validate -f examples/standard.yaml && bin/pgforge render -f examples/standard.yaml -o rendered >/dev/null
+        run: bin/pgfort validate -f examples/standard.yaml && bin/pgfort render -f examples/standard.yaml -o rendered >/dev/null

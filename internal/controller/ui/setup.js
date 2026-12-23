@@ -1,12 +1,12 @@
 "use strict";
-// First setup: name the servers, PGForge checks them and proposes a layout,
+// First setup: name the servers, PgFort checks them and proposes a layout,
 // one review, then install with live progress. The ten-step wizard stays the
 // place for every detail; "Change the details" hands the layout over to it.
-const tokenKey = "pgforge.token";
-const formKey = "pgforge.setup.form";       // name, addresses, user: never the login secret
-const yamlKey = "pgforge.setup.yaml";       // a description edited in the wizard
-const wizardDraft = "pgforge.wizard.draft";
-const jobKey = "pgforge.setup.job";
+const tokenKey = "pgfort.token";
+const formKey = "pgfort.setup.form";       // name, addresses, user: never the login secret
+const yamlKey = "pgfort.setup.yaml";       // a description edited in the wizard
+const wizardDraft = "pgfort.wizard.draft";
+const jobKey = "pgfort.setup.job";
 const $ = (id) => document.getElementById(id);
 
 const RUNS = { db: "Database", etcd: "Leader vote", lb: "Load balancer", repo: "Backups", controller: "This panel" };
@@ -15,7 +15,7 @@ const RUNS_HELP = {
   etcd: "A small service the cluster uses to agree on who leads. It needs an odd number of voters.",
   lb: "Sends applications to the current leader and holds the address they connect to.",
   repo: "Keeps the backups, away from the database servers.",
-  controller: "PGForge itself: the panel, monitoring and the image registry.",
+  controller: "PgFort itself: the panel, monitoring and the image registry.",
 };
 
 let probed = [];        // answer of the last probe
@@ -353,7 +353,7 @@ $("toWizard").addEventListener("click", () => {
 (async () => {
   try { await api("GET", "/api/v1/clusters"); }
   catch (e) { $("needLogin").hidden = false; return; }
-  document.body.classList.toggle("simple", localStorage.getItem("pgforge.view") !== "detailed");
+  document.body.classList.toggle("simple", localStorage.getItem("pgfort.view") !== "detailed");
   loadForm();
   authFields();
   $("editedBox").hidden = !localStorage.getItem(yamlKey);

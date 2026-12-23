@@ -39,7 +39,7 @@ const (
 )
 
 // StateSchema holds the migration's records in the target database.
-const StateSchema = "pgforge_migration"
+const StateSchema = "pgfort_migration"
 
 // Options of a run.
 type Options struct {
@@ -175,7 +175,7 @@ type Switch struct {
 	// Copied: every row is here and compared; only triggers, foreign keys
 	// and the like are missing.
 	Copied bool `json:"copied,omitempty"`
-	// Seconds is how long the application had to wait for PGForge.
+	// Seconds is how long the application had to wait for PgFort.
 	Seconds float64  `json:"seconds,omitempty"`
 	Pieces  int      `json:"pieces"` // copied during the pause
 	Notes   []string `json:"notes,omitempty"`

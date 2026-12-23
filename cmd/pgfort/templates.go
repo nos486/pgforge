@@ -16,7 +16,7 @@ import (
 // cmdTemplate manages parameter templates on the controller (plan §8b.6).
 func cmdTemplate(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: pgforge template list|save|export|import|delete ...")
+		return errors.New("usage: pgfort template list|save|export|import|delete ...")
 	}
 	sub := args[0]
 	fs := flag.NewFlagSet("template "+sub, flag.ExitOnError)
@@ -29,7 +29,7 @@ func cmdTemplate(args []string) error {
 	foreign := fs.Bool("allow-foreign", false, "import: accept a file that is unsigned or signed by another controller")
 	replace := fs.Int("replace", 0, "save/import: replace the template at this version")
 	pos := parseInterleaved(fs, args[1:])
-	hdr := map[string]string{"X-PGForge-Reason": *reason}
+	hdr := map[string]string{"X-PgFort-Reason": *reason}
 	one := func() (string, error) {
 		if len(pos) != 1 {
 			return "", fmt.Errorf("template %s needs exactly one argument", sub)

@@ -2,7 +2,7 @@
 
 > A client opened a transaction and stopped using it.
 
-**Severity:** warning · **Fires when:** a session has been idle inside a transaction for over 5 minutes; PGForge's own table backups, migrations and conversions count only after a day · **Plan:** §11.21
+**Severity:** warning · **Fires when:** a session has been idle inside a transaction for over 5 minutes; PgFort's own table backups, migrations and conversions count only after a day · **Plan:** §11.21
 
 ## What it means
 

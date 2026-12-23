@@ -40,7 +40,7 @@ func TestDriftRevertAndAdopt(t *testing.T) {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	body, _ := os.ReadFile("../../examples/standard.yaml")
-	if resp, _ := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"}); resp.StatusCode != 200 {
+	if resp, _ := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"}); resp.StatusCode != 200 {
 		t.Fatal(resp.StatusCode)
 	}
 	c, _ := spec.Load("../../examples/standard.yaml")
@@ -70,11 +70,11 @@ func TestDriftRevertAndAdopt(t *testing.T) {
 	m, _ := http.Get(ts.URL + "/metrics")
 	mb, _ := io.ReadAll(m.Body)
 	m.Body.Close()
-	if !strings.Contains(string(mb), `pgforge_config_drift_items{cluster="main",kind="dcs"} 2`) {
+	if !strings.Contains(string(mb), `pgfort_config_drift_items{cluster="main",kind="dcs"} 2`) {
 		t.Fatalf("metrics:\n%s", mb)
 	}
 
-	resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/main/drift/resolve", []byte(`{"action":"revert","ids":["`+ids["custom.flag"]+`"]}`), map[string]string{"X-PGForge-Reason": "not ours"})
+	resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/main/drift/resolve", []byte(`{"action":"revert","ids":["`+ids["custom.flag"]+`"]}`), map[string]string{"X-PgFort-Reason": "not ours"})
 	if resp.StatusCode != 202 {
 		t.Fatalf("revert: %d %v", resp.StatusCode, out)
 	}
@@ -88,10 +88,10 @@ func TestDriftRevertAndAdopt(t *testing.T) {
 		t.Fatal("custom.flag not removed from the DCS")
 	}
 
-	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/drift/resolve", []byte(`{"action":"adopt","ids":["`+ids["work_mem"]+`"]}`), map[string]string{"X-PGForge-Reason": "x"}); resp.StatusCode != 428 {
+	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/drift/resolve", []byte(`{"action":"adopt","ids":["`+ids["work_mem"]+`"]}`), map[string]string{"X-PgFort-Reason": "x"}); resp.StatusCode != 428 {
 		t.Fatalf("adopt without If-Match: %d", resp.StatusCode)
 	}
-	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/drift/resolve", []byte(`{"action":"adopt","ids":["`+ids["work_mem"]+`"]}`), map[string]string{"X-PGForge-Reason": "the DBA tuned it", "If-Match": "1"})
+	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/drift/resolve", []byte(`{"action":"adopt","ids":["`+ids["work_mem"]+`"]}`), map[string]string{"X-PgFort-Reason": "the DBA tuned it", "If-Match": "1"})
 	if resp.StatusCode != 202 {
 		t.Fatalf("adopt: %d %v", resp.StatusCode, out)
 	}
@@ -102,7 +102,7 @@ func TestDriftRevertAndAdopt(t *testing.T) {
 	if cl["version"] != float64(2) || !strings.Contains(cl["spec"].(string), "work_mem: 40MB") {
 		t.Fatalf("adopted value not stored: %v", cl["version"])
 	}
-	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/drift/resolve", []byte(`{"action":"revert","ids":["dcs||||gone"]}`), map[string]string{"X-PGForge-Reason": "x"}); resp.StatusCode != 409 {
+	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/drift/resolve", []byte(`{"action":"revert","ids":["dcs||||gone"]}`), map[string]string{"X-PgFort-Reason": "x"}); resp.StatusCode != 409 {
 		t.Fatalf("stale id: %d", resp.StatusCode)
 	}
 }

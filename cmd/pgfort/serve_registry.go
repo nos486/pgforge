@@ -28,7 +28,7 @@ func (f *registryGatewayFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.listen, "registry-listen", "", "address of the registry gateway, e.g. :5000 (empty disables it)")
 	fs.StringVar(&f.cert, "registry-cert", "", "gateway TLS certificate (default: issued from the internal CA)")
 	fs.StringVar(&f.key, "registry-key", "", "gateway TLS key")
-	fs.StringVar(&f.hostname, "registry-hostname", "registry.pgforge.local", "name the nodes reach the registry by")
+	fs.StringVar(&f.hostname, "registry-hostname", "registry.pgfort.local", "name the nodes reach the registry by")
 }
 
 func (f *registryGatewayFlags) server(ctx context.Context, dataDir, backend string, srv *controller.Server, log *slog.Logger) (*http.Server, error) {

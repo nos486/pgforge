@@ -576,7 +576,7 @@ func (s *Server) CloseInterruptedJobs(ctx context.Context, held bool) error {
 		if err := s.Store.FinishJob(ctx, row.ID, now, "", cause.Error()); err != nil {
 			return err
 		}
-		_ = s.Store.Audit(ctx, "pgforge", row.Kind+".finish", row.Cluster, "job "+row.ID+": "+cause.Error())
+		_ = s.Store.Audit(ctx, "pgfort", row.Kind+".finish", row.Cluster, "job "+row.ID+": "+cause.Error())
 		s.recordApply(storedJob(row), now, cause)
 	}
 	return nil
@@ -592,9 +592,9 @@ func afterInterruption(kind string, held bool) string {
 	case kind == "apply":
 		return "Press Apply to finish it"
 	case kind == "finish-servers", kind == "rotate", kind == "pitr-inplace", strings.HasPrefix(kind, "move."), strings.HasPrefix(kind, "upgrade-") && kind != "upgrade-rehearsal":
-		return "PGForge goes on with it by itself where that is safe; its page shows how far it is"
+		return "PgFort goes on with it by itself where that is safe; its page shows how far it is"
 	case kind == "upgrade":
-		return "If it had begun to stop the servers, PGForge goes on with it by itself where that is safe; its page shows the step. Before that nothing was changed, and you start it again"
+		return "If it had begun to stop the servers, PgFort goes on with it by itself where that is safe; its page shows the step. Before that nothing was changed, and you start it again"
 	case stoppable[kind]:
 		return "The Overview page offers to finish the change or to take it back"
 	case kind == "node-prepare":

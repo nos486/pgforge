@@ -225,13 +225,13 @@ func imageArchive(t *testing.T, path, tag, layer string) {
 func makeBundle(t *testing.T, priv ed25519.PrivateKey, pg, base string) string {
 	t.Helper()
 	dir := t.TempDir()
-	imageArchive(t, filepath.Join(dir, "images", "pg.tar.zst"), "pgforge/postgres:"+pg, "pg "+pg)
-	imageArchive(t, filepath.Join(dir, "images", "etcd.tar.zst"), "pgforge/etcd:3.6.9", "etcd")
-	_, err := bundle.Seal(dir, bundle.Manifest{Name: "pgforge-bundle", Version: "test", Arch: "amd64",
+	imageArchive(t, filepath.Join(dir, "images", "pg.tar.zst"), "pgfort/postgres:"+pg, "pg "+pg)
+	imageArchive(t, filepath.Join(dir, "images", "etcd.tar.zst"), "pgfort/etcd:3.6.9", "etcd")
+	_, err := bundle.Seal(dir, bundle.Manifest{Name: "pgfort-bundle", Version: "test", Arch: "amd64",
 		Components: map[string]string{"postgres": pg, "base_image": base},
 		Images: []bundle.Image{
-			{Ref: "pgforge/postgres:" + pg, File: "images/pg.tar.zst"},
-			{Ref: "pgforge/etcd:3.6.9", File: "images/etcd.tar.zst"},
+			{Ref: "pgfort/postgres:" + pg, File: "images/pg.tar.zst"},
+			{Ref: "pgfort/etcd:3.6.9", File: "images/etcd.tar.zst"},
 		}}, priv)
 	if err != nil {
 		t.Fatal(err)
@@ -278,7 +278,7 @@ func updateServer(t *testing.T, pub ed25519.PublicKey) (*httptest.Server, *store
 	t.Cleanup(ts.Close)
 	serverBundles[ts.URL] = s.Bundles.Dir
 	body, _ := os.ReadFile("../../examples/standard.yaml")
-	if resp, _ := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"}); resp.StatusCode != 200 {
+	if resp, _ := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"}); resp.StatusCode != 200 {
 		t.Fatalf("put: %d", resp.StatusCode)
 	}
 	return ts, st, w, reg
@@ -325,7 +325,7 @@ func waitBundle(t *testing.T, base, id string, want ...string) map[string]any {
 func TestBundleUploadVerifyPushAndUpdate(t *testing.T) {
 	pub, priv, _ := bundle.GenerateKey()
 	ts, st, w, reg := updateServer(t, pub)
-	reason := map[string]string{"X-PGForge-Reason": "18.9 security release"}
+	reason := map[string]string{"X-PgFort-Reason": "18.9 security release"}
 
 	// A bundle signed by an unknown key is rejected.
 	_, other, _ := bundle.GenerateKey()
@@ -358,8 +358,8 @@ func TestBundleUploadVerifyPushAndUpdate(t *testing.T) {
 		t.Fatalf("push: %v", b)
 	}
 	pushed := b["images"].([]any)[0].(map[string]any)["pushed"].(map[string]any)
-	pgRef := "pgforge/postgres:18.9@" + pushed["digest"].(string)
-	if _, ok := reg.Manifest("pgforge/postgres:18.9"); !ok {
+	pgRef := "pgfort/postgres:18.9@" + pushed["digest"].(string)
+	if _, ok := reg.Manifest("pgfort/postgres:18.9"); !ok {
 		t.Fatal("not in the registry")
 	}
 
@@ -442,7 +442,7 @@ func TestResumedUpdateCountsAsApplied(t *testing.T) {
 	pub, priv, _ := bundle.GenerateKey()
 	ts, st, w, _ := updateServer(t, pub)
 	s, ctx := w.server, t.Context()
-	reason := map[string]string{"X-PGForge-Reason": "18.9 security release"}
+	reason := map[string]string{"X-PgFort-Reason": "18.9 security release"}
 	u := ts.URL + "/api/v1/clusters/main"
 	run := func(path, body string) string {
 		t.Helper()
@@ -521,7 +521,7 @@ func TestResumedUpdateCountsAsApplied(t *testing.T) {
 func TestUpdateBlockers(t *testing.T) {
 	pub, priv, _ := bundle.GenerateKey()
 	ts, _, _, _ := updateServer(t, pub)
-	reason := map[string]string{"X-PGForge-Reason": "test"}
+	reason := map[string]string{"X-PgFort-Reason": "test"}
 	push := func(pg, base string) string {
 		id := upload(t, ts.URL, makeBundle(t, priv, pg, base))
 		req(t, "POST", ts.URL+"/api/v1/bundles/"+id+"/verify", nil, reason)
@@ -563,7 +563,7 @@ func TestUpdateBlockers(t *testing.T) {
 func TestUpdateKeepsTheSameImages(t *testing.T) {
 	pub, priv, _ := bundle.GenerateKey()
 	ts, _, w, _ := updateServer(t, pub)
-	reason := map[string]string{"X-PGForge-Reason": "test"}
+	reason := map[string]string{"X-PgFort-Reason": "test"}
 	push := func(pg string) (string, map[string]string) {
 		id := upload(t, ts.URL, makeBundle(t, priv, pg, "debian:13.1"))
 		req(t, "POST", ts.URL+"/api/v1/bundles/"+id+"/verify", nil, reason)
@@ -579,11 +579,11 @@ func TestUpdateKeepsTheSameImages(t *testing.T) {
 	first, digests := push("18.9")
 	// The cluster runs the bundle's images by their tags, as after the setup.
 	body, _ := os.ReadFile("../../examples/standard.yaml")
-	body = append(body, "\nimages:\n  postgres: pgforge/postgres:18.9\n  etcd: pgforge/etcd:3.6.9\n"...)
-	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "1", "X-PGForge-Reason": "tags"}); resp.StatusCode != 200 {
+	body = append(body, "\nimages:\n  postgres: pgfort/postgres:18.9\n  etcd: pgfort/etcd:3.6.9\n"...)
+	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "1", "X-PgFort-Reason": "tags"}); resp.StatusCode != 200 {
 		t.Fatalf("put: %d %v", resp.StatusCode, out)
 	}
-	const pg, etcd = "registry.pgforge.local:5000/pgforge/postgres:18.9", "registry.pgforge.local:5000/pgforge/etcd:3.6.9"
+	const pg, etcd = "registry.pgfort.local:5000/pgfort/postgres:18.9", "registry.pgfort.local:5000/pgfort/etcd:3.6.9"
 	run := func(pgID, etcdID string) {
 		w.mu.Lock()
 		defer w.mu.Unlock()
@@ -601,7 +601,7 @@ func TestUpdateKeepsTheSameImages(t *testing.T) {
 		}
 		return strings.Join(l, ",")
 	}
-	run(digests["pgforge/postgres"], digests["pgforge/etcd"])
+	run(digests["pgfort/postgres"], digests["pgfort/etcd"])
 	if l := changed(first); l != "" {
 		t.Errorf("the same images: %s", l)
 	}
@@ -610,7 +610,7 @@ func TestUpdateKeepsTheSameImages(t *testing.T) {
 		t.Errorf("only PostgreSQL is new: %s", l)
 	}
 	// The tag moved after the server had pulled it: another image runs.
-	run("sha256:other", digests["pgforge/etcd"])
+	run("sha256:other", digests["pgfort/etcd"])
 	if l := changed(first); l != "postgres" {
 		t.Errorf("another image behind the tag: %s", l)
 	}

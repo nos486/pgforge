@@ -12,16 +12,16 @@ import (
 )
 
 // TestEtcdHTTPMembershipIT drives a real etcd through the JSON gateway:
-// learner add, promote, remove. Opt-in: PGFORGE_IT_DOCKER=1 (needs Docker).
+// learner add, promote, remove. Opt-in: PGFORT_IT_DOCKER=1 (needs Docker).
 func TestEtcdHTTPMembershipIT(t *testing.T) {
-	if os.Getenv("PGFORGE_IT_DOCKER") != "1" {
-		t.Skip("set PGFORGE_IT_DOCKER=1 to run against Docker")
+	if os.Getenv("PGFORT_IT_DOCKER") != "1" {
+		t.Skip("set PGFORT_IT_DOCKER=1 to run against Docker")
 	}
-	image := os.Getenv("PGFORGE_IT_ETCD_IMAGE")
+	image := os.Getenv("PGFORT_IT_ETCD_IMAGE")
 	if image == "" {
 		image = "gcr.io/etcd-development/etcd:v3.6.6"
 	}
-	net := fmt.Sprintf("pgforge-it-%d", time.Now().UnixNano())
+	net := fmt.Sprintf("pgfort-it-%d", time.Now().UnixNano())
 	docker := func(args ...string) string {
 		t.Helper()
 		out, err := exec.Command("docker", args...).CombinedOutput()

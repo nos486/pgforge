@@ -82,9 +82,9 @@ func TestMinorUpdateOrder(t *testing.T) {
 	w, before := upWorld(t)
 	w.vipOn = "lb-a"
 	after := clone(t, before)
-	after.Images.Postgres = "pgforge/postgres:18.9@sha256:" + strings.Repeat("b", 64)
-	after.Images.Etcd = "pgforge/etcd:3.6.9"
-	after.Images.HAProxy = "pgforge/haproxy:3.2.9"
+	after.Images.Postgres = "pgfort/postgres:18.9@sha256:" + strings.Repeat("b", 64)
+	after.Images.Etcd = "pgfort/etcd:3.6.9"
+	after.Images.HAProxy = "pgfort/haproxy:3.2.9"
 	w.c = after
 
 	changes, err := DiffImages(before, after)
@@ -166,7 +166,7 @@ func TestMinorUpdateOrder(t *testing.T) {
 func TestMinorUpdateStopsWhenAPullFails(t *testing.T) {
 	w, before := upWorld(t)
 	after := clone(t, before)
-	after.Images.Postgres = "pgforge/postgres:18.9"
+	after.Images.Postgres = "pgfort/postgres:18.9"
 	w.c = after
 	u, _ := newUpdate(t, w, before, after, map[string]bool{"pg-node3/pull": true})
 	rep := u.Run(context.Background())
@@ -196,7 +196,7 @@ func TestMinorUpdateWithWeakReplicaBehind(t *testing.T) {
 				}
 			}
 			after := clone(t, before)
-			after.Images.Postgres = "pgforge/postgres:18.9"
+			after.Images.Postgres = "pgfort/postgres:18.9"
 			w.c = after
 			w.members = map[string]patroni.Member{"pg-node3": st}
 			u, _ := newUpdate(t, w, before, after, nil)
@@ -221,7 +221,7 @@ func TestMinorUpdateWithWeakReplicaBehind(t *testing.T) {
 func TestMinorUpdateRefusesConfigChanges(t *testing.T) {
 	w, before := upWorld(t)
 	after := clone(t, before)
-	after.Images.Postgres = "pgforge/postgres:18.9"
+	after.Images.Postgres = "pgfort/postgres:18.9"
 	after.Parameters = map[string]string{"work_mem": "64MB"}
 	if _, err := DiffImages(before, after); err == nil {
 		t.Fatal("a parameter change was accepted as an image update")
@@ -237,7 +237,7 @@ func TestMinorUpdateRefusesConfigChanges(t *testing.T) {
 func TestMinorUpdateVerifiesRunningImage(t *testing.T) {
 	w, before := upWorld(t)
 	after := clone(t, before)
-	after.Images.PgBouncer = "pgforge/pgbouncer:1.25.9"
+	after.Images.PgBouncer = "pgfort/pgbouncer:1.25.9"
 	w.c = after
 	u, imgs := newUpdate(t, w, before, after, nil)
 	// pg-node2's compose up "succeeds" but the container keeps the old image.
@@ -262,7 +262,7 @@ func (n staleNode) ComposeUp(ctx context.Context, project string, pull bool) err
 func TestMinorUpdateResumeSkipsUpdatedServices(t *testing.T) {
 	w, before := upWorld(t)
 	after := clone(t, before)
-	after.Images.Postgres = "pgforge/postgres:18.9"
+	after.Images.Postgres = "pgfort/postgres:18.9"
 	w.c = after
 	u, imgs := newUpdate(t, w, before, after, nil)
 	// pg-node2 was updated by an earlier, interrupted run.
@@ -315,7 +315,7 @@ func withWork(u *MinorUpdate) *sync.Map {
 func TestMinorUpdateWaitsForLongWork(t *testing.T) {
 	w, before := upWorld(t)
 	after := clone(t, before)
-	after.Images.Postgres = "pgforge/postgres:18.9"
+	after.Images.Postgres = "pgfort/postgres:18.9"
 	w.c = after
 	u, _ := newUpdate(t, w, before, after, nil)
 	work := withWork(u)
@@ -371,7 +371,7 @@ func TestMinorUpdateWaitsForLongWork(t *testing.T) {
 func TestMinorUpdateGivesUpOnEndlessWork(t *testing.T) {
 	w, before := upWorld(t)
 	after := clone(t, before)
-	after.Images.Postgres = "pgforge/postgres:18.9"
+	after.Images.Postgres = "pgfort/postgres:18.9"
 	w.c = after
 	u, _ := newUpdate(t, w, before, after, nil)
 	work := withWork(u)
@@ -392,7 +392,7 @@ func TestMinorUpdateCentralLogs(t *testing.T) {
 	before.Monitoring.Loki.Enabled = true
 	before.ApplyDefaults()
 	after := clone(t, before)
-	after.Images.Loki, after.Images.Alloy = "pgforge/loki:3.9.9", "pgforge/alloy:1.99.0"
+	after.Images.Loki, after.Images.Alloy = "pgfort/loki:3.9.9", "pgfort/alloy:1.99.0"
 	w.c = after
 	u, _ := newUpdate(t, w, before, after, nil)
 	if rep := u.Run(context.Background()); rep.Error != "" {

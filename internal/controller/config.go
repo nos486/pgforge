@@ -226,9 +226,9 @@ func (s *Server) configPlan(w http.ResponseWriter, r *http.Request) {
 // the rolling restart when a parameter needs one.
 func (s *Server) configApply(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	if reason == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		writeErr(w, http.StatusBadRequest, errors.New("X-PgFort-Reason is required"))
 		return
 	}
 	base, err := strconv.Atoi(strings.Trim(r.Header.Get("If-Match"), `"`))
@@ -373,9 +373,9 @@ func (s *Server) changeJob(old, cur *spec.Cluster, plan pgconfig.Plan, conn *orc
 // rollingRestart restarts members with a pending restart (all=1: every member).
 func (s *Server) rollingRestart(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	if reason == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		writeErr(w, http.StatusBadRequest, errors.New("X-PgFort-Reason is required"))
 		return
 	}
 	if s.Connect == nil {
@@ -522,9 +522,9 @@ func (s *Server) executor(old, cur *spec.Cluster, plan pgconfig.Plan, conn *orch
 // memberJob runs a Patroni operation on the current version as a job.
 func (s *Server) memberJob(w http.ResponseWriter, r *http.Request, kind string, run func(ctx context.Context, ex *pgconfig.Executor) (string, error)) {
 	name := r.PathValue("name")
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	if reason == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		writeErr(w, http.StatusBadRequest, errors.New("X-PgFort-Reason is required"))
 		return
 	}
 	if s.Connect == nil {

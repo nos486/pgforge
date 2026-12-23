@@ -22,7 +22,7 @@ import (
 // pgContainer is PostgreSQL's container on a database server.
 const pgContainer = "postgres"
 
-const directStatePath = "/app/pgforge-agent/data/backup-direct-state.json"
+const directStatePath = "/app/pgfort-agent/data/backup-direct-state.json"
 
 // DirectBackupRequest starts a backup into the second repository.
 type DirectBackupRequest struct {

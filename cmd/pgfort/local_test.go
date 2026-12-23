@@ -12,7 +12,7 @@ import (
 func TestLocalController(t *testing.T) {
 	old := controllerData
 	t.Cleanup(func() { controllerData = old })
-	for _, k := range []string{"PGFORGE_SERVER", "PGFORGE_CACERT", "PGFORGE_TOKEN"} {
+	for _, k := range []string{"PGFORT_SERVER", "PGFORT_CACERT", "PGFORT_TOKEN"} {
 		t.Setenv(k, "")
 	}
 	client := func(args ...string) *apiClient {
@@ -37,8 +37,8 @@ func TestLocalController(t *testing.T) {
 	if a := client("-server", "https://other"); a.apiToken() != "" {
 		t.Error("the admin token would go to another server")
 	}
-	t.Setenv("PGFORGE_TOKEN", "mine")
+	t.Setenv("PGFORT_TOKEN", "mine")
 	if a := client(); a.apiToken() != "mine" {
-		t.Error("PGFORGE_TOKEN is not used")
+		t.Error("PGFORT_TOKEN is not used")
 	}
 }

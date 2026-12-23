@@ -131,7 +131,7 @@ func (m *Monitor) fast(ctx context.Context, p *promText) {
 		m.postgres(ctx, p)
 		m.sessions(ctx, p)
 	}
-	p.gauge("pgforge_monitor_collected_timestamp_seconds", "When the agent last finished a collection.", float64(time.Now().Unix()), "part", "fast")
+	p.gauge("pgfort_monitor_collected_timestamp_seconds", "When the agent last finished a collection.", float64(time.Now().Unix()), "part", "fast")
 }
 
 func (m *Monitor) slow(ctx context.Context, p *promText) {
@@ -151,7 +151,7 @@ func (m *Monitor) slow(ctx context.Context, p *promText) {
 		m.databaseWAL(ctx, p)
 		m.clients(ctx, p)
 	}
-	p.gauge("pgforge_monitor_collected_timestamp_seconds", "When the agent last finished a collection.", float64(time.Now().Unix()), "part", "slow")
+	p.gauge("pgfort_monitor_collected_timestamp_seconds", "When the agent last finished a collection.", float64(time.Now().Unix()), "part", "slow")
 }
 
 // inspected is the part of "docker inspect" the monitor reads.
@@ -195,7 +195,7 @@ func (m *Monitor) expected(projects []string) map[string]string {
 
 func (m *Monitor) containers(ctx context.Context, p *promText, projects []string) {
 	out, err := m.O.X.Exec(ctx, "docker", "ps", "-aq", "--no-trunc")
-	p.gauge("pgforge_docker_up", "1 if the Docker daemon answers.", b2f(err == nil))
+	p.gauge("pgfort_docker_up", "1 if the Docker daemon answers.", b2f(err == nil))
 	if err != nil {
 		return
 	}
@@ -221,7 +221,7 @@ func (m *Monitor) containers(ctx context.Context, p *promText, projects []string
 				if ip := net.ParseIP(b.HostIP); ip != nil && ip.IsLoopback() {
 					continue
 				}
-				p.gauge("pgforge_container_published_port", "A container port published to the network, which bypasses the firewall's input rules.", 1,
+				p.gauge("pgfort_container_published_port", "A container port published to the network, which bypasses the firewall's input rules.", 1,
 					"container", name, "port", port, "host_ip", b.HostIP, "host_port", b.HostPort)
 			}
 		}
@@ -230,28 +230,28 @@ func (m *Monitor) containers(ctx context.Context, p *promText, projects []string
 	for _, name := range slices.Sorted(maps.Keys(names)) {
 		c, ok := byName[name]
 		l := []string{"container", name, "project", names[name]}
-		p.gauge("pgforge_container_running", "1 if a container that belongs on this server runs.", b2f(ok && c.State.Running && !c.State.Restarting), l...)
+		p.gauge("pgfort_container_running", "1 if a container that belongs on this server runs.", b2f(ok && c.State.Running && !c.State.Restarting), l...)
 		if !ok {
 			continue
 		}
 		if len(c.ID) >= 12 {
 			// Loki labels container logs with the id; this gives it a name.
-			p.gauge("pgforge_container_info", "The id of a container.", 1, "container", name, "id", c.ID[:12])
+			p.gauge("pgfort_container_info", "The id of a container.", 1, "container", name, "id", c.ID[:12])
 		}
-		p.counter("pgforge_container_restarts_total", "Times Docker restarted the container since it was created.", float64(c.RestartCount), l...)
-		p.gauge("pgforge_container_oom_killed", "1 if the last stop of the container was an out-of-memory kill.", b2f(c.State.OOMKilled), l...)
+		p.counter("pgfort_container_restarts_total", "Times Docker restarted the container since it was created.", float64(c.RestartCount), l...)
+		p.gauge("pgfort_container_oom_killed", "1 if the last stop of the container was an out-of-memory kill.", b2f(c.State.OOMKilled), l...)
 		if c.State.Health != nil {
-			p.gauge("pgforge_container_healthy", "0 while the container's health check fails.", b2f(c.State.Health.Status != "unhealthy"), l...)
+			p.gauge("pgfort_container_healthy", "0 while the container's health check fails.", b2f(c.State.Health.Status != "unhealthy"), l...)
 		}
 		if !c.State.Running {
 			continue
 		}
-		p.gauge("pgforge_container_start_time_seconds", "When the container started.", float64(c.State.StartedAt.Unix()), l...)
+		p.gauge("pgfort_container_start_time_seconds", "When the container started.", float64(c.State.StartedAt.Unix()), l...)
 		if v, ok := cgroupCPU(c.ID); ok {
-			p.counter("pgforge_container_cpu_seconds_total", "CPU time of the container.", v, l...)
+			p.counter("pgfort_container_cpu_seconds_total", "CPU time of the container.", v, l...)
 		}
 		if v, ok := cgroupMemory(c.ID); ok {
-			p.gauge("pgforge_container_memory_bytes", "Memory of the container without its inactive page cache.", v, l...)
+			p.gauge("pgfort_container_memory_bytes", "Memory of the container without its inactive page cache.", v, l...)
 		}
 	}
 }
@@ -313,7 +313,7 @@ func cgroupMemory(id string) (float64, bool) {
 	return 0, false
 }
 
-// firewall reports whether PGForge's rules are in place.
+// firewall reports whether PgFort's rules are in place.
 func (m *Monitor) firewall(ctx context.Context, p *promText, backend string) {
 	loaded := false
 	if backend == "firewalld" {
@@ -327,7 +327,7 @@ func (m *Monitor) firewall(ctx context.Context, p *promText, backend string) {
 		out, err := m.O.X.Exec(ctx, "nft", "list", "chain", "inet", m.O.NftTable, "input")
 		loaded = err == nil && strings.Contains(out, "policy drop")
 	}
-	p.gauge("pgforge_firewall_loaded", "1 if PGForge's firewall rules are loaded.", b2f(loaded), "backend", backend)
+	p.gauge("pgfort_firewall_loaded", "1 if PgFort's firewall rules are loaded.", b2f(loaded), "backend", backend)
 }
 
 // vip reports whether this load balancer holds the virtual IP.
@@ -346,7 +346,7 @@ func (m *Monitor) vip(p *promText, vip string) {
 			held = true
 		}
 	}
-	p.gauge("pgforge_vip_held", "1 if this load balancer holds the virtual IP.", b2f(held), "vip", vip)
+	p.gauge("pgfort_vip_held", "1 if this load balancer holds the virtual IP.", b2f(held), "vip", vip)
 }
 
 // logs reports the size of each service's log directory.
@@ -362,7 +362,7 @@ func (m *Monitor) logs(p *promText) {
 			}
 			return nil
 		})
-		p.gauge("pgforge_log_dir_bytes", "Size of a service's log directory.", float64(n), "service", filepath.Base(filepath.Dir(d)))
+		p.gauge("pgfort_log_dir_bytes", "Size of a service's log directory.", float64(n), "service", filepath.Base(filepath.Dir(d)))
 	}
 }
 
@@ -377,7 +377,7 @@ func (m *Monitor) etcdAlarms(ctx context.Context, p *promText, endpoint string) 
 		return // EtcdMemberDown covers it
 	}
 	for _, a := range []string{"NOSPACE", "CORRUPT"} {
-		p.gauge("pgforge_etcd_alarm", "1 while an etcd alarm is active.", b2f(strings.Contains(out, "alarm:"+a)), "alarm", a)
+		p.gauge("pgfort_etcd_alarm", "1 while an etcd alarm is active.", b2f(strings.Contains(out, "alarm:"+a)), "alarm", a)
 	}
 }
 
@@ -386,7 +386,7 @@ func (m *Monitor) minio(ctx context.Context, p *promText, addr string) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	up := false
-	if ca, err := os.ReadFile(filepath.Join(m.Root, "app/pgforge-agent/config/certs/ca.crt")); err == nil {
+	if ca, err := os.ReadFile(filepath.Join(m.Root, "app/pgfort-agent/config/certs/ca.crt")); err == nil {
 		pool := x509.NewCertPool()
 		pool.AppendCertsFromPEM(ca)
 		hc := &http.Client{Transport: &http.Transport{DisableKeepAlives: true, TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}}
@@ -397,5 +397,5 @@ func (m *Monitor) minio(ctx context.Context, p *promText, addr string) {
 			}
 		}
 	}
-	p.gauge("pgforge_minio_up", "1 if MinIO (backup repository 2) answers its health check.", b2f(up))
+	p.gauge("pgfort_minio_up", "1 if MinIO (backup repository 2) answers its health check.", b2f(up))
 }

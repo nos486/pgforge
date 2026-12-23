@@ -81,7 +81,7 @@ async function getBackup(name) {
 $("recCreate").addEventListener("click", async () => {
   msg("recMsg", "");
   try {
-    recKey = await api("POST", "/api/v1/controller/recovery-key", {}, { "X-PGForge-Reason": "recovery key created in the panel" });
+    recKey = await api("POST", "/api/v1/controller/recovery-key", {}, { "X-PgFort-Reason": "recovery key created in the panel" });
     $("recFile").textContent = recKey.file;
     $("recTitle").textContent = "Store the recovery key";
     $("recText").textContent = "";
@@ -95,7 +95,7 @@ $("recAgain").addEventListener("click", () => saveKey());
 
 $("recConfirm").addEventListener("click", async () => {
   try {
-    await api("POST", "/api/v1/controller/recovery-key", { confirm: recKey.fingerprint }, { "X-PGForge-Reason": "recovery key stored" });
+    await api("POST", "/api/v1/controller/recovery-key", { confirm: recKey.fingerprint }, { "X-PgFort-Reason": "recovery key stored" });
     recKey = null;
     $("recKey").hidden = true;
     $("recTitle").textContent = "The controller is backed up from now on";
@@ -106,7 +106,7 @@ $("recConfirm").addEventListener("click", async () => {
 
 $("cbNow").addEventListener("click", async () => {
   try {
-    const h = { "X-PGForge-Reason": reason() };
+    const h = { "X-PgFort-Reason": reason() };
     msg("cbMsg", "Writing the backup...");
     await api("POST", "/api/v1/controller/backups", undefined, h);
     msg("cbMsg", "Written.", "ok");
@@ -120,13 +120,13 @@ $("resBtn").addEventListener("click", async () => {
   const text = (keyFile ? await keyFile.text() : $("resKey").value).trim();
   if (!file || !text) { msg("resMsg", "Choose the backup file and the recovery key.", "err"); return; }
   const f = new FormData();
-  f.append(text.startsWith("pgforge-recovery-") ? "key" : "passphrase", text);
+  f.append(text.startsWith("pgfort-recovery-") ? "key" : "passphrase", text);
   f.append("archive", file);
   $("resBtn").disabled = true;
   msg("resMsg", "Checking and restoring...");
   try {
     const r = await fetch("/api/v1/controller/restore", { method: "POST", body: f,
-      headers: { Authorization: "Bearer " + sessionStorage.getItem(tokenKey), "X-PGForge-Reason": "lost controller restored in the panel" } });
+      headers: { Authorization: "Bearer " + sessionStorage.getItem(tokenKey), "X-PgFort-Reason": "lost controller restored in the panel" } });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || r.statusText);
     // The restored controller has its own users, admin token and certificate:

@@ -17,7 +17,7 @@ import (
 )
 
 // A change of the servers of a cluster can stop halfway: a new server never
-// catches up, or the link to one goes. What PGForge knows about it is kept
+// catches up, or the link to one goes. What PgFort knows about it is kept
 // here, so that one Apply finishes the change or takes it back, and so that
 // an Apply of a version with other servers changes the cluster in the order
 // that keeps etcd and Patroni alive.

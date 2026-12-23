@@ -110,7 +110,7 @@ func TestRotationAPI(t *testing.T) {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	body, _ := os.ReadFile("../../examples/standard.yaml")
-	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"})
+	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"})
 	u := ts.URL + "/api/v1/clusters/main"
 	ctx := context.Background()
 
@@ -134,15 +134,15 @@ func TestRotationAPI(t *testing.T) {
 	if resp, _ := req(t, "POST", u+"/secrets/pg_monitor/rotate", nil, nil); resp.StatusCode != 400 {
 		t.Fatalf("no reason: %d", resp.StatusCode)
 	}
-	if resp, _ := req(t, "POST", u+"/secrets/vrrp/rotate", nil, map[string]string{"X-PGForge-Reason": "x"}); resp.StatusCode != 422 {
+	if resp, _ := req(t, "POST", u+"/secrets/vrrp/rotate", nil, map[string]string{"X-PgFort-Reason": "x"}); resp.StatusCode != 422 {
 		t.Fatalf("manual secret: %d", resp.StatusCode)
 	}
-	if resp, _ := req(t, "POST", u+"/secrets/nope/rotate", nil, map[string]string{"X-PGForge-Reason": "x"}); resp.StatusCode != 404 {
+	if resp, _ := req(t, "POST", u+"/secrets/nope/rotate", nil, map[string]string{"X-PgFort-Reason": "x"}); resp.StatusCode != 404 {
 		t.Fatalf("unknown secret: %d", resp.StatusCode)
 	}
 
 	before, _ := st.Secrets(ctx, "main")
-	resp, out = req(t, "POST", u+"/secrets/pg_monitor/rotate", nil, map[string]string{"X-PGForge-Reason": "quarterly", "X-PGForge-Actor": "ops"})
+	resp, out = req(t, "POST", u+"/secrets/pg_monitor/rotate", nil, map[string]string{"X-PgFort-Reason": "quarterly", "X-PgFort-Actor": "ops"})
 	if resp.StatusCode != 202 {
 		t.Fatalf("%d %v", resp.StatusCode, out)
 	}
@@ -160,13 +160,13 @@ func TestRotationAPI(t *testing.T) {
 	mu.Lock()
 	joined := strings.Join(log, "\n")
 	mu.Unlock()
-	if !strings.Contains(joined, "alter pg-node1 pgforge_monitor") || !strings.Contains(joined, "/app/exporters/.env") {
+	if !strings.Contains(joined, "alter pg-node1 pgfort_monitor") || !strings.Contains(joined, "/app/exporters/.env") {
 		t.Fatalf("log:\n%s", joined)
 	}
 
 	// A failing check rolls back: the stored value stays.
 	fail = true
-	_, out = req(t, "POST", u+"/secrets/pg_rewind/rotate", nil, map[string]string{"X-PGForge-Reason": "x"})
+	_, out = req(t, "POST", u+"/secrets/pg_rewind/rotate", nil, map[string]string{"X-PgFort-Reason": "x"})
 	if j := waitJob(t, ts.URL, out["job"].(string)); j["error"] == nil {
 		t.Fatal("job should fail")
 	}
@@ -178,7 +178,7 @@ func TestRotationAPI(t *testing.T) {
 	fail = false
 
 	// Rotate all: every automatic secret in use, none of the manual ones.
-	_, out = req(t, "POST", u+"/secrets/all/rotate", nil, map[string]string{"X-PGForge-Reason": "incident"})
+	_, out = req(t, "POST", u+"/secrets/all/rotate", nil, map[string]string{"X-PgFort-Reason": "incident"})
 	if j := waitJob(t, ts.URL, out["job"].(string)); j["error"] != nil {
 		t.Fatalf("job: %v", j)
 	}
@@ -213,7 +213,7 @@ func TestRotationAPI(t *testing.T) {
 	if !sawWarn || !sawErr {
 		t.Fatalf("certs: %v", out)
 	}
-	resp, out = req(t, "POST", u+"/certs/reissue", []byte(`{"within_days": 30}`), map[string]string{"X-PGForge-Reason": "expiring"})
+	resp, out = req(t, "POST", u+"/certs/reissue", []byte(`{"within_days": 30}`), map[string]string{"X-PgFort-Reason": "expiring"})
 	if resp.StatusCode != 202 {
 		t.Fatalf("%d %v", resp.StatusCode, out)
 	}
@@ -226,7 +226,7 @@ func TestRotationAPI(t *testing.T) {
 	if !strings.Contains(joined, "file pg-node1 /app/postgres/config/certs/server.crt") || strings.Contains(joined, "file pg-node2 /app/postgres/config/certs/server.crt") {
 		t.Fatalf("only pg-node1 expires within 30 days:\n%s", joined)
 	}
-	resp, out = req(t, "POST", u+"/certs/reissue", []byte(`{"nodes": ["ghost"]}`), map[string]string{"X-PGForge-Reason": "x"})
+	resp, out = req(t, "POST", u+"/certs/reissue", []byte(`{"nodes": ["ghost"]}`), map[string]string{"X-PgFort-Reason": "x"})
 	if resp.StatusCode != 400 {
 		t.Fatalf("unknown node: %d", resp.StatusCode)
 	}
@@ -264,7 +264,7 @@ func TestInterruptedRotation(t *testing.T) {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	body, _ := os.ReadFile("../../examples/standard.yaml")
-	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"})
+	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"})
 	u := ts.URL + "/api/v1/clusters/main"
 	ctx := context.Background()
 	idle := func() {
@@ -329,7 +329,7 @@ func TestInterruptedRotation(t *testing.T) {
 	if idle(); state() != store.RotationPending {
 		t.Fatal(state())
 	}
-	_, out := req(t, "POST", u+"/apply", nil, map[string]string{"X-PGForge-Reason": "go on"})
+	_, out := req(t, "POST", u+"/apply", nil, map[string]string{"X-PgFort-Reason": "go on"})
 	waitJob(t, ts.URL, out["job"].(string)) // the rest of an Apply needs more than these servers offer
 	if sec, _ = st.Secrets(ctx, "main"); state() != store.RotationDone || sec["pg_monitor"] != next {
 		t.Fatal(state())

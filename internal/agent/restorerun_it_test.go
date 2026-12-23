@@ -12,16 +12,16 @@ import (
 // TestInPlaceLive restores a data directory in place with the real pgBackRest and
 // PostgreSQL: the agent restarts while the files are copied, and the repository is
 // out of reach when the replay begins. It needs Docker, root and an image with
-// both programs in PGFORGE_IT_PGBR_IMAGE, and uses /app/postgres and
+// both programs in PGFORT_IT_PGBR_IMAGE, and uses /app/postgres and
 // /app/pgbackrest on this machine.
 func TestInPlaceLive(t *testing.T) {
-	image := os.Getenv("PGFORGE_IT_PGBR_IMAGE")
+	image := os.Getenv("PGFORT_IT_PGBR_IMAGE")
 	if image == "" {
-		t.Skip("PGFORGE_IT_PGBR_IMAGE is not set")
+		t.Skip("PGFORT_IT_PGBR_IMAGE is not set")
 	}
 	for _, d := range []string{"/app/postgres", "/app/pgbackrest"} {
 		if _, err := os.Stat(d); err == nil {
-			t.Fatalf("%s exists: this looks like a PGForge server", d)
+			t.Fatalf("%s exists: this looks like a PgFort server", d)
 		}
 	}
 	sh := func(script string) string {

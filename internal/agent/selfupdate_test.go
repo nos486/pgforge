@@ -8,9 +8,9 @@ import (
 )
 
 func TestUpdateAgent(t *testing.T) {
-	x := &fakeExec{out: map[string]string{"docker inspect": "reg:5000/pgforge/pgforge-agent:1\n"}}
+	x := &fakeExec{out: map[string]string{"docker inspect": "reg:5000/pgfort/pgfort-agent:1\n"}}
 	o := &Ops{X: x}
-	for _, bad := range []string{"", "reg:5000/pgforge/postgres:18", "reg:5000/evil-pgforge-agent:1", "x/pgforge-agent:1; rm", "-v/pgforge-agent:1"} {
+	for _, bad := range []string{"", "reg:5000/pgfort/postgres:18", "reg:5000/evil-pgfort-agent:1", "x/pgfort-agent:1; rm", "-v/pgfort-agent:1"} {
 		if err := o.UpdateAgent(context.Background(), AgentUpdateRequest{Image: bad}); err == nil {
 			t.Fatalf("%q accepted", bad)
 		}
@@ -18,11 +18,11 @@ func TestUpdateAgent(t *testing.T) {
 	if len(x.calls) != 0 {
 		t.Fatal("an invalid request reached the host")
 	}
-	img := "reg:5000/pgforge/pgforge-agent:2@sha256:" + strings.Repeat("a", 64)
+	img := "reg:5000/pgfort/pgfort-agent:2@sha256:" + strings.Repeat("a", 64)
 	if err := o.UpdateAgent(context.Background(), AgentUpdateRequest{Image: img}); err != nil {
 		t.Fatal(err)
 	}
-	if len(x.calls) != 4 || !strings.Contains(x.calls[2].cmd, "pull --quiet "+img) || !strings.HasSuffix(x.calls[3].cmd, " sh reg:5000/pgforge/pgforge-agent:1") {
+	if len(x.calls) != 4 || !strings.Contains(x.calls[2].cmd, "pull --quiet "+img) || !strings.HasSuffix(x.calls[3].cmd, " sh reg:5000/pgfort/pgfort-agent:1") {
 		t.Fatalf("%+v", x.calls)
 	}
 	done := working("full backup of main")

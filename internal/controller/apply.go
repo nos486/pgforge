@@ -23,9 +23,9 @@ type Connector func(c *spec.Cluster) (*orchestrator.Conn, error)
 func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	dry := r.URL.Query().Get("dry_run") == "1"
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	if reason == "" && !dry {
-		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		writeErr(w, http.StatusBadRequest, errors.New("X-PgFort-Reason is required"))
 		return
 	}
 	if s.Connect == nil && !dry {

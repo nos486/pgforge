@@ -23,7 +23,7 @@ var GlobalOnly = map[string]bool{
 	"track_commit_timestamp": true,
 }
 
-// Managed lists parameters owned by PGForge/Patroni. They are rendered from the
+// Managed lists parameters owned by PgFort/Patroni. They are rendered from the
 // spec and cannot be set through the generic parameter editor (plan §8b.2).
 var Managed = map[string]bool{
 	"archive_command": true, "archive_mode": true, "restore_command": true,
@@ -138,7 +138,7 @@ func ClusterParameters(c *spec.Cluster) (map[string]string, error) {
 	var errs []string
 	for k, v := range c.Parameters {
 		if Managed[k] && k != "cron.timezone" {
-			errs = append(errs, fmt.Sprintf("%s is managed by PGForge and cannot be set directly", k))
+			errs = append(errs, fmt.Sprintf("%s is managed by PgFort and cannot be set directly", k))
 			continue
 		}
 		if k == "shared_preload_libraries" && !strings.HasPrefix(strings.TrimSpace(v), "timescaledb") {
@@ -200,7 +200,7 @@ func NodeParameters(s spec.Server) (map[string]string, error) {
 			continue
 		}
 		if Managed[k] {
-			errs = append(errs, fmt.Sprintf("%s is managed by PGForge", k))
+			errs = append(errs, fmt.Sprintf("%s is managed by PgFort", k))
 			continue
 		}
 		p[k] = v
@@ -212,7 +212,7 @@ func NodeParameters(s spec.Server) (map[string]string, error) {
 	return p, nil
 }
 
-// InitDBArgs are the initdb options of every PGForge cluster (patroni.yml
+// InitDBArgs are the initdb options of every PgFort cluster (patroni.yml
 // bootstrap.initdb); a major upgrade creates the new cluster with the same.
 func InitDBArgs() []string {
 	return []string{"--encoding=UTF8", "--locale-provider=icu", "--icu-locale=en-US", "--data-checksums"}

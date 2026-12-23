@@ -1,6 +1,6 @@
 # DR site (standby cluster) and DR drill
 
-Plan §3.2 (profile DR) and §11.24. A DR site is a second PGForge cluster in another location
+Plan §3.2 (profile DR) and §11.24. A DR site is a second PgFort cluster in another location
 with its **own etcd**: etcd is never stretched across sites. It follows the primary site as a
 Patroni *standby cluster*: its `standby_leader` streams from the primary site's VIP and its own
 replicas cascade from the `standby_leader`. Both sites are clusters of the same controller.
@@ -56,7 +56,7 @@ When the DR site is stored, the controller:
   `max_locks_per_transaction`). The DR site keeps its own desired state; **Sync parameters**
   raises the required ones (or copies all), **Sync secrets** copies the shared secrets again
   (needed after a change of the primary site's archive keys). Apply the DR site afterwards.
-- A password that is rotated on the primary site comes to the DR site by itself: PGForge waits until the
+- A password that is rotated on the primary site comes to the DR site by itself: PgFort waits until the
   DR site's roles have it through replication and then changes the files there, one server at a time. The
   shared passwords cannot be rotated on the DR site. A promotion sets the service roles to the passwords
   in the DR site's files, so a rotation that had not arrived does no harm.
@@ -88,7 +88,7 @@ the job say what is left to do.
 
 ### Terabytes
 
-Both need the site that they copy from: while it runs no primary, PGForge touches nothing, because
+Both need the site that they copy from: while it runs no primary, PgFort touches nothing, because
 the data here may be the last copy. If that site is lost, promote this one instead.
 
 Failback and Rebuild take two choices.
@@ -102,14 +102,14 @@ A rewind needs the WAL from before the sites parted on the first server. When it
 after some minutes; run Rebuild without the rewind then.
 
 An old primary site that elects a leader when it comes back often takes the same timeline number as the DR
-site took at its promotion. A rewind cannot tell the two apart, so PGForge refuses it before anything changes.
+site took at its promotion. A rewind cannot tell the two apart, so PgFort refuses it before anything changes.
 Switch over once inside the new primary site and rewind then, or go on without the rewind.
-When both sites were promoted at the same position, as after a clean stop, or when PGForge does not know
+When both sites were promoted at the same position, as after a clean stop, or when PgFort does not know
 the timeline from before the promotion, only the way without the rewind is left. So that a rewind stays
 possible, do not start the old site's servers before you run Failback.
 
 The old data of a server that is cloned is set aside as `/app/postgres/data/pgdata.dr-rebuild-<time>`, which
-needs the disk space of a second copy. PGForge refuses when it does not fit, and can delete the old data
+needs the disk space of a second copy. PgFort refuses when it does not fit, and can delete the old data
 instead. **Show disk space and old copies** lists the copies, each with a button to delete it: nothing
 else removes them. A clone may take up to 7 days. Meanwhile the primary site works as usual, except
 for a major upgrade and another role change. An in-place restore is possible, because it cannot wait;
@@ -120,10 +120,10 @@ A drill takes a backup only at its end. The site can be restored to times after 
 
 The archive of a site has a hole for the time in which the other site was the primary one. It can even hold
 WAL of the wrong history there: what the old primary site wrote after it had been replaced, often under the
-same timeline number. So PGForge refuses a restore that would have to replay through that time. A site can be
+same timeline number. So PgFort refuses a restore that would have to replay through that time. A site can be
 restored to a time before it lost the role, and to times after its first backup since it came back. For the
 time in between, use the backups of the other site. This is read from the stored versions and the audit log,
-so it also holds for role changes made with an older version of PGForge.
+so it also holds for role changes made with an older version of PgFort.
 
 ### Backups and archives after a role change
 
@@ -134,9 +134,9 @@ error. So:
 
 - A server is cloned from a backup only when that backup began on the timeline that the source runs
   now, and the archive has the same timeline history as the source. Otherwise it is copied from the
-  running server with `pg_basebackup`. PGForge starts a backup after every role change, and once that has
+  running server with `pg_basebackup`. PgFort starts a backup after every role change, and once that has
   ended new clones use it.
-- `restore_command` skips the timelines on which the other site was the primary. PGForge writes them down
+- `restore_command` skips the timelines on which the other site was the primary. PgFort writes them down
   at every promotion (`dr.archive_gaps`); a change of the configuration cannot remove them. While a site
   follows the other one, it takes nothing newer than its own last timeline from its own archive.
 - A server of the DR site that was off during the promotion starts with its old settings. When the lost
@@ -154,19 +154,19 @@ PostgreSQL stops with a checkpoint, and writes stand still until it is done. The
 therefore runs checkpoints first, while writes go on, and then waits up to 15 minutes for the stop. The
 DR site has time for the last WAL as long as more of it arrives. It reads that WAL through `rw_direct`,
 which on a site with a DR pair leads to the leader whatever its role is. Apply both sites once after an
-update of PGForge from a version before this, so that HAProxy has that check.
+update of PgFort from a version before this, so that HAProxy has that check.
 
 ### How much a promotion loses
 
 While both sites answer, the DR site page shows the lag, and Promote asks you to accept that number. When
 the primary site does not answer, nobody can know it. The page then shows the time of the last
-transaction the DR site has and the last lag that was measured (PGForge measures it every minute), and
+transaction the DR site has and the last lag that was measured (PgFort measures it every minute), and
 you accept an unknown loss.
 
 ### When a role change stops in between
 
 The controller may restart, or a site may stop answering, while neither site takes writes. The role
-change is written down before its first step, and PGForge ends it by itself: forward when the DR site
+change is written down before its first step, and PgFort ends it by itself: forward when the DR site
 is already promoted, back to the old primary site when it is not. Until then other operations on both
 sites are refused, and the DR site page has **End the role change now**. When it does not get on,
 [DrRoleChangeUnfinished](runbooks/DrRoleChangeUnfinished.md) fires. If the old primary site is lost
@@ -176,10 +176,10 @@ in the middle, use Promote: the switchover gives up when no server there answers
 
 A site that does not answer is often only cut off, and still takes writes from applications in its own
 network. A promotion therefore marks the old site as replaced. When it answers and runs a primary, and
-the new site has one too, PGForge stops PostgreSQL there. Until then the alert
+the new site has one too, PgFort stops PostgreSQL there. Until then the alert
 [DrTwoPrimaries](runbooks/DrTwoPrimaries.md) fires. Apply and other operations on the old site are
 refused, because they could start it again. A promotion that fails while the DR site keeps its role
-takes the mark away again. When the old site has the only primary, PGForge does not stop it. Then:
+takes the mark away again. When the old site has the only primary, PgFort does not stop it. Then:
 
 - **Failback** makes it the DR site. It may run while the old primary still runs.
 - **Release this site** ends all this: both sites run on their own.
@@ -209,13 +209,13 @@ answers, so start them right after it. Keep clients away from the old VIP until 
 
 ## End a pair
 
-A DR site that is no longer wanted is [removed from PGForge](remove-cluster.md) like any cluster. While
+A DR site that is no longer wanted is [removed from PgFort](remove-cluster.md) like any cluster. While
 the primary site has `dr.site_slot`, it keeps WAL for the DR site, and the removal is refused. Turn that
 off first:
 
 1. **Configuration, Templates, Export cluster.yaml** of the primary site. Set `site_slot: false` under
    `dr:`, and take out `site_nets` too if nothing else is in that network.
-2. `pgforge cluster put -cluster main -reason "the DR site is retired" -f main.yaml`, then **Apply
+2. `pgfort cluster put -cluster main -reason "the DR site is retired" -f main.yaml`, then **Apply
    version** on its Overview. The slot is dropped, and the WAL it kept is removed.
 3. Remove the DR site, and stop its servers.
 

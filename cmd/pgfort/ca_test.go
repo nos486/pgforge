@@ -31,7 +31,7 @@ func TestCLIUsesTheControllersCA(t *testing.T) {
 	// A controller here: its CA is the default, and another directory
 	// without a CA is an error that names the right one.
 	own := filepath.Join(controllerData, "ca")
-	root, err := ca.New("PGForge Internal CA")
+	root, err := ca.New("PgFort Internal CA")
 	if err != nil {
 		t.Fatal(err)
 	}

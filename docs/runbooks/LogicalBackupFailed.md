@@ -2,7 +2,7 @@
 
 > The last scheduled backup of a table or database failed, or did not pass its restore test.
 
-**Severity:** warning · **Fires when:** `pgforge_logical_backup_last_run_ok` is 0 for a schedule, for 1 minute · **Plan:** §11.6
+**Severity:** warning · **Fires when:** `pgfort_logical_backup_last_run_ok` is 0 for a schedule, for 1 minute · **Plan:** §11.6
 
 ## What it means
 

@@ -33,6 +33,6 @@ All sessions on the node were cut. Possibly a failover (see [PatroniFailoverOccu
 
 ## Prevent
 
-- `vm.overcommit_memory=2`, `oom_score_adj=-900` for the postmaster (set by PGForge), huge pages.
+- `vm.overcommit_memory=2`, `oom_score_adj=-900` for the postmaster (set by PgFort), huge pages.
 - PgBouncer to cap connections; no hard cgroup memory limit on the PostgreSQL container.
 - Use the memory estimate in Plan before raising `work_mem`, `shared_buffers` or `max_connections`.

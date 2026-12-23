@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1.7
-# pgforge/postgres: PostgreSQL + TimescaleDB + PostGIS + standard extensions +
+# pgfort/postgres: PostgreSQL + TimescaleDB + PostGIS + standard extensions +
 # Patroni + pgBackRest in one image (plan §7.1, §7.5, §1b.1).
 #
-# Tag: pgforge/postgres:<pgmajor>.<pgminor>-ts<tsver>-b<build>
-# Versions come from compat.yaml through build args; `pgforge bundle build`
+# Tag: pgfort/postgres:<pgmajor>.<pgminor>-ts<tsver>-b<build>
+# Versions come from compat.yaml through build args; `pgfort bundle build`
 # resolves ".x" versions and pins the resulting digest in the bundle manifest.
 ARG BASE_IMAGE=debian:trixie-slim
 FROM ${BASE_IMAGE} AS base
@@ -46,7 +46,7 @@ RUN set -eux; \
       > /etc/apt/sources.list.d/timescaledb.list; \
     # Do not let postgresql-common create a cluster inside the image.
     install -d /etc/postgresql-common/createcluster.d; \
-    echo 'create_main_cluster = false' > /etc/postgresql-common/createcluster.d/pgforge.conf; \
+    echo 'create_main_cluster = false' > /etc/postgresql-common/createcluster.d/pgfort.conf; \
     apt-get install -y --no-install-recommends python3 python3-venv tini socat jq less procps iproute2 locales; \
     apt-get purge -y --auto-remove gnupg; \
     rm -rf /var/lib/apt/lists/*
@@ -127,8 +127,8 @@ RUN set -eux; \
       localedef -i "$l" -f UTF-8 "$l.UTF-8"; \
     done; \
     # The controller reads it: an image without the locale of a database cannot run it.
-    install -d /usr/share/pgforge; \
-    locale -a > /usr/share/pgforge/locales
+    install -d /usr/share/pgfort; \
+    locale -a > /usr/share/pgfort/locales
 
 # The tiger geocoder is US-only data and not shipped (plan §7.5).
 RUN rm -f /usr/share/postgresql/${PG_MAJOR}/extension/postgis_tiger_geocoder*
@@ -138,18 +138,18 @@ RUN install -d -o 999 -g 999 -m 0700 /var/lib/postgresql/data /var/lib/postgresq
  && install -d -o 999 -g 999 -m 0750 /var/log/postgresql /var/log/patroni /var/log/pgbackrest /var/spool/pgbackrest /etc/pgbackrest \
  && install -d -m 0755 /etc/patroni
 
-COPY --chmod=0755 healthcheck.sh /usr/local/bin/pgforge-healthcheck
-COPY --chmod=0755 catalog-dump.sh /usr/local/bin/pgforge-catalog-dump
-COPY --chmod=0755 smoke-test.sh /usr/local/bin/pgforge-smoke-test
+COPY --chmod=0755 healthcheck.sh /usr/local/bin/pgfort-healthcheck
+COPY --chmod=0755 catalog-dump.sh /usr/local/bin/pgfort-catalog-dump
+COPY --chmod=0755 smoke-test.sh /usr/local/bin/pgfort-smoke-test
 
-LABEL org.opencontainers.image.title="pgforge/postgres" \
+LABEL org.opencontainers.image.title="pgfort/postgres" \
       org.opencontainers.image.source="https://github.com/nos486/pgforge" \
-      io.pgforge.pg-major="${PG_MAJOR}" \
-      io.pgforge.pg-old-major="${PG_OLD_MAJOR}" \
-      io.pgforge.pg-version="${PG_VERSION}" \
-      io.pgforge.timescaledb="${TIMESCALEDB_VERSION}" \
-      io.pgforge.patroni="${PATRONI_VERSION}" \
-      io.pgforge.build="${BUILD}"
+      io.pgfort.pg-major="${PG_MAJOR}" \
+      io.pgfort.pg-old-major="${PG_OLD_MAJOR}" \
+      io.pgfort.pg-version="${PG_VERSION}" \
+      io.pgfort.timescaledb="${TIMESCALEDB_VERSION}" \
+      io.pgfort.patroni="${PATRONI_VERSION}" \
+      io.pgfort.build="${BUILD}"
 
 USER 999:999
 WORKDIR /var/lib/postgresql

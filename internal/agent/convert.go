@@ -31,7 +31,7 @@ import (
 // The new table gets its foreign keys only at the end. With them, deleting a
 // parent row would act on the copy too, before the log says so.
 //
-// The state is kept in the database (pgforge_convert.jobs), so a conversion
+// The state is kept in the database (pgfort_convert.jobs), so a conversion
 // continues after a restart or a failover.
 
 // ConvertRequest names a table and what it becomes.
@@ -185,9 +185,9 @@ type ConvertPlan struct {
 var convertTimeTypes = []string{"timestamp with time zone", "timestamp without time zone", "date"}
 
 const (
-	convertMark    = "Replaced by a PGForge conversion"
-	convertCapture = "zz_pgforge_capture"
-	convertGuard   = "zz_pgforge_truncate"
+	convertMark    = "Replaced by a PgFort conversion"
+	convertCapture = "zz_pgfort_capture"
+	convertGuard   = "zz_pgfort_truncate"
 )
 
 func (r ConvertRequest) check() error {
@@ -235,7 +235,7 @@ func convertFactsSQL(r ConvertRequest, ext string, jobs bool) string {
 		state = `(SELECT to_jsonb(j) || jsonb_build_object('src', j.src::bigint, 'orphan', j.src <> c.oid,
     'copy', coalesce((SELECT '"' || replace(dn.nspname, '"', '""') || '"."' || replace(d.relname, '"', '""') || '"' FROM pg_class d JOIN pg_namespace dn ON dn.oid = d.relnamespace WHERE d.oid = j.dst), ''),
     'built', (SELECT coalesce(json_agg(x.relname), '[]') FROM pg_index i JOIN pg_class x ON x.oid = i.indexrelid WHERE i.indrelid = j.dst))
-  FROM pgforge_convert.jobs j WHERE j.src = c.oid OR j.dst = c.oid AND NOT EXISTS (SELECT 1 FROM pg_class s WHERE s.oid = j.src))`
+  FROM pgfort_convert.jobs j WHERE j.src = c.oid OR j.dst = c.oid AND NOT EXISTS (SELECT 1 FROM pg_class s WHERE s.oid = j.src))`
 	}
 	grant := func(col string) string { return fmt.Sprintf(convertGrantSQL, col) }
 	return `SET search_path = pg_catalog;
@@ -269,7 +269,7 @@ SELECT json_build_object('oid', c.oid::bigint, 'kind', c.relkind, 'persistence',
  'published', (SELECT coalesce(json_agg(p.pubname ORDER BY p.pubname), '[]') FROM pg_publication p WHERE p.puballtables
       OR EXISTS (SELECT 1 FROM pg_publication_rel pr WHERE pr.prpubid = p.oid AND pr.prrelid = c.oid) OR EXISTS (SELECT 1 FROM pg_publication_namespace pn WHERE pn.pnpubid = p.oid AND pn.pnnspid = c.relnamespace)),
  'subscribed', (SELECT coalesce(json_agg(u.subname), '[]') FROM pg_subscription_rel sr JOIN pg_subscription u ON u.oid = sr.srsubid WHERE sr.srrelid = c.oid),
- 'migrating', EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname = current_database() AND a.application_name = 'pgforge-migration'),
+ 'migrating', EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname = current_database() AND a.application_name = 'pgfort-migration'),
  'tablespace', coalesce((SELECT t.spcname FROM pg_tablespace t WHERE t.oid = c.reltablespace), ''),
  'inherits', EXISTS (SELECT 1 FROM pg_inherits h WHERE h.inhrelid = c.oid) OR (` + hyper + `) IS NULL AND EXISTS (SELECT 1 FROM pg_inherits h WHERE h.inhparent = c.oid),
  'functions', (SELECT coalesce(json_agg(DISTINCT p.objid::regprocedure::text), '[]') FROM pg_depend p WHERE p.classid = 'pg_proc'::regclass AND p.refclassid = 'pg_class'::regclass AND p.refobjid = c.oid),
@@ -278,7 +278,7 @@ SELECT json_build_object('oid', c.oid::bigint, 'kind', c.relkind, 'persistence',
  'hyper', ` + hyper + `,
  'state', ` + state + `)
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-WHERE c.oid = to_regclass(` + rel + `) AND n.nspname !~ '^(pg_|_timescaledb_|timescaledb_|information_schema$|pgforge)';`
+WHERE c.oid = to_regclass(` + rel + `) AND n.nspname !~ '^(pg_|_timescaledb_|timescaledb_|information_schema$|pgfort)';`
 }
 
 // convertJobsExist tells whether the database has the list of conversions. The
@@ -287,13 +287,13 @@ WHERE c.oid = to_regclass(` + rel + `) AND n.nspname !~ '^(pg_|_timescaledb_|tim
 func (o *Ops) convertJobsExist(ctx context.Context, db string) (bool, error) {
 	out, err := o.psqlInput(ctx, db, `SET search_path = pg_catalog;
 SELECT CASE WHEN n.oid IS NULL THEN 'none' WHEN NOT nr.rolsuper OR c.relkind <> 'r' OR NOT cr.rolsuper OR c.relrowsecurity THEN 'foreign' WHEN c.oid IS NULL THEN 'none' ELSE 'ok' END
-FROM (SELECT 1) one LEFT JOIN pg_namespace n ON n.nspname = 'pgforge_convert' LEFT JOIN pg_roles nr ON nr.oid = n.nspowner
+FROM (SELECT 1) one LEFT JOIN pg_namespace n ON n.nspname = 'pgfort_convert' LEFT JOIN pg_roles nr ON nr.oid = n.nspowner
 LEFT JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = 'jobs' LEFT JOIN pg_roles cr ON cr.oid = c.relowner;`)
 	if err != nil {
 		return false, errors.New(psqlErr(err))
 	}
 	if v := strings.TrimSpace(out); v == "foreign" {
-		return false, fmt.Errorf("the schema pgforge_convert in %s was not made by PGForge: rename or drop it", db)
+		return false, fmt.Errorf("the schema pgfort_convert in %s was not made by PgFort: rename or drop it", db)
 	} else {
 		return v == "ok", nil
 	}
@@ -306,7 +306,7 @@ func (o *Ops) notConverting(ctx context.Context, db, where string) error {
 		return err
 	}
 	out, err := o.psqlInput(ctx, db, `SET search_path = pg_catalog;
-SELECT count(*) FROM pgforge_convert.jobs j WHERE `+where+`;`)
+SELECT count(*) FROM pgfort_convert.jobs j WHERE `+where+`;`)
 	if err != nil {
 		return errors.New(psqlErr(err))
 	}
@@ -539,7 +539,7 @@ FROM (SELECT (SELECT min(`+quoteIdent(col)+`) FROM `+rel+`) lo, (SELECT max(`+qu
 }
 
 // convertApp is the application name of the sessions that run a step.
-const convertApp = "pgforge-convert"
+const convertApp = "pgfort-convert"
 
 // OpenConversion is a table whose conversion was started and is neither
 // finished nor cancelled: every change to it is logged.
@@ -554,11 +554,11 @@ type OpenConversion struct {
 }
 
 const openConversionsSQL = `SET statement_timeout = '20s'; SELECT coalesce(json_agg(json_build_object('schema', n.nspname, 'table', c.relname, 'started', j.started,
- 'log_bytes', coalesce(pg_total_relation_size(to_regclass('pgforge_convert.log_' || j.src)), 0),
+ 'log_bytes', coalesce(pg_total_relation_size(to_regclass('pgfort_convert.log_' || j.src)), 0),
  'running', EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname = current_database() AND a.application_name = '` + convertApp + `')) ORDER BY n.nspname, c.relname), '[]')
-FROM pgforge_convert.jobs j JOIN pg_class c ON c.oid = CASE WHEN EXISTS (SELECT 1 FROM pg_class s WHERE s.oid = j.src) THEN j.src ELSE j.dst END JOIN pg_namespace n ON n.oid = c.relnamespace`
+FROM pgfort_convert.jobs j JOIN pg_class c ON c.oid = CASE WHEN EXISTS (SELECT 1 FROM pg_class s WHERE s.oid = j.src) THEN j.src ELSE j.dst END JOIN pg_namespace n ON n.oid = c.relnamespace`
 
-// openConversions reads one database that has pgforge_convert.jobs.
+// openConversions reads one database that has pgfort_convert.jobs.
 func (o *Ops) openConversions(ctx context.Context, db string) ([]OpenConversion, error) {
 	out, err := o.psql(ctx, db, openConversionsSQL)
 	if err != nil {
@@ -626,7 +626,7 @@ func newConvertNames(r ConvertRequest, f *ConvertFacts) convertNames {
 	if f.State != nil && f.State.Src != 0 {
 		id = strconv.FormatInt(f.State.Src, 10) // f.OID is the copy when the table is gone
 	}
-	n := convertNames{id: id, dstShort: "pgforge_new_" + id, log: "pgforge_convert.log_" + id, capture: "pgforge_convert.capture_" + id, guard: "pgforge_convert.guard_" + id,
+	n := convertNames{id: id, dstShort: "pgfort_new_" + id, log: "pgfort_convert.log_" + id, capture: "pgfort_convert.capture_" + id, guard: "pgfort_convert.guard_" + id,
 		owner: quoteIdent(f.Owner), time: quoteIdent(r.TimeColumn), req: r, f: f}
 	n.src, _ = relName(r.Schema, r.Table)
 	n.dst, _ = relName(r.Schema, n.dstShort)
@@ -655,7 +655,7 @@ func (n convertNames) list(prefix string) string {
 // function they cannot switch back to the superuser this script runs as. The
 // function lives only inside the open transaction, where nobody else sees it.
 func (n convertNames) asOwner(args, returns, declare, body, use string) string {
-	fn := "pgforge_convert.step_" + n.id
+	fn := "pgfort_convert.step_" + n.id
 	return "CREATE FUNCTION " + fn + "(" + args + ") RETURNS " + returns + " LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS " +
 		quoteLiteral("#variable_conflict use_column\nDECLARE "+declare+" BEGIN\n"+body+"\nEND") + ";\nALTER FUNCTION " + fn + " OWNER TO " + n.owner + ";\n" +
 		strings.ReplaceAll(use, "STEP", fn) + "\nDROP FUNCTION " + fn + ";\n"
@@ -668,39 +668,39 @@ func (n convertNames) asOwner(args, returns, declare, body, use string) string {
 // variables have names no table uses.
 func (n convertNames) applyFunc(limit string) (args, returns, declare, body string) {
 	// The key finds the row; without one the whole row does.
-	match := "record_image_eq(ROW(" + n.list("d.") + "), ROW(" + n.list("pgforge_r.") + "))"
+	match := "record_image_eq(ROW(" + n.list("d.") + "), ROW(" + n.list("pgfort_r.") + "))"
 	for _, i := range n.f.Indexes {
 		if i.Unique && i.Simple && !slices.ContainsFunc(i.Columns, func(c string) bool { k := n.f.column(c); return k == nil || !k.NotNull || k.Generated }) {
 			var eq []string
 			for _, c := range i.Columns {
-				eq = append(eq, "d."+quoteIdent(c)+" = pgforge_r."+quoteIdent(c))
+				eq = append(eq, "d."+quoteIdent(c)+" = pgfort_r."+quoteIdent(c))
 			}
 			match = strings.Join(eq, " AND ")
 			break
 		}
 	}
-	return "", "bigint", "pgforge_r record; pgforge_done bigint := 0; pgforge_ids bigint[] := '{}'; pgforge_hit bigint;", `  FOR pgforge_r IN SELECT * FROM ` + n.log + ` ORDER BY pgforge_id` + limit + ` LOOP
-    IF pgforge_r.pgforge_op = 'D' THEN
-      DELETE FROM ` + n.dst + ` t USING (SELECT d.tableoid AS o, d.ctid AS c FROM ` + n.dst + ` d WHERE d.` + n.time + ` = pgforge_r.` + n.time + ` AND ` + match + ` LIMIT 1) x
-        WHERE t.tableoid = x.o AND t.ctid = x.c AND t.` + n.time + ` = pgforge_r.` + n.time + `;
-      GET DIAGNOSTICS pgforge_hit = ROW_COUNT;
-      IF pgforge_hit <> 1 THEN RAISE EXCEPTION 'the copy differs from the table: a changed row at % is missing', pgforge_r.` + n.time + `; END IF;
+	return "", "bigint", "pgfort_r record; pgfort_done bigint := 0; pgfort_ids bigint[] := '{}'; pgfort_hit bigint;", `  FOR pgfort_r IN SELECT * FROM ` + n.log + ` ORDER BY pgfort_id` + limit + ` LOOP
+    IF pgfort_r.pgfort_op = 'D' THEN
+      DELETE FROM ` + n.dst + ` t USING (SELECT d.tableoid AS o, d.ctid AS c FROM ` + n.dst + ` d WHERE d.` + n.time + ` = pgfort_r.` + n.time + ` AND ` + match + ` LIMIT 1) x
+        WHERE t.tableoid = x.o AND t.ctid = x.c AND t.` + n.time + ` = pgfort_r.` + n.time + `;
+      GET DIAGNOSTICS pgfort_hit = ROW_COUNT;
+      IF pgfort_hit <> 1 THEN RAISE EXCEPTION 'the copy differs from the table: a changed row at % is missing', pgfort_r.` + n.time + `; END IF;
     ELSE
-      INSERT INTO ` + n.dst + ` (` + n.list("") + `) OVERRIDING SYSTEM VALUE VALUES (` + n.list("pgforge_r.") + `);
+      INSERT INTO ` + n.dst + ` (` + n.list("") + `) OVERRIDING SYSTEM VALUE VALUES (` + n.list("pgfort_r.") + `);
     END IF;
-    pgforge_ids := pgforge_ids || pgforge_r.pgforge_id; pgforge_done := pgforge_done + 1;
-    IF cardinality(pgforge_ids) >= 1000 THEN DELETE FROM ` + n.log + ` WHERE pgforge_id = ANY (pgforge_ids); pgforge_ids := '{}'; END IF;
+    pgfort_ids := pgfort_ids || pgfort_r.pgfort_id; pgfort_done := pgfort_done + 1;
+    IF cardinality(pgfort_ids) >= 1000 THEN DELETE FROM ` + n.log + ` WHERE pgfort_id = ANY (pgfort_ids); pgfort_ids := '{}'; END IF;
   END LOOP;
-  DELETE FROM ` + n.log + ` WHERE pgforge_id = ANY (pgforge_ids);
-  RETURN pgforge_done;`
+  DELETE FROM ` + n.log + ` WHERE pgfort_id = ANY (pgfort_ids);
+  RETURN pgfort_done;`
 }
 
 func doBlock(body string) string { return "DO " + quoteLiteral(body) + ";\n" }
 
-const convertJobs = `CREATE SCHEMA IF NOT EXISTS pgforge_convert;
-CREATE TABLE IF NOT EXISTS pgforge_convert.jobs (src oid PRIMARY KEY, dst oid NOT NULL, to_plain boolean NOT NULL, time_column text NOT NULL, "interval" text NOT NULL, extend_keys boolean NOT NULL,
+const convertJobs = `CREATE SCHEMA IF NOT EXISTS pgfort_convert;
+CREATE TABLE IF NOT EXISTS pgfort_convert.jobs (src oid PRIMARY KEY, dst oid NOT NULL, to_plain boolean NOT NULL, time_column text NOT NULL, "interval" text NOT NULL, extend_keys boolean NOT NULL,
   phase text NOT NULL, copied_to text, rows bigint NOT NULL DEFAULT 0, started timestamptz NOT NULL DEFAULT now(), structure text NOT NULL, grants text NOT NULL, paused int[] NOT NULL DEFAULT '{}');
-ALTER TABLE pgforge_convert.jobs ADD COLUMN IF NOT EXISTS pace jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE pgfort_convert.jobs ADD COLUMN IF NOT EXISTS pace jsonb NOT NULL DEFAULT '{}';
 `
 
 // ConvertSQL builds the script of a step.
@@ -745,11 +745,11 @@ func ConvertSQL(r ConvertRequest, f *ConvertFacts) (string, error) {
 		}
 		for _, i := range f.Indexes {
 			if !i.Unique {
-				add("pgforge_new_"+strconv.FormatInt(i.OID, 10), n.index(i))
+				add("pgfort_new_"+strconv.FormatInt(i.OID, 10), n.index(i))
 			}
 		}
 		if n.ownIndex() {
-			add("pgforge_new_"+n.id+"_time", n.timeIndex())
+			add("pgfort_new_"+n.id+"_time", n.timeIndex())
 		}
 		// One index a step: the job looks at the WAL queue between them.
 		q, left := "", 0
@@ -757,14 +757,14 @@ func ConvertSQL(r ConvertRequest, f *ConvertFacts) (string, error) {
 			q, left = todo[0], len(todo)-1
 		}
 		if left == 0 {
-			q = "BEGIN;\n" + q + "UPDATE pgforge_convert.jobs SET phase = 'apply'" + where + ";\nCOMMIT;\nANALYZE " + n.dst + ";\n"
+			q = "BEGIN;\n" + q + "UPDATE pgfort_convert.jobs SET phase = 'apply'" + where + ";\nCOMMIT;\nANALYZE " + n.dst + ";\n"
 		}
 		return q + "SELECT " + strconv.Itoa(left) + ";\n", nil
 	case "apply":
 		most := strconv.Itoa(convertApplyMax)
 		a, ret, d, b := n.applyFunc(" LIMIT " + most)
 		return "\\set pgf_total 0\n" + convertBatched("BEGIN;\n"+n.asOwner(a, ret, d, b, "SELECT x AS pgf_done, x >= "+most+" AS pgf_more FROM STEP() x \\gset")+"COMMIT;\nSELECT :pgf_total + :pgf_done AS pgf_total \\gset\n") +
-			"SELECT :pgf_total;\nSELECT coalesce(max(pgforge_id) - min(pgforge_id) + 1, 0) FROM " + n.log + ";\n", nil
+			"SELECT :pgf_total;\nSELECT coalesce(max(pgfort_id) - min(pgfort_id) + 1, 0) FROM " + n.log + ";\n", nil
 	}
 	return n.swap(true), nil
 }
@@ -774,11 +774,11 @@ func ConvertSQL(r ConvertRequest, f *ConvertFacts) (string, error) {
 func (n convertNames) ownIndex() bool { return !n.req.ToPlain && !n.f.timeIndexed(n.req.TimeColumn) }
 
 func (n convertNames) timeIndex() string {
-	return "CREATE INDEX pgforge_new_" + n.id + "_time ON " + n.dst + " (" + n.time + " DESC);\n"
+	return "CREATE INDEX pgfort_new_" + n.id + "_time ON " + n.dst + " (" + n.time + " DESC);\n"
 }
 
 func (n convertNames) index(i ConvertIndex) string {
-	name := quoteIdent("pgforge_new_" + strconv.FormatInt(i.OID, 10))
+	name := quoteIdent("pgfort_new_" + strconv.FormatInt(i.OID, 10))
 	extend := i.Unique && !n.req.ToPlain && !slices.Contains(i.Columns, n.req.TimeColumn)
 	var cols []string
 	for _, c := range i.Columns {
@@ -836,7 +836,7 @@ func convertStart(r ConvertRequest, f *ConvertFacts) (string, error) {
 	if !p.Ranges {
 		step = "''" // everything at once
 	}
-	q := convertJobs + "GRANT USAGE ON SCHEMA pgforge_convert TO " + n.owner + ";\nBEGIN;\n"
+	q := convertJobs + "GRANT USAGE ON SCHEMA pgfort_convert TO " + n.owner + ";\nBEGIN;\n"
 	with := ""
 	if len(f.Options) > 0 {
 		with = " WITH (" + strings.Join(f.Options, ", ") + ")"
@@ -870,19 +870,19 @@ func convertStart(r ConvertRequest, f *ConvertFacts) (string, error) {
 		jobs := " FROM timescaledb_information.jobs j WHERE j.hypertable_schema = " + quoteLiteral(r.Schema) + " AND j.hypertable_name = " + quoteLiteral(r.Table) + " AND j.scheduled"
 		paused = "(SELECT coalesce(array_agg(j.job_id::int), '{}')" + jobs + ")"
 	}
-	q += `INSERT INTO pgforge_convert.jobs (src, dst, to_plain, time_column, "interval", extend_keys, phase, structure, grants, paused)
+	q += `INSERT INTO pgfort_convert.jobs (src, dst, to_plain, time_column, "interval", extend_keys, phase, structure, grants, paused)
   VALUES (` + n.id + `, ` + quoteLiteral(n.dst) + `::regclass, ` + strconv.FormatBool(r.ToPlain) + `, ` + quoteLiteral(r.TimeColumn) + `, ` + step + `, ` + strconv.FormatBool(r.ExtendKeys) + `, 'copy', ` + quoteLiteral(f.Structure) + `, ` + quoteLiteral(strings.Join(f.Grants, "\n")) + `, ` + paused + `);
 `
 	if r.ToPlain {
-		q += "SELECT " + f.Extension + ".alter_job(x, scheduled => false) FROM pgforge_convert.jobs, unnest(paused) x WHERE src = " + n.id + " \\g /dev/null\n"
+		q += "SELECT " + f.Extension + ".alter_job(x, scheduled => false) FROM pgfort_convert.jobs, unnest(paused) x WHERE src = " + n.id + " \\g /dev/null\n"
 	}
 	log := func(op, row string) string {
-		return "INSERT INTO " + n.log + " (pgforge_op, " + n.list("") + ") VALUES ('" + op + "', " + n.list(row+".") + ");"
+		return "INSERT INTO " + n.log + " (pgfort_op, " + n.list("") + ") VALUES ('" + op + "', " + n.list(row+".") + ");"
 	}
-	q += "CREATE TABLE " + n.log + " (LIKE " + n.src + ");\nALTER TABLE " + n.log + " ADD COLUMN pgforge_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, ADD COLUMN pgforge_op \"char\" NOT NULL;\n" +
+	q += "CREATE TABLE " + n.log + " (LIKE " + n.src + ");\nALTER TABLE " + n.log + " ADD COLUMN pgfort_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, ADD COLUMN pgfort_op \"char\" NOT NULL;\n" +
 		"CREATE INDEX ON " + n.log + " (" + n.time + ");\nALTER TABLE " + n.log + " OWNER TO " + n.owner + ";\n" +
 		"CREATE FUNCTION " + n.capture + "() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS " + quoteLiteral("BEGIN\n  IF TG_OP <> 'INSERT' THEN "+log("D", "OLD")+" END IF;\n  IF TG_OP <> 'DELETE' THEN "+log("I", "NEW")+" END IF;\n  RETURN NULL;\nEND") + ";\n" +
-		"CREATE FUNCTION " + n.guard + "() RETURNS trigger LANGUAGE plpgsql AS " + quoteLiteral("BEGIN RAISE EXCEPTION 'this table is being converted by PGForge and cannot be truncated until that is done'; END") + ";\n" +
+		"CREATE FUNCTION " + n.guard + "() RETURNS trigger LANGUAGE plpgsql AS " + quoteLiteral("BEGIN RAISE EXCEPTION 'this table is being converted by PgFort and cannot be truncated until that is done'; END") + ";\n" +
 		"ALTER FUNCTION " + n.capture + "() OWNER TO " + n.owner + ";\nALTER FUNCTION " + n.guard + "() OWNER TO " + n.owner + ";\n" +
 		"CREATE TRIGGER " + convertCapture + " AFTER INSERT OR UPDATE OR DELETE ON " + n.src + " FOR EACH ROW EXECUTE FUNCTION " + n.capture + "();\n" +
 		"CREATE TRIGGER " + convertGuard + " BEFORE TRUNCATE ON " + n.src + " FOR EACH STATEMENT EXECUTE FUNCTION " + n.guard + "();\n" +
@@ -919,10 +919,10 @@ var convertPauseSQL = strings.TrimSuffix(doBlock(`DECLARE t timestamptz := clock
     EXIT WHEN n <= `+strconv.Itoa(convertSyncLag)+` OR clock_timestamp() > t + interval '10 s';
     PERFORM pg_sleep(0.05);
   END LOOP;
-  PERFORM set_config('pgforge.caught_up', (n <= `+strconv.Itoa(convertSyncLag)+`)::text, false);
+  PERFORM set_config('pgfort.caught_up', (n <= `+strconv.Itoa(convertSyncLag)+`)::text, false);
 END`), ";\n")
 
-var convertPause = convertPauseSQL + ";\nSELECT current_setting('pgforge.caught_up')::boolean AS pgf_ok \\gset\n"
+var convertPause = convertPauseSQL + ";\nSELECT current_setting('pgfort.caught_up')::boolean AS pgf_ok \\gset\n"
 
 // convertBatched repeats a transaction in one script. The transaction sets
 // pgf_more to whether there is more to do.
@@ -951,60 +951,60 @@ func (n convertNames) firstBatch() int64 {
 func convertCopy(n convertNames) string {
 	t, typ := n.time, n.timeType
 	size := strconv.Itoa(convertBatchWAL)
-	// pgforge_lo and pgforge_hi are NULL at the open ends. A batch ends after
+	// pgfort_lo and pgfort_hi are NULL at the open ends. A batch ends after
 	// so many rows, but rows of one time always stay together. The length of
 	// time it looks at follows the batch before, so that a compressed chunk is
 	// not unpacked as a whole for each of its batches.
-	body := `  IF pgforge_step <> '' THEN
-    pgforge_rows := coalesce((pgforge_pace->>'rows')::bigint, ` + strconv.FormatInt(n.firstBatch(), 10) + `);
-    IF pgforge_lo IS NOT NULL AND pgforge_pace ? 'span' THEN
-      SELECT min(` + t + `) INTO pgforge_first FROM ` + n.src + ` WHERE ` + t + ` >= pgforge_lo::` + typ + ` AND ` + t + ` < (pgforge_lo::` + typ + ` + (pgforge_pace->>'span')::interval)::` + typ + `;
+	body := `  IF pgfort_step <> '' THEN
+    pgfort_rows := coalesce((pgfort_pace->>'rows')::bigint, ` + strconv.FormatInt(n.firstBatch(), 10) + `);
+    IF pgfort_lo IS NOT NULL AND pgfort_pace ? 'span' THEN
+      SELECT min(` + t + `) INTO pgfort_first FROM ` + n.src + ` WHERE ` + t + ` >= pgfort_lo::` + typ + ` AND ` + t + ` < (pgfort_lo::` + typ + ` + (pgfort_pace->>'span')::interval)::` + typ + `;
     END IF;
-    IF pgforge_first IS NULL THEN -- a gap, or the start
-      SELECT min(` + t + `) INTO pgforge_first FROM ` + n.src + ` WHERE pgforge_lo IS NULL OR ` + t + ` >= pgforge_lo::` + typ + `;
+    IF pgfort_first IS NULL THEN -- a gap, or the start
+      SELECT min(` + t + `) INTO pgfort_first FROM ` + n.src + ` WHERE pgfort_lo IS NULL OR ` + t + ` >= pgfort_lo::` + typ + `;
     END IF;
-    pgforge_hi := (pgforge_first + least(pgforge_step::interval, coalesce((pgforge_pace->>'span')::interval, pgforge_step::interval)))::` + typ + `;
-    IF pgforge_hi <= pgforge_first THEN pgforge_hi := (pgforge_first + interval '1 day')::` + typ + `; END IF;
-    SELECT ` + t + ` INTO pgforge_cut FROM ` + n.src + ` WHERE ` + t + ` >= pgforge_first AND ` + t + ` < pgforge_hi ORDER BY ` + t + ` OFFSET pgforge_rows LIMIT 1;
-    IF pgforge_cut = pgforge_first THEN
-      SELECT min(` + t + `) INTO pgforge_cut FROM ` + n.src + ` WHERE ` + t + ` > pgforge_first AND ` + t + ` < pgforge_hi;
+    pgfort_hi := (pgfort_first + least(pgfort_step::interval, coalesce((pgfort_pace->>'span')::interval, pgfort_step::interval)))::` + typ + `;
+    IF pgfort_hi <= pgfort_first THEN pgfort_hi := (pgfort_first + interval '1 day')::` + typ + `; END IF;
+    SELECT ` + t + ` INTO pgfort_cut FROM ` + n.src + ` WHERE ` + t + ` >= pgfort_first AND ` + t + ` < pgfort_hi ORDER BY ` + t + ` OFFSET pgfort_rows LIMIT 1;
+    IF pgfort_cut = pgfort_first THEN
+      SELECT min(` + t + `) INTO pgfort_cut FROM ` + n.src + ` WHERE ` + t + ` > pgfort_first AND ` + t + ` < pgfort_hi;
     END IF;
-    pgforge_hi := coalesce(pgforge_cut, pgforge_hi);
+    pgfort_hi := coalesce(pgfort_cut, pgfort_hi);
   ELSIF EXISTS (SELECT 1 FROM ` + n.src + ` WHERE ` + t + ` IS NULL) THEN
     RAISE EXCEPTION 'some rows have no time in ` + strings.ReplaceAll(strings.ReplaceAll(n.req.TimeColumn, "'", "''"), "%", "%%") + `';
   END IF;
-  DELETE FROM ` + n.log + ` WHERE (pgforge_lo IS NULL OR ` + t + ` >= pgforge_lo::` + typ + `) AND (pgforge_hi IS NULL OR ` + t + ` < pgforge_hi);
+  DELETE FROM ` + n.log + ` WHERE (pgfort_lo IS NULL OR ` + t + ` >= pgfort_lo::` + typ + `) AND (pgfort_hi IS NULL OR ` + t + ` < pgfort_hi);
 `
 	ins := func(cond string) string {
 		return "INSERT INTO " + n.dst + " (" + n.list("") + ") OVERRIDING SYSTEM VALUE SELECT " + n.list("s.") + " FROM " + n.src + " s" + cond + ";"
 	}
 	// Separate statements, so each range is found through the index.
-	body += `  IF pgforge_lo IS NULL AND pgforge_hi IS NULL THEN ` + ins("") + `
-  ELSIF pgforge_lo IS NULL THEN ` + ins(" WHERE s."+t+" < pgforge_hi") + `
-  ELSIF pgforge_hi IS NULL THEN ` + ins(" WHERE s."+t+" >= pgforge_lo::"+typ) + `
-  ELSE ` + ins(" WHERE s."+t+" >= pgforge_lo::"+typ+" AND s."+t+" < pgforge_hi") + ` END IF;
-  GET DIAGNOSTICS pgforge_n = ROW_COUNT;
-  pgforge_upto := pgforge_hi::text;
-  pgforge_next := coalesce(pgforge_pace, '{}');
-  IF pgforge_step <> '' AND pgforge_n > 0 AND pgforge_hi IS NOT NULL THEN
-    pgforge_rows := least(200000, greatest(50, least(pgforge_rows * 4, greatest(pgforge_rows / 4, (` + size + ` * pgforge_n::numeric / greatest(pg_wal_lsn_diff(pg_current_wal_insert_lsn(), pgforge_wal), 1))::bigint))));
-    pgforge_next := jsonb_build_object('rows', pgforge_rows, 'span', least(pgforge_step::interval, greatest(interval '1 ms',
-      (pgforge_hi::timestamp - pgforge_first::timestamp) * least(8, greatest(0.25, 1.5 * pgforge_rows / pgforge_n))::float8)));
+	body += `  IF pgfort_lo IS NULL AND pgfort_hi IS NULL THEN ` + ins("") + `
+  ELSIF pgfort_lo IS NULL THEN ` + ins(" WHERE s."+t+" < pgfort_hi") + `
+  ELSIF pgfort_hi IS NULL THEN ` + ins(" WHERE s."+t+" >= pgfort_lo::"+typ) + `
+  ELSE ` + ins(" WHERE s."+t+" >= pgfort_lo::"+typ+" AND s."+t+" < pgfort_hi") + ` END IF;
+  GET DIAGNOSTICS pgfort_n = ROW_COUNT;
+  pgfort_upto := pgfort_hi::text;
+  pgfort_next := coalesce(pgfort_pace, '{}');
+  IF pgfort_step <> '' AND pgfort_n > 0 AND pgfort_hi IS NOT NULL THEN
+    pgfort_rows := least(200000, greatest(50, least(pgfort_rows * 4, greatest(pgfort_rows / 4, (` + size + ` * pgfort_n::numeric / greatest(pg_wal_lsn_diff(pg_current_wal_insert_lsn(), pgfort_wal), 1))::bigint))));
+    pgfort_next := jsonb_build_object('rows', pgfort_rows, 'span', least(pgfort_step::interval, greatest(interval '1 ms',
+      (pgfort_hi::timestamp - pgfort_first::timestamp) * least(8, greatest(0.25, 1.5 * pgfort_rows / pgfort_n))::float8)));
   END IF;`
 	pre, post := "", ""
 	if n.f.Sync && n.f.Hyper != nil { // the new table is one large one
 		post = gentleVacuum + markRows(n.dst) + ";\n"
 	}
 	if n.f.State.Pace == nil { // started before batches had a size
-		pre = "ALTER TABLE pgforge_convert.jobs ADD COLUMN IF NOT EXISTS pace jsonb NOT NULL DEFAULT '{}';\n"
+		pre = "ALTER TABLE pgfort_convert.jobs ADD COLUMN IF NOT EXISTS pace jsonb NOT NULL DEFAULT '{}';\n"
 	}
 	if c := n.f.column(n.req.TimeColumn); c != nil && !c.NotNull && n.f.State.CopiedTo == "" {
 		pre += doBlock("BEGIN IF EXISTS (SELECT 1 FROM " + n.src + " WHERE " + t + " IS NULL) THEN RAISE EXCEPTION 'some rows have no time in the time column'; END IF; END")
 	}
-	return pre + convertBatched("BEGIN ISOLATION LEVEL REPEATABLE READ;\n"+n.asOwner("pgforge_lo text, pgforge_step text, pgforge_pace jsonb, OUT pgforge_upto text, OUT pgforge_n bigint, OUT pgforge_next jsonb", "record",
-		"pgforge_first "+typ+"; pgforge_hi "+typ+"; pgforge_cut "+typ+"; pgforge_rows bigint; pgforge_wal pg_lsn := pg_current_wal_insert_lsn();", body,
-		`WITH s AS MATERIALIZED (SELECT x.* FROM pgforge_convert.jobs j, LATERAL STEP(j.copied_to, j."interval", j.pace) x WHERE j.src = `+n.id+`)
-UPDATE pgforge_convert.jobs j SET copied_to = s.pgforge_upto, rows = j.rows + s.pgforge_n, pace = s.pgforge_next, phase = CASE WHEN s.pgforge_upto IS NULL THEN 'index' ELSE 'copy' END FROM s WHERE j.src = `+n.id+`
+	return pre + convertBatched("BEGIN ISOLATION LEVEL REPEATABLE READ;\n"+n.asOwner("pgfort_lo text, pgfort_step text, pgfort_pace jsonb, OUT pgfort_upto text, OUT pgfort_n bigint, OUT pgfort_next jsonb", "record",
+		"pgfort_first "+typ+"; pgfort_hi "+typ+"; pgfort_cut "+typ+"; pgfort_rows bigint; pgfort_wal pg_lsn := pg_current_wal_insert_lsn();", body,
+		`WITH s AS MATERIALIZED (SELECT x.* FROM pgfort_convert.jobs j, LATERAL STEP(j.copied_to, j."interval", j.pace) x WHERE j.src = `+n.id+`)
+UPDATE pgfort_convert.jobs j SET copied_to = s.pgfort_upto, rows = j.rows + s.pgfort_n, pace = s.pgfort_next, phase = CASE WHEN s.pgfort_upto IS NULL THEN 'index' ELSE 'copy' END FROM s WHERE j.src = `+n.id+`
 RETURNING json_build_object('copied_to', coalesce(j.copied_to, ''), 'rows', j.rows, 'phase', j.phase) AS pgf_out, j.phase = 'copy' AS pgf_more \gset`)+"COMMIT;\n") + post + "\\echo :pgf_out\n"
 }
 
@@ -1038,7 +1038,7 @@ func (n convertNames) swapLocks() string {
 		}
 		// An identity column has its own sequence in each table.
 		q += "SELECT setval(pg_get_serial_sequence(" + quoteLiteral(n.dst) + ", " + quoteLiteral(s.Column) + "), last_value, is_called) FROM " + s.Name + " \\g /dev/null\n" +
-			"ALTER SEQUENCE " + s.Name + " RENAME TO pgforge_old_" + n.id + "_" + strconv.Itoa(k) + ";\n" +
+			"ALTER SEQUENCE " + s.Name + " RENAME TO pgfort_old_" + n.id + "_" + strconv.Itoa(k) + ";\n" +
 			doBlock("BEGIN EXECUTE format('ALTER SEQUENCE %s RENAME TO %I', pg_get_serial_sequence("+quoteLiteral(n.dst)+", "+quoteLiteral(s.Column)+"), "+quoteLiteral(s.Short)+"); END")
 	}
 	return q
@@ -1080,7 +1080,7 @@ func (n convertNames) swap(real bool) string {
 	}
 	q += n.dropCapture()
 	if real {
-		q += "DELETE FROM pgforge_convert.jobs WHERE src = " + n.id + ";\n"
+		q += "DELETE FROM pgfort_convert.jobs WHERE src = " + n.id + ";\n"
 	}
 	rename := func(i ConvertIndex, table, from, to string) string {
 		if i.Constraint != "" {
@@ -1090,14 +1090,14 @@ func (n convertNames) swap(real bool) string {
 	}
 	for _, i := range f.Indexes {
 		id := strconv.FormatInt(i.OID, 10)
-		q += rename(i, n.src, i.Name, "pgforge_old_"+id)
+		q += rename(i, n.src, i.Name, "pgfort_old_"+id)
 		if real || i.Unique || f.Sync { // the others are built after the copy
-			q += rename(i, n.dst, "pgforge_new_"+id, i.Name)
+			q += rename(i, n.dst, "pgfort_new_"+id, i.Name)
 		}
 	}
 	if real && n.ownIndex() {
 		schema, name := quoteLiteral(n.req.Schema), quoteLiteral(n.req.Table+"_"+n.req.TimeColumn+"_idx")
-		q += doBlock("BEGIN IF to_regclass(format('%I.%I', " + schema + ", left(" + name + ", 63))) IS NULL THEN EXECUTE format('ALTER INDEX %I.pgforge_new_" + n.id + "_time RENAME TO %I', " + schema + ", left(" + name + ", 63)); END IF; END")
+		q += doBlock("BEGIN IF to_regclass(format('%I.%I', " + schema + ", left(" + name + ", 63))) IS NULL THEN EXECUTE format('ALTER INDEX %I.pgfort_new_" + n.id + "_time RENAME TO %I', " + schema + ", left(" + name + ", 63)); END IF; END")
 	}
 	q += "ALTER TABLE " + n.src + " RENAME TO " + old + ";\nALTER TABLE " + n.dst + " RENAME TO " + quoteIdent(n.req.Table) + ";\n" +
 		"COMMENT ON TABLE " + oldRel + " IS " + quoteLiteral(convertMark+". Nothing uses this copy.") + ";\n"
@@ -1136,7 +1136,7 @@ func convertCancel(n convertNames) string {
 		q += "DROP TABLE " + n.f.State.Copy + ";\n"
 	}
 	if n.req.ToPlain && n.f.Extension != "" {
-		q += "SELECT " + n.f.Extension + ".alter_job(x, scheduled => true) FROM pgforge_convert.jobs, unnest(paused) x WHERE src = " + n.id + " AND x IN (SELECT job_id FROM timescaledb_information.jobs) \\g /dev/null\n"
+		q += "SELECT " + n.f.Extension + ".alter_job(x, scheduled => true) FROM pgfort_convert.jobs, unnest(paused) x WHERE src = " + n.id + " AND x IN (SELECT job_id FROM timescaledb_information.jobs) \\g /dev/null\n"
 	}
-	return q + "DELETE FROM pgforge_convert.jobs WHERE src = " + n.id + ";\nCOMMIT;\n"
+	return q + "DELETE FROM pgfort_convert.jobs WHERE src = " + n.id + ";\nCOMMIT;\n"
 }

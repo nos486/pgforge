@@ -15,13 +15,13 @@ import (
 
 // The live test needs two containers on one Docker network, "src" (the
 // source, password "pw") and "postgres" (the target), both with TimescaleDB,
-// and PGFORGE_IT_DOCKER=1. It creates and drops its own databases and roles.
+// and PGFORT_IT_DOCKER=1. It creates and drops its own databases and roles.
 const itDB = "Shop 1"
 
 func dockerPG(container string, env ...string) func(context.Context, string, string, ...string) *exec.Cmd {
 	return func(ctx context.Context, db, program string, args ...string) *exec.Cmd {
 		a := []string{"exec", "-i"}
-		for _, v := range append(env, "PGDATABASE="+db, "PGUSER=postgres", "PGAPPNAME=pgforge-migration") {
+		for _, v := range append(env, "PGDATABASE="+db, "PGUSER=postgres", "PGAPPNAME=pgfort-migration") {
 			a = append(a, "-e", v)
 		}
 		return exec.CommandContext(ctx, "docker", append(append(a, container, program), args...)...)
@@ -140,7 +140,7 @@ func itEngine(t *testing.T, db string) *Engine {
 	e := &Engine{
 		Src: pgcopy.DB{Tool: dockerPG("postgres", "PGHOST=src", "PGPASSWORD=pw", "PGOPTIONS=-c default_transaction_read_only=on"), Name: db},
 		Dst: pgcopy.DB{Tool: target, Name: db}, Admin: pgcopy.DB{Tool: target, Name: "postgres"},
-		SourceID: "src/" + db, SubConn: "host=src user=mig_rep password=rep application_name=pgforge-migration dbname=" + db, Opt: Options{Workers: 4}, Every: time.Second, PieceSize: 2 << 20,
+		SourceID: "src/" + db, SubConn: "host=src user=mig_rep password=rep application_name=pgfort-migration dbname=" + db, Opt: Options{Workers: 4}, Every: time.Second, PieceSize: 2 << 20,
 		Log: slog.New(slog.NewTextHandler(testWriter{t}, nil)),
 	}
 	e.Init()
@@ -155,8 +155,8 @@ func itStart(e *Engine) (context.CancelFunc, chan error) {
 }
 
 func TestMigrateLive(t *testing.T) {
-	if os.Getenv("PGFORGE_IT_DOCKER") != "1" {
-		t.Skip("set PGFORGE_IT_DOCKER=1")
+	if os.Getenv("PGFORT_IT_DOCKER") != "1" {
+		t.Skip("set PGFORT_IT_DOCKER=1")
 	}
 	drop := func() {
 		query(t, "src", "postgres", `DROP DATABASE IF EXISTS "Shop 1" WITH (FORCE); DROP ROLE IF EXISTS mig_app; DROP ROLE IF EXISTS mig_ro;`)
@@ -280,8 +280,8 @@ func waitReady(t *testing.T, container string) {
 // TestMigrateCrashLive writes to the source during the whole copy, kills both
 // servers and changes the schema.
 func TestMigrateCrashLive(t *testing.T) {
-	if os.Getenv("PGFORGE_IT_DOCKER") != "1" {
-		t.Skip("set PGFORGE_IT_DOCKER=1")
+	if os.Getenv("PGFORT_IT_DOCKER") != "1" {
+		t.Skip("set PGFORT_IT_DOCKER=1")
 	}
 	const db = "crash"
 	drop := func() {
@@ -354,8 +354,8 @@ CREATE PROCEDURE public.load() LANGUAGE plpgsql AS $$ BEGIN LOOP
 
 // TestMigrateSchemaChangeLive changes the source's schema during the copy.
 func TestMigrateSchemaChangeLive(t *testing.T) {
-	if os.Getenv("PGFORGE_IT_DOCKER") != "1" {
-		t.Skip("set PGFORGE_IT_DOCKER=1")
+	if os.Getenv("PGFORT_IT_DOCKER") != "1" {
+		t.Skip("set PGFORT_IT_DOCKER=1")
 	}
 	const db = "ddl"
 	drop := func() {
@@ -395,8 +395,8 @@ func TestMigrateSchemaChangeLive(t *testing.T) {
 // TestMigrateLogicalLive keeps plain tables in sync with logical replication.
 // It needs a source with wal_level = logical.
 func TestMigrateLogicalLive(t *testing.T) {
-	if os.Getenv("PGFORGE_IT_DOCKER") != "1" {
-		t.Skip("set PGFORGE_IT_DOCKER=1")
+	if os.Getenv("PGFORT_IT_DOCKER") != "1" {
+		t.Skip("set PGFORT_IT_DOCKER=1")
 	}
 	const db = "logical"
 	drop := func() {
@@ -426,11 +426,11 @@ CREATE PROCEDURE load() LANGUAGE plpgsql AS $$ BEGIN LOOP
 	if err := logical().Run(context.Background()); err == nil || !strings.Contains(err.Error(), "no publication") {
 		t.Fatalf("without a publication: %v", err)
 	}
-	query(t, "src", db, `CREATE PUBLICATION pgforge_migration FOR TABLE small;`)
+	query(t, "src", db, `CREATE PUBLICATION pgfort_migration FOR TABLE small;`)
 	if err := logical().Run(context.Background()); err == nil || !strings.Contains(err.Error(), "public.small") {
 		t.Fatalf("a table without a key: %v", err)
 	}
-	query(t, "src", db, `DROP PUBLICATION pgforge_migration; `+PublicationSQL([]pgcopy.Rel{{Schema: "S x", Name: "Big t"}, {Schema: "public", Name: "a"}}))
+	query(t, "src", db, `DROP PUBLICATION pgfort_migration; `+PublicationSQL([]pgcopy.Rel{{Schema: "S x", Name: "Big t"}, {Schema: "public", Name: "a"}}))
 	w := exec.Command("docker", "exec", "src", "psql", "-U", "postgres", "-d", db, "-c", "CALL load()")
 	if err := w.Start(); err != nil {
 		t.Fatal(err)

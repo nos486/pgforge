@@ -27,7 +27,7 @@ async function tsJob(db, job, action) {
     const why = reason();
     const verb = { run: "Run job " + job.id + " now", pause: "Pause job " + job.id, resume: "Resume job " + job.id }[action];
     if (!window.confirm(verb + " (" + job.name + ") in " + db + "?")) return;
-    await api("POST", base("/timescale/jobs/" + job.id), { database: db, action }, { "X-PGForge-Reason": why });
+    await api("POST", base("/timescale/jobs/" + job.id), { database: db, action }, { "X-PgFort-Reason": why });
     $("tsMsg").textContent = verb + ": done. The scheduler on the primary picks it up.";
     $("tsMsg").className = "ok";
     setTimeout(loadTimescale, 1500);

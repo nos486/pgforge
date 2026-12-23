@@ -371,14 +371,14 @@ func (b *Backup) writeArchiveGap(w io.Writer) {
 		return
 	}
 	slices.Sort(repos)
-	fmt.Fprint(w, "# HELP pgforge_archive_missing_segments WAL segments missing in the backup repository since the newest backup.\n# TYPE pgforge_archive_missing_segments gauge\n")
+	fmt.Fprint(w, "# HELP pgfort_archive_missing_segments WAL segments missing in the backup repository since the newest backup.\n# TYPE pgfort_archive_missing_segments gauge\n")
 	for _, repo := range repos {
-		fmt.Fprintf(w, "pgforge_archive_missing_segments{repo=\"%d\"} %d\n", repo, b.archive[repo].gap.Missing)
+		fmt.Fprintf(w, "pgfort_archive_missing_segments{repo=\"%d\"} %d\n", repo, b.archive[repo].gap.Missing)
 	}
-	fmt.Fprint(w, "# HELP pgforge_archive_newest_timestamp_seconds When the newest WAL segment reached the backup repository.\n# TYPE pgforge_archive_newest_timestamp_seconds gauge\n")
+	fmt.Fprint(w, "# HELP pgfort_archive_newest_timestamp_seconds When the newest WAL segment reached the backup repository.\n# TYPE pgfort_archive_newest_timestamp_seconds gauge\n")
 	for _, repo := range repos {
 		if t := b.archive[repo].gap.Newest; t != nil {
-			fmt.Fprintf(w, "pgforge_archive_newest_timestamp_seconds{repo=\"%d\"} %d\n", repo, t.Unix())
+			fmt.Fprintf(w, "pgfort_archive_newest_timestamp_seconds{repo=\"%d\"} %d\n", repo, t.Unix())
 		}
 	}
 }

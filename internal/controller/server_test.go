@@ -80,17 +80,17 @@ func TestClusterLifecycle(t *testing.T) {
 	if resp.StatusCode != 400 {
 		t.Fatalf("missing reason accepted: %d", resp.StatusCode)
 	}
-	resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", spec, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"})
+	resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", spec, map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"})
 	if resp.StatusCode != 200 || out["version"] != float64(1) {
 		t.Fatalf("put: %d %v", resp.StatusCode, out)
 	}
-	resp, _ = req(t, "PUT", ts.URL+"/api/v1/clusters/main", spec, map[string]string{"If-Match": "0", "X-PGForge-Reason": "again"})
+	resp, _ = req(t, "PUT", ts.URL+"/api/v1/clusters/main", spec, map[string]string{"If-Match": "0", "X-PgFort-Reason": "again"})
 	if resp.StatusCode != 409 {
 		t.Fatalf("stale If-Match: %d", resp.StatusCode)
 	}
 
 	bad := bytes.Replace(spec, []byte("[10.50.0.0/16]"), []byte("[0.0.0.0/0]"), 1)
-	resp, _ = req(t, "PUT", ts.URL+"/api/v1/clusters/main", bad, map[string]string{"If-Match": "1", "X-PGForge-Reason": "open it"})
+	resp, _ = req(t, "PUT", ts.URL+"/api/v1/clusters/main", bad, map[string]string{"If-Match": "1", "X-PgFort-Reason": "open it"})
 	if resp.StatusCode != 422 {
 		t.Fatalf("blocked spec accepted: %d", resp.StatusCode)
 	}

@@ -17,13 +17,13 @@ clusters/
   reports.cluster.yaml
 ```
 
-Start from what is stored: `pgforge export -cluster main -o clusters/main/cluster.yaml`.
+Start from what is stored: `pgfort export -cluster main -o clusters/main/cluster.yaml`.
 Secrets are never in the spec; they stay in the controller.
 
 ## Plan on a merge request
 
 ```sh
-pgforge gitops plan -dir . -format markdown -o plan.md -detailed-exitcode
+pgfort gitops plan -dir . -format markdown -o plan.md -detailed-exitcode
 ```
 
 The controller plans every file against the stored desired state (nothing is
@@ -45,25 +45,25 @@ errors or blocked files, so a pipeline can fail a merge request that cannot
 be applied.
 
 The CI job needs a token with the `read` permission (a `viewer` user):
-`pgforge me token name=gitops-plan days:=365` while signed in as that user.
+`pgfort me token name=gitops-plan days:=365` while signed in as that user.
 
 GitLab CI example (the runner reaches the controller; no internet needed):
 
 ```yaml
-pgforge-plan:
+pgfort-plan:
   stage: test
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes: ["**/cluster.yaml", "**/cluster.yml", "**/*.cluster.yaml", "**/*.cluster.yml"]
   script:
-    - pgforge gitops plan -dir . -source "MR !$CI_MERGE_REQUEST_IID ($CI_COMMIT_SHORT_SHA)" -format markdown -o plan.md -detailed-exitcode || test $? -eq 2
+    - pgfort gitops plan -dir . -source "MR !$CI_MERGE_REQUEST_IID ($CI_COMMIT_SHORT_SHA)" -format markdown -o plan.md -detailed-exitcode || test $? -eq 2
     - >
       curl --fail -sS -X POST -H "PRIVATE-TOKEN: $GITLAB_NOTE_TOKEN"
       --data-urlencode "body@plan.md"
       "$CI_API_V4_URL/projects/$CI_PROJECT_ID/merge_requests/$CI_MERGE_REQUEST_IID/notes"
   variables:
-    PGFORGE_SERVER: https://pgforge.example.internal:8443
-    # PGFORGE_TOKEN and PGFORGE_CACERT come from masked CI/CD variables.
+    PGFORT_SERVER: https://pgfort.example.internal:8443
+    # PGFORT_TOKEN and PGFORT_CACERT come from masked CI/CD variables.
 ```
 
 Gitea / Forgejo Actions work the same way: run the plan, then post `plan.md`
@@ -72,14 +72,14 @@ to `/api/v1/repos/{owner}/{repo}/issues/{index}/comments`.
 ## Apply after the merge
 
 ```sh
-pgforge gitops apply -dir . -reason "MR !12: raise work_mem on reports"
+pgfort gitops apply -dir . -reason "MR !12: raise work_mem on reports"
 ```
 
 Apply plans again and refuses the whole run if any file is blocked or
 invalid. For every new or changed cluster it stores the spec as a new version
 with `If-Match` set to the version it planned against (a change made in the
 panel in between is refused with 409, so nothing is overwritten), then rolls
-that version out like `pgforge apply` and follows the job. Rollouts that need
+that version out like `pgfort apply` and follows the job. Rollouts that need
 a second approver are left waiting in the panel under Approvals.
 
 - `-cluster a,b` applies only those clusters.
@@ -98,20 +98,20 @@ the controller only runs `git log`, `git ls-tree` and `git cat-file` on it
 and never fetches.
 
 ```sh
-pgforge serve ... -gitops-repo /app/pgforge/gitops.git -gitops-ref main -gitops-interval 1m [-gitops-store]
+pgfort serve ... -gitops-repo /app/pgfort/gitops.git -gitops-ref main -gitops-interval 1m [-gitops-store]
 ```
 
 - Plan mode (default): every check plans the commit at the ref. The plan is at
-  `GET /api/v1/gitops` (`pgforge gitops status`), and each new commit is
+  `GET /api/v1/gitops` (`pgfort gitops status`), and each new commit is
   recorded in the audit log as `gitops.plan`.
 - Store mode (`-gitops-store`): a new commit whose whole plan is clean is
   stored, cluster by cluster, as user `gitops` with the reason
   `gitops <commit>: <subject>`. A commit with any blocked or invalid file
-  stores nothing. Rollouts stay a person's step (`pgforge apply`, the panel).
+  stores nothing. Rollouts stay a person's step (`pgfort apply`, the panel).
   A file is stored once: when somebody changes the cluster in the panel later,
   a restart of the controller or a commit about other files does not take that
-  back. The cluster is then listed under `kept` in `pgforge gitops status` until
+  back. The cluster is then listed under `kept` in `pgfort gitops status` until
   its file changes in git.
-- `POST /api/v1/gitops/poll` (`pgforge gitops poll`, `config.edit`) checks now.
-- `/metrics` exposes `pgforge_gitops_error`, `pgforge_gitops_pending_clusters`
-  and `pgforge_gitops_checked_timestamp_seconds`.
+- `POST /api/v1/gitops/poll` (`pgfort gitops poll`, `config.edit`) checks now.
+- `/metrics` exposes `pgfort_gitops_error`, `pgfort_gitops_pending_clusters`
+  and `pgfort_gitops_checked_timestamp_seconds`.

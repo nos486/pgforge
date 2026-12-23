@@ -8,7 +8,7 @@ import (
 )
 
 // firewallChecks matches the host's firewalld state with the cluster's
-// firewall backend (plan §5b.4). PGForge never stops or starts firewalld.
+// firewall backend (plan §5b.4). PgFort never stops or starts firewalld.
 func (c *collector) firewallChecks() {
 	out, err := c.h.Run(c.ctx, "systemctl", "is-active", "firewalld")
 	active := err == nil && strings.TrimSpace(out) == "active"
@@ -21,7 +21,7 @@ func (c *collector) firewallChecks() {
 		}
 	case c.o.Firewall == spec.FirewallNftables && active:
 		ch.Status = Fail
-		ch.Detail = "firewalld is running and would still filter next to the nftables backend; PGForge does not stop it. Set network.firewall: firewalld, or stop firewalld if the organization allows it"
+		ch.Detail = "firewalld is running and would still filter next to the nftables backend; PgFort does not stop it. Set network.firewall: firewalld, or stop firewalld if the organization allows it"
 		ch.Fix = "systemctl disable --now firewalld"
 	case c.o.Firewall == spec.FirewallNftables:
 		ch.Status, ch.Detail = Pass, "nftables backend, firewalld not running"
@@ -31,7 +31,7 @@ func (c *collector) firewallChecks() {
 		v, _ := c.h.Run(c.ctx, "firewall-cmd", "--version")
 		v = strings.TrimSpace(v)
 		if firewalldPolicies(v) {
-			ch.Status, ch.Detail = Pass, "firewalld "+v+" running; PGForge adds only its policy"
+			ch.Status, ch.Detail = Pass, "firewalld "+v+" running; PgFort adds only its policy"
 		} else {
 			ch.Status, ch.Detail = Fail, "firewalld "+v+" has no policy objects; 0.9 or later is needed (RHEL 8.10 ships 0.9, RHEL 9 ships 1.x)"
 		}

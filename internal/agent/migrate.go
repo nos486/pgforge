@@ -70,7 +70,7 @@ func conninfoValue(v string) string {
 // process list.
 func (m MigrationSource) conninfo() string {
 	q := conninfoValue
-	s := fmt.Sprintf("host=%s port=%d dbname=%s user=%s sslmode=%s connect_timeout=10 application_name=pgforge-migration",
+	s := fmt.Sprintf("host=%s port=%d dbname=%s user=%s sslmode=%s connect_timeout=10 application_name=pgfort-migration",
 		q(m.Host), m.Port, q(m.Database), q(m.User), m.SSLMode)
 	if strings.Contains(m.Host, ",") {
 		s += " target_session_attrs=primary"
@@ -96,7 +96,7 @@ func (o *Ops) sourceSQL(ctx context.Context, m MigrationSource, q string) (strin
 // sourceSQLWith is sourceSQL with more settings for the session.
 func (o *Ops) sourceSQLWith(ctx context.Context, m MigrationSource, settings, q string) (string, error) {
 	out, err := o.X.ExecInput(ctx, []byte(m.Password+"\n"+q+"\n"), "docker", "exec", "-i", "-u", "postgres",
-		"-e", "PGOPTIONS="+migrationOptions(5*time.Minute)+settings, "postgres", "bash", "-c", migrationQueryScript, "pgforge", m.conninfo())
+		"-e", "PGOPTIONS="+migrationOptions(5*time.Minute)+settings, "postgres", "bash", "-c", migrationQueryScript, "pgfort", m.conninfo())
 	return out, sourceErr(err)
 }
 
@@ -338,7 +338,7 @@ const (
 	// The controller's agent client gives up after 15 minutes.
 	migrationTrialTimeout = 12 * time.Minute
 	// migrationTrialDB is created and dropped by the trial.
-	migrationTrialDB = "pgforge_migration_trial"
+	migrationTrialDB = "pgfort_migration_trial"
 )
 
 // MigrationTrialRequest copies a sample of one table.
@@ -628,7 +628,7 @@ func (o *Ops) MigrationTrial(ctx context.Context, r MigrationTrialRequest) (res 
 			t := "s" + strconv.Itoa(i)
 			q := sh.sampleSQL(r.Schema, r.Table, i) + " LIMIT " + strconv.FormatInt(limits[i], 10)
 			out, err := o.X.ExecInput(ctx, []byte(r.Source.Password+"\n"), "docker", "exec", "-i", "-u", "postgres", "postgres", "bash", "-c", migrationCopyScript,
-				"pgforge", migrationOptions(migrationTrialTimeout), r.Source.conninfo(), q, migrationTrialDB, t)
+				"pgfort", migrationOptions(migrationTrialTimeout), r.Source.conninfo(), q, migrationTrialDB, t)
 			if err != nil {
 				p.err = sourceErr(err)
 				return

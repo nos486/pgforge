@@ -1,5 +1,5 @@
 // Package catalog is the PostgreSQL parameter catalog of plan §8b.2: the
-// pg_settings output of the exact image, enriched with PGForge metadata
+// pg_settings output of the exact image, enriched with PgFort metadata
 // (help text, scopes, locked/managed, danger level). The UI builds its
 // parameter editor from it and every change is type/range checked here first.
 package catalog
@@ -17,7 +17,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Setting is one row of pg_settings as dumped by pgforge-catalog-dump.
+// Setting is one row of pg_settings as dumped by pgfort-catalog-dump.
 type Setting struct {
 	Name      string   `json:"name"`
 	Setting   string   `json:"setting"`
@@ -49,7 +49,7 @@ const (
 	DangerBlocked  = "blocked"   // never in Production
 )
 
-// Meta is PGForge's metadata for a parameter.
+// Meta is PgFort's metadata for a parameter.
 type Meta struct {
 	Help        string   `yaml:"help,omitempty" json:"help,omitempty"`
 	Scopes      []string `yaml:"scopes,omitempty" json:"scopes,omitempty"`
@@ -77,7 +77,7 @@ type Catalog struct {
 //go:embed metadata.yaml
 var metadataYAML []byte
 
-// Metadata returns the embedded PGForge metadata.
+// Metadata returns the embedded PgFort metadata.
 func Metadata() (map[string]Meta, error) {
 	m := map[string]Meta{}
 	if err := yaml.Unmarshal(metadataYAML, &m); err != nil {

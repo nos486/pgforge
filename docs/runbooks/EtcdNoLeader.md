@@ -41,7 +41,7 @@ other) and the DCS is unavailable.
      single-member cluster (`--force-new-cluster`).
    - Add the others back one at a time as learners, then promote them.
    Do this only under supervision and with one clear PostgreSQL primary. If no snapshot exists,
-   Patroni can register the cluster again in an empty etcd; PGForge rewrites the dynamic
+   Patroni can register the cluster again in an empty etcd; PgFort rewrites the dynamic
    configuration from its desired state on the next Apply.
 4. **NOSPACE alarm:** see [EtcdDbSize](EtcdDbSize.md).
 

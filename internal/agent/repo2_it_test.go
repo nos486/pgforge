@@ -10,18 +10,18 @@ import (
 )
 
 // TestRepo2BucketLive creates repo2's bucket on a real MinIO. Skipped unless
-// PGFORGE_IT_MINIO=host:port is set, with PGFORGE_IT_MINIO_CA (the CA of
-// MinIO's certificate), PGFORGE_IT_MINIO_KEY and PGFORGE_IT_MINIO_SECRET.
+// PGFORT_IT_MINIO=host:port is set, with PGFORT_IT_MINIO_CA (the CA of
+// MinIO's certificate), PGFORT_IT_MINIO_KEY and PGFORT_IT_MINIO_SECRET.
 func TestRepo2BucketLive(t *testing.T) {
-	ep := os.Getenv("PGFORGE_IT_MINIO")
+	ep := os.Getenv("PGFORT_IT_MINIO")
 	if ep == "" {
-		t.Skip("set PGFORGE_IT_MINIO=host:port with a running MinIO")
+		t.Skip("set PGFORT_IT_MINIO=host:port with a running MinIO")
 	}
 	host, port, _ := strings.Cut(ep, ":")
 	p, _ := strconv.Atoi(port)
-	bucket := "pgforge-it-" + strconv.FormatInt(time.Now().Unix(), 10)
+	bucket := "pgfort-it-" + strconv.FormatInt(time.Now().Unix(), 10)
 	r := &S3Repo{Host: host, Port: p, Region: "us-east-1", Bucket: bucket, URIStyle: "path",
-		Key: os.Getenv("PGFORGE_IT_MINIO_KEY"), Secret: os.Getenv("PGFORGE_IT_MINIO_SECRET"), CAFile: os.Getenv("PGFORGE_IT_MINIO_CA")}
+		Key: os.Getenv("PGFORT_IT_MINIO_KEY"), Secret: os.Getenv("PGFORT_IT_MINIO_SECRET"), CAFile: os.Getenv("PGFORT_IT_MINIO_CA")}
 	ctx := context.Background()
 	out, err := r.EnsureBucket(ctx, 30*time.Second)
 	if err != nil || !strings.HasSuffix(out, "created") {

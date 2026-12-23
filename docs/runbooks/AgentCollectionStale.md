@@ -17,7 +17,7 @@ Alerts based on this data (containers, VIP, transactions) are not reliable for t
 1. On the server:
    ```sh
    timeout 10 docker ps
-   docker logs --since 15m pgforge-agent | tail -30
+   docker logs --since 15m pgfort-agent | tail -30
    ```
 
 ## Fix

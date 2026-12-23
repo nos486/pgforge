@@ -150,7 +150,7 @@ func TestOldRHELAndMissingDocker(t *testing.T) {
 		}
 	}
 	s := Script(r, "/mnt/bundle")
-	for _, want := range []string{"--enablerepo=pgforge-el8", "docker-ce", "zstd", "modprobe -a softdog", "# dnf remove -y podman", "systemctl enable --now docker", "needs manual action"} {
+	for _, want := range []string{"--enablerepo=pgfort-el8", "docker-ce", "zstd", "modprobe -a softdog", "# dnf remove -y podman", "systemctl enable --now docker", "needs manual action"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("script missing %q:\n%s", want, s)
 		}
@@ -168,11 +168,11 @@ func TestSkewIgnoresSlowConnection(t *testing.T) {
 	}
 }
 
-// A server that already runs PGForge can be bootstrapped again.
+// A server that already runs PgFort can be bootstrapped again.
 func TestManagedServerPorts(t *testing.T) {
 	h := rhel9DB()
 	h.files["/proc/net/tcp"] += "   1: 00000000:1538 00000000:0000 0A\n"
-	h.files["/app/pgforge-agent/docker-compose.yml"] = "name: pgforge-agent"
+	h.files["/app/pgfort-agent/docker-compose.yml"] = "name: pgfort-agent"
 	if got := status(Run(context.Background(), h, opts(t)), "conflict.ports"); got != Warn {
 		t.Fatalf("conflict.ports = %s", got)
 	}

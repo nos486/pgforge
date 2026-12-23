@@ -18,7 +18,7 @@ func baseImage(t *testing.T, c *Client, tag string, files map[string]string) *PG
 	t.Helper()
 	dir := t.TempDir()
 	p := filepath.Join(dir, "i.tar")
-	if err := os.WriteFile(p, exttest.SaveArchive(t, "pgforge/postgres:"+tag, 18, files), 0o600); err != nil {
+	if err := os.WriteFile(p, exttest.SaveArchive(t, "pgfort/postgres:"+tag, 18, files), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	a, err := OpenArchive(p, dir)
@@ -26,7 +26,7 @@ func baseImage(t *testing.T, c *Client, tag string, files map[string]string) *PG
 		t.Fatal(err)
 	}
 	defer a.Close()
-	pu, err := c.Push(context.Background(), a, "", "pgforge/postgres", tag)
+	pu, err := c.Push(context.Background(), a, "", "pgfort/postgres", tag)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestCompose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if one.Base != base.Ref() || len(one.Packages) != 1 || !one.Packages[0].Has("http") || one.BaseKey() != base.BaseKey() || one.Label("io.pgforge.pg-major") != "18" {
+	if one.Base != base.Ref() || len(one.Packages) != 1 || !one.Packages[0].Has("http") || one.BaseKey() != base.BaseKey() || one.Label("io.pgfort.pg-major") != "18" {
 		t.Fatalf("%+v", one)
 	}
 	prof, err := c.Profile(ctx, one)
@@ -104,7 +104,7 @@ func TestCompose(t *testing.T) {
 	if err != nil || len(two.Packages) != 2 || two.Base != base.Ref() || strings.Count(two.Tag, "-ext-") != 1 {
 		t.Fatalf("%v %+v", err, two)
 	}
-	mb, _ := mem.Manifest("pgforge/postgres:" + two.Tag)
+	mb, _ := mem.Manifest("pgfort/postgres:" + two.Tag)
 	var m ociManifest
 	if err := json.Unmarshal(mb, &m); err != nil || len(m.Layers) != 3 || len(two.diffIDs()) != 3 {
 		t.Fatalf("layers: %s", mb)

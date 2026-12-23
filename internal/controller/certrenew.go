@@ -24,7 +24,7 @@ import (
 // all at once over a connection that accepts expired, CA-signed certificates.
 
 // RenewActor is the audit actor of automatic renewals.
-const RenewActor = "pgforge-renewal"
+const RenewActor = "pgfort-renewal"
 
 // RenewStatus is the last automatic renewal check of one cluster.
 type RenewStatus struct {
@@ -325,7 +325,7 @@ func (s *Server) rescueCerts(w http.ResponseWriter, r *http.Request) {
 	if len(expired) == 0 {
 		msg := "no certificate has expired: renew with POST .../certs/reissue, which keeps the cluster up"
 		if len(unreachable) > 0 {
-			msg += "; unreachable agents need the SSH path first (pgforge bootstrap -server NAME -skip-standards): " + strings.Join(unreachable, "; ")
+			msg += "; unreachable agents need the SSH path first (pgfort bootstrap -server NAME -skip-standards): " + strings.Join(unreachable, "; ")
 		}
 		writeErr(w, http.StatusConflict, errors.New(msg))
 		return
@@ -335,7 +335,7 @@ func (s *Server) rescueCerts(w http.ResponseWriter, r *http.Request) {
 	s.startJob(w, r, "certs-rescue", c.Name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		emit(orchestrator.Event{Stage: "rescue", Status: orchestrator.Started, Detail: fmt.Sprintf("%d expired: %s", len(expired), strings.Join(expired, ", "))})
 		if len(unreachable) > 0 {
-			emit(orchestrator.Event{Stage: "rescue", Status: orchestrator.Skipped, Detail: "unreachable, use pgforge bootstrap -skip-standards over SSH, then rescue again: " + strings.Join(unreachable, "; ")})
+			emit(orchestrator.Event{Stage: "rescue", Status: orchestrator.Skipped, Detail: "unreachable, use pgfort bootstrap -skip-standards over SSH, then rescue again: " + strings.Join(unreachable, "; ")})
 		}
 		x := &orchestrator.CertReissue{Cluster: c, Nodes: conn.Nodes, Probe: conn.Probe, CA: s.CA, Patroni: api, Targets: targets, Options: s.ApplyOptions, OnEvent: emit}
 		err := x.Rescue(ctx)

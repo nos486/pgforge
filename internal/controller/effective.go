@@ -11,12 +11,12 @@ import (
 // Effective value of a parameter (plan §8b.5): which value a session gets on
 // each node for a database and role, and the layer it comes from. Order,
 // strongest first: role in database > role > database > node override >
-// cluster > PGForge default > PostgreSQL default. A SET in the session
+// cluster > PgFort default > PostgreSQL default. A SET in the session
 // itself beats all of them.
 
 // EffectiveLayer is one place the parameter is set.
 type EffectiveLayer struct {
-	Layer    string `json:"layer"` // postgres-default | pgforge-default | cluster | node | database | role | role-in-database
+	Layer    string `json:"layer"` // postgres-default | pgfort-default | cluster | node | database | role | role-in-database
 	Node     string `json:"node,omitempty"`
 	Database string `json:"database,omitempty"`
 	Role     string `json:"role,omitempty"`
@@ -42,7 +42,7 @@ func Effective(c *spec.Cluster, name, pgDefault, database, role string) ([]Effec
 		layers = append(layers, base)
 	}
 	if v, ok := cluster[name]; ok {
-		l := EffectiveLayer{Layer: "pgforge-default", Value: v}
+		l := EffectiveLayer{Layer: "pgfort-default", Value: v}
 		if _, explicit := c.Parameters[name]; explicit {
 			l.Layer = "cluster"
 		}

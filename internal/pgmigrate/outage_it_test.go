@@ -17,8 +17,8 @@ import (
 // crashes, autovacuum works during the switch, and the source is gone for
 // good once the rows are over.
 func TestMigrateOutageLive(t *testing.T) {
-	if os.Getenv("PGFORGE_IT_DOCKER") != "1" {
-		t.Skip("set PGFORGE_IT_DOCKER=1")
+	if os.Getenv("PGFORT_IT_DOCKER") != "1" {
+		t.Skip("set PGFORT_IT_DOCKER=1")
 	}
 	const db = "outage"
 	drop := func() {
@@ -50,7 +50,7 @@ CREATE MATERIALIZED VIEW totals AS SELECT dev, count(*) AS n FROM m GROUP BY 1; 
 				return exec.CommandContext(ctx, "sh", "-c", `echo 'connection to server at "src" failed: No route to host' >&2; exit 2`)
 			}
 			a := []string{"exec", "-i"}
-			for _, v := range []string{"PGHOST=src", "PGPASSWORD=r", "PGOPTIONS=-c default_transaction_read_only=on", "PGDATABASE=" + d, "PGUSER=mig_reader", "PGAPPNAME=pgforge-migration"} {
+			for _, v := range []string{"PGHOST=src", "PGPASSWORD=r", "PGOPTIONS=-c default_transaction_read_only=on", "PGDATABASE=" + d, "PGUSER=mig_reader", "PGAPPNAME=pgfort-migration"} {
 				a = append(a, "-e", v)
 			}
 			return exec.CommandContext(ctx, "docker", append(append(a, "postgres", program), args...)...)

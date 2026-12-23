@@ -41,7 +41,7 @@ func nodesServer(t *testing.T) (*httptest.Server, *store.Store) {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	body, _ := os.ReadFile("../../examples/standard.yaml")
-	if resp, _ := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"}); resp.StatusCode != 200 {
+	if resp, _ := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"}); resp.StatusCode != 200 {
 		t.Fatalf("put: %d", resp.StatusCode)
 	}
 	return ts, st
@@ -60,7 +60,7 @@ func TestAddNodeEndpoint(t *testing.T) {
 	if row, _ := st.GetCluster(context.Background(), "main"); row.Version != 1 {
 		t.Fatal("a dry run stored a version")
 	}
-	resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/main/nodes", body, map[string]string{"X-PGForge-Reason": "more read capacity"})
+	resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/main/nodes", body, map[string]string{"X-PgFort-Reason": "more read capacity"})
 	if resp.StatusCode != 202 {
 		t.Fatalf("add: %d %v", resp.StatusCode, out)
 	}
@@ -72,7 +72,7 @@ func TestAddNodeEndpoint(t *testing.T) {
 	if row.Version != 2 || !strings.Contains(row.Spec, "pg-node4") {
 		t.Fatalf("version %d", row.Version)
 	}
-	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/nodes", body, map[string]string{"X-PGForge-Reason": "again"}); resp.StatusCode != 400 {
+	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/nodes", body, map[string]string{"X-PgFort-Reason": "again"}); resp.StatusCode != 400 {
 		t.Fatalf("duplicate add: %d", resp.StatusCode)
 	}
 	resp, out = req(t, "GET", ts.URL+"/api/v1/clusters/main/nodes", nil, nil)
@@ -83,7 +83,7 @@ func TestAddNodeEndpoint(t *testing.T) {
 
 func TestMembershipRules(t *testing.T) {
 	ts, _ := nodesServer(t)
-	reason := map[string]string{"X-PGForge-Reason": "test"}
+	reason := map[string]string{"X-PgFort-Reason": "test"}
 	// Removing an etcd member of three leaves an even, too small quorum.
 	if resp, out := req(t, "DELETE", ts.URL+"/api/v1/clusters/main/nodes/pg-node3?dry_run=1", nil, reason); resp.StatusCode != 422 {
 		t.Fatalf("remove etcd member: %d %v", resp.StatusCode, out)

@@ -131,7 +131,7 @@ func TestNamesAreNotTooStrict(t *testing.T) {
 	c := full(t)
 	c.Name, c.Timezone = "Main.db-1_x", "America/Argentina/Buenos_Aires"
 	c.Servers[0].Name, c.Servers[0].Interface = "PG-01.dc1.example.com", "bond0.120"
-	c.Images.Registry = "registry.example.com:5000/team/pgforge"
+	c.Images.Registry = "registry.example.com:5000/team/pgfort"
 	c.Images.Postgres = "postgres@sha256:" + strings.Repeat("ab", 32)
 	c.Timezone = "Etc/GMT+3"
 	c.Backup.PushQueueMax = "20 GiB"
@@ -189,7 +189,7 @@ func TestTextsThatAreRight(t *testing.T) {
 		"tabs from a pg_hba.conf": func(c *Cluster) { c.ExtraHBA = []string{"hostssl\tall\tapp\t10.20.0.0/24\tscram-sha-256"} },
 		"a scrape interval":       func(c *Cluster) { c.Monitoring.ScrapeInterval = "1m30s" },
 		"a retention":             func(c *Cluster) { c.Etcd.AutoCompactionRetention = "1h30m" },
-		"an IPv6 registry":        func(c *Cluster) { c.Images.Registry = "[fd00::5]:5000/pgforge" },
+		"an IPv6 registry":        func(c *Cluster) { c.Images.Registry = "[fd00::5]:5000/pgfort" },
 	} {
 		if s := said(edit); s != "" {
 			t.Errorf("%s: %s", what, s)

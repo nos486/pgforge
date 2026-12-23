@@ -338,7 +338,7 @@ func (x *inPlaceJob) check(ctx context.Context) error {
 	if x.run.Leader == "" {
 		return x.fail("restore-point", "", errors.New("there is no running primary, so the newest changes can not be saved to the backup repository. Start the cluster first, or request the restore again with \"go on without a way back\""), "nothing was changed")
 	}
-	rp := "pgforge_before_pitr_" + time.Now().UTC().Format("20060102_150405")
+	rp := "pgfort_before_pitr_" + time.Now().UTC().Format("20060102_150405")
 	lsn, err := x.s.makeRestorePoint(ctx, x.agents[x.run.Leader], x.pc.c.Name, rp, x.run.Actor)
 	if err == nil {
 		x.ev("restore-point", x.run.Leader, orchestrator.Started, "%s at %s: waiting until the repository has it", rp, lsn)
@@ -476,7 +476,7 @@ func (x *inPlaceJob) dcs(ctx context.Context) error {
 	if err := dcsReset(ctx, x.pc.conn, x.pc.c); err != nil {
 		return x.fail("dcs", "", err, x.stopped()+"; "+x.run.Node+" holds the restored data")
 	}
-	x.ev("dcs", "", orchestrator.OK, "removed /pgforge/%s/ (cluster state, leader and members)", x.pc.c.Scope())
+	x.ev("dcs", "", orchestrator.OK, "removed /pgfort/%s/ (cluster state, leader and members)", x.pc.c.Scope())
 	return nil
 }
 

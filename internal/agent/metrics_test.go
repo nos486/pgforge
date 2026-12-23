@@ -33,12 +33,12 @@ func TestMetrics(t *testing.T) {
 	s.WriteMetrics(&sb, root, time.Now())
 	out := sb.String()
 	for _, want := range []string{
-		`pgforge_agent_info{version="1.2.3"} 1`,
-		`pgforge_backup_last_run_ok{kind="full",repo="1"} 1`,
-		`pgforge_backup_last_run_ok{kind="diff",repo="1"} 0`,
-		`pgforge_backup_last_success_timestamp_seconds{kind="full",repo="1"}`,
-		`pgforge_cert_expiry_timestamp_seconds{path="/app/exporters/config/certs/exporter.crt"}`,
-		"pgforge_backup_running 0",
+		`pgfort_agent_info{version="1.2.3"} 1`,
+		`pgfort_backup_last_run_ok{kind="full",repo="1"} 1`,
+		`pgfort_backup_last_run_ok{kind="diff",repo="1"} 0`,
+		`pgfort_backup_last_success_timestamp_seconds{kind="full",repo="1"}`,
+		`pgfort_cert_expiry_timestamp_seconds{path="/app/exporters/config/certs/exporter.crt"}`,
+		"pgfort_backup_running 0",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %s in\n%s", want, out)
@@ -56,7 +56,7 @@ func TestMetrics(t *testing.T) {
 	b.loaded, b.state = false, BackupState{}
 	sb.Reset()
 	s.WriteMetrics(&sb, root, time.Now())
-	for _, want := range []string{`pgforge_backup_last_run_ok{kind="full",repo="1"} 0`, `pgforge_backup_last_success_timestamp_seconds{kind="full",repo="1"} 1`} {
+	for _, want := range []string{`pgfort_backup_last_run_ok{kind="full",repo="1"} 0`, `pgfort_backup_last_success_timestamp_seconds{kind="full",repo="1"} 1`} {
 		if !strings.Contains(sb.String(), want) {
 			t.Errorf("after a failed run: missing %s in\n%s", want, sb.String())
 		}

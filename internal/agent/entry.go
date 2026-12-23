@@ -20,12 +20,12 @@ func entryRoleSQL(op ObjectOp) (db, sql string, err error) {
 	if op.Password == "" {
 		return "postgres", "DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = " + lit + ") THEN\n" +
 			"ALTER ROLE " + name + " NOLOGIN PASSWORD NULL;\n" +
-			"REVOKE ALL ON FUNCTION pgforge.user_lookup(text) FROM " + name + ";\n" +
-			"REVOKE ALL ON SCHEMA pgforge FROM " + name + ";\nEND IF; END $$;", nil
+			"REVOKE ALL ON FUNCTION pgfort.user_lookup(text) FROM " + name + ";\n" +
+			"REVOKE ALL ON SCHEMA pgfort FROM " + name + ";\nEND IF; END $$;", nil
 	}
 	return "postgres", "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = " + lit + ") THEN CREATE ROLE " + name + "; END IF; END $$;\n" +
 		"ALTER ROLE " + name + " LOGIN CONNECTION LIMIT 10 PASSWORD " + quoteLiteral(op.Password) + ";\n" +
 		"GRANT CONNECT ON DATABASE postgres TO " + name + ";\n" +
-		"GRANT USAGE ON SCHEMA pgforge TO " + name + ";\n" +
-		"GRANT EXECUTE ON FUNCTION pgforge.user_lookup(text) TO " + name + ";", nil
+		"GRANT USAGE ON SCHEMA pgfort TO " + name + ";\n" +
+		"GRANT EXECUTE ON FUNCTION pgfort.user_lookup(text) TO " + name + ";", nil
 }

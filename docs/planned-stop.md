@@ -4,9 +4,9 @@ For a repair, an announced power cut or work on the network. In the panel: **Ove
 off for a while**.
 
 1. Choose the server (or several, for a whole room) and the hours, and press **Check**. Nothing changes yet.
-2. Read what PGForge found and press **Prepare the server**.
-3. When the panel says that you can turn it off, do so. PGForge turns no machine off or on.
-4. Turn it on again when the work is done. PGForge sees that, waits until it has caught up and says so.
+2. Read what PgFort found and press **Prepare the server**.
+3. When the panel says that you can turn it off, do so. PgFort turns no machine off or on.
+4. Turn it on again when the work is done. PgFort sees that, waits until it has caught up and says so.
 
 ## What is checked
 
@@ -23,7 +23,7 @@ off for a while**.
 With a backup repository, a limit that is too small is only a note: the server reads the rest from
 there. The [WAL limit](weak-network.md#choosing-the-limit) is under Server settings.
 
-A whole DR site can be off too: open the DR cluster and choose its servers. PGForge then looks at the
+A whole DR site can be off too: open the DR cluster and choose its servers. PgFort then looks at the
 WAL limit of the primary site. To turn the **primary** site off, switch to the DR site first
 ([DR](dr-site.md)).
 
@@ -46,6 +46,6 @@ WAL limit of the primary site. To turn the **primary** site off, switch to the D
 - **End now** sends the alerts again at once and stops the watch.
 
 If the controller itself is among the servers, the databases go on without it. Two database servers
-report the lost controller; PGForge cannot keep that message quiet.
+report the lost controller; PgFort cannot keep that message quiet.
 
-Command line: `pgforge planned-stop check | start | show | end`.
+Command line: `pgfort planned-stop check | start | show | end`.

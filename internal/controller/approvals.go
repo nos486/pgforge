@@ -42,7 +42,7 @@ var fourEyesRules = map[string]fourEyesRule{
 	"POST /api/v1/clusters/{name}/remove": func(_ *Server, r *http.Request, body []byte) (bool, string) {
 		var b removeBody
 		_ = json.Unmarshal(body, &b)
-		what := "remove from PGForge (servers and backups stay) the cluster " + r.PathValue("name")
+		what := "remove from PgFort (servers and backups stay) the cluster " + r.PathValue("name")
 		if b.AcceptRunning {
 			what += ", also if it runs"
 		}
@@ -270,7 +270,7 @@ func (s *Server) fourEyesActive(ctx context.Context, clusters ...string) bool {
 }
 
 // keptHeaders are replayed with an approved request.
-var keptHeaders = []string{"Content-Type", "If-Match", "X-PGForge-Reason"}
+var keptHeaders = []string{"Content-Type", "If-Match", "X-PgFort-Reason"}
 
 // holdForApproval stores a request that needs a second person and answers
 // 202. It returns false when the request may run now.
@@ -304,9 +304,9 @@ func (s *Server) holdForApproval(w http.ResponseWriter, r *http.Request, p *Prin
 			"four-eyes inactive (fewer than two approvers): "+summary)
 		return false
 	}
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	if reason == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		writeErr(w, http.StatusBadRequest, errors.New("X-PgFort-Reason is required"))
 		return true
 	}
 	h := map[string]string{}
@@ -438,10 +438,10 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request) {
 			req.Header.Set(k, v)
 		}
 	}
-	req.Header.Set("X-PGForge-Approved-By", actor(r))
+	req.Header.Set("X-PgFort-Approved-By", actor(r))
 	requester, err := s.principalFor(ctx, a.Requester, a.Headers[kindKey])
 	if requester != nil && requester.Kind == "bootstrap" {
-		req.Header.Set("X-PGForge-Actor", a.Requester)
+		req.Header.Set("X-PgFort-Actor", a.Requester)
 	}
 	if err != nil {
 		writeErr(w, http.StatusConflict, fmt.Errorf("the requester %s can no longer run this: %w", a.Requester, err))

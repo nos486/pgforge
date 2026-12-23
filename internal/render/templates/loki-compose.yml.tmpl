@@ -1,4 +1,4 @@
-# Rendered by PGForge (plan §4.2, §11.10): optional Loki on the controller
+# Rendered by PgFort (plan §4.2, §11.10): optional Loki on the controller
 # (monitoring.loki.enabled). Data stays in the loki-data volume under the
 # Docker data root.
 name: loki
@@ -12,7 +12,7 @@ services:
     command: ["-config.file=/etc/loki/loki.yml"]
     labels:
       # Changes when loki.yml changes, so Apply recreates the container.
-      io.pgforge.config-sha256: "{{ .ConfigSHA }}"
+      io.pgfort.config-sha256: "{{ .ConfigSHA }}"
     read_only: true
     volumes:
       - ./config:/etc/loki:ro

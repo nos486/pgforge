@@ -150,7 +150,7 @@ function tunSet(row, scope, value) {
 }
 
 function tunFinal(row, scope) {
-  // Without a value PGForge derives one, which the edits may change too.
+  // Without a value PgFort derives one, which the edits may change too.
   const auto = row.kind === "parameter" && tunParams[scope] && tunParams[scope][row.name];
   return tunValue(row, scope) || tunValue(row, TUN_CLUSTER) || auto || row.default;
 }

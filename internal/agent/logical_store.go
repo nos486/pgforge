@@ -32,7 +32,7 @@ import (
 //
 // Pieces are shared: a chunk that did not change since the last backup gives
 // the same hash and takes no more disk.
-const logicalDir = "/app/pgforge-backups"
+const logicalDir = "/app/pgfort-backups"
 
 const damagedSuffix = ".damaged"
 
@@ -59,7 +59,7 @@ const (
 )
 
 func sealAEAD(pass string, salt []byte) (cipher.AEAD, error) {
-	key, err := hkdf.Key(sha256.New, []byte(pass), salt, "pgforge logical backup v1", 32)
+	key, err := hkdf.Key(sha256.New, []byte(pass), salt, "pgfort logical backup v1", 32)
 	if err != nil {
 		return nil, err
 	}

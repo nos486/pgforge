@@ -66,7 +66,7 @@ func TestWriteLoadAPI(t *testing.T) {
 	defer vm.Close()
 	ts := monitoringServer(t, MonitoringURLs{Metrics: vm.URL})
 	b, _ := os.ReadFile("../../examples/standard.yaml")
-	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/second", []byte(ownServers(string(b), "second", 1)), map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"}); resp.StatusCode != 200 {
+	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/second", []byte(ownServers(string(b), "second", 1)), map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"}); resp.StatusCode != 200 {
 		t.Fatal(out)
 	}
 	if resp, _ := req(t, "GET", ts.URL+"/api/v1/write-load?range=5y", nil, nil); resp.StatusCode != 400 {

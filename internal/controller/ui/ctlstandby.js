@@ -11,7 +11,7 @@ async function loadHA() {
     const r = h.role;
     let text = "This controller: " + r.role + ", epoch " + r.epoch;
     if (r.promoted_at) text += ", promoted " + stamp(r.promoted_at) + " (was the standby of " + r.promoted_from + ")";
-    if (r.role === "fenced") text += ", fenced " + stamp(r.fenced_at) + " by epoch " + r.fenced_by_epoch + ": read-only. If no other controller runs any more, `pgforge controller activate` on this server makes it active again";
+    if (r.role === "fenced") text += ", fenced " + stamp(r.fenced_at) + " by epoch " + r.fenced_by_epoch + ": read-only. If no other controller runs any more, `pgfort controller activate` on this server makes it active again";
     msg("haRole", text, r.role === "fenced" ? "err" : "");
     $("haStandbys").querySelector("tbody").replaceChildren(...h.standbys.map((s) => {
       const tr = el("tr");
@@ -37,7 +37,7 @@ async function loadHA() {
       td.appendChild(actionButton("Remove", async () => {
         if (!window.confirm("Remove standby " + s.name + "? Its token stops working at once.")) return;
         try {
-          await api("DELETE", "/api/v1/controller/standbys/" + encodeURIComponent(s.name), undefined, { "X-PGForge-Reason": reason() });
+          await api("DELETE", "/api/v1/controller/standbys/" + encodeURIComponent(s.name), undefined, { "X-PgFort-Reason": reason() });
           loadHA();
         } catch (e) { msg("haMsg", e.message, "err"); }
       }));
@@ -58,7 +58,7 @@ $("haAdd").addEventListener("click", async () => {
   let reg;
   try { reg = JSON.parse($("haReg").value); } catch (e) { msg("haMsg", "Paste the JSON of standby-registration.json.", "err"); return; }
   try {
-    const r = await api("POST", "/api/v1/controller/standbys", reg, { "X-PGForge-Reason": reason() });
+    const r = await api("POST", "/api/v1/controller/standbys", reg, { "X-PgFort-Reason": reason() });
     if (r && r.name) msg("haMsg", "Standby " + r.name + " registered (key " + r.fingerprint + "). Start it; it pulls within 5 minutes.");
     $("haReg").value = "";
     loadHA();

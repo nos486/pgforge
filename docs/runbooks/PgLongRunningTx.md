@@ -2,7 +2,7 @@
 
 > A transaction has been open for a long time.
 
-**Severity:** warning · **Fires when:** a client transaction has been active for over 15 minutes; PGForge's own table backups, migrations and conversions count only after a day · **Plan:** §11.21
+**Severity:** warning · **Fires when:** a client transaction has been active for over 15 minutes; PgFort's own table backups, migrations and conversions count only after a day · **Plan:** §11.21
 
 ## What it means
 

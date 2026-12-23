@@ -17,9 +17,9 @@ import (
 )
 
 func TestRealFirewall(t *testing.T) {
-	rules := os.Getenv("PGFORGE_NFT_RULES")
+	rules := os.Getenv("PGFORT_NFT_RULES")
 	if rules == "" {
-		t.Skip("PGFORGE_NFT_RULES not set")
+		t.Skip("PGFORT_NFT_RULES not set")
 	}
 	ctx := context.Background()
 	x := OSExec{}
@@ -28,7 +28,7 @@ func TestRealFirewall(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	o := &Ops{X: x, NftTable: "pgforge", RulesPath: rules, BackupPath: filepath.Join(dir, "prev")}
+	o := &Ops{X: x, NftTable: "pgfort", RulesPath: rules, BackupPath: filepath.Join(dir, "prev")}
 
 	list := func() string {
 		out, err := x.Exec(ctx, "nft", "list", "ruleset")
@@ -42,11 +42,11 @@ func TestRealFirewall(t *testing.T) {
 	if err := o.ApplyFirewall(ctx, FirewallRequest{ConfirmSeconds: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(list(), "table inet pgforge") {
+	if !strings.Contains(list(), "table inet pgfort") {
 		t.Fatal("table not loaded")
 	}
 	time.Sleep(1500 * time.Millisecond)
-	if rs := list(); strings.Contains(rs, "table inet pgforge") || !strings.Contains(rs, "docker_like") {
+	if rs := list(); strings.Contains(rs, "table inet pgfort") || !strings.Contains(rs, "docker_like") {
 		t.Fatalf("after rollback:\n%s", rs)
 	}
 

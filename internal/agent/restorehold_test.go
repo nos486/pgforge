@@ -53,16 +53,16 @@ func TestHoldRoom(t *testing.T) {
 
 func TestWaitPromotedContainerGone(t *testing.T) {
 	never := func(string) (string, error) { return "", errors.New("no such container") }
-	x := &fakeExec{fail: map[string]error{"docker inspect": errors.New("exit status 1: Error: No such object: pgforge-recover")}}
+	x := &fakeExec{fail: map[string]error{"docker inspect": errors.New("exit status 1: Error: No such object: pgfort-recover")}}
 	begin := time.Now()
-	if err := waitPromoted(context.Background(), x, "pgforge-recover", never, time.Hour); err == nil || time.Since(begin) > 3*time.Second {
+	if err := waitPromoted(context.Background(), x, "pgfort-recover", never, time.Hour); err == nil || time.Since(begin) > 3*time.Second {
 		t.Fatalf("%v after %s", err, time.Since(begin))
 	}
 	// Docker that does not answer says nothing about the container.
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	x.fail = map[string]error{"docker inspect": errors.New("Cannot connect to the Docker daemon")}
-	if err := waitPromoted(ctx, x, "pgforge-recover", never, time.Hour); !errors.Is(err, context.DeadlineExceeded) {
+	if err := waitPromoted(ctx, x, "pgfort-recover", never, time.Hour); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
 	}
 }

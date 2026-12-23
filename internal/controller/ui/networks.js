@@ -44,7 +44,7 @@ async function saveNetworks() {
   let why;
   try { why = reason(); } catch (e) { netShow([[e.message, "err"]]); return; }
   try {
-    await api("PUT", base(""), netDraft(), { "If-Match": String(cluster.version), "X-PGForge-Reason": why });
+    await api("PUT", base(""), netDraft(), { "If-Match": String(cluster.version), "X-PgFort-Reason": why });
   } catch (e) {
     const items = netFindingsOf(e.data).filter((x) => x[1] === "err");
     netShow(items.length ? items : [[e.status === 409 ? "Someone stored a newer version; reload the page and enter the change again." : e.message, "err"]]);

@@ -6,7 +6,7 @@ under [runbooks](runbooks/README.md).
 | Failure | Noticed by | Alert |
 |---|---|---|
 | The primary is gone and nobody took over | Patroni metrics | PatroniNoLeader, ClusterWriteFailed |
-| Two servers accept writes | `pgforge_pg_in_recovery` | PatroniTwoPrimaries |
+| Two servers accept writes | `pgfort_pg_in_recovery` | PatroniTwoPrimaries |
 | Clients cannot reach the database although it runs | a test write through the virtual IP, from the controller | ClusterWriteFailed, ClusterReadFailed |
 | No replica could take over | lag per replica, without the weak ones | PatroniNoFailoverCandidate, PgSyncDegraded |
 | etcd lost its majority | etcd metrics | EtcdNoQuorum, PatroniDcsUnreachable |
@@ -32,7 +32,7 @@ messenger bot. Until then the first page of the panel lists the cluster with "al
 anybody", and **Production readiness** fails "Alerts reach a person". Choose a receiver under
 **Monitoring → Alert settings** and press **Send a test alert**.
 
-With a receiver, critical alerts repeat every hour and the others every four hours. While PGForge
+With a receiver, critical alerts repeat every hour and the others every four hours. While PgFort
 itself changes a cluster, only critical alerts are sent.
 
 The two servers that report a lost controller use the same receivers and logins. They need their
@@ -44,7 +44,7 @@ also the controller has nobody to watch it; the alert settings say so.
 
 - A server in a [planned stop](planned-stop.md), until its planned end.
 - A server marked `weak_network`: see [Replicas on a weak network](weak-network.md).
-- PGForge's own table backups, migrations and table conversions do not count as long transactions
+- PgFort's own table backups, migrations and table conversions do not count as long transactions
   for the first day.
 - The age limits of backups follow the schedules, and are longer while a backup runs.
 

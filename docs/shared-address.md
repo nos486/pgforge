@@ -16,7 +16,7 @@ address in your applications.
 - A route sends a database to the VIP of another cluster. Databases without a route go to the home
   cluster. A failover inside a cluster needs no change here.
 - No application password is stored. The pooler asks the cluster of the database for the password
-  verifier, with a role of its own per cluster (`pgforge_entry_<cluster>`). The same user name can
+  verifier, with a role of its own per cluster (`pgfort_entry_<cluster>`). The same user name can
   have different passwords on two clusters.
 - The connections between the pooler and the clusters are encrypted, with the internal CA.
 
@@ -28,7 +28,7 @@ address in your applications.
    firewall), then the home cluster (it starts the poolers and creates the roles).
 3. Point one application at the shared address and check it, then the others.
 
-`GET` and `PUT /api/v1/clusters/{name}/entry` do the same, and `pgforge shared-address`.
+`GET` and `PUT /api/v1/clusters/{name}/entry` do the same, and `pgfort shared-address`.
 
 ## Move a database to another cluster
 
@@ -38,7 +38,7 @@ must use the shared address before the switch.
 1. **Check** changes nothing. It compares versions, extensions, disk space and users, and says what
    makes the pause long. Blockers must be solved first.
 2. **Start copy** applies both clusters: the old one lets the database servers of the new one read
-   (`network.move_readers`, role `pgforge_move`), the new one lets the shared address in. It creates
+   (`network.move_readers`, role `pgfort_move`), the new one lets the shared address in. It creates
    the database's users with the same passwords, and starts the copy, which works like a
    [migration](migration.md). The application works on the old cluster as before. With
    `wal_level = logical` on the old cluster, plain tables from 64 MB that change and have a primary
@@ -75,7 +75,7 @@ What to know:
   new one.
 - PostgreSQL major upgrades refuse a cluster that has a locked old copy. Drop it first.
 
-`GET` and `POST /api/v1/clusters/{name}/moves` do the same, and `pgforge move`.
+`GET` and `POST /api/v1/clusters/{name}/moves` do the same, and `pgfort move`.
 
 ## With a DR site
 
@@ -100,7 +100,7 @@ What to know:
 - A load balancer that does not answer during the role change gets the new addresses when it is back.
 - During a move, use the address of the primary site: only that one makes the queries wait.
 - A promotion is never refused because of a move. When a move lost one of its clusters, **Abandon the
-  move** undoes what PGForge can reach, opens the old database again if the switch had closed it, and
+  move** undoes what PgFort can reach, opens the old database again if the switch had closed it, and
   lists the rest in the job. No database is dropped.
 
 ## Limits

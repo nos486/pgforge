@@ -11,10 +11,10 @@ import (
 
 // TestObjectsLive runs against a local container named "postgres" (any
 // PostgreSQL 16+ image; the TimescaleDB image is used locally). It is
-// skipped unless PGFORGE_IT_DOCKER=1, so CI stays light.
+// skipped unless PGFORT_IT_DOCKER=1, so CI stays light.
 func TestObjectsLive(t *testing.T) {
-	if os.Getenv("PGFORGE_IT_DOCKER") != "1" {
-		t.Skip("set PGFORGE_IT_DOCKER=1 with a container named postgres")
+	if os.Getenv("PGFORT_IT_DOCKER") != "1" {
+		t.Skip("set PGFORT_IT_DOCKER=1 with a container named postgres")
 	}
 	ctx := context.Background()
 	o := &Ops{X: OSExec{}}
@@ -97,8 +97,8 @@ func TestObjectsLive(t *testing.T) {
 // TestTimescaleLive needs a database "ts" with the timescaledb extension, a
 // hypertable and a policy in the container (see the local test notes).
 func TestTimescaleLive(t *testing.T) {
-	if os.Getenv("PGFORGE_IT_DOCKER") != "1" {
-		t.Skip("set PGFORGE_IT_DOCKER=1 with a container named postgres")
+	if os.Getenv("PGFORT_IT_DOCKER") != "1" {
+		t.Skip("set PGFORT_IT_DOCKER=1 with a container named postgres")
 	}
 	ctx := context.Background()
 	o := &Ops{X: OSExec{}}
@@ -144,8 +144,8 @@ func TestTimescaleLive(t *testing.T) {
 }
 
 func TestTimescaleWizardLive(t *testing.T) {
-	if os.Getenv("PGFORGE_IT_DOCKER") != "1" {
-		t.Skip("set PGFORGE_IT_DOCKER=1 with a container named postgres")
+	if os.Getenv("PGFORT_IT_DOCKER") != "1" {
+		t.Skip("set PGFORT_IT_DOCKER=1 with a container named postgres")
 	}
 	ctx := context.Background()
 	o := &Ops{X: OSExec{}}
@@ -196,8 +196,8 @@ func TestTimescaleWizardLive(t *testing.T) {
 }
 
 func TestStatsLive(t *testing.T) {
-	if os.Getenv("PGFORGE_IT_DOCKER") != "1" {
-		t.Skip("set PGFORGE_IT_DOCKER=1 with a container named postgres")
+	if os.Getenv("PGFORT_IT_DOCKER") != "1" {
+		t.Skip("set PGFORT_IT_DOCKER=1 with a container named postgres")
 	}
 	ctx := context.Background()
 	o := &Ops{X: OSExec{}}

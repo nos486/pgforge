@@ -71,7 +71,7 @@ func (r *S3Repo) object(ctx context.Context, c *http.Client, method, key string,
 }
 
 func (r *S3Repo) writerKey(stanza string) string {
-	return strings.TrimPrefix(strings.TrimSuffix(r.Path, "/")+"/pgforge-writer/"+stanza+".json", "/")
+	return strings.TrimPrefix(strings.TrimSuffix(r.Path, "/")+"/pgfort-writer/"+stanza+".json", "/")
 }
 
 // readWriter returns nil when nobody ever wrote one.

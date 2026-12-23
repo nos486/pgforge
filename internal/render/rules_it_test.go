@@ -56,7 +56,7 @@ func healthySeries() series {
 		}
 		s[name+`{cluster="main"`+labels+`}`] = f
 	}
-	add("pgforge_convert_running", `node="pg-node1",datname="app",table="public.t"`, func(_, m float64) float64 { return b2f(int(-m)%3 == 0) }) // steps with pauses
+	add("pgfort_convert_running", `node="pg-node1",datname="app",table="public.t"`, func(_, m float64) float64 { return b2f(int(-m)%3 == 0) }) // steps with pauses
 	for _, n := range []string{"pg-node1", "pg-node2", "pg-node3", "lb-a", "lb-b", "controller", "repo"} {
 		l := `node="` + n + `"`
 		add("up", l+`,job="node"`, flat(1))
@@ -83,14 +83,14 @@ func healthySeries() series {
 		add("node_disk_writes_completed_total", l+`,device="sda"`, perMin(3000))
 		add("node_network_receive_errs_total", l+`,device="eth0"`, flat(5))
 		add("node_network_transmit_errs_total", l+`,device="eth0"`, flat(0))
-		add("pgforge_cert_expiry_timestamp_seconds", l+`,path="/app/x.crt"`, ago(-300*86400))
-		add("pgforge_docker_up", l, flat(1))
-		add("pgforge_container_running", l+`,container="exporters",project="exporters"`, flat(1))
-		add("pgforge_container_restarts_total", l+`,container="exporters",project="exporters"`, flat(7))
-		add("pgforge_container_healthy", l+`,container="exporters",project="exporters"`, flat(1))
-		add("pgforge_firewall_loaded", l+`,backend="nftables"`, flat(1))
-		add("pgforge_log_dir_bytes", l+`,service="postgres"`, flat(gb))
-		add("pgforge_monitor_collected_timestamp_seconds", l+`,part="fast"`, ago(10))
+		add("pgfort_cert_expiry_timestamp_seconds", l+`,path="/app/x.crt"`, ago(-300*86400))
+		add("pgfort_docker_up", l, flat(1))
+		add("pgfort_container_running", l+`,container="exporters",project="exporters"`, flat(1))
+		add("pgfort_container_restarts_total", l+`,container="exporters",project="exporters"`, flat(7))
+		add("pgfort_container_healthy", l+`,container="exporters",project="exporters"`, flat(1))
+		add("pgfort_firewall_loaded", l+`,backend="nftables"`, flat(1))
+		add("pgfort_log_dir_bytes", l+`,service="postgres"`, flat(gb))
+		add("pgfort_monitor_collected_timestamp_seconds", l+`,part="fast"`, ago(10))
 	}
 	for i, n := range []string{"pg-node1", "pg-node2", "pg-node3"} {
 		l := `node="` + n + `"`
@@ -121,7 +121,7 @@ func healthySeries() series {
 		add("pgbouncer_config_max_client_connections", l, flat(float64(1000*(i+1)))) // differs per server
 		add("pgbouncer_pools_client_maxwait_seconds", l+`,database="app"`, flat(0))
 		add("pgbouncer_pools_client_waiting_connections", l+`,database="app"`, flat(0))
-		pg := func(name string, v float64) { add("pgforge_pg_"+name, l, flat(v)) }
+		pg := func(name string, v float64) { add("pgfort_pg_"+name, l, flat(v)) }
 		pg("in_recovery", 1-primary)
 		pg("start_time_seconds", 1.7e9)
 		pg("longest_transaction_seconds", 3)
@@ -136,41 +136,41 @@ func healthySeries() series {
 		pg("archive_oldest_ready_seconds", 0)
 		pg("checksum_failures_total", 0)
 		pg("config_file_errors", 0)
-		add("pgforge_pg_wal_position_bytes", l, perMin(60<<20))
-		add("pgforge_pg_table_dead_rows", l+`,datname="app",table="public.t"`, flat(5e4))
-		add("pgforge_pg_table_live_rows", l+`,datname="app",table="public.t"`, flat(1e6))
+		add("pgfort_pg_wal_position_bytes", l, perMin(60<<20))
+		add("pgfort_pg_table_dead_rows", l+`,datname="app",table="public.t"`, flat(5e4))
+		add("pgfort_pg_table_live_rows", l+`,datname="app",table="public.t"`, flat(1e6))
 		add("etcd_server_has_leader", l, flat(1))
 		add("etcd_mvcc_db_total_size_in_bytes", l, flat(1e7))
 		add("etcd_server_quota_backend_bytes", l, flat(2e9))
 		add("etcd_server_leader_changes_seen_total", l, flat(9))
-		add("pgforge_etcd_alarm", l+`,alarm="NOSPACE"`, flat(0))
+		add("pgfort_etcd_alarm", l+`,alarm="NOSPACE"`, flat(0))
 		for le, v := range map[string]float64{"0.004": 100, "0.032": 100, "0.256": 100, "+Inf": 100} {
 			add("etcd_disk_wal_fsync_duration_seconds_bucket", l+`,le="`+le+`"`, perMin(v))
 		}
-		add("pgforge_diskguard_engaged", l, flat(0))
-		add("pgforge_diskguard_check_errors", l, flat(0))
-		add("pgforge_diskguard_checked_timestamp_seconds", l, ago(30))
+		add("pgfort_diskguard_engaged", l, flat(0))
+		add("pgfort_diskguard_check_errors", l, flat(0))
+		add("pgfort_diskguard_checked_timestamp_seconds", l, ago(30))
 		if i > 0 {
-			add("pgforge_pg_replica_lag_bytes", `node="pg-node1",replica="`+n+`"`, flat(1000))
+			add("pgfort_pg_replica_lag_bytes", `node="pg-node1",replica="`+n+`"`, flat(1000))
 			// Replicas keep a copy of the slots; nobody uses it.
-			add("pgforge_pg_replication_slot_active", l+`,slot="pg_node1"`, flat(0))
-			add("pgforge_pg_replication_slot_active", `node="pg-node1",slot="`+strings.ReplaceAll(n, "-", "_")+`"`, flat(1))
-			add("pgforge_pg_replication_slot_lost", `node="pg-node1",slot="`+strings.ReplaceAll(n, "-", "_")+`"`, flat(0))
-			add("pgforge_pg_replication_slot_retained_bytes", `node="pg-node1",slot="`+strings.ReplaceAll(n, "-", "_")+`"`, flat(1000))
-			add("pgforge_replica_streamable", `node="pg-node1",slot="`+strings.ReplaceAll(n, "-", "_")+`"`, flat(1))
-			add("pgforge_replica_wal_left_bytes", `node="pg-node1",slot="`+strings.ReplaceAll(n, "-", "_")+`"`, flat(49*gb))
+			add("pgfort_pg_replication_slot_active", l+`,slot="pg_node1"`, flat(0))
+			add("pgfort_pg_replication_slot_active", `node="pg-node1",slot="`+strings.ReplaceAll(n, "-", "_")+`"`, flat(1))
+			add("pgfort_pg_replication_slot_lost", `node="pg-node1",slot="`+strings.ReplaceAll(n, "-", "_")+`"`, flat(0))
+			add("pgfort_pg_replication_slot_retained_bytes", `node="pg-node1",slot="`+strings.ReplaceAll(n, "-", "_")+`"`, flat(1000))
+			add("pgfort_replica_streamable", `node="pg-node1",slot="`+strings.ReplaceAll(n, "-", "_")+`"`, flat(1))
+			add("pgfort_replica_wal_left_bytes", `node="pg-node1",slot="`+strings.ReplaceAll(n, "-", "_")+`"`, flat(49*gb))
 		}
 	}
-	add("pgforge_pg_replica_lag_bytes", `node="pg-node1",replica="dr-node1"`, flat(5*gb)) // a DR site may be far behind
+	add("pgfort_pg_replica_lag_bytes", `node="pg-node1",replica="dr-node1"`, flat(5*gb)) // a DR site may be far behind
 	for _, j := range []string{"1000", "1001"} {
 		l := `node="pg-node1",datname="app",job_id="` + j + `",proc="policy_refresh_continuous_aggregate"`
-		add("pgforge_tsdb_job_failed", l, flat(0))
-		add("pgforge_tsdb_job_paused", l, flat(0))
-		add("pgforge_tsdb_job_late_seconds", l, flat(2))
-		add("pgforge_tsdb_job_interval_seconds", l, flat(3600))
-		add("pgforge_tsdb_job_since_success_seconds", l, flat(1800))
+		add("pgfort_tsdb_job_failed", l, flat(0))
+		add("pgfort_tsdb_job_paused", l, flat(0))
+		add("pgfort_tsdb_job_late_seconds", l, flat(2))
+		add("pgfort_tsdb_job_interval_seconds", l, flat(3600))
+		add("pgfort_tsdb_job_since_success_seconds", l, flat(1800))
 	}
-	add("pgforge_tsdb_uncompressed_chunks", `node="pg-node1",datname="app",hypertable="public.h"`, flat(1))
+	add("pgfort_tsdb_uncompressed_chunks", `node="pg-node1",datname="app",hypertable="public.h"`, flat(1))
 	for i, n := range []string{"lb-a", "lb-b"} {
 		l := `node="` + n + `"`
 		add("up", l+`,job="haproxy"`, flat(1))
@@ -178,47 +178,47 @@ func healthySeries() series {
 		add("haproxy_backend_active_servers", l+`,proxy="pg_ro_replicas"`, flat(2))
 		add("haproxy_frontend_current_sessions", l+`,proxy="pg_rw"`, flat(100))
 		add("haproxy_frontend_limit_sessions", l+`,proxy="pg_rw"`, flat(2000))
-		add("pgforge_vip_held", l+`,vip="10.10.0.100"`, flat(b2f(i == 0)))
+		add("pgfort_vip_held", l+`,vip="10.10.0.100"`, flat(b2f(i == 0)))
 	}
 	for _, k := range []string{"full", "diff", "incr", "restore-test"} {
-		add("pgforge_backup_last_success_timestamp_seconds", `node="repo",repo="1",kind="`+k+`"`, ago(3600))
-		add("pgforge_backup_last_run_ok", `node="repo",repo="1",kind="`+k+`"`, flat(1))
+		add("pgfort_backup_last_success_timestamp_seconds", `node="repo",repo="1",kind="`+k+`"`, ago(3600))
+		add("pgfort_backup_last_run_ok", `node="repo",repo="1",kind="`+k+`"`, flat(1))
 	}
-	add("pgforge_backup_running", `node="repo"`, flat(0))
+	add("pgfort_backup_running", `node="repo"`, flat(0))
 	add("pg_stat_archiver_archived_count", `node="pg-node1"`, func(_, m float64) float64 { return m + 10000 })
-	add("pgforge_archive_missing_segments", `node="repo",repo="1"`, flat(0))
-	add("pgforge_archive_newest_timestamp_seconds", `node="repo",repo="1"`, ago(60))
-	add("pgforge_repo_fs_avail_bytes", `node="repo",repo="1"`, flat(500*gb))
-	add("pgforge_repo_fs_size_bytes", `node="repo",repo="1"`, flat(1000*gb))
-	add("pgforge_logical_backup_last_run_ok", `node="repo",schedule="nightly"`, flat(1))
-	add("pgforge_alert_watch_receiver_ok", `node="lb-a",channel="webhook"`, flat(1))
-	add("pgforge_alert_watch_receiver_ok", `node="lb-a",channel="mail"`, flat(0)) // the other way is enough
-	add("pgforge_minio_up", `node="repo"`, flat(1))
-	add("pgforge_chaos_fault_active", `node="pg-node1"`, flat(0))
-	add("pgforge_chaos_undo_failed", `node="pg-node1"`, flat(0))
-	add("pgforge_config_drift_items", `kind="dcs"`, flat(0))
-	add("pgforge_config_drift_check_errors", "", flat(0))
-	add("pgforge_config_drift_checked_timestamp_seconds", "", ago(60))
-	add("pgforge_config_last_apply_ok", "", flat(1))
-	add("pgforge_config_left_behind_since_timestamp_seconds", "", flat(0))
+	add("pgfort_archive_missing_segments", `node="repo",repo="1"`, flat(0))
+	add("pgfort_archive_newest_timestamp_seconds", `node="repo",repo="1"`, ago(60))
+	add("pgfort_repo_fs_avail_bytes", `node="repo",repo="1"`, flat(500*gb))
+	add("pgfort_repo_fs_size_bytes", `node="repo",repo="1"`, flat(1000*gb))
+	add("pgfort_logical_backup_last_run_ok", `node="repo",schedule="nightly"`, flat(1))
+	add("pgfort_alert_watch_receiver_ok", `node="lb-a",channel="webhook"`, flat(1))
+	add("pgfort_alert_watch_receiver_ok", `node="lb-a",channel="mail"`, flat(0)) // the other way is enough
+	add("pgfort_minio_up", `node="repo"`, flat(1))
+	add("pgfort_chaos_fault_active", `node="pg-node1"`, flat(0))
+	add("pgfort_chaos_undo_failed", `node="pg-node1"`, flat(0))
+	add("pgfort_config_drift_items", `kind="dcs"`, flat(0))
+	add("pgfort_config_drift_check_errors", "", flat(0))
+	add("pgfort_config_drift_checked_timestamp_seconds", "", ago(60))
+	add("pgfort_config_last_apply_ok", "", flat(1))
+	add("pgfort_config_left_behind_since_timestamp_seconds", "", flat(0))
 	for _, k := range []string{"rw", "ro"} {
-		add("pgforge_probe_up", `service="`+k+`"`, flat(1))
-		add("pgforge_probe_duration_seconds", `service="`+k+`"`, flat(0.02))
+		add("pgfort_probe_up", `service="`+k+`"`, flat(1))
+		add("pgfort_probe_duration_seconds", `service="`+k+`"`, flat(0.02))
 	}
-	add("pgforge_job_running", "", flat(0))
+	add("pgfort_job_running", "", flat(0))
 
-	for _, j := range []string{"pgforge-controller", "victoriametrics", "vmalert", "alertmanager", "loki"} {
+	for _, j := range []string{"pgfort-controller", "victoriametrics", "vmalert", "alertmanager", "loki"} {
 		s[`up{job="`+j+`"}`] = flat(1)
 	}
-	s[`pgforge_registry_disk_used_ratio{cluster="main"}`] = flat(0.3)
-	s[`pgforge_controller_standby_last_sync_timestamp_seconds{standby="ctl2"}`] = ago(60)
-	s[`pgforge_controller_standby_registry_errors{standby="ctl2"}`] = flat(0)
-	s[`pgforge_controller_backup_timestamp_seconds{job="pgforge-controller"}`] = ago(3600)
-	s[`pgforge_controller_backup_ok{job="pgforge-controller"}`] = flat(1)
-	s[`pgforge_controller_role{role="active"}`] = flat(1)
+	s[`pgfort_registry_disk_used_ratio{cluster="main"}`] = flat(0.3)
+	s[`pgfort_controller_standby_last_sync_timestamp_seconds{standby="ctl2"}`] = ago(60)
+	s[`pgfort_controller_standby_registry_errors{standby="ctl2"}`] = flat(0)
+	s[`pgfort_controller_backup_timestamp_seconds{job="pgfort-controller"}`] = ago(3600)
+	s[`pgfort_controller_backup_ok{job="pgfort-controller"}`] = flat(1)
+	s[`pgfort_controller_role{role="active"}`] = flat(1)
 	s[`alertmanager_notifications_failed_total{integration="webhook",job="alertmanager"}`] = flat(4)
 	s[`vmalert_alerting_rules_errors_total{job="vmalert",alertname="x"}`] = flat(4)
-	s[`pgforge_audit_export_failures{sink="syslog"}`] = flat(0)
+	s[`pgfort_audit_export_failures{sink="syslog"}`] = flat(0)
 	return s
 }
 
@@ -231,12 +231,12 @@ func b2f(b bool) float64 {
 
 // TestRulesIT evaluates every alert rule on a real VictoriaMetrics: none may
 // match on a healthy cluster, and each must match on its own problem.
-// Opt-in: PGFORGE_IT_DOCKER=1 (needs Docker).
+// Opt-in: PGFORT_IT_DOCKER=1 (needs Docker).
 func TestRulesIT(t *testing.T) {
-	if os.Getenv("PGFORGE_IT_DOCKER") != "1" {
-		t.Skip("set PGFORGE_IT_DOCKER=1 to run against Docker")
+	if os.Getenv("PGFORT_IT_DOCKER") != "1" {
+		t.Skip("set PGFORT_IT_DOCKER=1 to run against Docker")
 	}
-	image := os.Getenv("PGFORGE_IT_VM_IMAGE")
+	image := os.Getenv("PGFORT_IT_VM_IMAGE")
 	if image == "" {
 		image = "victoriametrics/victoria-metrics:v1.159.0"
 	}
@@ -262,11 +262,11 @@ func TestRulesIT(t *testing.T) {
 		}
 		return name + `{cluster="main",node="` + node + `"` + more + `}`
 	}
-	p := func(name string) string { return n("pgforge_pg_"+name, "pg-node1", "") }
+	p := func(name string) string { return n("pgfort_pg_"+name, "pg-node1", "") }
 	ts := `datname="app",job_id="1000",proc="policy_refresh_continuous_aggregate"`
 	fs := `fstype="xfs",mountpoint="/app"`
 	ct := `container="exporters",project="exporters"`
-	replica := func(r string) string { return n("pgforge_pg_replica_lag_bytes", "pg-node1", `replica="`+r+`"`) }
+	replica := func(r string) string { return n("pgfort_pg_replica_lag_bytes", "pg-node1", `replica="`+r+`"`) }
 	fsync := func(fast, mid, slow float64) series {
 		s := series{}
 		for le, v := range map[string]float64{"0.004": fast, "0.032": mid, "0.256": slow, "+Inf": 100} {
@@ -281,7 +281,7 @@ func TestRulesIT(t *testing.T) {
 
 	cases := map[string]series{
 		"PatroniNoLeader":            set(flat(0), n("patroni_primary", "pg-node1", "")),
-		"PatroniTwoPrimaries":        set(flat(0), n("pgforge_pg_in_recovery", "pg-node2", "")),
+		"PatroniTwoPrimaries":        set(flat(0), n("pgfort_pg_in_recovery", "pg-node2", "")),
 		"PatroniMemberDown":          set(flat(0), n("up", "pg-node2", `job="patroni"`)),
 		"PatroniMembersDown":         set(flat(0), n("up", "pg-node2", `job="patroni"`), n("patroni_postgres_running", "pg-node3", "")),
 		"PatroniDcsUnreachable":      set(ago(60), n("patroni_dcs_last_seen", "pg-node1", "")),
@@ -297,13 +297,13 @@ func TestRulesIT(t *testing.T) {
 		"PgReplicationLagSeconds":         set(flat(60), n("pg_replication_lag_seconds", "pg-node2", "")),
 		"PgReplicationLagSecondsCritical": set(flat(600), n("pg_replication_lag_seconds", "pg-node2", "")),
 		"PgArchiveFailing":                set(perMin(1), n("pg_stat_archiver_failed_count", "pg-node1", "")),
-		"PgSlotRetainedBytes":             set(flat(60*gb), n("pgforge_pg_replication_slot_retained_bytes", "pg-node1", `slot="dr_site"`)),
-		"ReplicaWalLow":                   set(flat(15*gb), n("pgforge_replica_wal_left_bytes", "pg-node1", `slot="pg_node2"`)),
-		"ReplicaWalLowCritical":           set(flat(1200), n("pgforge_replica_wal_left_seconds", "pg-node1", `slot="pg_node2"`)),
-		"WalArchiveGap":                   set(flat(3), n("pgforge_archive_missing_segments", "repo", `repo="1"`)),
-		"WalArchiveStalled":               set(ago(2*3600), n("pgforge_archive_newest_timestamp_seconds", "repo", `repo="1"`)),
-		"LogicalBackupFailed":             set(flat(0), n("pgforge_logical_backup_last_run_ok", "repo", `schedule="nightly"`)),
-		"ReplicaWalMissing":               set(flat(0), n("pgforge_replica_streamable", "pg-node1", `slot="pg_node2"`)),
+		"PgSlotRetainedBytes":             set(flat(60*gb), n("pgfort_pg_replication_slot_retained_bytes", "pg-node1", `slot="dr_site"`)),
+		"ReplicaWalLow":                   set(flat(15*gb), n("pgfort_replica_wal_left_bytes", "pg-node1", `slot="pg_node2"`)),
+		"ReplicaWalLowCritical":           set(flat(1200), n("pgfort_replica_wal_left_seconds", "pg-node1", `slot="pg_node2"`)),
+		"WalArchiveGap":                   set(flat(3), n("pgfort_archive_missing_segments", "repo", `repo="1"`)),
+		"WalArchiveStalled":               set(ago(2*3600), n("pgfort_archive_newest_timestamp_seconds", "repo", `repo="1"`)),
+		"LogicalBackupFailed":             set(flat(0), n("pgfort_logical_backup_last_run_ok", "repo", `schedule="nightly"`)),
+		"ReplicaWalMissing":               set(flat(0), n("pgfort_replica_streamable", "pg-node1", `slot="pg_node2"`)),
 		"PgConnectionsUsage":              set(flat(170), n("pg_stat_activity_count", "pg-node1", `state="active"`)),
 		"PgConnectionsUsageCritical":      set(flat(195), n("pg_stat_activity_count", "pg-node1", `state="active"`)),
 		"PgXidAge":                        set(flat(1.2e9), n("pg_database_wraparound_age_datfrozenxid_seconds", "pg-node1", `datname="app"`)),
@@ -315,8 +315,8 @@ func TestRulesIT(t *testing.T) {
 		"PgReplicaCountLow":               {replica("pg-node2"): nil},
 		"PgSyncRepWaiters":                set(flat(2), p("sync_waiters")),
 		"PgRecoveryConflicts":             set(perMin(20), n("pg_stat_database_conflicts", "pg-node2", `datname="app"`)),
-		"PgSlotInactive":                  set(flat(0), n("pgforge_pg_replication_slot_active", "pg-node1", `slot="pg_node2"`)),
-		"PgSlotLost":                      set(flat(1), n("pgforge_pg_replication_slot_lost", "pg-node1", `slot="pg_node2"`)),
+		"PgSlotInactive":                  set(flat(0), n("pgfort_pg_replication_slot_active", "pg-node1", `slot="pg_node2"`)),
+		"PgSlotLost":                      set(flat(1), n("pgfort_pg_replication_slot_lost", "pg-node1", `slot="pg_node2"`)),
 		"PgArchiveLagSeconds":             set(flat(900), p("archive_oldest_ready_seconds")),
 		"PgWalDirSize":                    set(flat(75*gb), p("wal_dir_bytes")),
 		"PgWalDirSizeCritical":            set(flat(90*gb), p("wal_dir_bytes")),
@@ -334,10 +334,10 @@ func TestRulesIT(t *testing.T) {
 		"PgBlockedSessions":         set(flat(9), p("blocked_sessions")),
 		"PgDeadlocksRate":           set(perMin(2), n("pg_stat_database_deadlocks", "pg-node1", `datname="app"`)),
 		"PgOldestXminAge":           set(flat(4000), p("oldest_xmin_seconds")),
-		"PgDeadTuplesRatio":         set(flat(5e5), n("pgforge_pg_table_dead_rows", "pg-node1", `datname="app",table="public.t"`)),
+		"PgDeadTuplesRatio":         set(flat(5e5), n("pgfort_pg_table_dead_rows", "pg-node1", `datname="app",table="public.t"`)),
 		"PgTempFilesHigh":           set(perMin(60*60<<20), n("pg_stat_database_temp_bytes", "pg-node1", `datname="app"`)),
 		"ConfigFileError":           set(flat(1), p("config_file_errors")),
-		"PgLogVolumeHigh":           set(flat(12*gb), n("pgforge_log_dir_bytes", "pg-node1", `service="postgres"`)),
+		"PgLogVolumeHigh":           set(flat(12*gb), n("pgfort_log_dir_bytes", "pg-node1", `service="postgres"`)),
 		"PgbouncerClientsWaiting":   set(flat(3), n("pgbouncer_pools_client_waiting_connections", "pg-node1", `database="app"`)),
 
 		"EtcdNoLeader":          set(flat(0), n("etcd_server_has_leader", "pg-node1", "")),
@@ -347,16 +347,16 @@ func TestRulesIT(t *testing.T) {
 		"EtcdLeaderChanges":     set(growing(3), n("etcd_server_leader_changes_seen_total", "pg-node1", "")),
 		"EtcdSlowFsync":         fsync(90, 100, 100),
 		"EtcdSlowFsyncCritical": fsync(50, 90, 100),
-		"EtcdAlarmActive":       set(flat(1), n("pgforge_etcd_alarm", "pg-node1", `alarm="NOSPACE"`)),
+		"EtcdAlarmActive":       set(flat(1), n("pgfort_etcd_alarm", "pg-node1", `alarm="NOSPACE"`)),
 
 		"HaproxyBackendNoServer": set(flat(0), n("haproxy_backend_active_servers", "lb-a", `proxy="pg_rw"`)),
 		"HaproxyDown":            set(flat(0), n("up", "lb-a", `job="haproxy"`)),
 		"HaproxyAllDown":         set(flat(0), n("up", "lb-a", `job="haproxy"`), n("up", "lb-b", `job="haproxy"`)),
 		"HaproxyRoPoolDegraded":  set(flat(1), n("haproxy_backend_active_servers", "lb-a", `proxy="pg_ro_replicas"`)),
 		"HaproxySessionsHigh":    set(flat(1900), n("haproxy_frontend_current_sessions", "lb-a", `proxy="pg_rw"`)),
-		"VipMissing":             set(flat(0), n("pgforge_vip_held", "lb-a", `vip="10.10.0.100"`)),
-		"VipDuplicate":           set(flat(1), n("pgforge_vip_held", "lb-b", `vip="10.10.0.100"`)),
-		"VipTransitionsHigh":     set(flap, n("pgforge_vip_held", "lb-b", `vip="10.10.0.100"`)),
+		"VipMissing":             set(flat(0), n("pgfort_vip_held", "lb-a", `vip="10.10.0.100"`)),
+		"VipDuplicate":           set(flat(1), n("pgfort_vip_held", "lb-b", `vip="10.10.0.100"`)),
+		"VipTransitionsHigh":     set(flap, n("pgfort_vip_held", "lb-b", `vip="10.10.0.100"`)),
 
 		"NodeMemoryCritical":     set(flat(2*gb), n("node_memory_MemAvailable_bytes", "pg-node1", "")),
 		"NodeMemoryWillRunOut":   set(func(_, m float64) float64 { return 10*gb - m*gb/6 }, n("node_memory_MemAvailable_bytes", "pg-node1", "")),
@@ -367,18 +367,18 @@ func TestRulesIT(t *testing.T) {
 		"NodeDiskWillFill":       set(func(_, m float64) float64 { return 20*gb - m*gb/6 }, n("node_filesystem_avail_bytes", "repo", fs)),
 		"NodeOomKill":            set(step(3, 4), n("node_vmstat_oom_kill", "pg-node1", "")),
 		"NodeClockSkew":          set(flat(-2), n("node_timex_offset_seconds", "pg-node1", "")),
-		"CertExpiresSoon":        set(ago(-3*86400), n("pgforge_cert_expiry_timestamp_seconds", "repo", `path="/app/x.crt"`)),
-		"CertExpiresSoonWarning": set(ago(-20*86400), n("pgforge_cert_expiry_timestamp_seconds", "repo", `path="/app/x.crt"`)),
-		"ConfigDrift":            set(flat(2), `pgforge_config_drift_items{cluster="main",kind="dcs"}`),
-		"DriftCheckFailing":      set(ago(3600), `pgforge_config_drift_checked_timestamp_seconds{cluster="main"}`),
+		"CertExpiresSoon":        set(ago(-3*86400), n("pgfort_cert_expiry_timestamp_seconds", "repo", `path="/app/x.crt"`)),
+		"CertExpiresSoonWarning": set(ago(-20*86400), n("pgfort_cert_expiry_timestamp_seconds", "repo", `path="/app/x.crt"`)),
+		"ConfigDrift":            set(flat(2), `pgfort_config_drift_items{cluster="main",kind="dcs"}`),
+		"DriftCheckFailing":      set(ago(3600), `pgfort_config_drift_checked_timestamp_seconds{cluster="main"}`),
 		"AgentDown":              set(flat(0), n("up", "repo", `job="agent"`)),
-		"AgentCollectionStale":   set(ago(900), n("pgforge_monitor_collected_timestamp_seconds", "repo", `part="fast"`)),
-		"DockerDaemonDown":       set(flat(0), n("pgforge_docker_up", "repo", "")),
-		"ContainerDown":          set(flat(0), n("pgforge_container_running", "repo", ct)),
-		"ContainerRestartLoop":   set(perMin(1), n("pgforge_container_restarts_total", "repo", ct)),
-		"ContainerUnhealthy":     set(flat(0), n("pgforge_container_healthy", "repo", ct)),
-		"FirewallDrift":          set(flat(0), n("pgforge_firewall_loaded", "repo", `backend="nftables"`)),
-		"UnexpectedOpenPort":     set(flat(1), n("pgforge_container_published_port", "repo", `container="x",port="80/tcp",host_port="80"`)),
+		"AgentCollectionStale":   set(ago(900), n("pgfort_monitor_collected_timestamp_seconds", "repo", `part="fast"`)),
+		"DockerDaemonDown":       set(flat(0), n("pgfort_docker_up", "repo", "")),
+		"ContainerDown":          set(flat(0), n("pgfort_container_running", "repo", ct)),
+		"ContainerRestartLoop":   set(perMin(1), n("pgfort_container_restarts_total", "repo", ct)),
+		"ContainerUnhealthy":     set(flat(0), n("pgfort_container_healthy", "repo", ct)),
+		"FirewallDrift":          set(flat(0), n("pgfort_firewall_loaded", "repo", `backend="nftables"`)),
+		"UnexpectedOpenPort":     set(flat(1), n("pgfort_container_published_port", "repo", `container="x",port="80/tcp",host_port="80"`)),
 		"NodeCpuHigh":            set(perMin(3), n("node_cpu_seconds_total", "pg-node1", `mode="idle",cpu="0"`)),
 		"NodeMemoryPressure":     set(flat(2*gb), n("node_memory_MemAvailable_bytes", "pg-node1", "")),
 		"NodeInodesFree":         set(flat(1e6), n("node_filesystem_files_free", "repo", fs)),
@@ -387,46 +387,46 @@ func TestRulesIT(t *testing.T) {
 		"NodeNetworkErrors":      set(perMin(600), n("node_network_receive_errs_total", "pg-node1", `device="eth0"`)),
 		"NodeClockUnsynced":      set(flat(0), n("node_timex_sync_status", "repo", "")),
 
-		"BackupFullTooOld":       set(ago(9*86400), n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="full"`)),
-		"BackupAnyTooOld":        set(ago(30*3600), n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="full"`), n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="diff"`), n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="incr"`)),
-		"BackupFailed":           set(flat(0), n("pgforge_backup_last_run_ok", "repo", `repo="1",kind="diff"`)),
-		"RestoreTestFailed":      set(flat(0), n("pgforge_backup_last_run_ok", "repo", `repo="1",kind="restore-test"`)),
-		"RestoreTestStale":       set(ago(20*86400), n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="restore-test"`)),
-		"MinioDown":              set(flat(0), n("pgforge_minio_up", "repo", "")),
-		"RepoDiskUsage":          set(flat(200*gb), n("pgforge_repo_fs_avail_bytes", "repo", `repo="1"`)),
-		"RepoDiskUsageCritical":  set(flat(100*gb), n("pgforge_repo_fs_avail_bytes", "repo", `repo="1"`)),
-		"RepoDiskWillFill":       set(func(_, m float64) float64 { return 500*gb - m*gb/10 }, n("pgforge_repo_fs_avail_bytes", "repo", `repo="1"`)),
-		"AlertWatcherCannotSend": set(flat(0), n("pgforge_alert_watch_receiver_ok", "lb-a", `channel="webhook"`)),
-		"DiskGuardEngaged":       set(flat(1), n("pgforge_diskguard_engaged", "pg-node1", "")),
-		"DiskGuardFailing":       set(ago(900), n("pgforge_diskguard_checked_timestamp_seconds", "pg-node1", "")),
-		"ChaosFaultNotUndone":    set(flat(1), n("pgforge_chaos_undo_failed", "pg-node1", "")),
+		"BackupFullTooOld":       set(ago(9*86400), n("pgfort_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="full"`)),
+		"BackupAnyTooOld":        set(ago(30*3600), n("pgfort_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="full"`), n("pgfort_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="diff"`), n("pgfort_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="incr"`)),
+		"BackupFailed":           set(flat(0), n("pgfort_backup_last_run_ok", "repo", `repo="1",kind="diff"`)),
+		"RestoreTestFailed":      set(flat(0), n("pgfort_backup_last_run_ok", "repo", `repo="1",kind="restore-test"`)),
+		"RestoreTestStale":       set(ago(20*86400), n("pgfort_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="restore-test"`)),
+		"MinioDown":              set(flat(0), n("pgfort_minio_up", "repo", "")),
+		"RepoDiskUsage":          set(flat(200*gb), n("pgfort_repo_fs_avail_bytes", "repo", `repo="1"`)),
+		"RepoDiskUsageCritical":  set(flat(100*gb), n("pgfort_repo_fs_avail_bytes", "repo", `repo="1"`)),
+		"RepoDiskWillFill":       set(func(_, m float64) float64 { return 500*gb - m*gb/10 }, n("pgfort_repo_fs_avail_bytes", "repo", `repo="1"`)),
+		"AlertWatcherCannotSend": set(flat(0), n("pgfort_alert_watch_receiver_ok", "lb-a", `channel="webhook"`)),
+		"DiskGuardEngaged":       set(flat(1), n("pgfort_diskguard_engaged", "pg-node1", "")),
+		"DiskGuardFailing":       set(ago(900), n("pgfort_diskguard_checked_timestamp_seconds", "pg-node1", "")),
+		"ChaosFaultNotUndone":    set(flat(1), n("pgfort_chaos_undo_failed", "pg-node1", "")),
 
-		"TsdbJobFailing":            set(flat(1), n("pgforge_tsdb_job_failed", "pg-node1", ts)),
-		"TsdbPolicyPaused":          set(flat(1), n("pgforge_tsdb_job_paused", "pg-node1", ts)),
-		"TsdbJobsLagging":           set(flat(4000), n("pgforge_tsdb_job_late_seconds", "pg-node1", ts)),
-		"TsdbUncompressedBacklog":   set(flat(12), n("pgforge_tsdb_uncompressed_chunks", "pg-node1", `datname="app",hypertable="public.h"`)),
-		"TableConversionUnfinished": set(flat(0), n("pgforge_convert_running", "pg-node1", `datname="app",table="public.t"`)),
+		"TsdbJobFailing":            set(flat(1), n("pgfort_tsdb_job_failed", "pg-node1", ts)),
+		"TsdbPolicyPaused":          set(flat(1), n("pgfort_tsdb_job_paused", "pg-node1", ts)),
+		"TsdbJobsLagging":           set(flat(4000), n("pgfort_tsdb_job_late_seconds", "pg-node1", ts)),
+		"TsdbUncompressedBacklog":   set(flat(12), n("pgfort_tsdb_uncompressed_chunks", "pg-node1", `datname="app",hypertable="public.h"`)),
+		"TableConversionUnfinished": set(flat(0), n("pgfort_convert_running", "pg-node1", `datname="app",table="public.t"`)),
 		"TsdbBgwExhausted":          set(flat(15), p("background_workers")),
-		"TsdbCaggStale":             set(flat(9000), n("pgforge_tsdb_job_since_success_seconds", "pg-node1", ts)),
-		"ConfigApplyFailed":         set(flat(0), `pgforge_config_last_apply_ok{cluster="main"}`),
-		"ServerLeftBehind":          set(ago(2*86400), `pgforge_config_left_behind_since_timestamp_seconds{cluster="main"}`),
+		"TsdbCaggStale":             set(flat(9000), n("pgfort_tsdb_job_since_success_seconds", "pg-node1", ts)),
+		"ConfigApplyFailed":         set(flat(0), `pgfort_config_last_apply_ok{cluster="main"}`),
+		"ServerLeftBehind":          set(ago(2*86400), `pgfort_config_left_behind_since_timestamp_seconds{cluster="main"}`),
 
-		"DrTwoPrimaries":         set(flat(1), `pgforge_dr_replaced_site_running{cluster="main"}`),
-		"DrRoleChangeUnfinished": set(flat(1), `pgforge_dr_role_change_unfinished{cluster="main"}`),
-		"MigrationStalled":       set(flat(1), `pgforge_migration_stalled{cluster="main",source="old"}`),
-		"ClusterWriteFailed":     set(flat(0), `pgforge_probe_up{cluster="main",service="rw"}`),
-		"ClusterReadFailed":      set(flat(0), `pgforge_probe_up{cluster="main",service="ro"}`),
-		"ClusterSlowForClients":  set(flat(2), `pgforge_probe_duration_seconds{cluster="main",service="rw"}`),
-		"RegistryDiskFilling":    set(flat(0.8), `pgforge_registry_disk_used_ratio{cluster="main"}`),
-		"RegistryDiskFull":       set(flat(0.95), `pgforge_registry_disk_used_ratio{cluster="main"}`),
-		"ControllerStandbyStale": set(ago(3600), `pgforge_controller_standby_last_sync_timestamp_seconds{standby="ctl2"}`),
-		"ControllerBackupStale":  set(ago(3*86400), `pgforge_controller_backup_timestamp_seconds{job="pgforge-controller"}`),
-		"ControllerFenced":       set(flat(1), `pgforge_controller_role{role="fenced"}`),
-		"ControllerDown":         set(flat(0), `up{job="pgforge-controller"}`),
+		"DrTwoPrimaries":         set(flat(1), `pgfort_dr_replaced_site_running{cluster="main"}`),
+		"DrRoleChangeUnfinished": set(flat(1), `pgfort_dr_role_change_unfinished{cluster="main"}`),
+		"MigrationStalled":       set(flat(1), `pgfort_migration_stalled{cluster="main",source="old"}`),
+		"ClusterWriteFailed":     set(flat(0), `pgfort_probe_up{cluster="main",service="rw"}`),
+		"ClusterReadFailed":      set(flat(0), `pgfort_probe_up{cluster="main",service="ro"}`),
+		"ClusterSlowForClients":  set(flat(2), `pgfort_probe_duration_seconds{cluster="main",service="rw"}`),
+		"RegistryDiskFilling":    set(flat(0.8), `pgfort_registry_disk_used_ratio{cluster="main"}`),
+		"RegistryDiskFull":       set(flat(0.95), `pgfort_registry_disk_used_ratio{cluster="main"}`),
+		"ControllerStandbyStale": set(ago(3600), `pgfort_controller_standby_last_sync_timestamp_seconds{standby="ctl2"}`),
+		"ControllerBackupStale":  set(ago(3*86400), `pgfort_controller_backup_timestamp_seconds{job="pgfort-controller"}`),
+		"ControllerFenced":       set(flat(1), `pgfort_controller_role{role="fenced"}`),
+		"ControllerDown":         set(flat(0), `up{job="pgfort-controller"}`),
 		"AlertDeliveryFailing":   set(perMin(1), `alertmanager_notifications_failed_total{integration="webhook",job="alertmanager"}`),
 		"AlertRulesFailing":      set(perMin(1), `vmalert_alerting_rules_errors_total{job="vmalert",alertname="x"}`),
 		"MonitoringServiceDown":  set(flat(0), `up{job="alertmanager"}`),
-		"AuditExportFailing":     set(flat(3), `pgforge_audit_export_failures{sink="syslog"}`),
+		"AuditExportFailing":     set(flat(3), `pgfort_audit_export_failures{sink="syslog"}`),
 	}
 	// lost is what the controller sees of pg-node3 while its link is cut.
 	lost := series{}
@@ -438,12 +438,12 @@ func TestRulesIT(t *testing.T) {
 			lost[k] = nil
 		}
 	}
-	lost[n("pgforge_pg_replication_slot_active", "pg-node1", `slot="pg_node3"`)] = flat(0)
-	lost[n("pgforge_pg_replication_slot_lost", "pg-node1", `slot="pg_node3"`)] = flat(1)
-	lost[n("pgforge_replica_streamable", "pg-node1", `slot="pg_node3"`)] = flat(0)
+	lost[n("pgfort_pg_replication_slot_active", "pg-node1", `slot="pg_node3"`)] = flat(0)
+	lost[n("pgfort_pg_replication_slot_lost", "pg-node1", `slot="pg_node3"`)] = flat(1)
+	lost[n("pgfort_replica_streamable", "pg-node1", `slot="pg_node3"`)] = flat(0)
 	oldBackup := maps.Clone(cases["BackupFullTooOld"])
 	maps.Copy(oldBackup, cases["BackupAnyTooOld"])
-	running := n("pgforge_backup_running", "repo", "")
+	running := n("pgfort_backup_running", "repo", "")
 	plus := func(s series, k string, f func(now, m float64) float64) series {
 		s = maps.Clone(s)
 		s[k] = f
@@ -462,17 +462,17 @@ func TestRulesIT(t *testing.T) {
 		{"PostgreSQL down behind a weak link", weakExprs, set(flat(0), n("pg_up", "pg-node3", "")), 2, []string{"PgDown"}},
 		{"late backup is running", exprs, plus(oldBackup, running, step(0, 1)), 4, nil},
 		{"backup runs for days", exprs, plus(set(ago(80*3600), slices.Collect(maps.Keys(cases["BackupAnyTooOld"]))...), running, flat(1)), 4, []string{"BackupAnyTooOld"}},
-		{"first backup is running", exprs, series{n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="full"`): nil, running: step(0, 1)}, 4, nil},
-		{"no full backup", exprs, series{n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="full"`): nil}, 2, []string{"BackupFullTooOld"}},
+		{"first backup is running", exprs, series{n("pgfort_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="full"`): nil, running: step(0, 1)}, 4, nil},
+		{"no full backup", exprs, series{n("pgfort_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="full"`): nil}, 2, []string{"BackupFullTooOld"}},
 		{"backup fills the disk", exprs, plus(cases["NodeDiskWillFill"], running, flat(1)), 2, nil},
-		{"restore never tested", exprs, series{n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="restore-test"`): nil}, 15, []string{"RestoreTestStale"}},
-		{"new cluster, restore not tested yet", exprs, series{n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="restore-test"`): nil}, 2, nil},
+		{"restore never tested", exprs, series{n("pgfort_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="restore-test"`): nil}, 15, []string{"RestoreTestStale"}},
+		{"new cluster, restore not tested yet", exprs, series{n("pgfort_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="restore-test"`): nil}, 2, nil},
 	}
 	// Things that look like a problem but must stay quiet.
 	quiet := map[string]series{
-		"PgUnexpectedRestart": { // a PGForge job restarted it
-			p("start_time_seconds"):               step(1.7e9, 1.8e9),
-			`pgforge_job_running{cluster="main"}`: step(1, 0),
+		"PgUnexpectedRestart": { // a PgFort job restarted it
+			p("start_time_seconds"):              step(1.7e9, 1.8e9),
+			`pgfort_job_running{cluster="main"}`: step(1, 0),
 		},
 		"AgentDown":     cases["NodeDown"],                                         // NodeDown says it
 		"NodeSwapInUse": set(flat(0), n("node_memory_SwapFree_bytes", "repo", "")), // no database there

@@ -47,7 +47,7 @@ func TestSlotWatch(t *testing.T) {
 	}
 	var m bytes.Buffer
 	w.WriteMetrics(&m, now)
-	if !strings.Contains(m.String(), `pgforge_replica_streamable{slot="n3"} 0`) {
+	if !strings.Contains(m.String(), `pgfort_replica_streamable{slot="n3"} 0`) {
 		t.Fatal(m.String())
 	}
 	rep := &WALReport{}

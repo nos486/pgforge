@@ -155,7 +155,7 @@ async function loadRunbookPage() {
   try {
     page.innerHTML = rbMarkdown(await rbFetch(name + ".md"));
     const h = page.querySelector("h1");
-    document.title = (h ? h.textContent : name) + " · PGForge runbook";
+    document.title = (h ? h.textContent : name) + " · PgFort runbook";
   } catch (e) {
     page.textContent = "No runbook " + name + " (" + e.message + ").";
   }

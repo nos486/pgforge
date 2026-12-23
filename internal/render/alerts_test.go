@@ -86,8 +86,8 @@ func controllerFiles(t *testing.T, c *spec.Cluster) []File {
 
 func TestAlertReceivers(t *testing.T) {
 	c := example(t)
-	c.Monitoring.EmailTo, c.Monitoring.SMTPSmarthost, c.Monitoring.SMTPFrom = []string{"ops@example.com"}, "mail.internal:587", "pgforge@example.com"
-	c.Monitoring.SMTPUsername, c.Monitoring.SMTPTLS = "pgforge", "skip-verify"
+	c.Monitoring.EmailTo, c.Monitoring.SMTPSmarthost, c.Monitoring.SMTPFrom = []string{"ops@example.com"}, "mail.internal:587", "pgfort@example.com"
+	c.Monitoring.SMTPUsername, c.Monitoring.SMTPTLS = "pgfort", "skip-verify"
 	c.Monitoring.Telegram = spec.Telegram{ChatID: -1001234567890, APIURL: "https://bot.internal"}
 	files := map[string]File{}
 	for _, f := range controllerFiles(t, c) {
@@ -109,7 +109,7 @@ func TestAlertReceivers(t *testing.T) {
 			t.Errorf("%s: %+v", ext, f)
 		}
 	}
-	if out := os.Getenv("PGFORGE_AM_OUT"); out != "" { // for amtool check-config
+	if out := os.Getenv("PGFORT_AM_OUT"); out != "" { // for amtool check-config
 		if err := os.WriteFile(out, []byte(am), 0o644); err != nil {
 			t.Fatal(err)
 		}

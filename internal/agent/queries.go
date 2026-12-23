@@ -334,12 +334,12 @@ func ResetSQL(sch string, r QueryResetRequest) (string, error) {
 	if r.Database != "" {
 		db = fmt.Sprintf("(SELECT oid FROM pg_database WHERE datname = %s)", quoteLiteral(r.Database))
 	}
-	return fmt.Sprintf(`DO $pgforge$
+	return fmt.Sprintf(`DO $pgfort$
 BEGIN
   IF %[1]s IS NULL THEN RAISE EXCEPTION 'no such role'; END IF;
   IF %[2]s IS NULL THEN RAISE EXCEPTION 'no such database'; END IF;
   PERFORM %[4]s.pg_stat_statements_reset(%[1]s, %[2]s, %[3]d::bigint);
-END $pgforge$`, user, db, r.QueryID, quoteIdent(sch)), nil
+END $pgfort$`, user, db, r.QueryID, quoteIdent(sch)), nil
 }
 
 // ResetQueries runs pg_stat_statements_reset (and pg_wait_sampling_reset_profile).

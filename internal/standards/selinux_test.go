@@ -65,7 +65,7 @@ func TestSELinuxLBAndEtcdOnly(t *testing.T) {
 	if file(files, SELinuxModulePath) != "" {
 		t.Error("an etcd-only node needs no module")
 	}
-	if sc := ApplyScript(c, h); !strings.Contains(sc, "semodule -r pgforge") || strings.Contains(sc, "semodule -i") {
+	if sc := ApplyScript(c, h); !strings.Contains(sc, "semodule -r pgfort") || strings.Contains(sc, "semodule -i") {
 		t.Errorf("etcd-only node must drop a stale module:\n%s", sc)
 	}
 }
@@ -97,7 +97,7 @@ func TestFirewalldStandards(t *testing.T) {
 	}
 	for _, bad := range []string{"systemctl stop firewalld", "systemctl disable --now firewalld", "--set-default-zone"} {
 		if strings.Contains(sc, bad) {
-			t.Errorf("PGForge must not reconfigure firewalld: %q", bad)
+			t.Errorf("PgFort must not reconfigure firewalld: %q", bad)
 		}
 	}
 }
@@ -113,7 +113,7 @@ func TestSELinuxScriptsParse(t *testing.T) {
 	for _, s := range c.Servers {
 		for name, sc := range map[string]string{
 			"apply": ApplyScript(c, Host{Server: s, RHEL: true, SELinux: true}),
-			"probe": SELinuxProbe(c, s, "registry.pgforge.local:5000/pgforge/pgforge-agent:0.1.0"),
+			"probe": SELinuxProbe(c, s, "registry.pgfort.local:5000/pgfort/pgfort-agent:0.1.0"),
 		} {
 			p := filepath.Join(dir, s.Name+"-"+name+".sh")
 			if err := os.WriteFile(p, []byte(sc), 0o600); err != nil {

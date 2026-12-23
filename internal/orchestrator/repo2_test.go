@@ -29,7 +29,7 @@ func TestRolloutRepo2(t *testing.T) {
 		t.Fatalf("order minio %d, repo2-init %d, postgres %d, stanza %d: %v", up, init, pg, stanza, w.log)
 	}
 	for _, s := range w.c.Servers {
-		has := strings.Contains(strings.Join(Images(w.c, s), " "), "/pgforge/minio:")
+		has := strings.Contains(strings.Join(Images(w.c, s), " "), "/pgfort/minio:")
 		if has != (s.Name == "minio") {
 			t.Errorf("%s pulls MinIO: %v", s.Name, has)
 		}

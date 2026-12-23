@@ -12,14 +12,14 @@ import (
 	"time"
 )
 
-// startPG runs a throwaway PostgreSQL from PGFORGE_IT_PG_IMAGE (the
-// pgforge/postgres image; without TimescaleDB only plain tables are tested).
+// startPG runs a throwaway PostgreSQL from PGFORT_IT_PG_IMAGE (the
+// pgfort/postgres image; without TimescaleDB only plain tables are tested).
 func startPG(t *testing.T) (tool func(context.Context, string, string, ...string) *exec.Cmd, timescale bool) {
-	image := os.Getenv("PGFORGE_IT_PG_IMAGE")
+	image := os.Getenv("PGFORT_IT_PG_IMAGE")
 	if image == "" {
-		t.Skip("set PGFORGE_IT_PG_IMAGE to an image with PostgreSQL, e.g. pgforge/postgres:18")
+		t.Skip("set PGFORT_IT_PG_IMAGE to an image with PostgreSQL, e.g. pgfort/postgres:18")
 	}
-	name := "pgforge-it-pgcopy"
+	name := "pgfort-it-pgcopy"
 	_ = exec.Command("docker", "rm", "-f", name).Run()
 	script := `set -e; B=$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1); $B/initdb -D /tmp/d -U postgres --encoding=UTF8 --locale=C.UTF-8 >/dev/null
 P=; [ -e $($B/pg_config --pkglibdir)/timescaledb.so ] && P=timescaledb

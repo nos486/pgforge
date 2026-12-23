@@ -107,8 +107,8 @@ func seed(t *testing.T) (*store.Store, string) {
 func registry(t *testing.T) string {
 	dir := t.TempDir()
 	for _, x := range []struct{ repo, tag, digest string }{
-		{"pgforge/postgres", "18-ts2.30", "sha256:aaa"},
-		{"pgforge/etcd", "3.6.6", "sha256:bbb"},
+		{"pgfort/postgres", "18-ts2.30", "sha256:aaa"},
+		{"pgfort/etcd", "3.6.6", "sha256:bbb"},
 	} {
 		p := filepath.Join(dir, "docker/registry/v2/repositories", x.repo, "_manifests/tags", x.tag, "current")
 		os.MkdirAll(p, 0o755)
@@ -127,19 +127,19 @@ func TestCreateRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(m.Clusters) != 1 || m.Clusters[0].Version != 2 || len(m.Registry) != 2 || m.Registry[0].Repository != "pgforge/etcd" || m.AuditID == 0 {
+	if len(m.Clusters) != 1 || m.Clusters[0].Version != 2 || len(m.Registry) != 2 || m.Registry[0].Repository != "pgfort/etcd" || m.AuditID == 0 {
 		t.Fatalf("manifest: %+v", m)
 	}
 	paths := map[string]bool{}
 	for _, f := range m.Files {
 		paths[f.Path] = true
 	}
-	for _, want := range []string{"data/pgforge.db", "data/master.key", "data/signing.key", "data/ca/ca.key", "config/compat.yaml"} {
+	for _, want := range []string{"data/pgfort.db", "data/master.key", "data/signing.key", "data/ca/ca.key", "config/compat.yaml"} {
 		if !paths[want] {
 			t.Errorf("%s not archived: %v", want, paths)
 		}
 	}
-	if paths["data/bundles/big.tar"] || paths["data/pgforge.db-wal"] {
+	if paths["data/bundles/big.tar"] || paths["data/pgfort.db-wal"] {
 		t.Errorf("archived skipped content: %v", paths)
 	}
 	k, _ := GenerateRecoveryKey()
@@ -196,7 +196,7 @@ func TestCreateRestore(t *testing.T) {
 	if err != nil || res.MovedTo == "" {
 		t.Fatalf("force: %v %+v", err, res)
 	}
-	if _, err := os.Stat(filepath.Join(res.MovedTo, "pgforge.db")); err != nil {
+	if _, err := os.Stat(filepath.Join(res.MovedTo, "pgfort.db")); err != nil {
 		t.Fatalf("previous state not kept: %v", err)
 	}
 }
@@ -291,7 +291,7 @@ func TestSchedulerAndRetention(t *testing.T) {
 		clock = clock.Add(24 * time.Hour)
 	}
 	files, _ := List(dir)
-	if len(files) != 2 || files[0].Name != "pgforge-controller-20261223T023000Z.pgfbak" || len(shipped) != 3 {
+	if len(files) != 2 || files[0].Name != "pgfort-controller-20261223T023000Z.pgfbak" || len(shipped) != 3 {
 		t.Fatalf("retention: %+v %v", files, shipped)
 	}
 	b, _ := os.ReadFile(filepath.Join(dir, files[0].Name))

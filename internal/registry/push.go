@@ -38,7 +38,7 @@ const (
 
 // Client talks to one registry.
 type Client struct {
-	// Base is the registry root, e.g. https://registry.pgforge.local:5000.
+	// Base is the registry root, e.g. https://registry.pgfort.local:5000.
 	Base string
 	HTTP *http.Client
 	// Username and Password, when set, are sent as basic auth.

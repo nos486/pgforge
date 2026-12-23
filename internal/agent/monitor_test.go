@@ -39,7 +39,7 @@ func TestMonitorFast(t *testing.T) {
 		"docker inspect": `[{"Id":"aaaa","Name":"/haproxy","RestartCount":4,"State":{"Running":true,"StartedAt":"2026-12-22T10:00:00Z","Health":{"Status":"unhealthy"}},
 		   "NetworkSettings":{"Ports":{"80/tcp":null}}},
 		  {"Id":"bbbb","Name":"/other","State":{"Running":true},"NetworkSettings":{"Ports":{"80/tcp":[{"HostIp":"0.0.0.0","HostPort":"8080"}],"81/tcp":[{"HostIp":"127.0.0.1","HostPort":"81"}]}}}]`,
-		"nft list chain inet pgforge input": "chain input { type filter hook input priority -5; policy drop; }",
+		"nft list chain inet pgfort input": "chain input { type filter hook input priority -5; policy drop; }",
 	}}
 	dir := t.TempDir()
 	SetHostRoot(dir)
@@ -59,28 +59,28 @@ func TestMonitorFast(t *testing.T) {
 	writeFile(t, filepath.Join(dir, render.MonitorJobPath), string(b))
 	out := monitorText(m, m.fast)
 	for _, want := range []string{
-		"pgforge_docker_up 1\n",
-		`pgforge_container_running{container="haproxy",project="haproxy"} 1`,
-		`pgforge_container_running{container="keepalived",project="keepalived"} 0`,
-		`pgforge_container_restarts_total{container="haproxy",project="haproxy"} 4`,
-		`pgforge_container_healthy{container="haproxy",project="haproxy"} 0`,
-		`pgforge_container_cpu_seconds_total{container="haproxy",project="haproxy"} 2.5`,
-		`pgforge_container_memory_bytes{container="haproxy",project="haproxy"} 600`,
-		`pgforge_container_published_port{container="other",port="80/tcp",host_ip="0.0.0.0",host_port="8080"} 1`,
-		`pgforge_firewall_loaded{backend="nftables"} 1`,
-		`pgforge_vip_held{vip="10.0.0.100"} 1`,
+		"pgfort_docker_up 1\n",
+		`pgfort_container_running{container="haproxy",project="haproxy"} 1`,
+		`pgfort_container_running{container="keepalived",project="keepalived"} 0`,
+		`pgfort_container_restarts_total{container="haproxy",project="haproxy"} 4`,
+		`pgfort_container_healthy{container="haproxy",project="haproxy"} 0`,
+		`pgfort_container_cpu_seconds_total{container="haproxy",project="haproxy"} 2.5`,
+		`pgfort_container_memory_bytes{container="haproxy",project="haproxy"} 600`,
+		`pgfort_container_published_port{container="other",port="80/tcp",host_ip="0.0.0.0",host_port="8080"} 1`,
+		`pgfort_firewall_loaded{backend="nftables"} 1`,
+		`pgfort_vip_held{vip="10.0.0.100"} 1`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %s in\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "81/tcp") || strings.Contains(out, "pgforge_pg_") {
+	if strings.Contains(out, "81/tcp") || strings.Contains(out, "pgfort_pg_") {
 		t.Errorf("unexpected metrics:\n%s", out)
 	}
 
 	x.fail = map[string]error{"docker ps": os.ErrDeadlineExceeded, "nft list": os.ErrNotExist}
 	out = monitorText(m, m.fast)
-	if !strings.Contains(out, "pgforge_docker_up 0\n") || strings.Contains(out, "container_running") || !strings.Contains(out, `firewall_loaded{backend="nftables"} 0`) {
+	if !strings.Contains(out, "pgfort_docker_up 0\n") || strings.Contains(out, "container_running") || !strings.Contains(out, `firewall_loaded{backend="nftables"} 0`) {
 		t.Errorf("Docker down:\n%s", out)
 	}
 }
@@ -88,18 +88,18 @@ func TestMonitorFast(t *testing.T) {
 func TestMonitorPostgresDown(t *testing.T) {
 	x := &fakeExec{fail: map[string]error{"docker exec": os.ErrNotExist}}
 	m := &Monitor{O: newOps(t, x), Root: t.TempDir()}
-	if out := monitorText(m, m.postgres); !strings.Contains(out, "pgforge_pg_answers 0") || strings.Contains(out, "wal_dir") {
+	if out := monitorText(m, m.postgres); !strings.Contains(out, "pgfort_pg_answers 0") || strings.Contains(out, "wal_dir") {
 		t.Fatal(out)
 	}
 }
 
-// Opt-in like the other IT tests: PGFORGE_IT_DOCKER=1. PGFORGE_IT_IMAGE picks
+// Opt-in like the other IT tests: PGFORT_IT_DOCKER=1. PGFORT_IT_IMAGE picks
 // another image; the TimescaleDB part needs one that has the extension.
 func TestMonitorIT(t *testing.T) {
-	if os.Getenv("PGFORGE_IT_DOCKER") != "1" {
-		t.Skip("set PGFORGE_IT_DOCKER=1")
+	if os.Getenv("PGFORT_IT_DOCKER") != "1" {
+		t.Skip("set PGFORT_IT_DOCKER=1")
 	}
-	image := os.Getenv("PGFORGE_IT_IMAGE")
+	image := os.Getenv("PGFORT_IT_IMAGE")
 	if image == "" {
 		image = "timescale/timescaledb:latest-pg17"
 	}
@@ -136,8 +136,8 @@ func TestMonitorIT(t *testing.T) {
 	}
 	time.Sleep(2 * time.Second)
 	out := monitorText(m, m.postgres)
-	for _, want := range []string{"pgforge_pg_answers 1", "pgforge_pg_archive_ready_files ", "pgforge_pg_checksum_failures_total 0", "pgforge_pg_config_file_errors 0",
-		`pgforge_pg_replication_slot_active{slot="dr_site"} 0`, `pgforge_pg_replication_slot_lost{slot="dr_site"} 0`, "pgforge_pg_streaming_replicas 0"} {
+	for _, want := range []string{"pgfort_pg_answers 1", "pgfort_pg_archive_ready_files ", "pgfort_pg_checksum_failures_total 0", "pgfort_pg_config_file_errors 0",
+		`pgfort_pg_replication_slot_active{slot="dr_site"} 0`, `pgfort_pg_replication_slot_lost{slot="dr_site"} 0`, "pgfort_pg_streaming_replicas 0"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %s in\n%s", want, out)
 		}
@@ -150,8 +150,8 @@ func TestMonitorIT(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// A table backup of PGForge itself.
-	own := exec.Command("docker", "exec", "-i", "-e", "PGAPPNAME=pgforge-backup", itContainer, "psql", "-U", "postgres", "-X")
+	// A table backup of PgFort itself.
+	own := exec.Command("docker", "exec", "-i", "-e", "PGAPPNAME=pgfort-backup", itContainer, "psql", "-U", "postgres", "-X")
 	own.Stdin = strings.NewReader("BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1; \\! sleep 12\n")
 	if err := own.Start(); err != nil {
 		t.Fatal(err)
@@ -162,11 +162,11 @@ func TestMonitorIT(t *testing.T) {
 	}
 	sess := monitorText(m, m.sessions)
 	for _, want := range []string{
-		`pgforge_pg_sessions{datname="postgres",usename="postgres",state="active"} 1`,
-		`pgforge_pg_sessions{datname="postgres",usename="postgres",state="idle in transaction"} 2`,
-		`pgforge_pg_session_age_max_seconds{datname="postgres",usename="postgres"} `,
-		`pgforge_pg_connected_users{datname="postgres"} 1`, `pgforge_pg_database_sessions_total{datname="postgres"} `,
-		`pgforge_pg_database_sessions_lost_total{datname="postgres",reason="killed"} 0`,
+		`pgfort_pg_sessions{datname="postgres",usename="postgres",state="active"} 1`,
+		`pgfort_pg_sessions{datname="postgres",usename="postgres",state="idle in transaction"} 2`,
+		`pgfort_pg_session_age_max_seconds{datname="postgres",usename="postgres"} `,
+		`pgfort_pg_connected_users{datname="postgres"} 1`, `pgfort_pg_database_sessions_total{datname="postgres"} `,
+		`pgfort_pg_database_sessions_lost_total{datname="postgres",reason="killed"} 0`,
 	} {
 		if !strings.Contains(sess, want) {
 			t.Errorf("missing %s in\n%s", want, sess)
@@ -190,13 +190,13 @@ func TestMonitorIT(t *testing.T) {
 		}
 	}
 	out = monitorText(m, m.databases)
-	if !strings.Contains(out, `pgforge_pg_table_dead_rows{datname="postgres",table="public.t"} 20000`) {
+	if !strings.Contains(out, `pgfort_pg_table_dead_rows{datname="postgres",table="public.t"} 20000`) {
 		t.Errorf("dead rows:\n%s", out)
 	}
-	if ts && !regexp.MustCompile(`pgforge_tsdb_job_paused\{datname="postgres",job_id="\d+",proc="policy_retention",hypertable="public.h2"\} 1`).MatchString(out) {
+	if ts && !regexp.MustCompile(`pgfort_tsdb_job_paused\{datname="postgres",job_id="\d+",proc="policy_retention",hypertable="public.h2"\} 1`).MatchString(out) {
 		t.Errorf("a paused policy is not reported:\n%s", out)
 	}
-	if ts && (!strings.Contains(out, "pgforge_tsdb_job_late_seconds") || !strings.Contains(out, `pgforge_tsdb_uncompressed_chunks{datname="postgres",hypertable="public.h"}`)) {
+	if ts && (!strings.Contains(out, "pgfort_tsdb_job_late_seconds") || !strings.Contains(out, `pgfort_tsdb_uncompressed_chunks{datname="postgres",hypertable="public.h"}`)) {
 		t.Errorf("TimescaleDB:\n%s", out)
 	}
 }

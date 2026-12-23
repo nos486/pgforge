@@ -87,7 +87,7 @@ func TestPausesAndPublication(t *testing.T) {
 	if len(e.Tables) != 4 || e.Tables[0].Table != "S x.orders" || int(e.Tables[0].Seconds) != 409 || !e.Tables[0].Logical || e.Tables[1].Logical {
 		t.Fatalf("%+v", e.Tables)
 	}
-	if q := PublicationSQL(src); q != "CREATE PUBLICATION pgforge_migration FOR TABLE\n  \"S x\".\"orders\";" {
+	if q := PublicationSQL(src); q != "CREATE PUBLICATION pgfort_migration FOR TABLE\n  \"S x\".\"orders\";" {
 		t.Fatal(q)
 	}
 }

@@ -50,7 +50,7 @@ async function mvCheck() {
 // mvJob starts a job and follows its last event.
 async function mvJob(path, body, why) {
   try {
-    const r = await api("POST", mvBase() + path, body, { "X-PGForge-Reason": why || reason() });
+    const r = await api("POST", mvBase() + path, body, { "X-PgFort-Reason": why || reason() });
     mvForget();
     if (!r.job) { await mvLoad(); return; }
     for (;;) {
@@ -157,15 +157,15 @@ function mvCard(m) {
     if (!m.running && m.phase === "prepare") cancel();
   }
   if (m.held) {
-    act("Forget the move", () => ({ action: "forget" }), "Forget the move of " + m.database + "? Do this when it was finished or cancelled after the backup of this controller was taken. PGForge only drops its record: no server and no database is changed.");
+    act("Forget the move", () => ({ action: "forget" }), "Forget the move of " + m.database + "? Do this when it was finished or cancelled after the backup of this controller was taken. PgFort only drops its record: no server and no database is changed.");
   }
   if (m.lost && m.phase === "moved" && !m.held) {
     box.appendChild(el("p", "Cluster " + m.from + ", which has the old copy, does not work: " + m.lost + ". When it is gone for good, forget the old copy; the database can move again then.", "err"));
-    act("Forget the old copy", () => ({ action: "forget" }), "Forget the old copy of " + m.database + " on " + m.from + "? PGForge only drops its record. If " + m.from + " comes back, the locked copy is still there: drop it on its Databases page.");
+    act("Forget the old copy", () => ({ action: "forget" }), "Forget the old copy of " + m.database + " on " + m.from + "? PgFort only drops its record. If " + m.from + " comes back, the locked copy is still there: drop it on its Databases page.");
   }
   if (m.lost && m.phase !== "moved") {
     box.appendChild(el("p", "A cluster of this move does not work: " + m.lost + ". When it works again, the move can go on. Otherwise abandon it.", "err"));
-    act("Abandon the move", () => ({ action: "abandon" }), "Abandon the move of " + m.database + "? PGForge undoes what it can reach and lists the rest in the job. The shared address stays as it is, and no database is dropped.");
+    act("Abandon the move", () => ({ action: "abandon" }), "Abandon the move of " + m.database + "? PgFort undoes what it can reach and lists the rest in the job. The shared address stays as it is, and no database is dropped.");
   }
   box.appendChild(row);
   return box;

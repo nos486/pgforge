@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PGForge: set up a cluster</title>
+<title>PgFort: set up a cluster</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 <header>
-  <h1>PGForge</h1>
+  <h1>PgFort</h1>
   <span>Set up a cluster</span>
   <span class="spacer"></span>
   <a href="./" class="hdr-link">Back to the panel</a>
@@ -23,7 +23,7 @@
 
   <section id="step1">
     <h2>Which servers?</h2>
-    <p class="help">List the servers of the new cluster, and include the server this panel runs on. PGForge logs in to each one, looks at its size and system, and proposes what should run where. The servers may be blank: Docker and the other tools that are missing are installed from the PGForge bundle after your review. Nothing is changed on the servers in this step.</p>
+    <p class="help">List the servers of the new cluster, and include the server this panel runs on. PgFort logs in to each one, looks at its size and system, and proposes what should run where. The servers may be blank: Docker and the other tools that are missing are installed from the PgFort bundle after your review. Nothing is changed on the servers in this step.</p>
     <p id="editedBox" class="secret" hidden>You changed the layout in the detailed wizard. Enter the login and check the servers to continue with your version. <button id="dropEdited">Use the proposal instead</button></p>
     <div class="grid">
       <label for="suName">Cluster name</label>
@@ -55,7 +55,7 @@
 
   <section id="step2" hidden>
     <h2>Proposed layout</h2>
-    <p class="help">This is what PGForge will install. The reasons are listed below the table. If it looks right, install it; every choice can be changed later in the panel.</p>
+    <p class="help">This is what PgFort will install. The reasons are listed below the table. If it looks right, install it; every choice can be changed later in the panel.</p>
     <div class="grid" id="vipBox" hidden>
       <label for="suVIP">Address for applications</label>
       <input id="suVIP" placeholder="10.10.0.100" autocomplete="off">
@@ -82,7 +82,7 @@
     <h3 id="findHead" hidden>Checks</h3>
     <ul id="suFindings" class="findings"></ul>
     <div id="smallBox" class="notice" hidden>
-      <p>These servers are smaller than PGForge asks for:</p>
+      <p>These servers are smaller than PgFort asks for:</p>
       <ul id="smallList" class="findings"></ul>
       <label><input id="smallOK" type="checkbox"> Install anyway. This is a test setup, not for production.</label>
     </div>
@@ -101,7 +101,7 @@
 
   <section id="step3" hidden>
     <h2 id="instTitle">Installing</h2>
-    <p class="help">First every server is prepared: system settings, certificates and the PGForge agent. Then the services are installed and started in order. Keep this page open and in front until the step "firewall" is done: the new firewall of the panel's server is kept only if this browser still gets through, and a page in a background tab asks too rarely to show that. If that step fails for this reason, nothing is lost: press Try again. After it you can leave this page; the work continues and shows under Jobs and versions of the cluster.</p>
+    <p class="help">First every server is prepared: system settings, certificates and the PgFort agent. Then the services are installed and started in order. Keep this page open and in front until the step "firewall" is done: the new firewall of the panel's server is kept only if this browser still gets through, and a page in a background tab asks too rarely to show that. If that step fails for this reason, nothing is lost: press Try again. After it you can leave this page; the work continues and shows under Jobs and versions of the cluster.</p>
     <p id="instMsg" class="muted"></p>
     <table id="instServers"><thead><tr><th>Server</th><th>Prepare</th><th>Last step</th></tr></thead><tbody></tbody></table>
     <h3>Install and start</h3>

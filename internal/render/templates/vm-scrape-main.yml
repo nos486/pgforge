@@ -1,11 +1,11 @@
-# Rendered by PGForge: one file of scrape jobs per cluster in scrape.d/.
+# Rendered by PgFort: one file of scrape jobs per cluster in scrape.d/.
 scrape_config_files:
   - /config/scrape.d/*.yml
 
 # The controller's own metrics (configuration drift, jobs). The panel
 # certificate is issued by the same internal CA for 127.0.0.1.
 scrape_configs:
-  - job_name: pgforge-controller
+  - job_name: pgfort-controller
     scrape_interval: 15s
     scheme: https
     honor_labels: true

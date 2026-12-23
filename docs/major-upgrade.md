@@ -28,7 +28,7 @@ A full backup, a restore point and a second check come first; until then nothing
 
 | Step | What happens |
 |---|---|
-| `stop` | The replicas stop, then the primary, and the kept replica last. PGForge compares the kept replica with the end of the primary: if it lacks anything, the old version starts again. |
+| `stop` | The replicas stop, then the primary, and the kept replica last. PgFort compares the kept replica with the end of the primary: if it lacks anything, the old version starts again. |
 | `pg_upgrade` | The old data directory is set aside and upgraded. If it fails, the old version starts again. |
 | `store`, `files` | The new version is stored, the files are written, and etcd forgets the old cluster. |
 | `start` | The primary starts on the new major. From here on the old data on it cannot be used. |
@@ -40,7 +40,7 @@ extensions, then **Finalize**. PostgreSQL makes missing planner statistics in th
 
 ### Until you finalize
 
-The kept replica waits with the data and the files of the old major. PGForge writes no PostgreSQL file
+The kept replica waits with the data and the files of the old major. PgFort writes no PostgreSQL file
 there and never starts it, whatever you do with the cluster:
 
 | What you do | What happens to the kept replica |
@@ -73,15 +73,15 @@ The state line names the step, and the message says what the servers do now.
 - When the controller restarts, it goes on by itself. After more than an hour with stopped servers it
   waits for you, because somebody may have started them by hand. `pg_upgrade` goes on when the agent
   restarts.
-- While the servers are stopped for the upgrade, PGForge refuses other operations on the cluster. A
+- While the servers are stopped for the upgrade, PgFort refuses other operations on the cluster. A
   change of the etcd members and the switch to a DR site stay open.
 - **A server is dead:** write its name in "Go on without" and continue, or roll back without it.
   Replace it from the Servers page when it is back. A rollback notices such a server within about half
-  a minute, before it stops anything, and says whether you may leave it out. PGForge then waits some
+  a minute, before it stops anything, and says whether you may leave it out. PgFort then waits some
   20 seconds after the other servers have stopped, to be sure that no primary runs there. If its Patroni
   answers or it holds the leader key, the rollback stops: turn the server off or start its agent.
 - **Replace** of a server that was left out moves its old data to `/app/postgres/data/pgdata.pg<major>`
-  first, because it belongs to another database cluster by now. PGForge never deletes that copy: it may
+  first, because it belongs to another database cluster by now. PgFort never deletes that copy: it may
   hold rows that exist nowhere else. Without room for a new copy next to it, or when PostgreSQL runs
   there, the replacement stops before it changes anything.
 - **Finalize has started:** there is no way back any more, also when it stopped with an error. Continue.
@@ -99,8 +99,8 @@ rollback is refused while it runs, and a rollback would make the copy useless.
 ## Command line
 
 ```sh
-pgforge upgrade plan -cluster main -to 19
-pgforge upgrade rehearse -cluster main -to 19 -reason "PostgreSQL 19"
-pgforge upgrade run -cluster main -to 19 -reason "PostgreSQL 19"
-pgforge upgrade continue|undo|rollback|finalize|drop -cluster main -reason "..." [-without pg-node3]
+pgfort upgrade plan -cluster main -to 19
+pgfort upgrade rehearse -cluster main -to 19 -reason "PostgreSQL 19"
+pgfort upgrade run -cluster main -to 19 -reason "PostgreSQL 19"
+pgfort upgrade continue|undo|rollback|finalize|drop -cluster main -reason "..." [-without pg-node3]
 ```

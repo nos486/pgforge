@@ -82,7 +82,7 @@ func (u *Upgrade) OtherData(ctx context.Context, q OtherDataRequest, down func(c
 	// 0 answers, 1 starts or stops; no container that runs is an error of docker.
 	out, err := u.B.X.Exec(ctx, "docker", "exec", "-u", "postgres", "postgres", "sh", "-c", "pg_isready -q; echo $?")
 	if s := strings.TrimSpace(out); err == nil && (s == "0" || s == "1") {
-		return nil, fmt.Errorf("PostgreSQL runs on this server with %s. PGForge does not stop it: make sure that this is the right server, stop PostgreSQL there, and try again", what)
+		return nil, fmt.Errorf("PostgreSQL runs on this server with %s. PgFort does not stop it: make sure that this is the right server, stop PostgreSQL there, and try again", what)
 	}
 	fsu, err := u.B.statfs(u.B.path(pgDataParentHost))
 	if err != nil {
@@ -90,7 +90,7 @@ func (u *Upgrade) OtherData(ctx context.Context, q OtherDataRequest, down func(c
 	}
 	cur := u.B.path(pgDataHost)
 	if need := q.Bytes + q.Bytes/10; int64(fsu.AvailBytes) < need {
-		return nil, fmt.Errorf("this server has %s, and no room for a new copy next to it: it needs %s and %s is free. The old data may hold rows that exist nowhere else, so PGForge does not delete it: free disk space, or move %s to another disk by hand",
+		return nil, fmt.Errorf("this server has %s, and no room for a new copy next to it: it needs %s and %s is free. The old data may hold rows that exist nowhere else, so PgFort does not delete it: free disk space, or move %s to another disk by hand",
 			what, sizeText(need), sizeText(int64(fsu.AvailBytes)), cur)
 	}
 	if q.Check {

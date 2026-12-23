@@ -63,7 +63,7 @@ func (s *Server) getQueries(w http.ResponseWriter, r *http.Request) {
 // resetQueries clears pg_stat_statements on one node: everything, or one
 // database, role or statement, and optionally the wait profile. Statistics
 // are per node, so ?node= is required. It is a write: it needs
-// X-PGForge-Reason and is audited.
+// X-PgFort-Reason and is audited.
 func (s *Server) resetQueries(w http.ResponseWriter, r *http.Request) {
 	var req agent.QueryResetRequest
 	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<16))
@@ -77,9 +77,9 @@ func (s *Server) resetQueries(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("a statement reset needs its database and role"))
 		return
 	}
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	if reason == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		writeErr(w, http.StatusBadRequest, errors.New("X-PgFort-Reason is required"))
 		return
 	}
 	if r.URL.Query().Get("node") == "" {

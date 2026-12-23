@@ -37,7 +37,7 @@ func TestDBNode(t *testing.T) {
 	if k.NrHugepages != 8666 || k.OvercommitMemory != 2 || k.OvercommitRatio < 50 || k.OvercommitRatio > 95 {
 		t.Fatalf("kernel %+v", k)
 	}
-	sys := file(files, "/etc/sysctl.d/90-pgforge.conf")
+	sys := file(files, "/etc/sysctl.d/90-pgfort.conf")
 	for _, want := range []string{"vm.overcommit_memory = 2", "vm.nr_hugepages = 8666", "vm.swappiness = 1"} {
 		if !strings.Contains(sys, want) {
 			t.Errorf("sysctl missing %q", want)
@@ -46,7 +46,7 @@ func TestDBNode(t *testing.T) {
 	if strings.Contains(sys, "ip_nonlocal_bind") {
 		t.Error("db node must not get ip_nonlocal_bind")
 	}
-	if file(files, "/etc/udev/rules.d/90-pgforge-watchdog.rules") == "" {
+	if file(files, "/etc/udev/rules.d/90-pgfort-watchdog.rules") == "" {
 		t.Error("watchdog udev rule missing")
 	}
 	var d map[string]any
@@ -58,7 +58,7 @@ func TestDBNode(t *testing.T) {
 		t.Errorf("chrony:\n%s", ch)
 	}
 	sc := ApplyScript(c, Host{Server: s, RHEL: true, SELinux: true})
-	for _, want := range []string{"useradd -r -u 999", "install -d -o 999 -g 999 -m 0700 /app/postgres/data/pgdata", "semanage fcontext", "dnf-automatic", "# BEGIN PGFORGE", "10.50.0.100     main-vip"} {
+	for _, want := range []string{"useradd -r -u 999", "install -d -o 999 -g 999 -m 0700 /app/postgres/data/pgdata", "semanage fcontext", "dnf-automatic", "# BEGIN PGFORT", "10.50.0.100     main-vip"} {
 		if !strings.Contains(sc, want) {
 			t.Errorf("apply script missing %q", want)
 		}
@@ -75,7 +75,7 @@ func TestLBNode(t *testing.T) {
 	if k.OvercommitMemory != 0 || k.NrHugepages != 0 {
 		t.Fatalf("lb kernel %+v", k)
 	}
-	if !strings.Contains(file(files, "/etc/sysctl.d/90-pgforge.conf"), "net.ipv4.ip_nonlocal_bind = 1") {
+	if !strings.Contains(file(files, "/etc/sysctl.d/90-pgfort.conf"), "net.ipv4.ip_nonlocal_bind = 1") {
 		t.Error("LB needs ip_nonlocal_bind")
 	}
 	sc := ApplyScript(c, Host{Server: s})
@@ -107,7 +107,7 @@ func TestTinyDBKeepsOvercommit(t *testing.T) {
 	}
 	s, _ := c.Server("pg-node1")
 	files, k, _ := Files(c, Host{Server: s})
-	if k.OvercommitMemory != 0 || !strings.Contains(file(files, "/etc/sysctl.d/90-pgforge.conf"), "vm.overcommit_memory = 0") {
+	if k.OvercommitMemory != 0 || !strings.Contains(file(files, "/etc/sysctl.d/90-pgfort.conf"), "vm.overcommit_memory = 0") {
 		t.Fatalf("3GB node: %+v", k)
 	}
 }

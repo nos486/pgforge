@@ -84,8 +84,8 @@ $("upgUndo").addEventListener("click", () =>
   run("POST", base("/upgrade/undo"), "Bring the old version back? The new one never started, so nothing is lost.", upgWithout()));
 $("upgDrop").addEventListener("click", async () => {
   try {
-    const h = { "X-PGForge-Reason": reason() };
-    if (!window.confirm("Forget this upgrade? PGForge touches no server: do this only after you repaired the cluster by hand.")) return;
+    const h = { "X-PgFort-Reason": reason() };
+    if (!window.confirm("Forget this upgrade? PgFort touches no server: do this only after you repaired the cluster by hand.")) return;
     await api("DELETE", base("/upgrade"), undefined, h);
     upgMsg("The upgrade was dropped.", "ok");
     loadUpgrade();

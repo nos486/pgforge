@@ -31,9 +31,9 @@ import (
 
 const (
 	magic      = "PGFBAK1\n"
-	pubPrefix  = "pgforge-recovery-pub-1:"
-	privPrefix = "pgforge-recovery-key-1:"
-	hkdfInfo   = "pgforge controller backup v1"
+	pubPrefix  = "pgfort-recovery-pub-1:"
+	privPrefix = "pgfort-recovery-key-1:"
+	hkdfInfo   = "pgfort controller backup v1"
 
 	// scrypt cost for passphrase archives (about 100 ms, 32 MiB).
 	scryptN = 1 << 15
@@ -106,7 +106,7 @@ func ParseRecoveryKey(b []byte) (*RecoveryKey, error) {
 		}
 		return &RecoveryKey{pub: p}, nil
 	}
-	return nil, errors.New("ctlbackup: not a PGForge recovery key")
+	return nil, errors.New("ctlbackup: not a PgFort recovery key")
 }
 
 // LoadRecoveryKey reads a key file.
@@ -217,7 +217,7 @@ var ErrWrongKey = errors.New("ctlbackup: wrong key or damaged archive")
 func parseHeader(b []byte) (header, []byte, []byte, error) {
 	var h header
 	if !bytes.HasPrefix(b, []byte(magic)) {
-		return h, nil, nil, errors.New("ctlbackup: not a PGForge controller backup")
+		return h, nil, nil, errors.New("ctlbackup: not a PgFort controller backup")
 	}
 	end := bytes.IndexByte(b[len(magic):], '\n')
 	if end < 0 {

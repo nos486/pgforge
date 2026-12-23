@@ -27,4 +27,4 @@ The service on this server does not work.
 
 ## Prevent
 
-- Apply changes to one server first; PGForge's rollouts do that.
+- Apply changes to one server first; PgFort's rollouts do that.

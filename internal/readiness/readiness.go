@@ -1,5 +1,5 @@
 // Package readiness answers one question about a cluster: can it carry
-// production? It judges evidence that other parts of PGForge already
+// production? It judges evidence that other parts of PgFort already
 // collected (Patroni, backups, drift, drills, certificates, ...) against a
 // list of checks and gives a verdict, a score and a plain list.
 //

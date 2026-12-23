@@ -1,4 +1,4 @@
-# pgforge/minio: MinIO built from the upstream source tag (upstream no longer
+# pgfort/minio: MinIO built from the upstream source tag (upstream no longer
 # publishes container images) with the fixed UID 1006 (plan §4.3). It is the
 # S3 store of the optional second pgBackRest repository (backup.repo2).
 ARG MINIO_RELEASE=RELEASE.2025-10-15T17-29-55Z

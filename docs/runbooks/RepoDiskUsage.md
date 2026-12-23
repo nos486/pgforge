@@ -58,7 +58,7 @@ same protection on repo2 and then keeping less on repo1:
    expire the older sets on repo1. Restores and PITR older than repo1's window now pick
    **repo2** in the restore wizard.
 
-The full guide is in `docs/backup-repo2.md` of the PGForge repository.
+The full guide is in `docs/backup-repo2.md` of the PgFort repository.
 
 ## Prevent
 

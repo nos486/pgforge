@@ -179,7 +179,7 @@ func sameJSON(a, b any) bool {
 }
 
 // ClusterPatch is DCSPatch for the desired state of c. It also takes away what
-// PGForge put there for a role c had before.
+// PgFort put there for a role c had before.
 func ClusterPatch(c *spec.Cluster, live map[string]any) (patch, revert map[string]any) {
 	patch, revert = DCSPatch(live, render.DCSSettings(c))
 	slots, ignore := render.StaleDCS(c, live)

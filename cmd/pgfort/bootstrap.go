@@ -64,7 +64,7 @@ func loadOrCreateCA(dir string) (*ca.CA, error) {
 	if own := controllerCA(); own != "" {
 		return nil, fmt.Errorf("no CA in %q (%v). The controller on this machine keeps its CA in %s: run the command with -ca %s, or leave -ca out. A new CA is not created, because the controller would not trust its certificates", dir, err, own, own)
 	}
-	root, created, err := ca.LoadOrCreate(dir, "PGForge Internal CA")
+	root, created, err := ca.LoadOrCreate(dir, "PgFort Internal CA")
 	if err != nil || !created {
 		return root, err
 	}
@@ -97,7 +97,7 @@ func cmdBootstrap(args []string) error {
 		return err
 	}
 	if fs := c.Validate(); spec.Blocked(fs) {
-		return errors.New("spec has blockers; run pgforge validate")
+		return errors.New("spec has blockers; run pgfort validate")
 	}
 	if *key == "" {
 		return errors.New("-ssh-key is required")
@@ -110,7 +110,7 @@ func cmdBootstrap(args []string) error {
 	if err != nil {
 		return err
 	}
-	cf, err := compat.Parse(pgforge.CompatYAML)
+	cf, err := compat.Parse(pgfort.CompatYAML)
 	if err != nil {
 		return err
 	}

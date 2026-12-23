@@ -23,14 +23,14 @@ import (
 
 // Labels of images with added packages, and of the package images.
 const (
-	LabelBase     = "io.pgforge.ext.base"     // repo:tag@digest of the image underneath
-	LabelPackages = "io.pgforge.ext.packages" // JSON list of extpkg.Package
-	LabelPackage  = "io.pgforge.ext.package"  // JSON extpkg.Package, on a package image
+	LabelBase     = "io.pgfort.ext.base"     // repo:tag@digest of the image underneath
+	LabelPackages = "io.pgfort.ext.packages" // JSON list of extpkg.Package
+	LabelPackage  = "io.pgfort.ext.package"  // JSON extpkg.Package, on a package image
 )
 
 // PackagePrefix is the namespace of package images: one layer each, the
 // library of everything that was downloaded or uploaded.
-const PackagePrefix = "pgforge/ext/"
+const PackagePrefix = "pgfort/ext/"
 
 // maxLayers stays under the limit of overlay file systems (128).
 const maxLayers = 120
@@ -183,7 +183,7 @@ func (c *Client) Profile(ctx context.Context, p *PGImage) (*extpkg.Profile, erro
 		return nil, fmt.Errorf("%s:%s: %w", p.Repo, p.Tag, err)
 	}
 	prof.Image, prof.Arch = p.BaseRef(), p.Arch
-	_, _ = fmt.Sscan(p.labels["io.pgforge.pg-major"], &prof.PGMajor)
+	_, _ = fmt.Sscan(p.labels["io.pgfort.pg-major"], &prof.PGMajor)
 	return prof, nil
 }
 
@@ -277,7 +277,7 @@ func (p *PGImage) Compose(pkgs []extpkg.Package) (*Composed, error) {
 		m.Layers = append(m.Layers, descriptor{MediaType: media, Digest: x.Digest, Size: x.Size})
 		ids = append(ids, x.DiffID)
 		if hist != nil {
-			hist = append(hist, map[string]any{"created_by": "pgforge extension add " + x.ID()})
+			hist = append(hist, map[string]any{"created_by": "pgfort extension add " + x.ID()})
 		}
 		fmt.Fprintln(sum, x.Digest)
 	}

@@ -38,10 +38,10 @@ func (f *fakeRemote) Run(_ context.Context, cmd string, stdin []byte) (string, e
 		path := cmd[strings.LastIndex(cmd, " '")+2 : len(cmd)-1]
 		f.uploads[path] = string(stdin)
 		return "", nil
-	case strings.HasPrefix(cmd, "sh /app/pgforge-agent/data/standards.sh"), strings.HasPrefix(cmd, "cd /app/pgforge-agent"):
+	case strings.HasPrefix(cmd, "sh /app/pgfort-agent/data/standards.sh"), strings.HasPrefix(cmd, "cd /app/pgfort-agent"):
 		return "", nil
 	case cmd == firewalldFirstPolicy:
-		f.uploads["/etc/firewalld/policies/pgforge.xml"] = string(stdin)
+		f.uploads["/etc/firewalld/policies/pgfort.xml"] = string(stdin)
 		return "", nil
 	case cmd == "sh -s":
 		f.probes = append(f.probes, string(stdin))
@@ -97,18 +97,18 @@ func TestForcedBootstrap(t *testing.T) {
 		t.Fatalf("steps %s", got)
 	}
 	for _, p := range []string{
-		"/etc/sysctl.d/90-pgforge.conf", "/etc/docker/daemon.json", "/etc/docker/certs.d/registry.pgforge.local:5000/ca.crt",
-		"/app/pgforge-agent/data/standards.sh", "/app/postgres/config/certs/server.key",
-		"/app/pgforge-agent/config/certs/agent.crt", "/app/pgforge-agent/docker-compose.yml",
+		"/etc/sysctl.d/90-pgfort.conf", "/etc/docker/daemon.json", "/etc/docker/certs.d/registry.pgfort.local:5000/ca.crt",
+		"/app/pgfort-agent/data/standards.sh", "/app/postgres/config/certs/server.key",
+		"/app/pgfort-agent/config/certs/agent.crt", "/app/pgfort-agent/docker-compose.yml",
 	} {
 		if _, ok := fr.uploads[p]; !ok {
 			t.Errorf("not uploaded: %s", p)
 		}
 	}
-	if !strings.Contains(fr.uploads["/app/pgforge-agent/data/standards.sh"], "semanage fcontext") {
+	if !strings.Contains(fr.uploads["/app/pgfort-agent/data/standards.sh"], "semanage fcontext") {
 		t.Error("RHEL + SELinux enforcing must label /app")
 	}
-	if !strings.Contains(fr.uploads["/app/pgforge-agent/docker-compose.yml"], `"10.10.0.11:9443"`) {
+	if !strings.Contains(fr.uploads["/app/pgfort-agent/docker-compose.yml"], `"10.10.0.11:9443"`) {
 		t.Error("agent must bind the node IP")
 	}
 }
@@ -122,7 +122,7 @@ func TestSELinuxProbeFailsBootstrap(t *testing.T) {
 		t.Fatalf("denials must fail the bootstrap: %v", err)
 	}
 	if len(fr.probes) != 1 || !strings.Contains(fr.probes[0], "-v /app/postgres/data/pgdata:/probe/app/postgres/data/pgdata") ||
-		strings.Contains(fr.probes[0], "/app/docker/data") || !strings.Contains(fr.probes[0], "registry.pgforge.local:5000/") {
+		strings.Contains(fr.probes[0], "/app/docker/data") || !strings.Contains(fr.probes[0], "registry.pgfort.local:5000/") {
 		t.Fatalf("probe script:\n%v", fr.probes)
 	}
 }
@@ -142,7 +142,7 @@ func TestNoSELinuxProbeWhenPermissive(t *testing.T) {
 // firewalld blocks the agent's port until a policy opens it, so the first
 // policy has to come with the bootstrap.
 func TestFirewalldPolicyBeforeTheAgent(t *testing.T) {
-	const policy = "/etc/firewalld/policies/pgforge.xml"
+	const policy = "/etc/firewalld/policies/pgfort.xml"
 	o, fr := setup(t)
 	o.Force = true
 	if _, err := Run(context.Background(), o); err != nil || fr.uploads[policy] != "" {

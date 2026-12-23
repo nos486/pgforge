@@ -373,18 +373,18 @@ func (s *Server) writeCorrelationMetrics(ctx context.Context, w http.ResponseWri
 		sort.Strings(out)
 		return out
 	}
-	fmt.Fprint(w, "# HELP pgforge_config_applied_version Version of the newest successful configuration rollout.\n# TYPE pgforge_config_applied_version gauge\n")
+	fmt.Fprint(w, "# HELP pgfort_config_applied_version Version of the newest successful configuration rollout.\n# TYPE pgfort_config_applied_version gauge\n")
 	for _, c := range names(applied) {
-		fmt.Fprintf(w, "pgforge_config_applied_version{cluster=%q} %d\n", c, applied[c].Version)
+		fmt.Fprintf(w, "pgfort_config_applied_version{cluster=%q} %d\n", c, applied[c].Version)
 	}
-	fmt.Fprint(w, "# HELP pgforge_config_applied_timestamp_seconds When the newest successful configuration rollout finished.\n# TYPE pgforge_config_applied_timestamp_seconds gauge\n")
+	fmt.Fprint(w, "# HELP pgfort_config_applied_timestamp_seconds When the newest successful configuration rollout finished.\n# TYPE pgfort_config_applied_timestamp_seconds gauge\n")
 	for _, c := range names(applied) {
-		fmt.Fprintf(w, "pgforge_config_applied_timestamp_seconds{cluster=%q} %d\n", c, applied[c].Finished.Unix())
+		fmt.Fprintf(w, "pgfort_config_applied_timestamp_seconds{cluster=%q} %d\n", c, applied[c].Finished.Unix())
 	}
-	fmt.Fprint(w, "# HELP pgforge_config_change_regressions Series that got worse in the newest before/after report.\n# TYPE pgforge_config_change_regressions gauge\n")
+	fmt.Fprint(w, "# HELP pgfort_config_change_regressions Series that got worse in the newest before/after report.\n# TYPE pgfort_config_change_regressions gauge\n")
 	for _, c := range names(reported) {
 		var rep correlate.Report
 		_ = json.Unmarshal(reported[c].Report, &rep)
-		fmt.Fprintf(w, "pgforge_config_change_regressions{cluster=%q,version=\"%d\"} %d\n", c, reported[c].Version, len(rep.Regressions))
+		fmt.Fprintf(w, "pgfort_config_change_regressions{cluster=%q,version=\"%d\"} %d\n", c, reported[c].Version, len(rep.Regressions))
 	}
 }

@@ -29,7 +29,7 @@ func TestWatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	leaf, err := root.Issue(ca.Request{CommonName: "registry.pgforge.local", DNSNames: []string{"registry.pgforge.local"}, Usage: ca.Server})
+	leaf, err := root.Issue(ca.Request{CommonName: "registry.pgfort.local", DNSNames: []string{"registry.pgfort.local"}, Usage: ca.Server})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestWatch(t *testing.T) {
 		writeFile(t, filepath.Join(dir, render.WatchJobPath), string(b))
 	}
 	full := render.WatchJob{Cluster: "main", Node: "lb-a", Controller: ctrl.Listener.Addr().String(), Runbooks: "https://ctl/runbooks",
-		WebhookURL: hook.URL, SMTPSmarthost: mails.addr, SMTPFrom: "PGForge <pg@example.com>", EmailTo: []string{"a@example.com", "b@example.com"}}
+		WebhookURL: hook.URL, SMTPSmarthost: mails.addr, SMTPFrom: "PgFort <pg@example.com>", EmailTo: []string{"a@example.com", "b@example.com"}}
 	job(full)
 
 	now := time.Unix(1_800_000_000, 0)

@@ -1,4 +1,4 @@
-# Rendered by PGForge for cluster {{ .C.Name }}: VictoriaMetrics scrape jobs
+# Rendered by PgFort for cluster {{ .C.Name }}: VictoriaMetrics scrape jobs
 # (included through scrape_config_files). Every target needs the controller's
 # client certificate except etcd's plain metrics listener on the internal IP.
 {{- $tls := "  tls_config:\n    ca_file: /config/certs/ca.crt\n    cert_file: /config/certs/scrape.crt\n    key_file: /config/certs/scrape.key" }}

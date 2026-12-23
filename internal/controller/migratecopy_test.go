@@ -75,7 +75,7 @@ func TestMigrationCopy(t *testing.T) {
 		}}
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
-	why := map[string]string{"X-PGForge-Reason": "move"}
+	why := map[string]string{"X-PgFort-Reason": "move"}
 	base, _ := os.ReadFile("../../examples/standard.yaml")
 	call := func(want int, method, path, body string, h map[string]string) string {
 		t.Helper()
@@ -85,7 +85,7 @@ func TestMigrationCopy(t *testing.T) {
 		}
 		return stringify(out)
 	}
-	call(200, "PUT", "", string(base), map[string]string{"If-Match": "0", "X-PGForge-Reason": "x"})
+	call(200, "PUT", "", string(base), map[string]string{"If-Match": "0", "X-PgFort-Reason": "x"})
 	call(200, "PUT", "/migration/history", `{"host":"10.0.0.5","database":"h","user":"ro","password":"s3cret"}`, why)
 	call(200, "PUT", "/migration/other", `{"host":"10.0.0.6","database":"h","user":"ro","password":"s3cret"}`, why)
 
@@ -122,9 +122,9 @@ func TestMigrationCopy(t *testing.T) {
 	stalled := func() string {
 		var b strings.Builder
 		s.migrationMetrics(ctx, &b)
-		return b.String()[strings.LastIndex(b.String(), "pgforge_migration_stalled"):]
+		return b.String()[strings.LastIndex(b.String(), "pgfort_migration_stalled"):]
 	}
-	const series = `pgforge_migration_stalled{cluster="main",source="history"} `
+	const series = `pgfort_migration_stalled{cluster="main",source="history"} `
 	if got := stalled(); got != series+"0\n" {
 		t.Fatal(got)
 	}

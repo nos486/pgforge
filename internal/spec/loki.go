@@ -26,8 +26,8 @@ func (c *Cluster) lokiDefaults() {
 	}
 	setInt(&l.RetentionDays, 14)
 	setInt(&l.IngestionRateMB, 4)
-	setStr(&c.Images.Loki, "pgforge/loki:3.7.0")
-	setStr(&c.Images.Alloy, "pgforge/alloy:v1.22.0")
+	setStr(&c.Images.Loki, "pgfort/loki:3.7.0")
+	setStr(&c.Images.Alloy, "pgfort/alloy:v1.22.0")
 }
 
 func (c *Cluster) validateLoki() []Finding {

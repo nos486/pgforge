@@ -15,7 +15,7 @@ import (
 
 // Client certificate common names. Services authorize by these names.
 const (
-	CNController       = "pgforge-controller"
+	CNController       = "pgfort-controller"
 	CNPatroniCtl       = "patroni-ctl"
 	CNEtcdClient       = "etcd-client"
 	CNHAProxy          = "haproxy"
@@ -69,8 +69,8 @@ func Server(root *ca.CA, c *spec.Cluster, s spec.Server) ([]render.File, error) 
 	)
 	steps := []func() error{
 		func() error {
-			i.put("/app/pgforge-agent/config/certs/ca.crt", 0, 0o644, root.PEM)
-			return i.pair("/app/pgforge-agent/config/certs", "agent", 0, host(s, ca.Server))
+			i.put("/app/pgfort-agent/config/certs/ca.crt", 0, 0o644, root.PEM)
+			return i.pair("/app/pgfort-agent/config/certs", "agent", 0, host(s, ca.Server))
 		},
 		func() error {
 			// Exporters: TLS server certificate; scrapes need the controller's client certificate.

@@ -29,7 +29,7 @@ type LifetimeRequest struct {
 	SegmentBy []string `json:"segment_by,omitempty"`
 	OrderBy   string   `json:"order_by,omitempty"`
 	// ChunksPerRun limits how many chunks the hourly compression job rewrites
-	// in one run; 0 lets PGForge choose from the free WAL space.
+	// in one run; 0 lets PgFort choose from the free WAL space.
 	ChunksPerRun int `json:"chunks_per_run,omitempty"`
 }
 

@@ -54,7 +54,7 @@ func (s *Server) getTimescale(w http.ResponseWriter, r *http.Request) {
 
 // timescaleJob runs (next start now), pauses or resumes a job.
 func (s *Server) timescaleJob(w http.ResponseWriter, r *http.Request) {
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	id, err := strconv.Atoi(r.PathValue("id"))
 	var body struct {
 		Database string `json:"database"`
@@ -64,7 +64,7 @@ func (s *Server) timescaleJob(w http.ResponseWriter, r *http.Request) {
 		err = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body)
 	}
 	if err != nil || reason == "" {
-		writeErr(w, http.StatusBadRequest, errors.Join(err, errors.New("a job id, {database, action} and X-PGForge-Reason are required")))
+		writeErr(w, http.StatusBadRequest, errors.Join(err, errors.New("a job id, {database, action} and X-PgFort-Reason are required")))
 		return
 	}
 	req := agent.TSJobRequest{Database: body.Database, JobID: id, Action: body.Action}
@@ -89,12 +89,12 @@ func (s *Server) timescaleJob(w http.ResponseWriter, r *http.Request) {
 // compression, a refresh policy) on the primary as a job. Only an empty table
 // becomes a hypertable here; one with rows is converted by the browser.
 func (s *Server) timescaleOp(w http.ResponseWriter, r *http.Request) {
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	var op agent.TSOp
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&op); err != nil || reason == "" {
-		writeErr(w, http.StatusBadRequest, errors.Join(err, errors.New("a TimescaleDB operation and X-PGForge-Reason are required")))
+		writeErr(w, http.StatusBadRequest, errors.Join(err, errors.New("a TimescaleDB operation and X-PgFort-Reason are required")))
 		return
 	}
 	if _, err := agent.TimescaleOpSQL(op); err != nil {

@@ -34,7 +34,7 @@ var manifestTypes = strings.Join([]string{
 
 // Mirror copies a registry.
 type Mirror struct {
-	Source string // https://registry.pgforge.local:5000
+	Source string // https://registry.pgfort.local:5000
 	Target string // http://127.0.0.1:5001
 	HTTP   *http.Client
 	// Repositories limits the copy (empty: every repository of the catalog).

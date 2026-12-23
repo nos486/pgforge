@@ -6,7 +6,7 @@
 
 ## What it means
 
-PGForge issues two-year leaf certificates from its internal CA when a node is bootstrapped. The
+PgFort issues two-year leaf certificates from its internal CA when a node is bootstrapped. The
 controller renews them automatically once two thirds of their life have passed (about eight months
 before they expire). It checks every 6 hours (`-cert-renew-interval`) and renews inside the
 cluster's maintenance window (`maintenance.windows`), one server at a time and only while etcd and
@@ -33,7 +33,7 @@ exporters (monitoring) or the agent (the controller cannot manage the node).
    ```sh
    openssl x509 -noout -subject -enddate -in <path>
    ```
-2. Agent log on the node: `docker logs --since 24h pgforge-agent | grep -i cert`.
+2. Agent log on the node: `docker logs --since 24h pgfort-agent | grep -i cert`.
 3. Is the controller reachable from the node on the agent and API ports?
 
 ## Fix
@@ -51,7 +51,7 @@ exporters (monitoring) or the agent (the controller cannot manage the node).
 3. An agent that does not answer at all (its container stopped, or the node was rebuilt): place its
    certificates over SSH from the controller host, then run the rescue again for the reloads:
    ```sh
-   pgforge bootstrap -f cluster.yaml -server <node> -ca /app/pgforge/data/ca -skip-standards
+   pgfort bootstrap -f cluster.yaml -server <node> -ca /app/pgfort/data/ca -skip-standards
    ```
 4. Check the new expiry with `openssl x509 -noout -enddate -in <path>`; the alert clears at the
    next scrape of the agent metrics.
@@ -59,7 +59,7 @@ exporters (monitoring) or the agent (the controller cannot manage the node).
 ## Prevent
 
 - Give every cluster a maintenance window: Overview page, "Set window" (or
-  `pgforge maintenance set -cluster NAME -d '{"windows":["sat 03:00-05:00"]}' -reason ...`). The
+  `pgfort maintenance set -cluster NAME -d '{"windows":["sat 03:00-05:00"]}' -reason ...`). The
   first setup proposes one; without one, the renewal waits until two weeks before the expiry and
   then runs at any hour, and the readiness page lists it.
 - Keep the controller running: renewal happens there. After a long controller outage, check the

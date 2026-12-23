@@ -17,8 +17,8 @@ import (
 const (
 	testLabel   = "20261220-010000F_20261221-010000D" // the newest of pitrInfo
 	testRepo    = "docker exec pgbackrest pgbackrest --stanza=pgf-main --output=json "
-	testPSQL    = "docker exec -e " + trustedPath + " pgforge-restore-test /usr/lib/postgresql/18/bin/psql -h /restore -U postgres -d "
-	testRestore = "docker run --rm --name pgforge-restore-test"
+	testPSQL    = "docker exec -e " + trustedPath + " pgfort-restore-test /usr/lib/postgresql/18/bin/psql -h /restore -U postgres -d "
+	testRestore = "docker run --rm --name pgfort-restore-test"
 )
 
 // restoreHost is a repository host with a backup of the given size and a
@@ -69,7 +69,7 @@ func TestRestoreTestFull(t *testing.T) {
 		"pgbackrest --stanza=pgf-main --set=" + testLabel + " --link-map=pg_wal=/restore/wal --log-level-console=info restore",
 		"/usr/lib/postgresql/18/bin/postgres -D /restore/pgdata",
 		`-d dbname='it\'s small' `,
-		"docker rm -f pgforge-restore-test",
+		"docker rm -f pgfort-restore-test",
 	} {
 		if !strings.Contains(all, want) {
 			t.Errorf("missing %q in\n%s", want, all)
@@ -92,7 +92,7 @@ func TestRestoreTestFull(t *testing.T) {
 }
 
 func TestRestoreTestSample(t *testing.T) {
-	const verify = "docker run --rm --name pgforge-restore-test --network none --user 999:999 -v /app/pgbackrest/config/restore-test.conf:/etc/pgbackrest/pgbackrest.conf:ro -v /app/pgbackrest/data/repo:/var/lib/pgbackrest/repo:ro registry"
+	const verify = "docker run --rm --name pgfort-restore-test --network none --user 999:999 -v /app/pgbackrest/config/restore-test.conf:/etc/pgbackrest/pgbackrest.conf:ro -v /app/pgbackrest/data/repo:/var/lib/pgbackrest/repo:ro registry"
 	for name, c := range map[string]struct {
 		size, free int64
 		mode, note string

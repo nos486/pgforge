@@ -2,9 +2,9 @@ package spec
 
 import "strings"
 
-// ReservedRoles and ReservedDatabases belong to PGForge and Patroni.
+// ReservedRoles and ReservedDatabases belong to PgFort and Patroni.
 var (
-	ReservedRoles     = map[string]bool{"postgres": true, "replicator": true, "rewind_user": true, "pgbouncer_auth": true, "pgforge_monitor": true, "pgforge_browse_read": true, "pgforge_browse_write": true, MoveRole: true}
+	ReservedRoles     = map[string]bool{"postgres": true, "replicator": true, "rewind_user": true, "pgbouncer_auth": true, "pgfort_monitor": true, "pgfort_browse_read": true, "pgfort_browse_write": true, MoveRole: true}
 	ReservedDatabases = map[string]bool{"postgres": true, "template0": true, "template1": true}
 )
 
@@ -48,7 +48,7 @@ func (c *Cluster) validateObjects(add func(Severity, string, string, ...any)) {
 		case u.Name == "" || !validIdent(u.Name):
 			add(Blocker, "users", "user %q needs a plain name (at most 63 characters, no double quote)", u.Name)
 		case ReservedRoles[u.Name] || strings.HasPrefix(u.Name, "pg_") || strings.HasPrefix(u.Name, EntryRolePrefix):
-			add(Blocker, "users", "user %s is reserved for PGForge or PostgreSQL", u.Name)
+			add(Blocker, "users", "user %s is reserved for PgFort or PostgreSQL", u.Name)
 		case users[u.Name]:
 			add(Blocker, "users", "user %s is listed twice", u.Name)
 		}
@@ -78,7 +78,7 @@ func (c *Cluster) validateObjects(add func(Severity, string, string, ...any)) {
 		case d.Name == "" || !validIdent(d.Name):
 			add(Blocker, "databases", "database %q needs a plain name", d.Name)
 		case ReservedDatabases[d.Name]:
-			add(Blocker, "databases", "database %s is managed by PGForge", d.Name)
+			add(Blocker, "databases", "database %s is managed by PgFort", d.Name)
 		case dbs[d.Name]:
 			add(Blocker, "databases", "database %s is listed twice", d.Name)
 		}
@@ -98,7 +98,7 @@ func (c *Cluster) validateObjects(add func(Severity, string, string, ...any)) {
 			case e == "pg_cron":
 				add(Blocker, "extensions", "%s: pg_cron lives in the postgres database (cron.database_name); use cron.schedule_in_database for jobs here", d.Name)
 			case !known:
-				add(Warning, "extensions", "%s: %s is not in the standard image; it must have been added to the image (Extensions page, pgforge extension add)", d.Name, e)
+				add(Warning, "extensions", "%s: %s is not in the standard image; it must have been added to the image (Extensions page, pgfort extension add)", d.Name, e)
 			case e == "file_fdw" || e == "dblink":
 				add(Warning, "extensions", "%s: %s reaches outside the database; allow it only on purpose", d.Name, e)
 			}

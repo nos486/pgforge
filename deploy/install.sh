@@ -1,7 +1,7 @@
 #!/bin/sh
-# PGForge controller installer, shipped inside the signed bundle (plan §1b.3):
+# PgFort controller installer, shipped inside the signed bundle (plan §1b.3):
 #   OS check -> Docker from the bundle's offline RPM/DEB -> docker load ->
-#   /app/pgforge -> docker compose up -d -> panel URL and one-time admin token.
+#   /app/pgfort -> docker compose up -d -> panel URL and one-time admin token.
 # Run from the extracted bundle directory as root:  sh deploy/install.sh
 # STANDBY=1 prepares a warm standby controller: only the local registry starts
 # (docs/controller-standby.md).
@@ -38,13 +38,13 @@ if [ -n "$PKGS" ]; then
     REPO="$BUNDLE_DIR/packages/rpm/$EL"
     [ -d "$REPO/repodata" ] || die "the bundle has no packages for $EL; install $PKGS and run this again"
     # shellcheck disable=SC2086
-    dnf install -y --disablerepo='*' --repofrompath="pgforge-bundle,file://$REPO" \
-      --setopt="pgforge-bundle.gpgcheck=0" --setopt="pgforge-bundle.module_hotfixes=1" $PKGS
+    dnf install -y --disablerepo='*' --repofrompath="pgfort-bundle,file://$REPO" \
+      --setopt="pgfort-bundle.gpgcheck=0" --setopt="pgfort-bundle.module_hotfixes=1" $PKGS
   else
     REPO="$BUNDLE_DIR/packages/deb/$ID$VERSION_ID"
     [ -f "$REPO/Packages" ] || die "the bundle has no packages for $ID$VERSION_ID; install $PKGS and run this again"
-    echo "deb [trusted=yes] file://$REPO ./" > /run/pgforge-bundle.list
-    APT="-o Dir::Etc::sourcelist=/run/pgforge-bundle.list -o Dir::Etc::sourceparts=- -o APT::Sandbox::User=root"
+    echo "deb [trusted=yes] file://$REPO ./" > /run/pgfort-bundle.list
+    APT="-o Dir::Etc::sourcelist=/run/pgfort-bundle.list -o Dir::Etc::sourceparts=- -o APT::Sandbox::User=root"
     # shellcheck disable=SC2086
     apt-get update $APT -o APT::Get::List-Cleanup=0
     # shellcheck disable=SC2086
@@ -84,8 +84,8 @@ done
 # ---- 4. /app layout (plan §4.2) ----
 say "creating $APP layout"
 install -d -m 0755 "$APP"
-install -d -o 1010 -g 1010 -m 0750 "$APP/pgforge" "$APP/pgforge/data" "$APP/pgforge/logs" "$APP/pgforge/backups"
-install -d -m 0755 "$APP/pgforge/config" "$APP/pgforge/config/catalog"
+install -d -o 1010 -g 1010 -m 0750 "$APP/pgfort" "$APP/pgfort/data" "$APP/pgfort/logs" "$APP/pgfort/backups"
+install -d -m 0755 "$APP/pgfort/config" "$APP/pgfort/config/catalog"
 install -d -o 1003 -g 1003 -m 0750 "$APP/registry/data" "$APP/registry/config/certs"
 install -d -o 1004 -g 1004 -m 0750 "$APP/victoriametrics/data" "$APP/vmalert/config/rules"
 install -d -o 1005 -g 1005 -m 0750 "$APP/alertmanager/data" "$APP/alertmanager/config"
@@ -93,60 +93,60 @@ install -d -o 1004 -g 1004 -m 0750 "$APP/victoriametrics/config"
 # VictoriaMetrics does not start without a scrape file; the first Apply replaces it.
 [ -f "$APP/victoriametrics/config/scrape.yml" ] || printf 'scrape_configs: []\n' > "$APP/victoriametrics/config/scrape.yml"
 # The CLI (bootstrap, apply, admin, controller, restore) and the doctor.
-install -m 0755 "$BUNDLE_DIR/bin/pgforge" "$BUNDLE_DIR/bin/pgforge-check" /usr/bin/ # sudo on RHEL does not look in /usr/local/bin
-install -m 0644 "$BUNDLE_DIR/compat.yaml" "$APP/pgforge/config/compat.yaml"
+install -m 0755 "$BUNDLE_DIR/bin/pgfort" "$BUNDLE_DIR/bin/pgfort-check" /usr/bin/ # sudo on RHEL does not look in /usr/local/bin
+install -m 0644 "$BUNDLE_DIR/compat.yaml" "$APP/pgfort/config/compat.yaml"
 # The first setup from the panel installs Docker and the base tools on new
 # servers from here.
 if [ -d "$BUNDLE_DIR/packages" ]; then
   # Inside the folder: the running controller has it mounted.
-  install -d -m 0755 "$APP/pgforge/packages"
-  find "$APP/pgforge/packages" -mindepth 1 -delete
-  cp -r "$BUNDLE_DIR/packages/." "$APP/pgforge/packages/"
-  chmod -R a+rX "$APP/pgforge/packages"
+  install -d -m 0755 "$APP/pgfort/packages"
+  find "$APP/pgfort/packages" -mindepth 1 -delete
+  cp -r "$BUNDLE_DIR/packages/." "$APP/pgfort/packages/"
+  chmod -R a+rX "$APP/pgfort/packages"
 fi
-cp "$BUNDLE_DIR"/catalog/*.json "$APP/pgforge/config/catalog/" 2>/dev/null || true
-install -m 0640 "$BUNDLE_DIR/deploy/controller/docker-compose.yml" "$APP/pgforge/docker-compose.yml"
+cp "$BUNDLE_DIR"/catalog/*.json "$APP/pgfort/config/catalog/" 2>/dev/null || true
+install -m 0640 "$BUNDLE_DIR/deploy/controller/docker-compose.yml" "$APP/pgfort/docker-compose.yml"
 [ -f "$APP/alertmanager/config/alertmanager.yml" ] || printf 'route:\n  receiver: default\nreceivers:\n  - name: default\n' > "$APP/alertmanager/config/alertmanager.yml"
 VERSION=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$BUNDLE_DIR/manifest.json" | head -n1)
 # The registry gateway listens on this address: the nodes pull their images from it.
 # An update keeps the address and every other setting of the first installation.
-ENV_FILE="$APP/pgforge/.env"
+ENV_FILE="$APP/pgfort/.env"
 UPDATE=
-OLD_VERSION=$(sed -n 's/^PGFORGE_VERSION=//p' "$ENV_FILE" 2>/dev/null || true)
-if [ -s "$APP/pgforge/data/pgforge.db" ] && [ "$OLD_VERSION" != "$VERSION" ]; then UPDATE=1; fi
+OLD_VERSION=$(sed -n 's/^PGFORT_VERSION=//p' "$ENV_FILE" 2>/dev/null || true)
+if [ -s "$APP/pgfort/data/pgfort.db" ] && [ "$OLD_VERSION" != "$VERSION" ]; then UPDATE=1; fi
 OLD_IP=$(sed -n 's/^MGMT_IP=//p' "$ENV_FILE" 2>/dev/null || true)
 # An installation from one file (deploy/docker) keeps it here.
-[ -n "$OLD_IP" ] || OLD_IP=$(cut -d, -f1 "$APP/pgforge/host/address" 2>/dev/null || true)
+[ -n "$OLD_IP" ] || OLD_IP=$(cut -d, -f1 "$APP/pgfort/host/address" 2>/dev/null || true)
 MGMT_IP=${MGMT_IP:-${OLD_IP:-$(hostname -I 2>/dev/null | awk '{print $1}')}}
 [ -n "$MGMT_IP" ] || die "cannot find this server's address; run again with MGMT_IP=<cluster network address>"
-OTHER=$(grep -v -e '^PGFORGE_VERSION=' -e '^MGMT_IP=' "$ENV_FILE" 2>/dev/null || true)
-printf 'PGFORGE_VERSION=%s\nMGMT_IP=%s\n%s\n' "$VERSION" "$MGMT_IP" "$OTHER" > "$ENV_FILE"
-chmod 0600 "$APP/pgforge/.env"
+OTHER=$(grep -v -e '^PGFORT_VERSION=' -e '^MGMT_IP=' "$ENV_FILE" 2>/dev/null || true)
+printf 'PGFORT_VERSION=%s\nMGMT_IP=%s\n%s\n' "$VERSION" "$MGMT_IP" "$OTHER" > "$ENV_FILE"
+chmod 0600 "$APP/pgfort/.env"
 
 # Keys whose bundles the panel accepts: BUNDLE_PUB=/path/key.pub sh deploy/install.sh
 # (take the key from a trusted channel, not from the bundle it verifies).
 if [ -n "${BUNDLE_PUB:-}" ]; then
-  install -d -o 1010 -g 1010 -m 0750 "$APP/pgforge/data/bundle-keys"
-  install -o 1010 -g 1010 -m 0644 "$BUNDLE_PUB" "$APP/pgforge/data/bundle-keys/"
+  install -d -o 1010 -g 1010 -m 0750 "$APP/pgfort/data/bundle-keys"
+  install -o 1010 -g 1010 -m 0644 "$BUNDLE_PUB" "$APP/pgfort/data/bundle-keys/"
 fi
 
 # ---- 5. start ----
 # The controller runs as uid 1010 on the host network and serves the panel on 443.
-echo 'net.ipv4.ip_unprivileged_port_start = 443' > /etc/sysctl.d/91-pgforge-controller.conf
-sysctl -q -p /etc/sysctl.d/91-pgforge-controller.conf
+echo 'net.ipv4.ip_unprivileged_port_start = 443' > /etc/sysctl.d/91-pgfort-controller.conf
+sysctl -q -p /etc/sysctl.d/91-pgfort-controller.conf
 if [ -n "${STANDBY:-}" ]; then
-  (cd "$APP/pgforge" && docker compose up -d registry)
-  say "standby host is ready; next: pgforge controller standby init (docs/controller-standby.md)"
+  (cd "$APP/pgfort" && docker compose up -d registry)
+  say "standby host is ready; next: pgfort controller standby init (docs/controller-standby.md)"
   exit 0
 fi
 say "starting the controller"
-(cd "$APP/pgforge" && docker compose up -d)
+(cd "$APP/pgfort" && docker compose up -d)
 
 # ---- 6. the bundle's images in the internal registry: new servers pull them ----
 # Tags that clusters use are never moved, and the bundle is listed in the panel
 # under Updates, ready for the clusters (docs/offline.md).
 say "filling the internal registry"
-/usr/bin/pgforge bundle install-images -data "$APP/pgforge/data" "$BUNDLE_DIR"
+/usr/bin/pgfort bundle install-images -data "$APP/pgfort/data" "$BUNDLE_DIR"
 
 if [ -n "$UPDATE" ]; then
   say "the controller runs version $VERSION: https://$MGMT_IP/"
@@ -156,10 +156,10 @@ fi
 
 # ---- 7. one-time admin token ----
 i=0
-while [ ! -s "$APP/pgforge/data/admin.token" ] && [ $i -lt 30 ]; do sleep 1; i=$((i+1)); done
-say "PGForge is running: https://$MGMT_IP/"
-if [ -s "$APP/pgforge/data/admin.token" ]; then
-  say "one-time admin token: $(cat "$APP/pgforge/data/admin.token")"
+while [ ! -s "$APP/pgfort/data/admin.token" ] && [ $i -lt 30 ]; do sleep 1; i=$((i+1)); done
+say "PgFort is running: https://$MGMT_IP/"
+if [ -s "$APP/pgfort/data/admin.token" ]; then
+  say "one-time admin token: $(cat "$APP/pgfort/data/admin.token")"
 fi
 if [ "$(systemctl is-active firewalld 2>/dev/null || true)" = active ]; then
   say "firewalld is running and may block the panel. Until this server is bootstrapped, open it for your admin network:"

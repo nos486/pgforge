@@ -756,15 +756,15 @@ func (s *Server) registryMetrics(w http.ResponseWriter, r *http.Request) {
 	if d == nil {
 		return
 	}
-	fmt.Fprint(w, "# HELP pgforge_registry_disk_used_ratio Used share of the filesystem holding the internal registry.\n# TYPE pgforge_registry_disk_used_ratio gauge\n")
+	fmt.Fprint(w, "# HELP pgfort_registry_disk_used_ratio Used share of the filesystem holding the internal registry.\n# TYPE pgfort_registry_disk_used_ratio gauge\n")
 	rows, _ := s.Store.ListClusters(r.Context())
 	for _, row := range rows {
-		fmt.Fprintf(w, "pgforge_registry_disk_used_ratio{cluster=%q} %.4f\n", row.Name, d.Ratio)
+		fmt.Fprintf(w, "pgfort_registry_disk_used_ratio{cluster=%q} %.4f\n", row.Name, d.Ratio)
 	}
-	fmt.Fprint(w, "# HELP pgforge_registry_gc_running 1 while the registry's garbage collection runs (writes refused).\n# TYPE pgforge_registry_gc_running gauge\n")
+	fmt.Fprint(w, "# HELP pgfort_registry_gc_running 1 while the registry's garbage collection runs (writes refused).\n# TYPE pgfort_registry_gc_running gauge\n")
 	gc := 0
 	if s.RegistryReadOnly() {
 		gc = 1
 	}
-	fmt.Fprintf(w, "pgforge_registry_gc_running %d\n", gc)
+	fmt.Fprintf(w, "pgfort_registry_gc_running %d\n", gc)
 }

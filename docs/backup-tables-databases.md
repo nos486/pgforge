@@ -1,12 +1,12 @@
 # Backups of tables and databases
 
-PGForge backs up at three levels:
+PgFort backs up at three levels:
 
 | Level | Taken by | Restores | Where |
 | --- | --- | --- | --- |
 | Whole server | pgBackRest, on a schedule, with every change (WAL) | the whole cluster to any moment | repository host, optional [second repository](backup-repo2.md) |
 | One database | `pg_dump` in parallel | the database, next to the live one or in its place | repository host or a database server |
-| Some tables | PGForge's own parallel copy | the tables, next to the live ones or in their place | repository host or a database server |
+| Some tables | PgFort's own parallel copy | the tables, next to the live ones or in their place | repository host or a database server |
 
 This page is about the last two. In the panel: **Backups and restore**, tab **Tables and
 databases**. They need PostgreSQL 16 or later. They complement the whole-server backup and do not
@@ -43,12 +43,12 @@ of a large hypertable therefore takes little more than the new data.
 
 ## Where to keep them
 
-The best place is the repository host. Without one, PGForge proposes a database server that is not
+The best place is the repository host. Without one, PgFort proposes a database server that is not
 the primary. Such a backup helps after a mistake (a deleted table, a bad release) and **is lost
 together with that server's disk**; the panel, the job and the validation say so. An operation
 stops before the disk is 90 % full.
 
-Files are under `/app/pgforge-backups` on the storing server (`/app/pgforge-backups-<cluster>` on a
+Files are under `/app/pgfort-backups` on the storing server (`/app/pgfort-backups-<cluster>` on a
 backup server where the cluster has `backup.own_instance`). With `backup.cipher: true` they are
 encrypted (AES-256-GCM) with the generated secret `logical_cipher`, which is part of the
 controller's own backup.
@@ -74,8 +74,8 @@ Apply writes the schedule to the storing server. Its agent runs it without the c
 finds the primary by itself after a failover. One operation runs at a time per server; a schedule
 that comes meanwhile waits.
 
-Metrics of the agent, for alerts: `pgforge_logical_backup_last_run_ok{schedule}` and
-`pgforge_logical_backup_last_success_timestamp_seconds{schedule}`.
+Metrics of the agent, for alerts: `pgfort_logical_backup_last_run_ok{schedule}` and
+`pgfort_logical_backup_last_success_timestamp_seconds{schedule}`.
 
 ## Restore
 
@@ -89,7 +89,7 @@ second person:
 
 - *Tables* are swapped in one transaction. The current tables stay in `<schema>_before_<time>`
   until you drop them. A table that views, foreign keys of other tables, continuous aggregates or
-  publications use cannot be swapped; PGForge names them and stops. With `overwrite` it replaces
+  publications use cannot be swapped; PgFort names them and stops. With `overwrite` it replaces
   the rows inside the live table instead, checks the foreign keys, and changes nothing if a row
   would lose its parent. The rows from before are then not kept.
 - *A database* is swapped by renaming. Everyone connected to it is disconnected for a moment. The
@@ -110,7 +110,7 @@ written before it, so there the restore runs in slices of a second or less and p
 replica is further behind than the link carries in four seconds (at most 64 MB). Before each compressed chunk it waits until the replica has
 caught up, and compresses one chunk at a time. Rows inside a live table are then replaced up to 512
 MB only. Two things cannot be paused: the compression of a single chunk and the build of a single index.
-PGForge does them one at a time, each after the replica has caught up. It measures the link first: when
+PgFort does them one at a time, each after the replica has caught up. It measures the link first: when
 one of them would make commits wait more than 20 seconds, the restore stops before it changes anything and
 says how long the wait would be. Start it again with **Go on even if applications have to wait**
 (`slow_ok:=true`), at a quiet hour if possible, or restore into another cluster.
@@ -138,12 +138,12 @@ that at the speed of the link, before the indexes, so it takes about twice as lo
 ## Command line
 
 ```sh
-pgforge logical catalog -cluster main -database shop
-pgforge logical backup  -cluster main -reason "before release" level=table database=shop tables:='["public.orders"]'
-pgforge logical list    -cluster main
-pgforge logical restore -cluster main -store repo -id 20260101-030000-ab12cd -reason "look at old rows" mode=copy
-pgforge logical restore -cluster main -store repo -id 20260101-030000-ab12cd -reason "undo" mode=replace confirm=main
-pgforge logical test|delete|cancel ...
+pgfort logical catalog -cluster main -database shop
+pgfort logical backup  -cluster main -reason "before release" level=table database=shop tables:='["public.orders"]'
+pgfort logical list    -cluster main
+pgfort logical restore -cluster main -store repo -id 20260101-030000-ab12cd -reason "look at old rows" mode=copy
+pgfort logical restore -cluster main -store repo -id 20260101-030000-ab12cd -reason "undo" mode=replace confirm=main
+pgfort logical test|delete|cancel ...
 ```
 
 A backup of the past: start a point-in-time **side instance** first, then take the backup with

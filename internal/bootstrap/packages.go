@@ -21,7 +21,7 @@ import (
 // and the other base tools gets them from there over SSH, so the first setup
 // needs neither internet on the servers nor work by hand.
 
-// Installable lists the packages PGForge adds for a failed check. It is empty
+// Installable lists the packages PgFort adds for a failed check. It is empty
 // for everything a person must decide: a Docker that is already there stays
 // as it is, and nothing is ever removed.
 func Installable(ch doctor.Check) []string {
@@ -58,7 +58,7 @@ type streamer interface {
 // and coreutils: a minimal installation has no tar.
 const receiveRepo = `set -e
 umask 022
-d=/var/tmp/pgforge-packages
+d=/var/tmp/pgfort-packages
 rm -rf "$d"; mkdir -p "$d"
 while read -r size name; do
   mkdir -p "$d/$(dirname "$name")"
@@ -67,16 +67,16 @@ done
 `
 
 const installRPM = `set -e
-d=/var/tmp/pgforge-packages
+d=/var/tmp/pgfort-packages
 trap 'rm -rf "$d"' EXIT
-dnf install -y --disablerepo='*' --repofrompath="pgforge-bundle,file://$d" --setopt=pgforge-bundle.gpgcheck=0 --setopt=pgforge-bundle.module_hotfixes=1 %s >"$d/log" 2>&1 || { tail -n 15 "$d/log" >&2; exit 1; }
+dnf install -y --disablerepo='*' --repofrompath="pgfort-bundle,file://$d" --setopt=pgfort-bundle.gpgcheck=0 --setopt=pgfort-bundle.module_hotfixes=1 %s >"$d/log" 2>&1 || { tail -n 15 "$d/log" >&2; exit 1; }
 `
 
 const installDEB = `set -e
-d=/var/tmp/pgforge-packages
-trap 'rm -rf "$d" /run/pgforge-bundle.list' EXIT
-echo "deb [trusted=yes] file://$d ./" > /run/pgforge-bundle.list
-set -- -o Dir::Etc::sourcelist=/run/pgforge-bundle.list -o Dir::Etc::sourceparts=- -o APT::Sandbox::User=root -o DPkg::Lock::Timeout=300
+d=/var/tmp/pgfort-packages
+trap 'rm -rf "$d" /run/pgfort-bundle.list' EXIT
+echo "deb [trusted=yes] file://$d ./" > /run/pgfort-bundle.list
+set -- -o Dir::Etc::sourcelist=/run/pgfort-bundle.list -o Dir::Etc::sourceparts=- -o APT::Sandbox::User=root -o DPkg::Lock::Timeout=300
 { apt-get update "$@" -o APT::Get::List-Cleanup=0 && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$@" %s; } >"$d/log" 2>&1 || { tail -n 15 "$d/log" >&2; exit 1; }
 `
 

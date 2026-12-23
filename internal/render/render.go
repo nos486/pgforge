@@ -463,7 +463,7 @@ func Server(c *spec.Cluster, s spec.Server) ([]File, error) {
 	} else {
 		items = append(items, item{NftablesPath, "nftables.nft.tmpl", 0o600, 0})
 	}
-	items = append(items, item{"/app/pgforge-agent/docker-compose.yml", "agent-compose.yml.tmpl", 0o640, 0})
+	items = append(items, item{"/app/pgfort-agent/docker-compose.yml", "agent-compose.yml.tmpl", 0o640, 0})
 
 	for _, it := range items {
 		if err := add(it.path, it.tmpl, it.mode, it.uid); err != nil {

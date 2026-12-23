@@ -153,7 +153,7 @@ func TestPITRRefusesAway(t *testing.T) {
 		t.Fatal(err)
 	}
 	u := ts.URL + "/api/v1/clusters/main/pitr/"
-	reason := map[string]string{"X-PGForge-Reason": "x"}
+	reason := map[string]string{"X-PgFort-Reason": "x"}
 	if _, out := req(t, "POST", u+"check", []byte(`{"type":"latest"}`), nil); out["ok"] != false {
 		t.Fatalf("%v", out)
 	}

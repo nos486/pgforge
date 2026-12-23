@@ -63,18 +63,18 @@ func TestApplyJob(t *testing.T) {
 	t.Cleanup(ts.Close)
 
 	body, _ := os.ReadFile("../../examples/standard.yaml")
-	if resp, _ := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"}); resp.StatusCode != 200 {
+	if resp, _ := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"}); resp.StatusCode != 200 {
 		t.Fatalf("put: %d", resp.StatusCode)
 	}
 	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/apply", nil, nil); resp.StatusCode != 400 {
 		t.Fatalf("apply without a reason: %d", resp.StatusCode)
 	}
-	resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/main/apply", nil, map[string]string{"X-PGForge-Reason": "first rollout"})
+	resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/main/apply", nil, map[string]string{"X-PgFort-Reason": "first rollout"})
 	if resp.StatusCode != 202 {
 		t.Fatalf("apply: %d %v", resp.StatusCode, out)
 	}
 	id := out["job"].(string)
-	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/apply", nil, map[string]string{"X-PGForge-Reason": "again"}); resp.StatusCode != 409 {
+	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/apply", nil, map[string]string{"X-PgFort-Reason": "again"}); resp.StatusCode != 409 {
 		t.Fatalf("second concurrent apply: %d", resp.StatusCode)
 	}
 	close(gate)

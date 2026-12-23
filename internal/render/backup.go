@@ -8,14 +8,14 @@ import (
 )
 
 // BackupJobPath is where the repository host's agent reads its schedule.
-const BackupJobPath = "/app/pgforge-agent/config/backup.json"
+const BackupJobPath = "/app/pgfort-agent/config/backup.json"
 
 // BackupJobFile is the schedule of one pgBackRest instance.
 func BackupJobFile(instance string) string {
 	if instance == "" {
 		return BackupJobPath
 	}
-	return "/app/pgforge-agent/config/backup-" + instance + ".json"
+	return "/app/pgfort-agent/config/backup-" + instance + ".json"
 }
 
 // BackupJobSpec is the schedule and context the agent on the repository host

@@ -21,7 +21,7 @@ disk from filling. That also ends `PgArchiveFailing`, so this alert takes over.
    down, port 8432 is closed, or its disk is full. Panel **Backups and restore**, button
    **Check archiving**, names the reason.
 2. When WAL arrives again, this alert ends and [WalArchiveGap](WalArchiveGap.md) takes over.
-   PGForge then takes an incremental backup by itself, which closes the gap.
+   PgFort then takes an incremental backup by itself, which closes the gap.
 
 ## Prevent
 

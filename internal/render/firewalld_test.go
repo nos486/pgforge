@@ -20,7 +20,7 @@ func TestFirewallBackendFiles(t *testing.T) {
 		if find(files, NftablesPath) == nil || find(files, FirewalldPath) != nil {
 			t.Errorf("%s: nftables is the default backend", name)
 		}
-		ac := string(find(files, "/app/pgforge-agent/docker-compose.yml").Content)
+		ac := string(find(files, "/app/pgfort-agent/docker-compose.yml").Content)
 		if !strings.Contains(ac, `security_opt: ["label=disable"]`) || strings.Contains(ac, "system_bus_socket") {
 			t.Errorf("%s agent compose:\n%s", name, ac)
 		}
@@ -45,7 +45,7 @@ func TestFirewallBackendFiles(t *testing.T) {
 		if _, err := ParseFirewalld(f.Content); err != nil {
 			t.Errorf("%s: %v\n%s", name, err, f.Content)
 		}
-		ac := string(find(files, "/app/pgforge-agent/docker-compose.yml").Content)
+		ac := string(find(files, "/app/pgfort-agent/docker-compose.yml").Content)
 		for _, want := range []string{"/etc/firewalld/policies:/host/etc/firewalld/policies", "/run/dbus/system_bus_socket:/run/dbus/system_bus_socket"} {
 			if !strings.Contains(ac, want) {
 				t.Errorf("%s agent compose misses %s", name, want)
@@ -64,7 +64,7 @@ func TestFirewallPerServer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		mounted := strings.Contains(string(find(files, "/app/pgforge-agent/docker-compose.yml").Content), "system_bus_socket")
+		mounted := strings.Contains(string(find(files, "/app/pgfort-agent/docker-compose.yml").Content), "system_bus_socket")
 		if (find(files, NftablesPath) != nil) != (i == 0) || (find(files, FirewalldPath) != nil) != (i == 1) || mounted != (i == 1) {
 			t.Errorf("%s: wrong backend", s.Name)
 		}

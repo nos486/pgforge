@@ -92,7 +92,7 @@ func TestGitOpsPlan(t *testing.T) {
 		t.Errorf("broken file: %+v blocked=%v", broken, p.Blocked)
 	}
 	md := p.Markdown()
-	for _, want := range []string{"### PGForge plan for commit abc", "| main | `main/cluster.yaml` |", "`work_mem`", "```diff", "Apply is refused"} {
+	for _, want := range []string{"### PgFort plan for commit abc", "| main | `main/cluster.yaml` |", "`work_mem`", "```diff", "Apply is refused"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("markdown lacks %q:\n%s", want, md)
 		}

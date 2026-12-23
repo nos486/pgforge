@@ -88,7 +88,7 @@ func TestBackupBothRepositories(t *testing.T) {
 	// Metrics carry the repository.
 	var sb strings.Builder
 	(&Server{Backup: b}).WriteMetrics(&sb, t.TempDir(), time.Now())
-	for _, want := range []string{`pgforge_backup_last_run_ok{kind="full",repo="1"} 0`, `pgforge_backup_last_run_ok{kind="full",repo="2"} 1`} {
+	for _, want := range []string{`pgfort_backup_last_run_ok{kind="full",repo="1"} 0`, `pgfort_backup_last_run_ok{kind="full",repo="2"} 1`} {
 		if !strings.Contains(sb.String(), want) {
 			t.Errorf("metrics lack %s", want)
 		}
@@ -348,7 +348,7 @@ func TestRepoFSMetrics(t *testing.T) {
 	_ = os.MkdirAll(filepath.Join(root, "app/minio/data"), 0o755)
 	var sb strings.Builder
 	writeRepoFS(&sb, root, "/app/pgbackrest/data/repo", func(string) (FSUsage, error) { return FSUsage{SizeBytes: 100, AvailBytes: 20}, nil })
-	if !strings.Contains(sb.String(), `pgforge_repo_fs_avail_bytes{repo="2"} 20`) || strings.Contains(sb.String(), `repo="1"`) {
+	if !strings.Contains(sb.String(), `pgfort_repo_fs_avail_bytes{repo="2"} 20`) || strings.Contains(sb.String(), `repo="1"`) {
 		t.Fatal(sb.String())
 	}
 }

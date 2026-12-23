@@ -1,4 +1,4 @@
-// Package controller is the PGForge controller API (plan §1, §8, §8b). It
+// Package controller is the PgFort controller API (plan §1, §8, §8b). It
 // holds the cluster desired state with optimistic locking and immutable
 // versions, validation, Plan (render + checks), Apply (rollout jobs through
 // the agents), the parameter catalog, and the audit log.
@@ -381,7 +381,7 @@ func parseSpec(r io.Reader) (*spec.Cluster, string, error) {
 	dec.KnownFields(true)
 	if err := dec.Decode(&c); err != nil {
 		if strings.Contains(err.Error(), "not found in type") {
-			return nil, "", fmt.Errorf("spec: %w (either a typing error, or the spec comes from a newer PGForge: start that version again, or go back with its data by pgforge undo-update)", err)
+			return nil, "", fmt.Errorf("spec: %w (either a typing error, or the spec comes from a newer PgFort: start that version again, or go back with its data by pgfort undo-update)", err)
 		}
 		return nil, "", fmt.Errorf("spec: %w", err)
 	}
@@ -519,7 +519,7 @@ func (s *Server) getCluster(w http.ResponseWriter, r *http.Request) {
 }
 
 // putCluster stores a new desired-state version. Headers:
-// If-Match: <base version> (0 for create), X-PGForge-Reason: <why> (required).
+// If-Match: <base version> (0 for create), X-PgFort-Reason: <why> (required).
 func (s *Server) putCluster(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	c, text, err := parseSpec(r.Body)
@@ -577,7 +577,7 @@ func (s *Server) putCluster(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnprocessableEntity, rep)
 		return
 	}
-	v, err := s.Store.PutCluster(r.Context(), name, text, base, actor(r), r.Header.Get("X-PGForge-Reason"))
+	v, err := s.Store.PutCluster(r.Context(), name, text, base, actor(r), r.Header.Get("X-PgFort-Reason"))
 	if err != nil {
 		writeStoreErr(w, err)
 		return

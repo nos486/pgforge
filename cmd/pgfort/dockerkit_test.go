@@ -28,7 +28,7 @@ func TestDockerKitServices(t *testing.T) {
 		if err := yaml.Unmarshal(b, &f); err != nil {
 			t.Fatalf("%s: %v", p, err)
 		}
-		if f.Name != "pgforge" {
+		if f.Name != "pgfort" {
 			t.Fatalf("%s: project %q", p, f.Name)
 		}
 		return f.Services
@@ -63,7 +63,7 @@ func TestDockerKitServices(t *testing.T) {
 			delete(m, "image")
 			delete(m, "pull_policy")
 			delete(m, "depends_on")
-			if name == "pgforge" {
+			if name == "pgfort" {
 				delete(m, "environment")
 				m["command"] = slices.DeleteFunc(m["command"].([]any), func(a any) bool {
 					v := a.(string)

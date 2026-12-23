@@ -8,7 +8,7 @@ import (
 
 // LogicalJobsPath is where a server's agent reads its table and database
 // backup schedules (backup.logical).
-const LogicalJobsPath = "/app/pgforge-agent/config/logical-backup.json"
+const LogicalJobsPath = "/app/pgfort-agent/config/logical-backup.json"
 
 // LogicalJobsFile is the schedule file of one backup instance; see
 // BackupJobFile.
@@ -16,7 +16,7 @@ func LogicalJobsFile(instance string) string {
 	if instance == "" {
 		return LogicalJobsPath
 	}
-	return "/app/pgforge-agent/config/logical-backup-" + instance + ".json"
+	return "/app/pgfort-agent/config/logical-backup-" + instance + ".json"
 }
 
 // SecretLogicalCipher encrypts the stored table and database backups when

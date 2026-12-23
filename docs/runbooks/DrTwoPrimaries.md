@@ -2,11 +2,11 @@
 
 > An old primary site runs a primary although its DR site took its place.
 
-**Severity:** critical · **Fires when:** `pgforge_dr_replaced_site_running == 1` for 1m · **Plan:** §11.24
+**Severity:** critical · **Fires when:** `pgfort_dr_replaced_site_running == 1` for 1m · **Plan:** §11.24
 
 ## What it means
 
-The DR site was promoted while this site did not answer. The site is back and still runs a primary. PGForge stops it by itself when the new site has a primary that answers. The alert stays when that is not possible, or when this controller was restored from a backup and waits for a person.
+The DR site was promoted while this site did not answer. The site is back and still runs a primary. PgFort stops it by itself when the new site has a primary that answers. The alert stays when that is not possible, or when this controller was restored from a backup and waits for a person.
 
 ## Impact
 

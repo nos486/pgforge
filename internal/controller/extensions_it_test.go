@@ -24,15 +24,15 @@ import (
 // repositories, adds them to a real PostgreSQL image in registry:2 without
 // Docker, and creates them in a server of the image Docker pulls. Opt-in:
 //
-//	PGFORGE_IT_EXT_IMAGE=pgforge/postgres:18-r2 go test ./internal/controller -run TestExtensionsWithRealImage -v -timeout 30m
+//	PGFORT_IT_EXT_IMAGE=pgfort/postgres:18-r2 go test ./internal/controller -run TestExtensionsWithRealImage -v -timeout 30m
 //
-// PGFORGE_IT_EXT_NAMES overrides the extensions (comma separated).
+// PGFORT_IT_EXT_NAMES overrides the extensions (comma separated).
 func TestExtensionsWithRealImage(t *testing.T) {
-	src := os.Getenv("PGFORGE_IT_EXT_IMAGE")
+	src := os.Getenv("PGFORT_IT_EXT_IMAGE")
 	if src == "" {
-		t.Skip("set PGFORGE_IT_EXT_IMAGE to a PostgreSQL image of images/postgres")
+		t.Skip("set PGFORT_IT_EXT_IMAGE to a PostgreSQL image of images/postgres")
 	}
-	names := os.Getenv("PGFORGE_IT_EXT_NAMES")
+	names := os.Getenv("PGFORT_IT_EXT_NAMES")
 	if names == "" {
 		names = "http,pg_hint_plan,pg_squeeze,plpython3u,ip4r,timescaledb_toolkit"
 	}
@@ -54,7 +54,7 @@ func TestExtensionsWithRealImage(t *testing.T) {
 	}
 	port := l.Addr().(*net.TCPAddr).Port
 	l.Close()
-	name := fmt.Sprintf("pgforge-it-ext-%d", port)
+	name := fmt.Sprintf("pgfort-it-ext-%d", port)
 	docker("run", "-d", "--rm", "--name", name, "-p", fmt.Sprintf("127.0.0.1:%d:5000", port), "registry:2")
 	defer func() { _ = exec.Command("docker", "rm", "-f", name).Run() }()
 	base := fmt.Sprintf("http://127.0.0.1:%d", port)
@@ -74,7 +74,7 @@ func TestExtensionsWithRealImage(t *testing.T) {
 	}
 	defer a.Close()
 	reg := &registry.Client{Base: base}
-	pushed, err := reg.Push(ctx, a, src, "pgforge/postgres", "it")
+	pushed, err := reg.Push(ctx, a, src, "pgfort/postgres", "it")
 	if err != nil {
 		t.Fatal(err)
 	}

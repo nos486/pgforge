@@ -277,7 +277,7 @@ type session struct {
 func (e *Engine) sessions(ctx context.Context) ([]string, error) {
 	var l []session
 	if err := e.Src.QueryJSON(ctx, `SELECT coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('pid', pid, 'user', coalesce(usename, ''), 'app', coalesce(application_name, ''), 'type', coalesce(backend_type, '')) ORDER BY pid), '[]')
-FROM pg_catalog.pg_stat_activity WHERE datname = pg_catalog.current_database() AND pid <> pg_catalog.pg_backend_pid() AND coalesce(application_name, '') NOT IN ('pgforge-migration', 'pg_cron scheduler')
+FROM pg_catalog.pg_stat_activity WHERE datname = pg_catalog.current_database() AND pid <> pg_catalog.pg_backend_pid() AND coalesce(application_name, '') NOT IN ('pgfort-migration', 'pg_cron scheduler')
  AND coalesce(backend_type, '') NOT IN ('walsender', 'autovacuum worker', 'parallel worker', 'pg_cron launcher') AND usesysid IS NOT NULL AND pid NOT IN (SELECT pid FROM pg_catalog.pg_stat_replication);`, &l); err != nil {
 		return nil, err
 	}
@@ -407,7 +407,7 @@ func (e *Engine) complete(ctx context.Context) error {
 	// Sessions from before stay read-only, and a pooler keeps them for up to
 	// an hour. It opens new ones by itself.
 	_, err = e.Dst.Query(ctx, `SELECT pg_catalog.count(pg_catalog.pg_terminate_backend(pid)) FROM pg_catalog.pg_stat_activity
-WHERE datname = pg_catalog.current_database() AND pid <> pg_catalog.pg_backend_pid() AND backend_type = 'client backend' AND application_name <> 'pgforge-migration';`)
+WHERE datname = pg_catalog.current_database() AND pid <> pg_catalog.pg_backend_pid() AND backend_type = 'client backend' AND application_name <> 'pgfort-migration';`)
 	return err
 }
 

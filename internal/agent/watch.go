@@ -347,13 +347,13 @@ func (w *Watch) WriteMetrics(out io.Writer) {
 	if len(w.ways) == 0 {
 		return
 	}
-	fmt.Fprint(out, "# HELP pgforge_alert_watch_receiver_ok 1 if this server, which reports a lost controller, reaches the alert receiver.\n# TYPE pgforge_alert_watch_receiver_ok gauge\n")
+	fmt.Fprint(out, "# HELP pgfort_alert_watch_receiver_ok 1 if this server, which reports a lost controller, reaches the alert receiver.\n# TYPE pgfort_alert_watch_receiver_ok gauge\n")
 	for _, d := range w.ways {
 		ok := 0
 		if d.Error == "" {
 			ok = 1
 		}
-		fmt.Fprintf(out, "pgforge_alert_watch_receiver_ok{channel=%q} %d\n", d.Channel, ok)
+		fmt.Fprintf(out, "pgfort_alert_watch_receiver_ok{channel=%q} %d\n", d.Channel, ok)
 	}
 }
 

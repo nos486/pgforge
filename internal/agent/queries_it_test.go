@@ -9,12 +9,12 @@ import (
 	"time"
 )
 
-// Opt-in: PGFORGE_IT_DOCKER=1 go test ./internal/agent -run TestQueriesIT
+// Opt-in: PGFORT_IT_DOCKER=1 go test ./internal/agent -run TestQueriesIT
 // Runs the query insights SQL against a real TimescaleDB container with
-// pg_stat_statements preloaded. PGFORGE_IT_IMAGE picks another image (the
-// PGForge postgres image also has pg_wait_sampling).
+// pg_stat_statements preloaded. PGFORT_IT_IMAGE picks another image (the
+// PgFort postgres image also has pg_wait_sampling).
 
-const qiContainer = "pgforge-it-queries"
+const qiContainer = "pgfort-it-queries"
 
 // qiExec points the agent's "docker exec ... postgres" at the test container.
 type qiExec struct{ OSExec }
@@ -41,10 +41,10 @@ func (x qiExec) ExecInput(ctx context.Context, in []byte, name string, args ...s
 }
 
 func TestQueriesIT(t *testing.T) {
-	if os.Getenv("PGFORGE_IT_DOCKER") != "1" {
-		t.Skip("set PGFORGE_IT_DOCKER=1")
+	if os.Getenv("PGFORT_IT_DOCKER") != "1" {
+		t.Skip("set PGFORT_IT_DOCKER=1")
 	}
-	image := os.Getenv("PGFORGE_IT_IMAGE")
+	image := os.Getenv("PGFORT_IT_IMAGE")
 	preload := "pg_stat_statements"
 	if image == "" {
 		image = "timescale/timescaledb:latest-pg17"

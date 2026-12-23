@@ -1,4 +1,4 @@
-# Rendered by PGForge (plan §9.5). Both nodes BACKUP + nopreempt: no flap when a node returns.
+# Rendered by PgFort (plan §9.5). Both nodes BACKUP + nopreempt: no flap when a node returns.
 global_defs {
     enable_script_security
     script_user root
@@ -8,7 +8,7 @@ global_defs {
 # No weight: a failed check must release the VIP. With nopreempt the other
 # node never takes it from a master that only lowered its priority.
 vrrp_script chk_haproxy {
-    script "/etc/pgforge/check_haproxy.sh"
+    script "/etc/pgfort/check_haproxy.sh"
     interval 2
     timeout 2
     fall 3

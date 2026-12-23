@@ -25,7 +25,7 @@ func TestClustersDoNotShareServers(t *testing.T) {
 	ts, s, _, _ := registryServer(t) // stores main
 	b, _ := os.ReadFile("../../examples/standard.yaml")
 	put := func(name, text, ver string) (int, string) {
-		resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/"+name, []byte(text), map[string]string{"If-Match": ver, "X-PGForge-Reason": "test"})
+		resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/"+name, []byte(text), map[string]string{"If-Match": ver, "X-PgFort-Reason": "test"})
 		return resp.StatusCode, stringify(out)
 	}
 	good := ownServers(string(b), "second", 1)

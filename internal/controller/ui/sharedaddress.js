@@ -96,7 +96,7 @@ async function saStore(enabled) {
     const why = reason();
     const routes = [...$("saRoutes").tBodies[0].rows].map((tr) => ({ database: tr.querySelector("input").value.trim(), cluster: tr.querySelector("select").value })).filter((r) => r.database);
     const body = enabled ? { enabled, port: Number($("saPort").value) || 0, query_wait_timeout: Number($("saWait").value) || 0, max_client_conn: saView.entry.max_client_conn || 0, routes, ...($("saSiteBox").hidden ? {} : { at_dr_site: $("saSite").checked }) } : { enabled };
-    const r = await api("PUT", "/api/v1/clusters/" + encodeURIComponent($("saHome").value) + "/entry", body, { "X-PGForge-Reason": why });
+    const r = await api("PUT", "/api/v1/clusters/" + encodeURIComponent($("saHome").value) + "/entry", body, { "X-PgFort-Reason": why });
     await saLoad();
     saApplyList(r.apply); // also the clusters it no longer leads to
     saSay("Saved.", "ok");

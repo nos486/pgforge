@@ -18,12 +18,12 @@ func TestSharedAddress(t *testing.T) {
 	ts, s, _, _ := registryServer(t) // stores main
 	b, _ := os.ReadFile("../../examples/standard.yaml")
 	for i, name := range []string{"second", "third"} {
-		if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/"+name, []byte(ownServers(string(b), name, i+1)), map[string]string{"If-Match": "0", "X-PGForge-Reason": "test"}); resp.StatusCode != 200 {
+		if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/"+name, []byte(ownServers(string(b), name, i+1)), map[string]string{"If-Match": "0", "X-PgFort-Reason": "test"}); resp.StatusCode != 200 {
 			t.Fatalf("%s: %d %v", name, resp.StatusCode, out)
 		}
 	}
 	s.Connect = func(*spec.Cluster) (*orchestrator.Conn, error) { return nil, errors.New("down") } // does not hold up a route
-	reason := map[string]string{"X-PGForge-Reason": "test"}
+	reason := map[string]string{"X-PgFort-Reason": "test"}
 	put := func(cluster, body string) (int, map[string]any) {
 		resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/"+cluster+"/entry", []byte(body), reason)
 		return resp.StatusCode, out

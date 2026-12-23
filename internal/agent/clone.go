@@ -34,10 +34,10 @@ func (p *CloneProgress) String() string {
 // cloneScript prints the note of clone_replica.sh, the last error, the lock
 // file in which pgBackRest writes how far a restore is, and the last line of
 // pg_basebackup.
-const cloneScript = `cat /tmp/pgforge-clone 2>/dev/null || exit 0
-echo "error $(cat /tmp/pgforge-clone.err 2>/dev/null)"
+const cloneScript = `cat /tmp/pgfort-clone 2>/dev/null || exit 0
+echo "error $(cat /tmp/pgfort-clone.err 2>/dev/null)"
 for f in /tmp/pgbackrest/*-restore-*.lock; do [ ! -f "$f" ] || echo "lock $(cat "$f")"; done
-echo "last $(tail -c 400 /tmp/pgforge-clone.out 2>/dev/null | tr '\r' '\n' | grep ' kB (' | tail -n 1)"`
+echo "last $(tail -c 400 /tmp/pgfort-clone.out 2>/dev/null | tr '\r' '\n' | grep ' kB (' | tail -n 1)"`
 
 var baseBackupRE = regexp.MustCompile(`([0-9]+)/([0-9]+) kB \(`)
 

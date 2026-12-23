@@ -106,9 +106,9 @@ type ExtensionDeps struct {
 	Extensions []string `json:"extensions"`
 }
 
-// ProtectedRoles and ProtectedDatabases are owned by PGForge and Patroni.
+// ProtectedRoles and ProtectedDatabases are owned by PgFort and Patroni.
 var (
-	ProtectedRoles     = map[string]bool{"postgres": true, "replicator": true, "rewind_user": true, "pgbouncer_auth": true, "pgforge_monitor": true, "pgforge_browse_read": true, "pgforge_browse_write": true, spec.MoveRole: true}
+	ProtectedRoles     = map[string]bool{"postgres": true, "replicator": true, "rewind_user": true, "pgbouncer_auth": true, "pgfort_monitor": true, "pgfort_browse_read": true, "pgfort_browse_write": true, spec.MoveRole: true}
 	ProtectedDatabases = map[string]bool{"postgres": true, "template0": true, "template1": true}
 	extName            = regexp.MustCompile(`^[a-z0-9_][a-z0-9_-]{0,62}$`)
 	extVersion         = regexp.MustCompile(`^[A-Za-z0-9._-]{1,32}$`)
@@ -120,7 +120,7 @@ func roleOK(n string) error {
 		return fmt.Errorf("invalid role name %q", n)
 	}
 	if ProtectedRoles[n] || strings.HasPrefix(n, spec.EntryRolePrefix) {
-		return fmt.Errorf("role %s is managed by PGForge", n)
+		return fmt.Errorf("role %s is managed by PgFort", n)
 	}
 	return nil
 }
@@ -130,7 +130,7 @@ func dbOK(n string) error {
 		return fmt.Errorf("invalid database name %q", n)
 	}
 	if ProtectedDatabases[n] {
-		return fmt.Errorf("database %s is managed by PGForge", n)
+		return fmt.Errorf("database %s is managed by PgFort", n)
 	}
 	return nil
 }

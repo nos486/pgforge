@@ -61,30 +61,30 @@ func TestBackupJobs(t *testing.T) {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	body, _ := os.ReadFile("../../examples/standard.yaml")
-	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"})
+	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"})
 
-	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/backups?kind=drop", nil, map[string]string{"X-PGForge-Reason": "x"}); resp.StatusCode != 400 {
+	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/backups?kind=drop", nil, map[string]string{"X-PgFort-Reason": "x"}); resp.StatusCode != 400 {
 		t.Fatalf("bad kind: %d", resp.StatusCode)
 	}
-	resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/main/backups?kind=full", nil, map[string]string{"X-PGForge-Reason": "before upgrade"})
+	resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/main/backups?kind=full", nil, map[string]string{"X-PgFort-Reason": "before upgrade"})
 	if resp.StatusCode != 202 {
 		t.Fatalf("%d %v", resp.StatusCode, out)
 	}
 	if j := waitJob(t, ts.URL, out["job"].(string)); j["error"] != nil || j["kind"] != "backup" {
 		t.Fatalf("%v", j)
 	}
-	_, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/backups?kind=incr", nil, map[string]string{"X-PGForge-Reason": "x"})
+	_, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/backups?kind=incr", nil, map[string]string{"X-PgFort-Reason": "x"})
 	if j := waitJob(t, ts.URL, out["job"].(string)); j["error"] == nil {
 		t.Fatalf("failed incr reported ok: %v", j)
 	}
 	// A restore test of several TB takes hours: a backup and any other job
 	// start next to it, but no second one of its kind, and no backup during
 	// another operation.
-	_, test := req(t, "POST", ts.URL+"/api/v1/clusters/main/backups?kind=restore-test", nil, map[string]string{"X-PGForge-Reason": "x"})
-	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/backups?kind=restore-test", nil, map[string]string{"X-PGForge-Reason": "x"}); resp.StatusCode != 409 {
+	_, test := req(t, "POST", ts.URL+"/api/v1/clusters/main/backups?kind=restore-test", nil, map[string]string{"X-PgFort-Reason": "x"})
+	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/backups?kind=restore-test", nil, map[string]string{"X-PgFort-Reason": "x"}); resp.StatusCode != 409 {
 		t.Fatalf("second restore test: %d", resp.StatusCode)
 	}
-	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/backups?kind=diff", nil, map[string]string{"X-PGForge-Reason": "x"})
+	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/backups?kind=diff", nil, map[string]string{"X-PgFort-Reason": "x"})
 	if resp.StatusCode != 202 {
 		t.Fatalf("backup during a restore test: %d %v", resp.StatusCode, out)
 	}
@@ -95,7 +95,7 @@ func TestBackupJobs(t *testing.T) {
 	}
 	waitJob(t, ts.URL, out["job"].(string))
 	waitJob(t, ts.URL, test["job"].(string))
-	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/backups?kind=full", nil, map[string]string{"X-PGForge-Reason": "x"}); resp.StatusCode != 409 {
+	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/backups?kind=full", nil, map[string]string{"X-PgFort-Reason": "x"}); resp.StatusCode != 409 {
 		t.Fatalf("backup during an apply: %d", resp.StatusCode)
 	}
 	close(hold)

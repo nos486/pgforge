@@ -1,4 +1,4 @@
-/* PGForge panel. One light theme, system fonts only (the panel works offline). */
+/* PgFort panel. One light theme, system fonts only (the panel works offline). */
 :root {
   --bg: #f6f7f9; --surface: #fff; --line: #e3e6eb; --line-soft: #edf0f3;
   --ink: #161b26; --muted: #5b6474; --accent: #2456e6; --accent-ink: #1a3fb0;

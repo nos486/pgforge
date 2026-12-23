@@ -77,7 +77,7 @@ async function r2Save() {
   try {
     const spec = r2Spec(), why = reason();
     if (!$("r2Type").value && cluster.spec_json.backup.repo2 && !window.confirm("Stop using the second location? The backups already there are not deleted.")) return;
-    await api("PUT", base(""), spec, { "If-Match": String(cluster.version), "X-PGForge-Reason": why });
+    await api("PUT", base(""), spec, { "If-Match": String(cluster.version), "X-PgFort-Reason": why });
     await selectCluster(cluster.name);
     const type = $("r2Type").value;
     r2Say("Stored as version " + cluster.version + ". " + (type === "s3" ? "Save the access key below, press Apply now, then Prepare storage and take a full backup." :
@@ -98,7 +98,7 @@ $("repo2Save").addEventListener("click", async () => {
   try {
     const key = $("repo2Key").value.trim(), secret = $("repo2Secret").value;
     if (!key || !secret) throw new Error("Enter the access key and the secret key.");
-    await api("PUT", base("/backups/repo2/credentials"), { key, secret }, { "X-PGForge-Reason": reason() });
+    await api("PUT", base("/backups/repo2/credentials"), { key, secret }, { "X-PgFort-Reason": reason() });
     $("repo2Secret").value = "";
     $("repo2Msg").textContent = "Access key saved. Press Apply now to write it to the servers.";
     $("repo2Msg").className = "ok";

@@ -18,7 +18,7 @@ import (
 // servers, and what was unfinished then may be finished, undone or dangerous
 // now. A person looks at the servers and continues or drops each one.
 func (s *Server) HoldOperations(ctx context.Context, cause string) error {
-	why := "PGForge does not go on with this by itself: this controller " + cause + ", and its record may be older than the servers. " +
+	why := "PgFort does not go on with this by itself: this controller " + cause + ", and its record may be older than the servers. " +
 		"See what the servers do now, then continue it or drop it"
 	rows, err := s.Store.ListClusters(ctx)
 	if err != nil {

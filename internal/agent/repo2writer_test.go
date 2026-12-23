@@ -48,7 +48,7 @@ func newFakeBucket(t *testing.T) *fakeBucket {
 	return f
 }
 
-const writerObject = "/bucket/repo/pgforge-writer/pgf-main.json"
+const writerObject = "/bucket/repo/pgfort-writer/pgf-main.json"
 
 func (f *fakeBucket) writer(t *testing.T) (w Repo2Writer) {
 	t.Helper()

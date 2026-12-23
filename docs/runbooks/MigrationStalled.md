@@ -6,7 +6,7 @@
 
 ## What it means
 
-PGForge cannot read the source, waits for the disk, the backup repository or a replica of this cluster, or stopped because it needs a decision, for example after a schema change on the source.
+PgFort cannot read the source, waits for the disk, the backup repository or a replica of this cluster, or stopped because it needs a decision, for example after a schema change on the source.
 
 ## Impact
 

@@ -16,7 +16,7 @@ import (
 
 func TestFilesAllowListAndHistory(t *testing.T) {
 	root := t.TempDir()
-	f := &Files{Root: root, Allowed: "/app/", History: "/app/pgforge-agent/data/config-history", Keep: 2}
+	f := &Files{Root: root, Allowed: "/app/", History: "/app/pgfort-agent/data/config-history", Keep: 2}
 	if _, err := f.Apply([]FileSpec{{Path: "/etc/passwd", Mode: 0o644, Content: []byte("x")}}); err == nil {
 		t.Fatal("path outside /app accepted")
 	}
@@ -37,7 +37,7 @@ func TestFilesAllowListAndHistory(t *testing.T) {
 	if st.Mode().Perm() != 0o600 {
 		t.Fatalf("mode %v", st.Mode())
 	}
-	hist, _ := os.ReadDir(filepath.Join(root, "app/pgforge-agent/data/config-history/app/postgres/config/patroni.yml"))
+	hist, _ := os.ReadDir(filepath.Join(root, "app/pgfort-agent/data/config-history/app/postgres/config/patroni.yml"))
 	if len(hist) != 2 {
 		t.Fatalf("history kept %d, want 2", len(hist))
 	}

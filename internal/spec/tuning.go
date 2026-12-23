@@ -102,7 +102,7 @@ func (c *Cluster) SharedPoolDatabases() (n, fixed int) {
 // ConnectionCap is the most connections PgBouncer on s opens to PostgreSQL.
 // PgBouncer has no total limit, only one per database, so it is hard only
 // when max_db_connections is set; otherwise the pools of the known users and
-// databases are added up and hard is false. Databases PGForge does not know
+// databases are added up and hard is false. Databases PgFort does not know
 // are not counted.
 func (c *Cluster) ConnectionCap(s Server) (total int, hard bool) {
 	b := c.PgBouncerFor(s)

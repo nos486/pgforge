@@ -32,7 +32,7 @@ func splitList(s string) []string {
 
 // cmdExtension lists, adds and removes PostgreSQL extensions (docs/extensions.md).
 func cmdExtension(args []string) error {
-	const use = "usage: pgforge extension list|search|add|remove|upload|profile|fetch|build|sources ..."
+	const use = "usage: pgfort extension list|search|add|remove|upload|profile|fetch|build|sources ..."
 	if len(args) == 0 {
 		return errors.New(use)
 	}
@@ -66,7 +66,7 @@ func cmdExtension(args []string) error {
 	if needReason[sub] && *reason == "" {
 		return errors.New("-reason is required")
 	}
-	hdr := map[string]string{"X-PGForge-Reason": *reason}
+	hdr := map[string]string{"X-PgFort-Reason": *reason}
 	mirrors := map[string]string{}
 	for _, m := range splitList(*mirror) {
 		k, v, ok := strings.Cut(m, "=")
@@ -114,7 +114,7 @@ func cmdExtension(args []string) error {
 				fmt.Fprintln(os.Stderr, m)
 			}
 		}
-		fmt.Fprintln(os.Stderr, "more can be added: pgforge extension search -cluster "+*cluster)
+		fmt.Fprintln(os.Stderr, "more can be added: pgfort extension search -cluster "+*cluster)
 		return nil
 	case "search":
 		var l struct {
@@ -197,7 +197,7 @@ func cmdExtension(args []string) error {
 			}
 			fmt.Printf("%s %s: %s\n", p.Name, p.Version, strings.Join(names, ", "))
 		}
-		fmt.Fprintln(os.Stderr, "ready: pgforge extension add -cluster NAME -db DB -reason TEXT EXTENSION")
+		fmt.Fprintln(os.Stderr, "ready: pgfort extension add -cluster NAME -db DB -reason TEXT EXTENSION")
 		return nil
 	case "profile":
 		var raw json.RawMessage
@@ -211,12 +211,12 @@ func cmdExtension(args []string) error {
 		return os.WriteFile(*out, raw, 0o644)
 	case "fetch":
 		if *profile == "" || *out == "" || fs.NArg() == 0 {
-			return errors.New("usage: pgforge extension fetch -profile FILE -o FILE EXTENSION ...")
+			return errors.New("usage: pgfort extension fetch -profile FILE -o FILE EXTENSION ...")
 		}
 		return fetchExtensions(*profile, *out, mirrors, fs.Args())
 	case "build":
 		if *base == "" || *major == 0 || fs.NArg() == 0 {
-			return errors.New("usage: pgforge extension build -base IMAGE -pg MAJOR -reason TEXT EXTENSION ...")
+			return errors.New("usage: pgfort extension build -base IMAGE -pg MAJOR -reason TEXT EXTENSION ...")
 		}
 		var started jobStarted
 		if err := api.call(http.MethodPost, "/api/v1/extensions/images", hdr, controller.ExtensionImageRequest{Base: *base, PGMajor: *major, Names: fs.Args()}, &started); err != nil {
@@ -277,7 +277,7 @@ func fetchExtensions(profile, out string, mirrors map[string]string, names []str
 	}
 	var p extpkg.Profile
 	if err := json.Unmarshal(raw, &p); err != nil || p.Codename == "" || p.PGMajor == 0 {
-		return fmt.Errorf("%s is not written by pgforge extension profile", profile)
+		return fmt.Errorf("%s is not written by pgfort extension profile", profile)
 	}
 	ctx := context.Background()
 	f := &extpkg.Fetcher{}
@@ -322,7 +322,7 @@ func fetchExtensions(profile, out string, mirrors map[string]string, names []str
 	if len(l) == 0 {
 		return errors.New("the image already has all of them")
 	}
-	tmp, err := os.MkdirTemp("", "pgforge-fetch-")
+	tmp, err := os.MkdirTemp("", "pgfort-fetch-")
 	if err != nil {
 		return err
 	}
@@ -363,6 +363,6 @@ func fetchExtensions(profile, out string, mirrors map[string]string, names []str
 	if err := tw.Close(); err != nil {
 		return err
 	}
-	fmt.Fprintln(os.Stderr, "written; on the controller's side: pgforge extension upload -reason TEXT "+filepath.Base(out))
+	fmt.Fprintln(os.Stderr, "written; on the controller's side: pgfort extension upload -reason TEXT "+filepath.Base(out))
 	return w.Close()
 }

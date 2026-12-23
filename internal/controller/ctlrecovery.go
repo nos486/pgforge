@@ -25,9 +25,9 @@ import (
 // only the public one. The key counts after a second call with its
 // fingerprint in confirm: the person has stored the file by then.
 func (s *Server) createRecoveryKey(w http.ResponseWriter, r *http.Request) {
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	if reason == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		writeErr(w, http.StatusBadRequest, errors.New("X-PgFort-Reason is required"))
 		return
 	}
 	var in struct {
@@ -70,7 +70,7 @@ func (s *Server) createRecoveryKey(w http.ResponseWriter, r *http.Request) {
 	_ = s.Store.Audit(r.Context(), actor(r), "controller.recovery-key.create", k.Fingerprint(), reason)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]string{"key": string(priv), "fingerprint": k.Fingerprint(),
-		"file": "pgforge-recovery-" + k.Fingerprint() + ".key"})
+		"file": "pgfort-recovery-" + k.Fingerprint() + ".key"})
 }
 
 // backupSoon writes a controller backup in the background when there is a
@@ -141,12 +141,12 @@ const maxRestore = 512 << 20
 // restoreController makes this new, empty controller the one of a backup:
 // it unpacks and checks the archive, then restarts on it.
 func (s *Server) restoreController(w http.ResponseWriter, r *http.Request) {
-	if strings.TrimSpace(r.Header.Get("X-PGForge-Reason")) == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+	if strings.TrimSpace(r.Header.Get("X-PgFort-Reason")) == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("X-PgFort-Reason is required"))
 		return
 	}
 	if s.CtlBackup == nil || s.CtlBackup.DataDir == "" || s.Restart == nil {
-		writeErr(w, http.StatusConflict, errors.New("this controller cannot restore from the panel; use pgforge restore"))
+		writeErr(w, http.StatusConflict, errors.New("this controller cannot restore from the panel; use pgfort restore"))
 		return
 	}
 	empty := func() bool {
@@ -156,7 +156,7 @@ func (s *Server) restoreController(w http.ResponseWriter, r *http.Request) {
 			return false
 		}
 		if len(l) > 0 {
-			writeErr(w, http.StatusConflict, errors.New("this controller manages clusters already; only a new one can be restored from the panel (use pgforge restore on the server)"))
+			writeErr(w, http.StatusConflict, errors.New("this controller manages clusters already; only a new one can be restored from the panel (use pgfort restore on the server)"))
 			return false
 		}
 		return true

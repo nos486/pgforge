@@ -27,9 +27,9 @@ import (
 
 // Headers of the replication protocol.
 const (
-	EpochHeader   = "X-PGForge-Controller-Epoch"
-	RoleHeader    = "X-PGForge-Controller-Role"
-	VersionHeader = "X-PGForge-Controller-Version"
+	EpochHeader   = "X-PgFort-Controller-Epoch"
+	RoleHeader    = "X-PgFort-Controller-Role"
+	VersionHeader = "X-PgFort-Controller-Version"
 )
 
 // TokenPrefix marks replication tokens (they are not user API tokens).
@@ -126,7 +126,7 @@ type InitOptions struct {
 	// Primary is the active controller's URL (https://host:port).
 	Primary string
 	// CACert is the PEM of the CA that signs the active controller's panel
-	// and registry certificates (the PGForge internal CA).
+	// and registry certificates (the PgFort internal CA).
 	CACert         []byte
 	RegistrySource string
 	RegistryTarget string
@@ -141,7 +141,7 @@ type InitResult struct {
 	Key     *ctlbackup.RecoveryKey // public half only
 	Created bool                   // a new key pair was written
 	MovedTo string
-	// Registration goes to the active controller (pgforge controller standby add).
+	// Registration goes to the active controller (pgfort controller standby add).
 	Registration Registration
 }
 
@@ -167,12 +167,12 @@ func Init(o InitOptions) (*InitResult, error) {
 		return nil, err
 	}
 	res := &InitResult{}
-	if _, err := os.Stat(filepath.Join(o.DataDir, "pgforge.db")); err == nil {
+	if _, err := os.Stat(filepath.Join(o.DataDir, "pgfort.db")); err == nil {
 		if !o.Force {
 			return nil, fmt.Errorf("%s holds a controller state; a standby starts empty (use -force to move it aside, for example to make a fenced controller the standby of the new one)", o.DataDir)
 		}
 		if prev.Role == RoleActive {
-			return nil, errors.New("this controller is still active: demote it first (pgforge controller demote) so it cannot be used by mistake")
+			return nil, errors.New("this controller is still active: demote it first (pgfort controller demote) so it cannot be used by mistake")
 		}
 		moved, err := moveAside(o.DataDir, "pre-standby-"+o.Now().UTC().Format("20060102T150405Z"))
 		if err != nil {
@@ -324,7 +324,7 @@ func Open(dir, version string, log *slog.Logger) (*Standby, error) {
 	}
 	tok, err := os.ReadFile(filepath.Join(dir, TokenFile))
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, errors.New("no replication token: run pgforge controller standby init")
+		return nil, errors.New("no replication token: run pgfort controller standby init")
 	}
 	if err != nil {
 		return nil, err

@@ -10,7 +10,7 @@ import (
 // Ages are seconds. The statement timeout keeps a stuck server from piling
 // up sessions.
 //
-// Transactions of PGForge's own long work (table backups, migrations, table
+// Transactions of PgFort's own long work (table backups, migrations, table
 // conversions) are left out for a day: they are expected, and only one that
 // hangs needs somebody. Sessions of the database browser count, they are a
 // person's.
@@ -18,16 +18,16 @@ const monitorSQL = `SET statement_timeout = '8s'; SELECT json_build_object(
  'in_recovery', pg_is_in_recovery(),
  'started', extract(epoch FROM pg_postmaster_start_time()),
  'longest_tx', (SELECT coalesce(max(extract(epoch FROM clock_timestamp() - xact_start)), 0) FROM pg_stat_activity
-    WHERE backend_type = 'client backend' AND state <> 'idle' AND pid <> pg_backend_pid() AND NOT (usename = 'postgres' AND application_name IN ('pgforge-backup', 'pgforge-migration', 'pgforge-convert')
+    WHERE backend_type = 'client backend' AND state <> 'idle' AND pid <> pg_backend_pid() AND NOT (usename = 'postgres' AND application_name IN ('pgfort-backup', 'pgfort-migration', 'pgfort-convert')
       AND xact_start > clock_timestamp() - interval '1 day')),
  'idle_in_tx', (SELECT coalesce(max(extract(epoch FROM clock_timestamp() - state_change)), 0) FROM pg_stat_activity
-    WHERE state LIKE 'idle in transaction%' AND NOT (usename = 'postgres' AND application_name IN ('pgforge-backup', 'pgforge-migration', 'pgforge-convert')
+    WHERE state LIKE 'idle in transaction%' AND NOT (usename = 'postgres' AND application_name IN ('pgfort-backup', 'pgfort-migration', 'pgfort-convert')
       AND xact_start > clock_timestamp() - interval '1 day')),
  'blocked', (SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'),
  'syncrep', (SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'SyncRep' AND clock_timestamp() - query_start > interval '10 seconds'),
  'oldest_xmin', (SELECT greatest(
     (SELECT coalesce(max(extract(epoch FROM clock_timestamp() - xact_start)), 0) FROM pg_stat_activity
-       WHERE backend_xmin IS NOT NULL AND backend_type = 'client backend' AND pid <> pg_backend_pid() AND NOT (usename = 'postgres' AND application_name IN ('pgforge-backup', 'pgforge-migration', 'pgforge-convert')
+       WHERE backend_xmin IS NOT NULL AND backend_type = 'client backend' AND pid <> pg_backend_pid() AND NOT (usename = 'postgres' AND application_name IN ('pgfort-backup', 'pgfort-migration', 'pgfort-convert')
       AND xact_start > clock_timestamp() - interval '1 day')),
     (SELECT coalesce(max(extract(epoch FROM clock_timestamp() - prepared)), 0) FROM pg_prepared_xacts))),
  'bgworkers', (SELECT count(*) FROM pg_stat_activity WHERE backend_type NOT IN ('client backend', 'autovacuum launcher', 'autovacuum worker',
@@ -83,11 +83,11 @@ func (m *Monitor) postgres(ctx context.Context, p *promText) {
 	if err == nil {
 		err = json.Unmarshal([]byte(strings.TrimSpace(out)), &s)
 	}
-	p.gauge("pgforge_pg_answers", "1 if the agent can query the local PostgreSQL.", b2f(err == nil))
+	p.gauge("pgfort_pg_answers", "1 if the agent can query the local PostgreSQL.", b2f(err == nil))
 	if err != nil {
 		return
 	}
-	g := func(name, help string, v float64) { p.gauge("pgforge_pg_"+name, help, v) }
+	g := func(name, help string, v float64) { p.gauge("pgfort_pg_"+name, help, v) }
 	g("in_recovery", "1 on a replica.", b2f(s.InRecovery))
 	g("start_time_seconds", "When PostgreSQL started.", s.Started)
 	g("longest_transaction_seconds", "Age of the oldest open client transaction that is not idle.", s.LongestTx)
@@ -97,7 +97,7 @@ func (m *Monitor) postgres(ctx context.Context, p *promText) {
 	g("oldest_xmin_seconds", "Age of the oldest snapshot or prepared transaction that holds back vacuum.", s.OldestXmin)
 	g("background_workers", "Background workers running.", s.BgWorkers)
 	g("background_workers_max", "max_worker_processes.", s.MaxWorkers)
-	p.counter("pgforge_pg_wal_position_bytes", "WAL written so far (replayed, on a replica).", s.WALPosition)
+	p.counter("pgfort_pg_wal_position_bytes", "WAL written so far (replayed, on a replica).", s.WALPosition)
 	g("wal_dir_bytes", "Size of pg_wal.", s.WALBytes)
 	if u, err := walFS(m.Root, statfs); err == nil {
 		g("wal_fs_size_bytes", "Size of the filesystem that holds pg_wal.", float64(u.SizeBytes))
@@ -106,20 +106,20 @@ func (m *Monitor) postgres(ctx context.Context, p *promText) {
 		g("archive_ready_files", "WAL files waiting to be archived.", s.ArchiveReady)
 		g("archive_oldest_ready_seconds", "How long the oldest of them has waited.", s.ArchiveOldest)
 	}
-	p.counter("pgforge_pg_checksum_failures_total", "Data page checksum failures in all databases.", s.ChecksumFailures)
+	p.counter("pgfort_pg_checksum_failures_total", "Data page checksum failures in all databases.", s.ChecksumFailures)
 	g("config_file_errors", "Lines of the configuration files and pg_hba.conf that PostgreSQL rejects.", s.FileErrors)
 	for _, x := range s.Slots {
-		p.gauge("pgforge_pg_replication_slot_active", "1 while a consumer uses the slot.", b2f(x.Active), "slot", x.Slot)
-		p.gauge("pgforge_pg_replication_slot_lost", "1 if PostgreSQL removed WAL the slot needs.", b2f(x.Lost), "slot", x.Slot)
+		p.gauge("pgfort_pg_replication_slot_active", "1 while a consumer uses the slot.", b2f(x.Active), "slot", x.Slot)
+		p.gauge("pgfort_pg_replication_slot_lost", "1 if PostgreSQL removed WAL the slot needs.", b2f(x.Lost), "slot", x.Slot)
 		if x.Retained != nil {
-			p.gauge("pgforge_pg_replication_slot_retained_bytes", "WAL a replication slot keeps.", *x.Retained, "slot", x.Slot)
+			p.gauge("pgfort_pg_replication_slot_retained_bytes", "WAL a replication slot keeps.", *x.Retained, "slot", x.Slot)
 		}
 	}
 	streaming := 0.0
 	for _, r := range s.Replicas {
 		streaming += b2f(r.Streaming)
 		if r.Lag != nil {
-			p.gauge("pgforge_pg_replica_lag_bytes", "WAL a standby has not replayed yet, seen from the primary.", *r.Lag, "replica", r.Name)
+			p.gauge("pgfort_pg_replica_lag_bytes", "WAL a standby has not replayed yet, seen from the primary.", *r.Lag, "replica", r.Name)
 		}
 	}
 	g("streaming_replicas", "Standbys streaming from this server.", streaming)
@@ -177,8 +177,8 @@ func (m *Monitor) databases(ctx context.Context, p *promText) {
 		}
 		for _, t := range d.Tables {
 			l := []string{"datname", db, "table", t.Schema + "." + t.Table}
-			p.gauge("pgforge_pg_table_dead_rows", "Dead rows of the tables that have the most (over 10,000).", t.Dead, l...)
-			p.gauge("pgforge_pg_table_live_rows", "Live rows of the same tables.", t.Live, l...)
+			p.gauge("pgfort_pg_table_dead_rows", "Dead rows of the tables that have the most (over 10,000).", t.Dead, l...)
+			p.gauge("pgfort_pg_table_live_rows", "Live rows of the same tables.", t.Live, l...)
 		}
 		if d.Convert {
 			m.conversions(ctx, p, db)
@@ -199,8 +199,8 @@ func (m *Monitor) conversions(ctx context.Context, p *promText, db string) {
 	}
 	for _, c := range l {
 		lb := []string{"datname", db, "table", c.Schema + "." + c.Table}
-		p.gauge("pgforge_convert_running", "For every table whose conversion is not finished: 1 while a step of a conversion runs in its database.", b2f(c.Running), lb...)
-		p.gauge("pgforge_convert_log_bytes", "Size of the log of changes to a table whose conversion is not finished.", float64(c.LogBytes), lb...)
+		p.gauge("pgfort_convert_running", "For every table whose conversion is not finished: 1 while a step of a conversion runs in its database.", b2f(c.Running), lb...)
+		p.gauge("pgfort_convert_log_bytes", "Size of the log of changes to a table whose conversion is not finished.", float64(c.LogBytes), lb...)
 	}
 }
 
@@ -230,21 +230,21 @@ func (m *Monitor) timescale(ctx context.Context, p *promText, db string) {
 	}
 	for _, j := range d.Jobs {
 		l := []string{"datname", db, "job_id", j.ID, "proc", j.Proc, "hypertable", j.Hypertable} // "job" is the scrape job
-		p.gauge("pgforge_tsdb_job_paused", "1 if a policy is switched off.", b2f(j.Paused), l...)
+		p.gauge("pgfort_tsdb_job_paused", "1 if a policy is switched off.", b2f(j.Paused), l...)
 		if j.Paused {
 			continue
 		}
-		p.gauge("pgforge_tsdb_job_failed", "1 if the job's last run failed.", b2f(j.Failed), l...)
-		p.counter("pgforge_tsdb_job_failures_total", "Failed runs of the job.", j.Failures, l...)
-		p.gauge("pgforge_tsdb_job_late_seconds", "How long the job is past its next start.", j.Late, l...)
+		p.gauge("pgfort_tsdb_job_failed", "1 if the job's last run failed.", b2f(j.Failed), l...)
+		p.counter("pgfort_tsdb_job_failures_total", "Failed runs of the job.", j.Failures, l...)
+		p.gauge("pgfort_tsdb_job_late_seconds", "How long the job is past its next start.", j.Late, l...)
 		if j.Interval != nil && *j.Interval > 0 {
-			p.gauge("pgforge_tsdb_job_interval_seconds", "The job's schedule interval.", *j.Interval, l...)
+			p.gauge("pgfort_tsdb_job_interval_seconds", "The job's schedule interval.", *j.Interval, l...)
 			if j.SinceSuccess != nil {
-				p.gauge("pgforge_tsdb_job_since_success_seconds", "Time since the job last succeeded.", *j.SinceSuccess, l...)
+				p.gauge("pgfort_tsdb_job_since_success_seconds", "Time since the job last succeeded.", *j.SinceSuccess, l...)
 			}
 		}
 	}
 	for _, b := range d.Backlog {
-		p.gauge("pgforge_tsdb_uncompressed_chunks", "Chunks older than the compression policy that are not compressed.", b.Chunks, "datname", db, "hypertable", b.Hypertable)
+		p.gauge("pgfort_tsdb_uncompressed_chunks", "Chunks older than the compression policy that are not compressed.", b.Chunks, "datname", db, "hypertable", b.Hypertable)
 	}
 }

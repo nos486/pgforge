@@ -78,7 +78,7 @@ func TestClusterBetweenUpgradeAndFinalize(t *testing.T) {
 	kept := upgState(t, s).KeptReplica
 	refused := func(method, path, body, want string) {
 		t.Helper()
-		resp, out := req(t, method, u+path, []byte(body), map[string]string{"X-PGForge-Reason": "x"})
+		resp, out := req(t, method, u+path, []byte(body), map[string]string{"X-PgFort-Reason": "x"})
 		if e, _ := out["error"].(string); resp.StatusCode != 409 || !strings.Contains(e, want) {
 			t.Fatalf("%s %s: %d %v", method, path, resp.StatusCode, out)
 		}

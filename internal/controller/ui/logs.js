@@ -2,7 +2,7 @@
 // Central logs of one cluster (Loki on the controller, monitoring.loki).
 // Uses $, el, api, base, cluster and reason of app.js and pfRange of kit.js.
 
-const LG_SERVICES = ["postgres", "pgbouncer", "haproxy", "keepalived", "etcd", "pgbackrest", "pgforge-agent", "pgforge"];
+const LG_SERVICES = ["postgres", "pgbouncer", "haproxy", "keepalived", "etcd", "pgbackrest", "pgfort-agent", "pgfort"];
 const LG_BAD = /\b(error|fatal|panic|critical|failed|failure|is down)\b/i, LG_CAREFUL = /\bwarn(ing)?\b/i;
 let lgMinutes = 60;
 let lgFor = "";                   // cluster whose lines are shown
@@ -76,7 +76,7 @@ async function lgLoad(older) {
 async function lgStore(enabled, days, rate) {
   try {
     const why = reason();
-    const r = await api("PUT", base("/logs/settings"), { enabled, retention_days: Number(days) || 0, ingestion_rate_mb: Number(rate) || 0 }, { "X-PGForge-Reason": why });
+    const r = await api("PUT", base("/logs/settings"), { enabled, retention_days: Number(days) || 0, ingestion_rate_mb: Number(rate) || 0 }, { "X-PgFort-Reason": why });
     lgFor = "";
     await selectCluster(cluster.name); // the new version
     await lgLoad();

@@ -27,7 +27,7 @@ checks that this WAL still exists.
 | WAL limit (`max_slot_wal_keep_size`) | 50GB | The most WAL kept for a replica that is behind |
 | Time limit (`patroni.member_slots_ttl`) | 24h | How long an absent replica keeps its slot. After this the WAL is released, even below the WAL limit |
 | Read limit (`ro_max_lag`) | 64MB | A replica further behind gets no reads from the load balancer; it stays in the cluster |
-| Repository limit (`archive-push-queue-max`) | 20GiB | The most WAL kept while the backup repository is unreachable. Above it pgBackRest **skips** WAL, which leaves a gap in point-in-time recovery until the next backup. The alerts WalArchiveStalled and WalArchiveGap say so, and PGForge takes an incremental backup by itself when WAL arrives again |
+| Repository limit (`archive-push-queue-max`) | 20GiB | The most WAL kept while the backup repository is unreachable. Above it pgBackRest **skips** WAL, which leaves a gap in point-in-time recovery until the next backup. The alerts WalArchiveStalled and WalArchiveGap say so, and PgFort takes an incremental backup by itself when WAL arrives again |
 | `max_wal_size` | by RAM | Normal WAL between checkpoints. PostgreSQL enforces the WAL limit only at checkpoints, so up to this much comes on top |
 
 The most `pg_wal` can hold is the largest of the WAL limit, `wal_keep_size` and the repository
@@ -63,14 +63,14 @@ which new WAL is still being written.
 
 ## Clusters without a backup repository
 
-Set `backup.without_repository: true` to accept that there is no repository host. PGForge then
+Set `backup.without_repository: true` to accept that there is no repository host. PgFort then
 turns archiving into a no-op. Without this, every archive attempt would fail and PostgreSQL
 would keep all WAL forever, whatever the WAL limit says. There are no backups and no
 point-in-time recovery, and a replica that passes the limit must be rebuilt.
 
 ## A server in another network
 
-Give the server its own address and leave the cluster network as it is. PGForge then adds access
+Give the server its own address and leave the cluster network as it is. PgFort then adds access
 rules for that one address, in `pg_hba.conf`, in the time service and for a DR site, and the panel
 says which servers stand outside. Do not widen the cluster network until it covers both sites:
 everything in it may then reach the databases.
@@ -116,7 +116,7 @@ complete stays on the disk and is not sent again. The **Members** table shows ho
 since when, and how often it was interrupted.
 
 A copy from a running server (`pg_basebackup`) is the other way, and it cannot go on: a cut starts it
-again from nothing. PGForge uses it when the repository has no backup. A server **without** the
+again from nothing. PgFort uses it when the repository has no backup. A server **without** the
 weak-network mark also gets one when nothing arrived from the repository for 15 minutes, or for 24
 hours when a part of the database is here already, or when the restore failed three times for
 another reason without 10 GB of new files in between. A server **with** the mark and a DR site wait
@@ -137,7 +137,7 @@ server at once. They go on without:
   replaced, that waits until the copy is done, because a new container would end the copy.
 - **a replica that did not run before the change either.** It loads its new settings when it runs again.
 
-The **Overview** page names these servers. PGForge looks every 30 seconds and finishes each one by
+The **Overview** page names these servers. PgFort looks every 30 seconds and finishes each one by
 itself when it is back or its copy is done, without touching the others. When an etcd member is
 off, the other members keep their old settings until it is back: restarting one more could cost the
 majority. A server that became the primary in the meantime and needs a new container waits for an
@@ -148,7 +148,7 @@ A server is not removed when only one of the others would hold the data then, be
 does not run on the rest.
 
 **A link that is cut while a container is replaced** does not leave it stopped: the agent finishes
-what it started without the controller. When PGForge asks again, it waits for that and goes on.
+what it started without the controller. When PgFort asks again, it waits for that and goes on.
 
 **When a change of servers stops in the middle**, for example because a new server never caught
 up, the Overview page says so and offers two buttons: finish the change, or take it back. Both are
@@ -157,14 +157,14 @@ What is in place already stays as it is: a server that runs is not copied again,
 does not join twice. Apply also works for a version whose list of servers was edited by hand; it
 says first which servers it adds, removes or rebuilds.
 
-A change of passwords goes on without such a server too. Until PGForge finishes it, the server
+A change of passwords goes on without such a server too. Until PgFort finishes it, the server
 cannot log in with the new password, so it does not stream; it catches up afterwards. A replica that
 answers but whose PostgreSQL is stopped gets its files at once and reads them when it starts. Only the
 password of the Patroni REST API needs every database server: when one never comes back, remove or
 replace it, and that job finishes the change of the password on the way.
 
-**When PGForge asks to apply a version first**, the version that counts as applied is older than what
-the servers can be running, for example after an image update that stopped in the middle. PGForge then
+**When PgFort asks to apply a version first**, the version that counts as applied is older than what
+the servers can be running, for example after an image update that stopped in the middle. PgFort then
 writes nothing by itself, because the older version has the images (or the PostgreSQL major, or the role
 of the DR site) from before. The message names the version; press Apply, or Resume for an image update.
 
@@ -176,7 +176,7 @@ takes a server away waits for the copy, so that the cluster is not left with too
 A rolling restart goes on without a server marked **weak network** that is off, and waits for every
 other one, because that one may have to take over. A server that was off during a change of a
 parameter starts with the new value; when it was only cut off, the panel shows a restart that is
-pending there. PGForge brings its files up to date as well, unless the change was made on top of
+pending there. PgFort brings its files up to date as well, unless the change was made on top of
 saved changes that nobody applied: then the next Apply does it, for every server at once. More
 `shared_buffers` with `huge_pages=on` needs the server: it reserves the memory first.
 

@@ -19,17 +19,17 @@ import (
 // cmdGitOps plans or applies the cluster.yaml files of a git checkout
 // (plan §17 item 7):
 //
-//	pgforge gitops plan -dir repo [-format text|markdown|json] [-o FILE] [-detailed-exitcode]
-//	pgforge gitops apply -dir repo -reason TEXT [-cluster a,b] [-store-only]
+//	pgfort gitops plan -dir repo [-format text|markdown|json] [-o FILE] [-detailed-exitcode]
+//	pgfort gitops apply -dir repo -reason TEXT [-cluster a,b] [-store-only]
 //
 // The controller makes the plan (POST /api/v1/gitops/plan), so the CLI needs
 // no catalogs. Apply stores each pending cluster with If-Match set to the
-// version the plan was made against, then rolls it out like `pgforge apply`
+// version the plan was made against, then rolls it out like `pgfort apply`
 // (four-eyes rules apply). `gitops status|poll` talk to the controller's
 // own poller.
 func cmdGitOps(args []string) error {
 	if len(args) == 0 || (args[0] != "plan" && args[0] != "apply") {
-		return errors.New("usage: pgforge gitops plan|apply -dir DIR ... (or gitops status|poll)")
+		return errors.New("usage: pgfort gitops plan|apply -dir DIR ... (or gitops status|poll)")
 	}
 	sub := args[0]
 	fs := flag.NewFlagSet("gitops "+sub, flag.ExitOnError)
@@ -116,7 +116,7 @@ func cmdGitOps(args []string) error {
 		var stored struct {
 			Version int `json:"version"`
 		}
-		hdr := map[string]string{"X-PGForge-Reason": why, "If-Match": strconv.Itoa(cp.BaseVersion)}
+		hdr := map[string]string{"X-PgFort-Reason": why, "If-Match": strconv.Itoa(cp.BaseVersion)}
 		if err := api.call(http.MethodPut, clusterPath(cp.Cluster, ""), hdr, []byte(cp.Spec), &stored); err != nil {
 			fmt.Fprintf(os.Stderr, "%s: %v\n", cp.Cluster, err)
 			failed = append(failed, cp.Cluster)
@@ -129,7 +129,7 @@ func cmdGitOps(args []string) error {
 		}
 		var started jobStarted
 		err := api.call(http.MethodPost, clusterPath(cp.Cluster, "/apply?version="+strconv.Itoa(stored.Version)),
-			map[string]string{"X-PGForge-Reason": why}, nil, &started)
+			map[string]string{"X-PgFort-Reason": why}, nil, &started)
 		switch {
 		case errors.Is(err, errHeld):
 			fmt.Fprintf(os.Stderr, "%s: %v\n", cp.Cluster, err)

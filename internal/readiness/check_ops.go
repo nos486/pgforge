@@ -215,7 +215,7 @@ func init() {
 			ID: "controller.backup", Area: AreaController, Level: Important,
 			Title: "This controller is backed up",
 			Why:   "The controller keeps the configuration, passwords and certificates of every cluster. The databases run without it, but you cannot manage or repair them.",
-			Fix:   Fix{Page: "overview", How: "This is set on the controller host, not on this cluster: create a recovery key, start the controller with it and run pgforge backup-controller once. The controller recovery guide has the steps."},
+			Fix:   Fix{Page: "overview", How: "This is set on the controller host, not on this cluster: create a recovery key, start the controller with it and run pgfort backup-controller once. The controller recovery guide has the steps."},
 			Eval:  controllerBackup,
 		},
 	)

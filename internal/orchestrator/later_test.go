@@ -231,7 +231,7 @@ func TestApplyWhileAReplicaCopies(t *testing.T) {
 	}
 }
 
-// Nobody watches when PGForge finishes a server that was off, so it does not
+// Nobody watches when PgFort finishes a server that was off, so it does not
 // take the role of the primary from it.
 func TestFinishTheServerThatBecameThePrimary(t *testing.T) {
 	w, prev := upWorld(t)

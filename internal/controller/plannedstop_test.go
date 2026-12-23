@@ -172,13 +172,13 @@ func newStopLab(t *testing.T, edit func(string) string) (*stopLab, *Server, stri
 	if edit != nil {
 		text = edit(text)
 	}
-	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", []byte(text), map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"}); resp.StatusCode != 200 {
+	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", []byte(text), map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"}); resp.StatusCode != 200 {
 		t.Fatalf("%d %v", resp.StatusCode, out)
 	}
 	return l, s, ts.URL
 }
 
-var stopWhy = map[string]string{"X-PGForge-Reason": "new disk"}
+var stopWhy = map[string]string{"X-PgFort-Reason": "new disk"}
 
 func startStop(t *testing.T, url, body string) Job {
 	t.Helper()

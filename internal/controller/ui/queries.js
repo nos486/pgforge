@@ -51,7 +51,7 @@ async function qiReset(body, what) {
     const why = reason();
     const node = qiLast ? qiLast.node : qiNode;
     if (!window.confirm("Reset the pg_stat_statements counters of " + what + " on " + node + "?\n\nThe numbers start again from zero; other nodes keep theirs.")) return;
-    const r = await api("POST", base("/queries/reset?node=" + encodeURIComponent(node)), body, { "X-PGForge-Reason": why });
+    const r = await api("POST", base("/queries/reset?node=" + encodeURIComponent(node)), body, { "X-PgFort-Reason": why });
     qiMsg("Reset " + what + " on " + r.node + (r.result.wait_sampling ? " and the wait profile" : "") + ". Recorded in the audit log.", "ok");
     loadQueries();
   } catch (e) { qiMsg(e.message, "err"); }

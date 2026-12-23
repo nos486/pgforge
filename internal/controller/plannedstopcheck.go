@@ -162,7 +162,7 @@ func (s *Server) planStop(ctx context.Context, sc *siteCtx, in stopRequest) (*st
 			return int(min(1, max(-1, rank(a)-rank(b))))
 		})
 		p.MoveTo = best.Name
-		p.add(stopOK, "%s is the primary. PGForge first moves that role to %s; writes pause for some seconds.", view.Primary, best.Name)
+		p.add(stopOK, "%s is the primary. PgFort first moves that role to %s; writes pause for some seconds.", view.Primary, best.Name)
 		able = slices.DeleteFunc(able, func(x ReplicationServer) bool { return x.Name == best.Name })
 	}
 	noStandby := len(able) == 0
@@ -231,7 +231,7 @@ func (s *Server) planStop(ctx context.Context, sc *siteCtx, in stopRequest) (*st
 		role spec.Role
 		text string
 	}{
-		{spec.RoleController, "This panel runs on %s. While it is off there is no panel and PGForge sends no alerts, but the databases go on. Two database servers report the lost controller; that message cannot be kept quiet."},
+		{spec.RoleController, "This panel runs on %s. While it is off there is no panel and PgFort sends no alerts, but the databases go on. Two database servers report the lost controller; that message cannot be kept quiet."},
 		{spec.RoleMinIO, "The second backup location is on %s and gets nothing in that time."},
 	} {
 		for _, sv := range c.With(x.role) {
@@ -343,7 +343,7 @@ func (s *Server) planWALRoom(p *stopPlan, q walRoom) {
 	case q.site && b.SlotLimit < 0:
 	case !measured:
 		if q.view.Primary != "" {
-			p.add(level, "How much is written has not been measured yet, so PGForge cannot tell how long the WAL limit lasts. If it is not enough: %s", strings.ToLower(after[:1])+after[1:])
+			p.add(level, "How much is written has not been measured yet, so PgFort cannot tell how long the WAL limit lasts. If it is not enough: %s", strings.ToLower(after[:1])+after[1:])
 		}
 	case b.SlotLimit >= 0 && usual > b.SlotLimit:
 		last := time.Duration(float64(max(0, b.SlotLimit-behind)) / max(q.view.Rate, 1) * float64(time.Second))

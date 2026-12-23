@@ -120,7 +120,7 @@ func TestDirectRepo2(t *testing.T) {
 		return &orchestrator.Conn{Nodes: nodes, Probe: okProbe{}, Patroni: w}, nil
 	}
 	u := ts.URL + "/api/v1/clusters/main"
-	alice := map[string]string{"X-PGForge-Reason": "the backup server burned", "X-PGForge-Actor": "alice"}
+	alice := map[string]string{"X-PgFort-Reason": "the backup server burned", "X-PgFort-Actor": "alice"}
 	call := func(want int, method, path, body string) map[string]any {
 		t.Helper()
 		resp, out := req(t, method, u+path, []byte(body), alice)
@@ -135,7 +135,7 @@ func TestDirectRepo2(t *testing.T) {
 	}
 	body, _ := os.ReadFile("../../examples/standard.yaml")
 	body = bytes.Replace(body, []byte("\nbackup:\n"), []byte("\nbackup:\n  repo2: {type: s3, endpoint: \"s3.example:9443\", bucket: bbb, region: r}\n"), 1)
-	if resp, out := req(t, "PUT", u, body, map[string]string{"If-Match": "1", "X-PGForge-Reason": "repo2"}); resp.StatusCode/100 != 2 {
+	if resp, out := req(t, "PUT", u, body, map[string]string{"If-Match": "1", "X-PgFort-Reason": "repo2"}); resp.StatusCode/100 != 2 {
 		t.Fatal(out)
 	}
 

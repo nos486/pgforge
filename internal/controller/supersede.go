@@ -35,7 +35,7 @@ type superseded struct {
 	// Timeline is the one the other site was on before its promotion, the last
 	// that both can have in common. 0 is unknown.
 	Timeline int `json:"timeline,omitempty"`
-	// Stopped is when PGForge stopped it last.
+	// Stopped is when PgFort stopped it last.
 	Stopped *time.Time `json:"stopped,omitempty"`
 	// Held: this controller's record may be old, so a person decides
 	// (HoldOperations).
@@ -270,10 +270,10 @@ func (s *Server) supersededMetrics(ctx context.Context, w io.Writer) {
 	if err != nil {
 		return
 	}
-	fmt.Fprint(w, "# HELP pgforge_dr_replaced_site_running 1 while a primary site that a DR site replaced runs a primary and is not the only one.\n# TYPE pgforge_dr_replaced_site_running gauge\n")
+	fmt.Fprint(w, "# HELP pgfort_dr_replaced_site_running 1 while a primary site that a DR site replaced runs a primary and is not the only one.\n# TYPE pgfort_dr_replaced_site_running gauge\n")
 	for _, row := range rows {
 		if x, err := s.supersededBy(ctx, row.Name); err == nil && x != nil {
-			fmt.Fprintf(w, "pgforge_dr_replaced_site_running{cluster=%q} %d\n", row.Name, b2i(x.Running && !x.Alone))
+			fmt.Fprintf(w, "pgfort_dr_replaced_site_running{cluster=%q} %d\n", row.Name, b2i(x.Running && !x.Alone))
 		}
 	}
 }

@@ -29,8 +29,8 @@ import (
 
 // Roles of the database browser.
 const (
-	BrowseReadRole  = "pgforge_browse_read"
-	BrowseWriteRole = "pgforge_browse_write"
+	BrowseReadRole  = "pgfort_browse_read"
+	BrowseWriteRole = "pgfort_browse_write"
 )
 
 // Limits of one browser statement.
@@ -139,7 +139,7 @@ func browseConn(ctx context.Context, l BrowseLogin, write bool, notices *[]strin
 	cfg.TLSConfig = &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12} // #nosec G402 -- loopback only
 	cfg.Fallbacks = nil
 	cfg.ConnectTimeout = 10 * time.Second
-	cfg.RuntimeParams = map[string]string{"application_name": "pgforge-browser", "client_encoding": "UTF8"}
+	cfg.RuntimeParams = map[string]string{"application_name": "pgfort-browser", "client_encoding": "UTF8"}
 	cfg.OnNotice = func(_ *pgconn.PgConn, n *pgconn.Notice) {
 		if notices != nil && len(*notices) < 50 {
 			*notices = append(*notices, n.Severity+": "+n.Message)

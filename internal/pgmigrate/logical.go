@@ -27,7 +27,7 @@ import (
 // makes the tables start again.
 
 // Publication is the name the user gives the publication on the source.
-const Publication = "pgforge_migration"
+const Publication = "pgfort_migration"
 
 // PublicationSQL is what the user runs on the source to keep tables in sync.
 func PublicationSQL(tables []pgcopy.Rel) string {

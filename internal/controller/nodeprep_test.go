@@ -59,7 +59,7 @@ func prepServer(t *testing.T) (*httptest.Server, *Server) {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	body, _ := os.ReadFile("../../examples/standard.yaml")
-	if resp, _ := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"}); resp.StatusCode != 200 {
+	if resp, _ := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"}); resp.StatusCode != 200 {
 		t.Fatalf("put: %d", resp.StatusCode)
 	}
 	return ts, s
@@ -70,7 +70,7 @@ func prepServer(t *testing.T) (*httptest.Server, *Server) {
 // neither a version nor the login (final review, D7).
 func TestPrepareNode(t *testing.T) {
 	ts, s := prepServer(t)
-	why := map[string]string{"X-PGForge-Reason": "more read capacity"}
+	why := map[string]string{"X-PgFort-Reason": "more read capacity"}
 	url := ts.URL + "/api/v1/clusters/main/nodes/prepare"
 	const secret = "s3cret-Login-9"
 	body := func(m map[string]any) []byte {

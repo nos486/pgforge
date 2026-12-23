@@ -20,7 +20,7 @@ import (
 // bundleUpload sends a bundle to the controller in chunks (resuming after
 // an error), verifies it and, with -push, pushes its images to the registry:
 //
-//	pgforge bundle upload -reason "18.9" [-push] [-id ID] BUNDLE
+//	pgfort bundle upload -reason "18.9" [-push] [-id ID] BUNDLE
 func bundleUpload(args []string) error {
 	fs := flag.NewFlagSet("bundle upload", flag.ExitOnError)
 	api := newAPIFlags(fs)
@@ -30,13 +30,13 @@ func bundleUpload(args []string) error {
 	chunkMB := fs.Int("chunk-mb", 16, "chunk size in MiB")
 	fs.Parse(args)
 	if fs.NArg() != 1 || *reason == "" {
-		return errors.New("usage: pgforge bundle upload -reason TEXT [-push] [-id ID] BUNDLE")
+		return errors.New("usage: pgfort bundle upload -reason TEXT [-push] [-id ID] BUNDLE")
 	}
 	b, err := uploadFile(api, fs.Arg(0), *id, *chunkMB, map[string]any{})
 	if err != nil {
 		return err
 	}
-	hdr := map[string]string{"X-PGForge-Reason": *reason}
+	hdr := map[string]string{"X-PgFort-Reason": *reason}
 	if b.Status == controller.BundleUploading || b.Status == controller.BundleRejected {
 		if err := api.call(http.MethodPost, "/api/v1/bundles/"+b.ID+"/verify", hdr, nil, &b); err != nil {
 			return err
@@ -163,12 +163,12 @@ func bundleList(args []string) error {
 
 // cmdUpdate plans and runs rolling image updates (plan §11.22a):
 //
-//	pgforge update plan|run -cluster C -bundle ID [-agents-only] | -to-version N | -resume [-ack-collation] [-reason TEXT]
-//	pgforge update status -cluster C
-//	pgforge update extensions -cluster C [-run -reason TEXT] [-restore-point NAME]
+//	pgfort update plan|run -cluster C -bundle ID [-agents-only] | -to-version N | -resume [-ack-collation] [-reason TEXT]
+//	pgfort update status -cluster C
+//	pgfort update extensions -cluster C [-run -reason TEXT] [-restore-point NAME]
 func cmdUpdate(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: pgforge update plan|run|status|extensions -cluster NAME ...")
+		return errors.New("usage: pgfort update plan|run|status|extensions -cluster NAME ...")
 	}
 	sub := args[0]
 	fs := flag.NewFlagSet("update "+sub, flag.ExitOnError)
@@ -177,7 +177,7 @@ func cmdUpdate(args []string) error {
 	bundleID := fs.String("bundle", "", "pushed bundle whose images to roll out")
 	toVersion := fs.Int("to-version", 0, "roll the images of this earlier version out (rollback)")
 	resume := fs.Bool("resume", false, "finish the last image update after a failure")
-	agentsOnly := fs.Bool("agents-only", false, "with -bundle: update only the PGForge agents, nothing else restarts")
+	agentsOnly := fs.Bool("agents-only", false, "with -bundle: update only the PgFort agents, nothing else restarts")
 	ack := fs.Bool("ack-collation", false, "accept a new base image (glibc/ICU) after planning the reindex")
 	maxLag := fs.Int64("max-lag-bytes", 0, "lag at which an updated replica counts as caught up (default 16 MiB)")
 	reason := fs.String("reason", "", "why (required to run, goes to the audit log)")
@@ -232,7 +232,7 @@ func cmdUpdate(args []string) error {
 			return errors.New("-reason is required")
 		}
 		var started jobStarted
-		if err := api.call(http.MethodPost, clusterPath(*cluster, "/update/extensions"), map[string]string{"X-PGForge-Reason": *reason},
+		if err := api.call(http.MethodPost, clusterPath(*cluster, "/update/extensions"), map[string]string{"X-PgFort-Reason": *reason},
 			controller.ExtensionUpdateRequest{RestorePoint: *rp}, &started); err != nil {
 			return err
 		}
@@ -281,7 +281,7 @@ func cmdUpdate(args []string) error {
 			return errors.New("-reason is required")
 		}
 		var started jobStarted
-		if err := api.call(http.MethodPost, clusterPath(*cluster, "/update"), map[string]string{"X-PGForge-Reason": *reason}, req, &started); err != nil {
+		if err := api.call(http.MethodPost, clusterPath(*cluster, "/update"), map[string]string{"X-PgFort-Reason": *reason}, req, &started); err != nil {
 			return err
 		}
 		fmt.Fprintf(os.Stderr, "updating %s to version %d (job %s)\n", *cluster, started.Version, started.Job)

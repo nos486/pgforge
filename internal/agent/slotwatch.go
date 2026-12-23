@@ -31,7 +31,7 @@ type SlotWatch struct {
 	loaded bool
 }
 
-const slotWatchPath = "/app/pgforge-agent/data/slotwatch-state.json"
+const slotWatchPath = "/app/pgfort-agent/data/slotwatch-state.json"
 
 type slotMark struct {
 	LSN  int64     `json:"lsn"`
@@ -286,29 +286,29 @@ func (w *SlotWatch) WriteMetrics(out io.Writer, now time.Time) {
 		return
 	}
 	sort.Slice(r.Replicas, func(i, j int) bool { return r.Replicas[i].Slot < r.Replicas[j].Slot })
-	fmt.Fprintf(out, "# HELP pgforge_wal_rate_bytes_per_second WAL written per second over the last hour.\n# TYPE pgforge_wal_rate_bytes_per_second gauge\npgforge_wal_rate_bytes_per_second %g\n", r.RateBytes)
-	fmt.Fprint(out, "# HELP pgforge_replica_streamable 0 when the primary has removed WAL the replica still needs.\n# TYPE pgforge_replica_streamable gauge\n")
+	fmt.Fprintf(out, "# HELP pgfort_wal_rate_bytes_per_second WAL written per second over the last hour.\n# TYPE pgfort_wal_rate_bytes_per_second gauge\npgfort_wal_rate_bytes_per_second %g\n", r.RateBytes)
+	fmt.Fprint(out, "# HELP pgfort_replica_streamable 0 when the primary has removed WAL the replica still needs.\n# TYPE pgfort_replica_streamable gauge\n")
 	for _, x := range r.Replicas {
 		v := 0
 		if x.Streamable {
 			v = 1
 		}
-		fmt.Fprintf(out, "pgforge_replica_streamable{slot=%q} %d\n", x.Slot, v)
+		fmt.Fprintf(out, "pgfort_replica_streamable{slot=%q} %d\n", x.Slot, v)
 	}
-	fmt.Fprint(out, "# HELP pgforge_replica_behind_bytes WAL written since the position the replica last confirmed.\n# TYPE pgforge_replica_behind_bytes gauge\n")
+	fmt.Fprint(out, "# HELP pgfort_replica_behind_bytes WAL written since the position the replica last confirmed.\n# TYPE pgfort_replica_behind_bytes gauge\n")
 	for _, x := range r.Replicas {
-		fmt.Fprintf(out, "pgforge_replica_behind_bytes{slot=%q} %d\n", x.Slot, x.BehindBytes)
+		fmt.Fprintf(out, "pgfort_replica_behind_bytes{slot=%q} %d\n", x.Slot, x.BehindBytes)
 	}
-	fmt.Fprint(out, "# HELP pgforge_replica_wal_left_bytes WAL that can still be written before the replica passes max_slot_wal_keep_size.\n# TYPE pgforge_replica_wal_left_bytes gauge\n")
+	fmt.Fprint(out, "# HELP pgfort_replica_wal_left_bytes WAL that can still be written before the replica passes max_slot_wal_keep_size.\n# TYPE pgfort_replica_wal_left_bytes gauge\n")
 	for _, x := range r.Replicas {
 		if x.BytesLeft != nil {
-			fmt.Fprintf(out, "pgforge_replica_wal_left_bytes{slot=%q} %d\n", x.Slot, *x.BytesLeft)
+			fmt.Fprintf(out, "pgfort_replica_wal_left_bytes{slot=%q} %d\n", x.Slot, *x.BytesLeft)
 		}
 	}
-	fmt.Fprint(out, "# HELP pgforge_replica_wal_left_seconds Time until then for a replica that is not streaming, at the WAL rate of the last hour.\n# TYPE pgforge_replica_wal_left_seconds gauge\n")
+	fmt.Fprint(out, "# HELP pgfort_replica_wal_left_seconds Time until then for a replica that is not streaming, at the WAL rate of the last hour.\n# TYPE pgfort_replica_wal_left_seconds gauge\n")
 	for _, x := range r.Replicas {
 		if x.SecondsLeft != nil && !x.Streaming {
-			fmt.Fprintf(out, "pgforge_replica_wal_left_seconds{slot=%q} %d\n", x.Slot, *x.SecondsLeft)
+			fmt.Fprintf(out, "pgfort_replica_wal_left_seconds{slot=%q} %d\n", x.Slot, *x.SecondsLeft)
 		}
 	}
 }

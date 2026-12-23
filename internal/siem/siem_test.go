@@ -64,7 +64,7 @@ func checkOrder(t *testing.T, recs []Record, n int) {
 	}
 	prev := ""
 	for i, r := range recs {
-		if r.ID != int64(i+1) || r.Chain != "ok" || !r.Valid(prev) || r.Source != "pgforge" {
+		if r.ID != int64(i+1) || r.Chain != "ok" || !r.Valid(prev) || r.Source != "pgfort" {
 			t.Fatalf("record %d: %+v", i, r)
 		}
 		prev = r.Hash
@@ -261,7 +261,7 @@ func TestSyslogTCP(t *testing.T) {
 	if recs[250].Actor != `ev"il]\` || !strings.Contains(srv.msgs[250], `actor="ev\"il\]\\"`) {
 		t.Fatalf("escaping: %q", srv.msgs[250])
 	}
-	if !strings.Contains(srv.msgs[0], " ctl1 pgforge ") {
+	if !strings.Contains(srv.msgs[0], " ctl1 pgfort ") {
 		t.Fatalf("header: %q", srv.msgs[0])
 	}
 }
@@ -270,7 +270,7 @@ func TestSyslogTLSRetriesAfterFailure(t *testing.T) {
 	dir := t.TempDir()
 	root, _ := ca.New("ca")
 	srvLeaf, _ := root.Issue(ca.Request{CommonName: "siem", IPs: []string{"127.0.0.1"}, Usage: ca.Server})
-	cli, _ := root.Issue(ca.Request{CommonName: "pgforge", Usage: ca.Client})
+	cli, _ := root.Issue(ca.Request{CommonName: "pgfort", Usage: ca.Client})
 	write := func(name string, b []byte) string {
 		p := filepath.Join(dir, name)
 		if err := os.WriteFile(p, b, 0o600); err != nil {

@@ -48,10 +48,10 @@ func TestRecoveryKeyAndRestore(t *testing.T) {
 		c.url = ts.URL + "/api/v1/controller/"
 		return c
 	}
-	why := map[string]string{"X-PGForge-Reason": "test"}
+	why := map[string]string{"X-PgFort-Reason": "test"}
 	a := start()
 	spec, _ := os.ReadFile("../../examples/standard.yaml")
-	req(t, "PUT", strings.TrimSuffix(a.url, "controller/")+"clusters/main", spec, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"})
+	req(t, "PUT", strings.TrimSuffix(a.url, "controller/")+"clusters/main", spec, map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"})
 	if resp, _ := req(t, "POST", a.url+"backups", nil, why); resp.StatusCode != 409 {
 		t.Fatalf("a backup without a key: %d", resp.StatusCode)
 	}
@@ -121,7 +121,7 @@ func TestRecoveryKeyAndRestore(t *testing.T) {
 		f.Write(archive)
 		m.WriteField("key", key)
 		m.Close()
-		return req(t, "POST", c.url+"restore", b.Bytes(), map[string]string{"Content-Type": m.FormDataContentType(), "X-PGForge-Reason": "lost"})
+		return req(t, "POST", c.url+"restore", b.Bytes(), map[string]string{"Content-Type": m.FormDataContentType(), "X-PgFort-Reason": "lost"})
 	}
 	if resp, _ := upload(a, key); resp.StatusCode != 409 {
 		t.Fatalf("restore over clusters: %d", resp.StatusCode)

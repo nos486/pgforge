@@ -283,7 +283,7 @@ func (x *upgradeRunner) prepare(ctx context.Context) error {
 	if err := runBackupAndWait(ctx, x.node(repo), repo, agent.BackupRequest{Kind: agent.KindFull}, x.poll, x.emit); err != nil {
 		return unchanged("backup", repo, err)
 	}
-	rp := "pgforge_before_upgrade_" + time.Now().UTC().Format("20060102_150405")
+	rp := "pgfort_before_upgrade_" + time.Now().UTC().Format("20060102_150405")
 	if lsn, err := x.s.makeRestorePoint(ctx, x.agent(leader), c.Name, rp, st.By); err == nil {
 		x.ev("restore-point", leader, orchestrator.OK, "%s at %s", rp, lsn)
 	} else {
@@ -641,7 +641,7 @@ func (x *upgradeRunner) filesAndDCS(ctx context.Context, node string) error {
 	if err := x.clearDCS(ctx); err != nil {
 		return x.fail("dcs", "", err)
 	}
-	x.ev("dcs", "", orchestrator.OK, "removed /pgforge/%s/", x.uc.c.Scope())
+	x.ev("dcs", "", orchestrator.OK, "removed /pgfort/%s/", x.uc.c.Scope())
 	return nil
 }
 
@@ -1213,7 +1213,7 @@ func (x *upgradeRunner) allAnswer(ctx context.Context) error {
 			return fmt.Errorf("%s: %w. It is the way back, so the rollback needs it", n, err)
 		}
 		if leader, lerr := dcsLeader(ctx, x.uc.conn, x.uc.c); lerr != nil {
-			return fmt.Errorf("%s: %w. PGForge cannot tell whether it runs as the primary: %w", n, err, lerr)
+			return fmt.Errorf("%s: %w. PgFort cannot tell whether it runs as the primary: %w", n, err, lerr)
 		} else if leader == n {
 			return fmt.Errorf("%s: %w. It holds the leader key, so its PostgreSQL may run: turn the server off or start its agent, then roll back again", n, err)
 		}
@@ -1368,7 +1368,7 @@ func (s *Server) upgradeFinalize(w http.ResponseWriter, r *http.Request) {
 // upgradeRollback goes back to the kept replica on the old major. Data
 // written after the upgrade is lost; the request says so.
 func (s *Server) upgradeRollback(w http.ResponseWriter, r *http.Request) {
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	s.changeUpgrade(w, r, "upgrade-rollback", "rollback needs an upgrade with a kept replica that was not finalized", func(c upgradeCan) bool { return c.Rollback },
 		func(ctx context.Context, x *upgradeRunner) error {
 			kept := x.st.KeptReplica

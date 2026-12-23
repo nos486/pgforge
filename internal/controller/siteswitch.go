@@ -103,7 +103,7 @@ var siteChangeJobs = []string{"dr-finish", "dr-promote", "dr-fence"}
 type errSiteChange struct{ from, to string }
 
 func (e errSiteChange) Error() string {
-	return fmt.Sprintf("the role change from %s to %s did not end. PGForge ends it by itself; see the DR site page", e.from, e.to)
+	return fmt.Sprintf("the role change from %s to %s did not end. PgFort ends it by itself; see the DR site page", e.from, e.to)
 }
 
 func (s *Server) refuseSiteChange(ctx context.Context, j jobStart) error {
@@ -230,7 +230,7 @@ func (s *Server) siteSwitch(ctx context.Context, d, p *siteCtx, who, reason stri
 		// An answer that got lost is no reason to have two primaries.
 		still, rerr := d.standby(ctx)
 		if rerr != nil {
-			ev("promote", "", orchestrator.Failed, "%v: it is not known whether %s is promoted. PGForge looks again and ends the role change", err, d.c.Name)
+			ev("promote", "", orchestrator.Failed, "%v: it is not known whether %s is promoted. PgFort looks again and ends the role change", err, d.c.Name)
 			return nil, errors.Join(err, rerr)
 		}
 		if still {
@@ -241,7 +241,7 @@ func (s *Server) siteSwitch(ctx context.Context, d, p *siteCtx, who, reason stri
 	if err != nil {
 		// Both sites are read-only now: the DR site's promotion may still
 		// finish; do not demote anything automatically.
-		ev("promote", "", orchestrator.Failed, "%v: PGForge looks again and ends the role change", err)
+		ev("promote", "", orchestrator.Failed, "%v: PgFort looks again and ends the role change", err)
 		return nil, err
 	}
 	res.RTO, res.NewPrimary = time.Since(t0), m.Name
@@ -285,7 +285,7 @@ func (s *Server) undoSwitch(ctx context.Context, d, p *siteCtx, why error, ev fu
 		err = s.endSwitch(ctx, p.c.Name)
 	}
 	if err != nil {
-		ev("undo", "", orchestrator.Failed, "%v: PGForge tries again", err)
+		ev("undo", "", orchestrator.Failed, "%v: PgFort tries again", err)
 		return fmt.Errorf("%v; undo failed: %w", why, err)
 	}
 	// The slot for p would hold WAL on d that nobody reads.
@@ -564,10 +564,10 @@ func (s *Server) siteChangeMetrics(ctx context.Context, w io.Writer) {
 	if err != nil {
 		return
 	}
-	fmt.Fprint(w, "# HELP pgforge_dr_role_change_unfinished 1 while a role change of a DR pair has not ended.\n# TYPE pgforge_dr_role_change_unfinished gauge\n")
+	fmt.Fprint(w, "# HELP pgfort_dr_role_change_unfinished 1 while a role change of a DR pair has not ended.\n# TYPE pgfort_dr_role_change_unfinished gauge\n")
 	for _, row := range rows {
 		if x, err := s.siteChangeOf(ctx, row.Name); err == nil && s.stopped(x) {
-			fmt.Fprintf(w, "pgforge_dr_role_change_unfinished{cluster=%q} 1\n", row.Name)
+			fmt.Fprintf(w, "pgfort_dr_role_change_unfinished{cluster=%q} 1\n", row.Name)
 		}
 	}
 }

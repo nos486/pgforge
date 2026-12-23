@@ -16,7 +16,7 @@ async function rotStart(method, path, body, question, msgId) {
   try {
     const why = reason();
     if (!window.confirm(question)) return;
-    const r = await api(method, base(path), body, { "X-PGForge-Reason": why });
+    const r = await api(method, base(path), body, { "X-PgFort-Reason": why });
     if (!r.job) { rotMsg(msgId, r.message || "Nothing to do.", "muted"); return; }
     rotMsg(msgId, "Started job " + r.job + ". Progress is shown under the job log.", "ok");
     followJob(r.job);
@@ -32,7 +32,7 @@ function renderSecrets(data) {
     const tr = el("tr");
     tr.appendChild(el("td", s.name));
     tr.appendChild(el("td", s.about + (s.role ? " (role " + s.role + ")" : "")));
-    let age = "never rotated by PGForge";
+    let age = "never rotated by PgFort";
     let cls = "muted";
     if (s.age_days !== undefined && s.age_days !== null) {
       age = rotDate(s.rotated_at) + " (" + s.age_days + " days ago)";
@@ -104,7 +104,7 @@ function renderRenew(a) {
   $("certRescue").hidden = !a.rescue_needed;
   const bits = [];
   if (a.rescue_needed) {
-    rotMsg("certRenew", "Certificates have expired, so automatic renewal cannot run. Use Rescue: it replaces every certificate at once (etcd restarts on every member). An agent that does not answer at all needs pgforge bootstrap -skip-standards over SSH first.", "err");
+    rotMsg("certRenew", "Certificates have expired, so automatic renewal cannot run. Use Rescue: it replaces every certificate at once (etcd restarts on every member). An agent that does not answer at all needs pgfort bootstrap -skip-standards over SSH first.", "err");
     return;
   }
   if (a.last) {

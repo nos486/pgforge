@@ -22,7 +22,7 @@ import (
 // is stored on the controller, exported as signed YAML, imported on another
 // controller, and planned onto a cluster like any change set.
 
-const templateKind = "pgforge/parameter-template"
+const templateKind = "pgfort/parameter-template"
 
 var templateName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
 
@@ -78,7 +78,7 @@ func (s *Server) templateProblems(t store.Template) []string {
 	cat := s.Catalogs[t.PGMajor]
 	for _, k := range keys {
 		if render.Managed[k] {
-			out = append(out, k+": managed by PGForge, not allowed in a template")
+			out = append(out, k+": managed by PgFort, not allowed in a template")
 			continue
 		}
 		if cat != nil {
@@ -154,7 +154,7 @@ func (s *Server) storeTemplate(w http.ResponseWriter, r *http.Request, t store.T
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "the template is not valid", "problems": p})
 		return
 	}
-	v, err := s.Store.PutTemplate(r.Context(), t, base, actor(r), strings.TrimSpace(r.Header.Get("X-PGForge-Reason")))
+	v, err := s.Store.PutTemplate(r.Context(), t, base, actor(r), strings.TrimSpace(r.Header.Get("X-PgFort-Reason")))
 	if err != nil {
 		writeStoreErr(w, err)
 		return
@@ -167,7 +167,7 @@ func (s *Server) storeTemplate(w http.ResponseWriter, r *http.Request, t store.T
 }
 
 func (s *Server) deleteTemplate(w http.ResponseWriter, r *http.Request) {
-	if err := s.Store.DeleteTemplate(r.Context(), r.PathValue("tname"), actor(r), strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))); err != nil {
+	if err := s.Store.DeleteTemplate(r.Context(), r.PathValue("tname"), actor(r), strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))); err != nil {
 		writeStoreErr(w, err)
 		return
 	}
@@ -273,7 +273,7 @@ func (s *Server) exportCluster(w http.ResponseWriter, r *http.Request) {
 	_ = s.Store.Audit(r.Context(), actor(r), "cluster.export", name, fmt.Sprintf("version=%d", row.Version))
 	w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-v%d.yaml"`, name, row.Version))
-	fmt.Fprintf(w, "# PGForge desired state of cluster %s, version %d, exported %s.\n# Import: PUT /api/v1/clusters/%s with If-Match and X-PGForge-Reason.\n",
+	fmt.Fprintf(w, "# PgFort desired state of cluster %s, version %d, exported %s.\n# Import: PUT /api/v1/clusters/%s with If-Match and X-PgFort-Reason.\n",
 		name, row.Version, time.Now().UTC().Format(time.RFC3339), name)
 	_, _ = io.WriteString(w, text)
 }

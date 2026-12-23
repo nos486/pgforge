@@ -9,11 +9,11 @@ import (
 	"time"
 )
 
-// Opt-in: PGFORGE_IT_DOCKER=1 go test ./internal/agent -run IT
+// Opt-in: PGFORT_IT_DOCKER=1 go test ./internal/agent -run IT
 // Runs the Activity, signal, WAL and disk guard SQL against a real
 // TimescaleDB container.
 
-const itContainer = "pgforge-it-activity"
+const itContainer = "pgfort-it-activity"
 
 // itExec runs the agent's docker commands against the test container.
 type itExec struct{ OSExec }
@@ -40,8 +40,8 @@ func (x itExec) ExecInput(ctx context.Context, in []byte, name string, args ...s
 }
 
 func startIT(t *testing.T) itExec {
-	if os.Getenv("PGFORGE_IT_DOCKER") != "1" {
-		t.Skip("set PGFORGE_IT_DOCKER=1")
+	if os.Getenv("PGFORT_IT_DOCKER") != "1" {
+		t.Skip("set PGFORT_IT_DOCKER=1")
 	}
 	_ = exec.Command("docker", "rm", "-f", itContainer).Run()
 	out, err := exec.Command("docker", "run", "-d", "--name", itContainer, "-e", "POSTGRES_HOST_AUTH_METHOD=trust",

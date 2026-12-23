@@ -43,7 +43,7 @@ type ExtensionRequest struct {
 	// Package names the package when it cannot be found by the extension's name.
 	Package string `json:"package,omitempty"`
 	// Preload names a library for shared_preload_libraries when the
-	// extension needs one that PGForge does not know about.
+	// extension needs one that PgFort does not know about.
 	Preload string `json:"preload,omitempty"`
 	// Upgrade replaces an added package with the newest version.
 	Upgrade bool `json:"upgrade,omitempty"`
@@ -469,7 +469,7 @@ func (s *Server) planExtension(ctx context.Context, c *spec.Cluster, version int
 		for _, d := range req.Databases {
 			switch {
 			case spec.ReservedDatabases[d]:
-				p.check("blocker", "database %s is managed by PGForge", d)
+				p.check("blocker", "database %s is managed by PgFort", d)
 			case !exists[d]:
 				p.check("blocker", "database %s does not exist on the primary", d)
 			case !slices.Contains(p.Databases, d):
@@ -482,7 +482,7 @@ func (s *Server) planExtension(ctx context.Context, c *spec.Cluster, version int
 		}
 	}
 	if msg := s.postgresNotUniform(ctx, c); msg != "" {
-		p.check("blocker", "an image update was not finished: %s; finish it first (pgforge update run -resume)", msg)
+		p.check("blocker", "an image update was not finished: %s; finish it first (pgfort update run -resume)", msg)
 	}
 
 	reg, regErr := s.registryClient()
@@ -579,7 +579,7 @@ func (s *Server) planPackages(ctx context.Context, p *ExtensionPlan, req Extensi
 		p.check("warning", "%s", m)
 	}
 	if p.target = ps.find(name); p.target == "" {
-		p.check("blocker", "no package has the extension %s for PostgreSQL %d; name its package, or upload it (a .deb, or an archive written by pgforge extension fetch)", req.Name, p.c.PGMajor)
+		p.check("blocker", "no package has the extension %s for PostgreSQL %d; name its package, or upload it (a .deb, or an archive written by pgfort extension fetch)", req.Name, p.c.PGMajor)
 		return nil
 	}
 	p.add, err = extpkg.Resolve([]string{p.target}, base.With(p.keep).Packages, ps.index(ctx))
@@ -657,7 +657,7 @@ func (s *Server) warnDR(ctx context.Context, p *ExtensionPlan) {
 			p.check("warning", "a DR site of this cluster does not have %s in its image; whoever runs that site has to add it there too, or the extension's functions fail after a promotion", p.Name)
 			continue
 		}
-		p.check("warning", "the DR site %s does not have %s in its image; add it there too, or the extension's functions fail after a promotion (pgforge extension add -cluster %s %s)", c.Name, p.Name, c.Name, p.Name)
+		p.check("warning", "the DR site %s does not have %s in its image; add it there too, or the extension's functions fail after a promotion (pgfort extension add -cluster %s %s)", c.Name, p.Name, c.Name, p.Name)
 	}
 }
 
@@ -712,9 +712,9 @@ func addExtensionFourEyes(s *Server, r *http.Request, body []byte) (bool, string
 
 func (s *Server) addExtension(w http.ResponseWriter, r *http.Request) {
 	dry := r.URL.Query().Get("dry_run") == "1"
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	if reason == "" && !dry {
-		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		writeErr(w, http.StatusBadRequest, errors.New("X-PgFort-Reason is required"))
 		return
 	}
 	var req ExtensionRequest
@@ -812,7 +812,7 @@ func (x *extRun) image(ctx context.Context, ref, why string) error {
 		x.primary = rep.Primary
 	}
 	if rep.Error != "" {
-		return fmt.Errorf("%s (version %d is stored: fix the cause and finish with pgforge update run -resume, or roll back to the images of version %d)", rep.Error, x.version, x.version-1)
+		return fmt.Errorf("%s (version %d is stored: fix the cause and finish with pgfort update run -resume, or roll back to the images of version %d)", rep.Error, x.version, x.version-1)
 	}
 	x.c = next
 	return nil
@@ -1067,7 +1067,7 @@ func (s *Server) carryPackages(ctx context.Context, p *UpdatePlan) {
 			continue // keepTimescale decides
 		}
 		if x.Codename != "" && x.Codename != prof.Codename {
-			p.check("blocker", "%s was built for Debian %s and the new image is %s; build the image with pgforge extension build and set it in the spec", x.Name, x.Codename, prof.Codename)
+			p.check("blocker", "%s was built for Debian %s and the new image is %s; build the image with pgfort extension build and set it in the spec", x.Name, x.Codename, prof.Codename)
 		}
 		carry = append(carry, x)
 		if x.Requested {
@@ -1261,7 +1261,7 @@ func (s *Server) upgradeExtensions(ctx context.Context, c *spec.Cluster, b upgra
 		if len(missing) > 0 {
 			out = append(out, pgupgrade.Finding{Severity: pgupgrade.Blocker, Code: "extensions.image",
 				Message: fmt.Sprintf("%s lacks extensions that were added to the running image: %s", t.ref, strings.Join(missing, ", ")),
-				Fix:     "add them with pgforge extension build -base " + t.ref + " and use the image it prints"})
+				Fix:     "add them with pgfort extension build -base " + t.ref + " and use the image it prints"})
 		}
 	}
 	return out

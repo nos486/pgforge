@@ -253,9 +253,9 @@ var sha256Hex = regexp.MustCompile(`^[a-f0-9]{64}$`)
 // secret passes through the request, the approval or the audit log.
 // Four-eyes: the standby receives every secret.
 func (s *Server) addStandby(w http.ResponseWriter, r *http.Request) {
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	if reason == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		writeErr(w, http.StatusBadRequest, errors.New("X-PgFort-Reason is required"))
 		return
 	}
 	var req ctlha.Registration
@@ -311,9 +311,9 @@ func (s *Server) addStandby(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) removeStandby(w http.ResponseWriter, r *http.Request) {
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	if reason == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		writeErr(w, http.StatusBadRequest, errors.New("X-PgFort-Reason is required"))
 		return
 	}
 	name := r.PathValue("sname")
@@ -556,20 +556,20 @@ func (s *Server) haMetrics(w io.Writer) {
 		return
 	}
 	ro := s.HA.Role()
-	fmt.Fprint(w, "# HELP pgforge_controller_role The controller's role (1 for the current one).\n# TYPE pgforge_controller_role gauge\n")
+	fmt.Fprint(w, "# HELP pgfort_controller_role The controller's role (1 for the current one).\n# TYPE pgfort_controller_role gauge\n")
 	for _, r := range []string{ctlha.RoleActive, ctlha.RoleStandby, ctlha.RoleFenced} {
 		v := 0
 		if r == ro.Role {
 			v = 1
 		}
-		fmt.Fprintf(w, "pgforge_controller_role{role=%q} %d\n", r, v)
+		fmt.Fprintf(w, "pgfort_controller_role{role=%q} %d\n", r, v)
 	}
-	fmt.Fprintf(w, "# HELP pgforge_controller_epoch The controller epoch (raised at every promotion).\n# TYPE pgforge_controller_epoch gauge\npgforge_controller_epoch %d\n", ro.Epoch)
+	fmt.Fprintf(w, "# HELP pgfort_controller_epoch The controller epoch (raised at every promotion).\n# TYPE pgfort_controller_epoch gauge\npgfort_controller_epoch %d\n", ro.Epoch)
 	l, _ := s.standbys(context.Background())
 	if len(l) == 0 {
 		return
 	}
-	fmt.Fprint(w, "# HELP pgforge_controller_standby_last_sync_timestamp_seconds Last successful pull of each registered standby controller (0: none since start).\n# TYPE pgforge_controller_standby_last_sync_timestamp_seconds gauge\n")
+	fmt.Fprint(w, "# HELP pgfort_controller_standby_last_sync_timestamp_seconds Last successful pull of each registered standby controller (0: none since start).\n# TYPE pgfort_controller_standby_last_sync_timestamp_seconds gauge\n")
 	s.HA.mu.Lock()
 	defer s.HA.mu.Unlock()
 	for _, sb := range l {
@@ -577,9 +577,9 @@ func (s *Server) haMetrics(w io.Writer) {
 		if p := s.HA.pulls[sb.Name]; p != nil && p.Error == "" {
 			ts = p.At.Unix()
 		}
-		fmt.Fprintf(w, "pgforge_controller_standby_last_sync_timestamp_seconds{standby=%q} %d\n", sb.Name, ts)
+		fmt.Fprintf(w, "pgfort_controller_standby_last_sync_timestamp_seconds{standby=%q} %d\n", sb.Name, ts)
 	}
-	fmt.Fprint(w, "# HELP pgforge_controller_standby_registry_errors Tags the standby's last registry mirror run could not copy.\n# TYPE pgforge_controller_standby_registry_errors gauge\n")
+	fmt.Fprint(w, "# HELP pgfort_controller_standby_registry_errors Tags the standby's last registry mirror run could not copy.\n# TYPE pgfort_controller_standby_registry_errors gauge\n")
 	for _, sb := range l {
 		n := 0
 		if p := s.HA.pulls[sb.Name]; p != nil {
@@ -590,7 +590,7 @@ func (s *Server) haMetrics(w io.Writer) {
 				n = 1
 			}
 		}
-		fmt.Fprintf(w, "pgforge_controller_standby_registry_errors{standby=%q} %d\n", sb.Name, n)
+		fmt.Fprintf(w, "pgfort_controller_standby_registry_errors{standby=%q} %d\n", sb.Name, n)
 	}
 }
 

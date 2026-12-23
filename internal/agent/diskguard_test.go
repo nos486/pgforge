@@ -42,12 +42,12 @@ func (f *guardDB) ExecInput(ctx context.Context, in []byte, name string, args ..
 	switch {
 	case strings.Contains(q, "pg_db_role_setting"):
 		return f.list, f.err
-	case strings.Contains(q, "RESET pgforge.paused_jobs"):
+	case strings.Contains(q, "RESET pgfort.paused_jobs"):
 		f.list = ""
 		return "", f.err
-	case strings.Contains(q, "SET pgforge.paused_jobs = '"):
+	case strings.Contains(q, "SET pgfort.paused_jobs = '"):
 		if f.err == nil {
-			_, v, _ := strings.Cut(q, "SET pgforge.paused_jobs = '")
+			_, v, _ := strings.Cut(q, "SET pgfort.paused_jobs = '")
 			f.list = v[:strings.LastIndex(v, "'")]
 		}
 		return "", f.err
@@ -128,7 +128,7 @@ func TestDiskGuardPausesAndResumes(t *testing.T) {
 
 	var sb strings.Builder
 	g.WriteMetrics(&sb)
-	for _, want := range []string{"pgforge_diskguard_engaged 0", "pgforge_diskguard_paused_jobs 0", `pgforge_diskguard_used_ratio{path="/app/postgres/data/wal"} 0.6`, "pgforge_diskguard_checked_timestamp_seconds"} {
+	for _, want := range []string{"pgfort_diskguard_engaged 0", "pgfort_diskguard_paused_jobs 0", `pgfort_diskguard_used_ratio{path="/app/postgres/data/wal"} 0.6`, "pgfort_diskguard_checked_timestamp_seconds"} {
 		if !strings.Contains(sb.String(), want) {
 			t.Errorf("metrics miss %q:\n%s", want, sb.String())
 		}

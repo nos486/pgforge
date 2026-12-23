@@ -118,9 +118,9 @@ func (s *Server) backupRun(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("mode is for a restore test: auto, full or sample"))
 		return
 	}
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	if reason == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		writeErr(w, http.StatusBadRequest, errors.New("X-PgFort-Reason is required"))
 		return
 	}
 	c, host, node, version, err := s.backupNode(r)
@@ -184,12 +184,12 @@ type repo2Credentials struct {
 }
 
 // putRepo2Credentials stores the access key of an external S3 store
-// (backup.repo2.type s3). PGForge never generates them; the next Apply
+// (backup.repo2.type s3). PgFort never generates them; the next Apply
 // writes them into pgbackrest.conf. MinIO's keys are generated instead.
 func (s *Server) putRepo2Credentials(w http.ResponseWriter, r *http.Request) {
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	if reason == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		writeErr(w, http.StatusBadRequest, errors.New("X-PgFort-Reason is required"))
 		return
 	}
 	row, err := s.Store.GetCluster(r.Context(), r.PathValue("name"))

@@ -71,7 +71,7 @@ func TestRepo2MinIO(t *testing.T) {
 	if err := yaml.Unmarshal(comp.Content, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(comp.Content), `"--address", "10.10.0.7:9000"`) || !strings.Contains(string(comp.Content), "pgforge/minio:") {
+	if !strings.Contains(string(comp.Content), `"--address", "10.10.0.7:9000"`) || !strings.Contains(string(comp.Content), "pgfort/minio:") {
 		t.Fatal(string(comp.Content))
 	}
 	if !strings.Contains(string(env.Content), "MINIO_ROOT_PASSWORD={{ secret:repo2_s3_key_secret }}") {

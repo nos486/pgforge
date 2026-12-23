@@ -210,7 +210,7 @@ func removalWorld(t *testing.T) (*Server, string, *retired) {
 	return s, ts.URL + "/api/v1", w
 }
 
-var retireWhy = map[string]string{"X-PGForge-Reason": "retired"}
+var retireWhy = map[string]string{"X-PgFort-Reason": "retired"}
 
 func texts(v any) string {
 	b, _ := json.Marshal(v)
@@ -332,7 +332,7 @@ func TestRemoveCluster(t *testing.T) {
 
 	// Its servers and its name are free.
 	b, _ := os.ReadFile("../../examples/standard.yaml")
-	first := map[string]string{"If-Match": "0", "X-PGForge-Reason": "again"}
+	first := map[string]string{"If-Match": "0", "X-PgFort-Reason": "again"}
 	if resp, out := req(t, "PUT", api+"/clusters/shop", []byte(strings.Replace(string(b), "name: main", "name: shop", 1)), first); resp.StatusCode != 200 {
 		t.Fatalf("another cluster on the same servers: %d %v", resp.StatusCode, out)
 	}
@@ -347,7 +347,7 @@ func TestRemoveCluster(t *testing.T) {
 	}
 	back := func(id int64) (int, string) {
 		t.Helper()
-		resp, out := req(t, "POST", api+"/removed-clusters/"+strconv.FormatInt(id, 10)+"/take-back", nil, map[string]string{"X-PGForge-Reason": "by mistake"})
+		resp, out := req(t, "POST", api+"/removed-clusters/"+strconv.FormatInt(id, 10)+"/take-back", nil, map[string]string{"X-PgFort-Reason": "by mistake"})
 		return resp.StatusCode, texts(out)
 	}
 	l := list()
@@ -395,7 +395,7 @@ func TestRemovalBlockers(t *testing.T) {
 	ctx := context.Background()
 	s, api, _ := removalWorld(t)
 	b, _ := os.ReadFile("../../examples/standard.yaml")
-	if resp, out := req(t, "PUT", api+"/clusters/second", []byte(ownServers(string(b), "second", 1)), map[string]string{"If-Match": "0", "X-PGForge-Reason": "test"}); resp.StatusCode != 200 {
+	if resp, out := req(t, "PUT", api+"/clusters/second", []byte(ownServers(string(b), "second", 1)), map[string]string{"If-Match": "0", "X-PgFort-Reason": "test"}); resp.StatusCode != 200 {
 		t.Fatal(out)
 	}
 	must := func(err error) {

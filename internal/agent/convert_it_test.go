@@ -63,7 +63,7 @@ func TestBrowserITConvert(t *testing.T) {
 			t.Errorf("open conversions: %v %+v", err, l)
 		}
 		m := &Monitor{O: o}
-		if text := monitorText(m, m.databases); !strings.Contains(text, `pgforge_convert_running{datname="conv",table="public.`+r.Table+`"} 0`) {
+		if text := monitorText(m, m.databases); !strings.Contains(text, `pgfort_convert_running{datname="conv",table="public.`+r.Table+`"} 0`) {
 			t.Errorf("no metric of the open conversion:\n%s", text)
 		}
 		stop, n := make(chan struct{}), 0
@@ -172,8 +172,8 @@ CREATE TRIGGER mirror AFTER INSERT OR UPDATE OR DELETE ON m FOR EACH ROW EXECUTE
 			"SELECT (SELECT sum(n) FROM mv) = (SELECT count(*) FROM m) AND (SELECT * FROM mv2) = (SELECT count(*) FROM m);":                                                                                     "t",
 			"SELECT reloptions::text FROM pg_class WHERE oid = 'mv'::regclass;":                                                                                                                                 "{security_barrier=true}",
 			"SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'm'::regclass;":                                                                                                                         "conv_owner",
-			"SELECT count(*) FROM pg_trigger WHERE tgrelid IN ('m'::regclass, 'm_old'::regclass) AND tgname LIKE 'zz_pgforge%';":                                                                                "0",
-			"SELECT count(*) FROM pgforge_convert.jobs;":                                                                                                                                                        "0",
+			"SELECT count(*) FROM pg_trigger WHERE tgrelid IN ('m'::regclass, 'm_old'::regclass) AND tgname LIKE 'zz_pgfort%';":                                                                                 "0",
+			"SELECT count(*) FROM pgfort_convert.jobs;":                                                                                                                                                         "0",
 			"SELECT bool_and(twice = v * 2) FROM m;":                                                                                                                                                            "t",
 		} {
 			if got := sql(q); want != "" && got != want {
@@ -230,7 +230,7 @@ CREATE TRIGGER mirror AFTER INSERT OR UPDATE OR DELETE ON m FOR EACH ROW EXECUTE
 			t.Errorf("empty times: %q", e)
 		}
 		must(h, "cancel")
-		if got := sql("SELECT (SELECT count(*) FROM pgforge_convert.jobs) + (SELECT count(*) FROM pg_class WHERE relname LIKE 'pgforge_new%' OR relname LIKE 'log\\_%') + (SELECT count(*) FROM pg_trigger WHERE tgrelid = 'holes'::regclass) + (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'pgforge_convert');"); got != "0" {
+		if got := sql("SELECT (SELECT count(*) FROM pgfort_convert.jobs) + (SELECT count(*) FROM pg_class WHERE relname LIKE 'pgfort_new%' OR relname LIKE 'log\\_%') + (SELECT count(*) FROM pg_trigger WHERE tgrelid = 'holes'::regclass) + (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'pgfort_convert');"); got != "0" {
 			t.Errorf("cancel left %s things behind", got)
 		}
 	})
@@ -331,7 +331,7 @@ ALTER TABLE ev OWNER TO conv_owner; ALTER TABLE site OWNER TO conv_owner; ALTER 
 		}
 		sql(`DROP TABLE gone;`)
 		l, err := o.OpenConversions(ctx)
-		if err != nil || len(l) != 1 || !strings.HasPrefix(l[0].Table, "pgforge_new_") {
+		if err != nil || len(l) != 1 || !strings.HasPrefix(l[0].Table, "pgfort_new_") {
 			t.Fatalf("orphan: %v %+v", err, l)
 		}
 		g.Table = l[0].Table
@@ -339,7 +339,7 @@ ALTER TABLE ev OWNER TO conv_owner; ALTER TABLE site OWNER TO conv_owner; ALTER 
 			t.Errorf("plan of the orphan: %v %+v", err, p)
 		}
 		must(g, "cancel")
-		if l, err = o.OpenConversions(ctx); err != nil || len(l) != 0 || sql("SELECT count(*) FROM pg_class WHERE relname ~ '^(pgforge_new|log)_';") != "0" {
+		if l, err = o.OpenConversions(ctx); err != nil || len(l) != 0 || sql("SELECT count(*) FROM pg_class WHERE relname ~ '^(pgfort_new|log)_';") != "0" {
 			t.Errorf("the orphan is still there: %v %+v", err, l)
 		}
 
@@ -347,10 +347,10 @@ ALTER TABLE ev OWNER TO conv_owner; ALTER TABLE site OWNER TO conv_owner; ALTER 
 		if _, err := o.psqlInput(ctx, "postgres", "CREATE DATABASE trap OWNER conv_owner;"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := o.psqlInput(ctx, "trap", inPublic+"SET ROLE conv_owner; CREATE SCHEMA pgforge_convert; CREATE VIEW pgforge_convert.jobs AS SELECT 1 AS src; CREATE TABLE x (at timestamptz);"); err != nil {
+		if _, err := o.psqlInput(ctx, "trap", inPublic+"SET ROLE conv_owner; CREATE SCHEMA pgfort_convert; CREATE VIEW pgfort_convert.jobs AS SELECT 1 AS src; CREATE TABLE x (at timestamptz);"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := o.ConvertPlan(ctx, ConvertRequest{Database: "trap", Schema: "public", Table: "x", TimeColumn: "at", Interval: "1 day"}); err == nil || !strings.Contains(err.Error(), "not made by PGForge") {
+		if _, err := o.ConvertPlan(ctx, ConvertRequest{Database: "trap", Schema: "public", Table: "x", TimeColumn: "at", Interval: "1 day"}); err == nil || !strings.Contains(err.Error(), "not made by PgFort") {
 			t.Errorf("foreign schema: %v", err)
 		}
 		if _, err := o.psqlInput(ctx, "postgres", "DROP DATABASE trap;"); err != nil {

@@ -18,7 +18,7 @@ import (
 // upgStep posts one step and returns its job.
 func upgStep(t *testing.T, url, path, body string, want int) map[string]any {
 	t.Helper()
-	resp, out := req(t, "POST", url+"/api/v1/clusters/main/upgrade"+path, []byte(body), map[string]string{"X-PGForge-Reason": "x", "If-Match": "1"})
+	resp, out := req(t, "POST", url+"/api/v1/clusters/main/upgrade"+path, []byte(body), map[string]string{"X-PgFort-Reason": "x", "If-Match": "1"})
 	if resp.StatusCode != want {
 		t.Fatalf("%s: %d %v", path, resp.StatusCode, out)
 	}
@@ -103,7 +103,7 @@ func TestUpgradeUndo(t *testing.T) {
 		t.Fatalf("%v %+v", j["error"], st)
 	}
 	// Nothing else may start the servers now, and rollback and finalize are closed.
-	resp, out := req(t, "POST", url+"/api/v1/clusters/main/apply", nil, map[string]string{"X-PGForge-Reason": "x"})
+	resp, out := req(t, "POST", url+"/api/v1/clusters/main/apply", nil, map[string]string{"X-PgFort-Reason": "x"})
 	if resp.StatusCode != 409 || !strings.Contains(out["error"].(string), "major upgrade") {
 		t.Fatalf("apply: %d %v", resp.StatusCode, out)
 	}
@@ -218,7 +218,7 @@ func TestUpgradeResumes(t *testing.T) {
 			w.calls = nil
 			ctx := context.Background()
 			st := upgState(t, s)
-			*st = UpgradeState{From: 18, To: 19, Bridge: "pgforge/postgres:18-to-19", Image: "pgforge/postgres:19", Rehearsal: st.Rehearsal, Phase: upgradeBusy, Step: step,
+			*st = UpgradeState{From: 18, To: 19, Bridge: "pgfort/postgres:18-to-19", Image: "pgfort/postgres:19", Rehearsal: st.Rehearsal, Phase: upgradeBusy, Step: step,
 				StepAt: s.now(), Primary: "pg-node2", KeptReplica: "pg-node1", OldVersion: 1, By: "ops", Reason: "x"}
 			if step != stepStop {
 				w.up, w.leader = map[string]bool{}, ""
@@ -268,7 +268,7 @@ func TestUpgradeWaitsAfterALongAbsence(t *testing.T) {
 		t.Fatalf("%+v %v", st, w.calls)
 	}
 	// A person repaired it by hand.
-	resp, out := req(t, "DELETE", url+"/api/v1/clusters/main/upgrade", nil, map[string]string{"X-PGForge-Reason": "x"})
+	resp, out := req(t, "DELETE", url+"/api/v1/clusters/main/upgrade", nil, map[string]string{"X-PgFort-Reason": "x"})
 	if resp.StatusCode != 200 || upgState(t, s).Phase != upgradeDropped {
 		t.Fatalf("%d %v", resp.StatusCode, out)
 	}
@@ -347,7 +347,7 @@ func TestRotationRefusesFilesOfAnotherMajor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	x := s.upgradeSteps(&upgradeCtx{c: c, conn: &orchestrator.Conn{}}, &UpgradeState{From: 18, To: 19, Image: "pgforge/postgres:19"}, nil)
+	x := s.upgradeSteps(&upgradeCtx{c: c, conn: &orchestrator.Conn{}}, &UpgradeState{From: 18, To: 19, Image: "pgfort/postgres:19"}, nil)
 	_, text, err := x.next(c)
 	if err != nil {
 		t.Fatal(err)
@@ -367,7 +367,7 @@ func TestUpgradeStaleStop(t *testing.T) {
 	rehearse(t, url, "19")
 	st := upgState(t, s)
 	st.From, st.To, st.Phase, st.Step, st.StepAt, st.Primary, st.KeptReplica = 18, 19, upgradeBusy, stepStop, s.now(), "pg-node2", "pg-node1"
-	st.Bridge, st.Error = "pgforge/postgres:18-to-19", "held"
+	st.Bridge, st.Error = "pgfort/postgres:18-to-19", "held"
 	if err := s.putUpgradeState(context.Background(), "main", "ops", st); err != nil {
 		t.Fatal(err)
 	}

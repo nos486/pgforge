@@ -102,7 +102,7 @@ func TestServerThatWasOffIsFinishedLater(t *testing.T) {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	c.Name = "main"
-	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", text, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"}); resp.StatusCode != 200 {
+	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", text, map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"}); resp.StatusCode != 200 {
 		t.Fatal(out)
 	}
 	version := 1
@@ -208,7 +208,7 @@ func TestKeepLate(t *testing.T) {
 		t.Fatalf("%+v", l)
 	}
 	// A membership change writes files, and does not finish the server. It does
-	// not let PGForge go on with a server that waits for a person either.
+	// not let PgFort go on with a server that waits for a person either.
 	l.Held = true
 	if err := s.setLate(ctx, c.Name, l); err != nil {
 		t.Fatal(err)
@@ -290,7 +290,7 @@ func newLateConfigLab(t *testing.T) (s *Server, lab *lateLab, change func(versio
 	text, _ := os.ReadFile("../../examples/standard.yaml")
 	put := func(version int, text string) {
 		t.Helper()
-		if resp, out := req(t, "PUT", u, []byte(text), map[string]string{"If-Match": strconv.Itoa(version), "X-PGForge-Reason": "test"}); resp.StatusCode != 200 {
+		if resp, out := req(t, "PUT", u, []byte(text), map[string]string{"If-Match": strconv.Itoa(version), "X-PgFort-Reason": "test"}); resp.StatusCode != 200 {
 			t.Fatal(out)
 		}
 	}
@@ -300,7 +300,7 @@ func newLateConfigLab(t *testing.T) (s *Server, lab *lateLab, change func(versio
 	}
 	change = func(version int, body string) map[string]any {
 		t.Helper()
-		resp, out := req(t, "POST", u+"/config/apply", []byte(body), map[string]string{"If-Match": strconv.Itoa(version), "X-PGForge-Reason": "test"})
+		resp, out := req(t, "POST", u+"/config/apply", []byte(body), map[string]string{"If-Match": strconv.Itoa(version), "X-PgFort-Reason": "test"})
 		if resp.StatusCode != 202 {
 			t.Fatalf("%d %v", resp.StatusCode, out)
 		}
@@ -414,7 +414,7 @@ func TestStopFinishingServers(t *testing.T) {
 		}
 		if byHand {
 			r := httptest.NewRequest("POST", "/", nil)
-			r.Header.Set("X-PGForge-Reason", "test")
+			r.Header.Set("X-PgFort-Reason", "test")
 			r.SetPathValue("name", "main")
 			r.SetPathValue("job", id)
 			w := httptest.NewRecorder()

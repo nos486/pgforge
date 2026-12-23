@@ -65,7 +65,7 @@ func TestQueriesAPI(t *testing.T) {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	body, _ := os.ReadFile("../../examples/standard.yaml")
-	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"})
+	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"})
 	u := ts.URL + "/api/v1/clusters/main"
 
 	resp, out := req(t, "GET", u+"/queries", nil, nil)
@@ -89,7 +89,7 @@ func TestQueriesAPI(t *testing.T) {
 	}
 
 	// Resets need a reason and a node; a statement reset needs its scope.
-	h := map[string]string{"X-PGForge-Reason": "after the index fix", "X-PGForge-Actor": "dba1"}
+	h := map[string]string{"X-PgFort-Reason": "after the index fix", "X-PgFort-Actor": "dba1"}
 	if resp, _ := req(t, "POST", u+"/queries/reset?node=pg-node1", nil, nil); resp.StatusCode != 400 {
 		t.Fatalf("no reason: %d", resp.StatusCode)
 	}

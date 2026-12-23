@@ -90,8 +90,8 @@ func TestRepo2Backups(t *testing.T) {
 	body, _ := os.ReadFile("../../examples/standard.yaml")
 	text := string(body) + "\n" // add an external S3 store as repo2
 	text = strings.Replace(text, "backup:\n", "backup:\n  repo2: { type: s3, endpoint: \"s3.example.internal:9443\", bucket: pg-main, retention_full: 4 }\n", 1)
-	h := map[string]string{"X-PGForge-Reason": "repo2"}
-	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", []byte(text), map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"}); resp.StatusCode != 200 {
+	h := map[string]string{"X-PgFort-Reason": "repo2"}
+	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", []byte(text), map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"}); resp.StatusCode != 200 {
 		t.Fatalf("%d %v", resp.StatusCode, out)
 	}
 	// The S3 credentials are an operator's: never generated.

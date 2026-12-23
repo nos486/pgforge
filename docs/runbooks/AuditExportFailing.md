@@ -10,7 +10,7 @@ The syslog server or the file target refuses the entries.
 
 ## Impact
 
-Nothing is lost: the entries stay in PGForge and are sent in order once the target works again.
+Nothing is lost: the entries stay in PgFort and are sent in order once the target works again.
 
 ## Diagnose
 

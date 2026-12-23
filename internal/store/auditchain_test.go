@@ -14,7 +14,7 @@ func TestAuditEntriesOfTheSameMoment(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	other, err := Open(dir) // pgforge on the command line, next to the controller
+	other, err := Open(dir) // pgfort on the command line, next to the controller
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -346,7 +346,7 @@ func (s *Server) controllerBackupMetrics(w io.Writer) {
 	if !b.Last.IsZero() {
 		at = b.Last.Unix()
 	}
-	fmt.Fprintf(w, "# HELP pgforge_controller_backup_timestamp_seconds Newest backup of the controller itself (0: none).\n# TYPE pgforge_controller_backup_timestamp_seconds gauge\npgforge_controller_backup_timestamp_seconds %d\n", at)
+	fmt.Fprintf(w, "# HELP pgfort_controller_backup_timestamp_seconds Newest backup of the controller itself (0: none).\n# TYPE pgfort_controller_backup_timestamp_seconds gauge\npgfort_controller_backup_timestamp_seconds %d\n", at)
 	// Copies are unknown (-1) after a restart of the controller.
-	fmt.Fprintf(w, "# HELP pgforge_controller_backup_ok 1 if the last backup of the controller worked and another server has a copy.\n# TYPE pgforge_controller_backup_ok gauge\npgforge_controller_backup_ok %d\n", b2i(b.Error == "" && b.Copies != 0))
+	fmt.Fprintf(w, "# HELP pgfort_controller_backup_ok 1 if the last backup of the controller worked and another server has a copy.\n# TYPE pgfort_controller_backup_ok gauge\npgfort_controller_backup_ok %d\n", b2i(b.Error == "" && b.Copies != 0))
 }

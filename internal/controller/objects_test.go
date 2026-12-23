@@ -100,7 +100,7 @@ func TestObjectsSync(t *testing.T) {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	base, _ := os.ReadFile("../../examples/standard.yaml")
-	why := func(v string) map[string]string { return map[string]string{"If-Match": v, "X-PGForge-Reason": "users"} }
+	why := func(v string) map[string]string { return map[string]string{"If-Match": v, "X-PgFort-Reason": "users"} }
 
 	bad := string(base) + "databases:\n  - {name: app, extensions: [pg_qualstats]}\n"
 	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", []byte(bad), why("0")); resp.StatusCode != 422 || !strings.Contains(stringify(out), "shared_preload_libraries") {
@@ -114,7 +114,7 @@ func TestObjectsSync(t *testing.T) {
 	if resp.StatusCode != 200 || len(out["ops"].([]any)) != 5 || out["primary"] != "pg-node1" {
 		t.Fatalf("objects: %d %v", resp.StatusCode, out)
 	}
-	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/objects/sync", nil, map[string]string{"X-PGForge-Reason": "create app"})
+	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/objects/sync", nil, map[string]string{"X-PgFort-Reason": "create app"})
 	if resp.StatusCode != 202 {
 		t.Fatalf("sync: %d %v", resp.StatusCode, out)
 	}
@@ -151,7 +151,7 @@ func TestObjectsSync(t *testing.T) {
 	}
 	sync := func() {
 		t.Helper()
-		resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/main/objects/sync", nil, map[string]string{"X-PGForge-Reason": "sync"})
+		resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/main/objects/sync", nil, map[string]string{"X-PgFort-Reason": "sync"})
 		if resp.StatusCode != 202 {
 			t.Fatalf("sync: %d %v", resp.StatusCode, out)
 		}
@@ -175,22 +175,22 @@ func TestObjectsSync(t *testing.T) {
 		t.Fatalf("a version that also changes the pooler: applied %d after the sync, want 2", applied())
 	}
 	// Password rotation returns the new password once and stores it.
-	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/users/app/password", nil, map[string]string{"X-PGForge-Reason": "rotate"})
+	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/users/app/password", nil, map[string]string{"X-PgFort-Reason": "rotate"})
 	secrets2, _ := st.Secrets(context.Background(), "main")
 	if resp.StatusCode != 200 || out["password"] == "" || out["password"] != secrets2["user_app"] || secrets2["user_app"] == secrets["user_app"] {
 		t.Fatalf("rotate: %d %v", resp.StatusCode, out)
 	}
-	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/users/readers/password", nil, map[string]string{"X-PGForge-Reason": "x"}); resp.StatusCode != 404 {
+	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/users/readers/password", nil, map[string]string{"X-PgFort-Reason": "x"}); resp.StatusCode != 404 {
 		t.Fatalf("nologin rotate: %d", resp.StatusCode)
 	}
 	// Drops: managed objects are refused, unmanaged ones need the name typed again.
-	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/objects/drop", []byte(`{"kind":"user","name":"app","confirm":"app"}`), map[string]string{"X-PGForge-Reason": "x"}); resp.StatusCode != 409 {
+	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/objects/drop", []byte(`{"kind":"user","name":"app","confirm":"app"}`), map[string]string{"X-PgFort-Reason": "x"}); resp.StatusCode != 409 {
 		t.Fatalf("managed drop: %d", resp.StatusCode)
 	}
-	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/objects/drop", []byte(`{"kind":"user","name":"legacy"}`), map[string]string{"X-PGForge-Reason": "x"}); resp.StatusCode != 400 {
+	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/objects/drop", []byte(`{"kind":"user","name":"legacy"}`), map[string]string{"X-PgFort-Reason": "x"}); resp.StatusCode != 400 {
 		t.Fatalf("unconfirmed drop: %d", resp.StatusCode)
 	}
-	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/objects/drop", []byte(`{"kind":"user","name":"legacy","confirm":"legacy"}`), map[string]string{"X-PGForge-Reason": "cleanup"})
+	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/objects/drop", []byte(`{"kind":"user","name":"legacy","confirm":"legacy"}`), map[string]string{"X-PgFort-Reason": "cleanup"})
 	if resp.StatusCode != 202 {
 		t.Fatalf("drop: %d %v", resp.StatusCode, out)
 	}
@@ -246,7 +246,7 @@ func TestTimescalePage(t *testing.T) {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	base, _ := os.ReadFile("../../examples/standard.yaml")
-	req(t, "PUT", ts.URL+"/api/v1/clusters/main", base, map[string]string{"If-Match": "0", "X-PGForge-Reason": "x"})
+	req(t, "PUT", ts.URL+"/api/v1/clusters/main", base, map[string]string{"If-Match": "0", "X-PgFort-Reason": "x"})
 	resp, out := req(t, "GET", ts.URL+"/api/v1/clusters/main/timescale", nil, nil)
 	if resp.StatusCode != 200 || len(out["databases"].([]any)) != 1 {
 		t.Fatalf("%d %v", resp.StatusCode, out)
@@ -254,20 +254,20 @@ func TestTimescalePage(t *testing.T) {
 	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/timescale/jobs/1000", []byte(`{"database":"metrics","action":"pause"}`), nil); resp.StatusCode != 400 {
 		t.Fatalf("no reason: %d", resp.StatusCode)
 	}
-	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/timescale/jobs/1000", []byte(`{"database":"metrics","action":"delete"}`), map[string]string{"X-PGForge-Reason": "x"}); resp.StatusCode != 400 {
+	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/timescale/jobs/1000", []byte(`{"database":"metrics","action":"delete"}`), map[string]string{"X-PgFort-Reason": "x"}); resp.StatusCode != 400 {
 		t.Fatalf("bad action: %d", resp.StatusCode)
 	}
-	if resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/main/timescale/jobs/1000", []byte(`{"database":"metrics","action":"run"}`), map[string]string{"X-PGForge-Reason": "retry"}); resp.StatusCode != 200 {
+	if resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/main/timescale/jobs/1000", []byte(`{"database":"metrics","action":"run"}`), map[string]string{"X-PgFort-Reason": "retry"}); resp.StatusCode != 200 {
 		t.Fatalf("run: %d %v", resp.StatusCode, out)
 	}
-	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/timescale/ops", []byte(`{"database":"metrics","op":"add_retention_policy","schema":"public","table":"m","after":"forever"}`), map[string]string{"X-PGForge-Reason": "x"}); resp.StatusCode != 400 {
+	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/timescale/ops", []byte(`{"database":"metrics","op":"add_retention_policy","schema":"public","table":"m","after":"forever"}`), map[string]string{"X-PgFort-Reason": "x"}); resp.StatusCode != 400 {
 		t.Fatalf("bad interval: %d", resp.StatusCode)
 	}
-	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/timescale/ops", []byte(`{"database":"metrics","op":"add_retention_policy","schema":"public","table":"m","after":"90 days"}`), map[string]string{"X-PGForge-Reason": "keep 90 days"})
+	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/timescale/ops", []byte(`{"database":"metrics","op":"add_retention_policy","schema":"public","table":"m","after":"90 days"}`), map[string]string{"X-PgFort-Reason": "keep 90 days"})
 	if resp.StatusCode != 400 || !strings.Contains(stringify(out), "timescale/lifetime") {
 		t.Fatalf("a retention policy without a preview: %d %v", resp.StatusCode, out)
 	}
-	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/timescale/ops", []byte(`{"database":"metrics","op":"remove_retention_policy","schema":"public","table":"m"}`), map[string]string{"X-PGForge-Reason": "keep all"})
+	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/timescale/ops", []byte(`{"database":"metrics","op":"remove_retention_policy","schema":"public","table":"m"}`), map[string]string{"X-PgFort-Reason": "keep all"})
 	if resp.StatusCode != 202 {
 		t.Fatalf("op: %d %v", resp.StatusCode, out)
 	}
@@ -301,7 +301,7 @@ func TestSuggestions(t *testing.T) {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	base, _ := os.ReadFile("../../examples/standard.yaml")
-	req(t, "PUT", ts.URL+"/api/v1/clusters/main", base, map[string]string{"If-Match": "0", "X-PGForge-Reason": "x"})
+	req(t, "PUT", ts.URL+"/api/v1/clusters/main", base, map[string]string{"If-Match": "0", "X-PgFort-Reason": "x"})
 	resp, out := req(t, "GET", ts.URL+"/api/v1/clusters/main/suggestions", nil, nil)
 	if resp.StatusCode != 200 || !strings.Contains(stringify(out), `"name":"max_wal_size"`) {
 		t.Fatalf("%d %s", resp.StatusCode, stringify(out))

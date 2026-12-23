@@ -43,8 +43,8 @@ func TestProbeMetrics(t *testing.T) {
 	var b bytes.Buffer
 	s.probeMetrics(&b)
 	for _, want := range []string{
-		`pgforge_probe_up{cluster="main",service="rw"} 1`, `pgforge_probe_up{cluster="main",service="ro"} 0`,
-		`pgforge_probe_duration_seconds{cluster="main",service="rw"} 0.02`,
+		`pgfort_probe_up{cluster="main",service="rw"} 1`, `pgfort_probe_up{cluster="main",service="ro"} 0`,
+		`pgfort_probe_duration_seconds{cluster="main",service="rw"} 0.02`,
 	} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("no %s in\n%s", want, b.String())
@@ -53,10 +53,10 @@ func TestProbeMetrics(t *testing.T) {
 }
 
 // TestProbeIT writes and reads through a real PgBouncer with TLS.
-// Opt-in: PGFORGE_IT_DOCKER=1 (needs Docker).
+// Opt-in: PGFORT_IT_DOCKER=1 (needs Docker).
 func TestProbeIT(t *testing.T) {
-	if os.Getenv("PGFORGE_IT_DOCKER") != "1" {
-		t.Skip("set PGFORGE_IT_DOCKER=1 to run against Docker")
+	if os.Getenv("PGFORT_IT_DOCKER") != "1" {
+		t.Skip("set PGFORT_IT_DOCKER=1 to run against Docker")
 	}
 	image := func(env, def string) string {
 		if v := os.Getenv(env); v != "" {
@@ -90,7 +90,7 @@ func TestProbeIT(t *testing.T) {
 	}
 	for name, body := range map[string]string{
 		"c.crt": string(leaf.CertPEM), "c.key": string(leaf.KeyPEM),
-		"userlist.txt": `"pgforge_monitor" "s3cret"` + "\n",
+		"userlist.txt": `"pgfort_monitor" "s3cret"` + "\n",
 		"pgbouncer.ini": `[databases]
 * = host=pg port=5432
 [pgbouncer]
@@ -108,13 +108,13 @@ client_tls_key_file = /etc/pgbouncer/c.key
 			t.Fatal(err)
 		}
 	}
-	netName := "pgforge-probe-it"
+	netName := "pgfort-probe-it"
 	docker("network", "create", netName)
 	t.Cleanup(func() { _ = exec.Command("docker", "network", "rm", netName).Run() })
-	pg := docker("run", "-d", "--network", netName, "--network-alias", "pg", "-e", "POSTGRES_PASSWORD=x", image("PGFORGE_IT_IMAGE", "postgres:18"))
+	pg := docker("run", "-d", "--network", netName, "--network-alias", "pg", "-e", "POSTGRES_PASSWORD=x", image("PGFORT_IT_IMAGE", "postgres:18"))
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-fv", pg).Run() })
 	pb := docker("run", "-d", "--network", netName, "-p", "127.0.0.1::6432", "-v", dir+":/etc/pgbouncer:ro", "--entrypoint", "pgbouncer",
-		image("PGFORGE_IT_PGBOUNCER_IMAGE", "mirror.gcr.io/edoburu/pgbouncer:latest"), "/etc/pgbouncer/pgbouncer.ini")
+		image("PGFORT_IT_PGBOUNCER_IMAGE", "mirror.gcr.io/edoburu/pgbouncer:latest"), "/etc/pgbouncer/pgbouncer.ini")
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-fv", pb).Run() })
 	addr, _, _ := strings.Cut(docker("port", pb, "6432/tcp"), "\n")
 	psql := func(sql string) (string, error) {
@@ -123,7 +123,7 @@ client_tls_key_file = /etc/pgbouncer/c.key
 	}
 	deadline := time.Now().Add(time.Minute)
 	for {
-		if _, err := psql("CREATE ROLE pgforge_monitor LOGIN PASSWORD 's3cret' IN ROLE pg_monitor"); err == nil {
+		if _, err := psql("CREATE ROLE pgfort_monitor LOGIN PASSWORD 's3cret' IN ROLE pg_monitor"); err == nil {
 			break
 		} else if time.Now().After(deadline) {
 			t.Fatal(err)

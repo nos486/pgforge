@@ -6,7 +6,7 @@
 
 const MON_EVERY = 15000;          // the agents report every 15 seconds
 const MON_LINES = 6;              // more lines in one chart cannot be told apart
-const MON_OWN = "postgres|replicator|rewind_user|pgbouncer_auth|pgforge_monitor";
+const MON_OWN = "postgres|replicator|rewind_user|pgbouncer_auth|pgfort_monitor";
 const monRange = { connections: 6 * 3600, servers: 6 * 3600 };
 let monSeq = 0;                   // drops answers of an older refresh
 
@@ -113,15 +113,15 @@ function monAlertRow(a, withCluster) {
 // ---- services ----------------------------------------------------------------
 
 // The order in which a client's request passes them; others follow by name.
-const MON_ORDER = ["keepalived", "haproxy", "pgbouncer", "postgres", "etcd", "pgbackrest", "minio", "pgforge-agent"];
+const MON_ORDER = ["keepalived", "haproxy", "pgbouncer", "postgres", "etcd", "pgbackrest", "minio", "pgfort-agent"];
 
 async function monServices() {
   const [alerts, silences, up, run, healthy, oom, probe, took, role, seen] = await Promise.all([
     api("GET", base("/alerts")).then((r) => r.alerts, (e) => e),
     api("GET", base("/silences")).then((r) => r.silences, () => []),
-    monQuery('up{job=~"node|agent"}'), monQuery("pgforge_container_running"), monQuery("pgforge_container_healthy"),
-    monQuery("pgforge_container_oom_killed == 1"), monQuery("pgforge_probe_up"), monQuery("pgforge_probe_duration_seconds"),
-    monQuery("pgforge_pg_in_recovery"), monQuery('time() - pgforge_monitor_collected_timestamp_seconds{part="fast"}'),
+    monQuery('up{job=~"node|agent"}'), monQuery("pgfort_container_running"), monQuery("pgfort_container_healthy"),
+    monQuery("pgfort_container_oom_killed == 1"), monQuery("pgfort_probe_up"), monQuery("pgfort_probe_duration_seconds"),
+    monQuery("pgfort_pg_in_recovery"), monQuery('time() - pgfort_monitor_collected_timestamp_seconds{part="fast"}'),
   ]);
   const out = [];
 
@@ -182,12 +182,12 @@ async function monConnections() {
   const by = (list, f) => { const m = new Map(); for (const x of list) m.set(f(x.m), x.v); return m; };
   const key = (m) => (m.datname || "") + "\n" + (m.usename || "");
   const [clients, cAvg, cMax, sess, avg, max] = await Promise.all([
-    monQuery("sum by (datname, usename) (pgforge_client_sessions{" + own + "})"),
-    monQuery("sum by (datname, usename) (pgforge_client_session_age_avg_seconds * pgforge_client_sessions) / sum by (datname, usename) (pgforge_client_sessions)"),
-    monQuery("max by (datname, usename) (pgforge_client_session_age_max_seconds)"),
-    monQuery("sum by (datname, usename, state) (pgforge_pg_sessions{" + own + "})"),
-    monQuery("avg by (datname, usename) (pgforge_pg_session_age_avg_seconds)"),
-    monQuery("max by (datname, usename) (pgforge_pg_session_age_max_seconds)"),
+    monQuery("sum by (datname, usename) (pgfort_client_sessions{" + own + "})"),
+    monQuery("sum by (datname, usename) (pgfort_client_session_age_avg_seconds * pgfort_client_sessions) / sum by (datname, usename) (pgfort_client_sessions)"),
+    monQuery("max by (datname, usename) (pgfort_client_session_age_max_seconds)"),
+    monQuery("sum by (datname, usename, state) (pgfort_pg_sessions{" + own + "})"),
+    monQuery("avg by (datname, usename) (pgfort_pg_session_age_avg_seconds)"),
+    monQuery("max by (datname, usename) (pgfort_pg_session_age_max_seconds)"),
   ]);
   const rows = new Map();
   const row = (m) => {
@@ -220,9 +220,9 @@ async function monConnections() {
   const charts = await monCharts([
     ["Application connections by database", 'sum by (database) (pgbouncer_pools_client_active_connections{database!="pgbouncer"} + pgbouncer_pools_client_waiting_connections)', "database", monNum, true],
     ["Application connections by user", 'sum by (user) (pgbouncer_pools_client_active_connections{database!="pgbouncer"} + pgbouncer_pools_client_waiting_connections)', "user", monNum, true],
-    ["Sessions on PostgreSQL by database", "sum by (datname) (pgforge_pg_sessions{" + own + "})", "datname", monNum, true],
-    ["Sessions on PostgreSQL by state", "sum by (state) (pgforge_pg_sessions{" + own + "})", "state", monNum, true],
-    ["How long a session lasts (average)", 'sum by (datname) (rate(pgforge_pg_database_session_seconds_total[30m])) / (sum by (datname) (rate(pgforge_pg_database_sessions_total[30m])) > 0)', "datname", monAge, false],
+    ["Sessions on PostgreSQL by database", "sum by (datname) (pgfort_pg_sessions{" + own + "})", "datname", monNum, true],
+    ["Sessions on PostgreSQL by state", "sum by (state) (pgfort_pg_sessions{" + own + "})", "state", monNum, true],
+    ["How long a session lasts (average)", 'sum by (datname) (rate(pgfort_pg_database_session_seconds_total[30m])) / (sum by (datname) (rate(pgfort_pg_database_sessions_total[30m])) > 0)', "datname", monAge, false],
     ["Connections by server", 'sum by (node) (pgbouncer_pools_client_active_connections{database!="pgbouncer"} + pgbouncer_pools_client_waiting_connections)', "node", monNum, true],
   ], secs);
   const live = el("a", "Activity and locks");
@@ -253,17 +253,17 @@ async function monServers() {
     ["CPU in use", '100 * (1 - avg by (node) (rate(node_cpu_seconds_total{mode="idle"}[5m])))', "node", monPct, false, 100],
     ["Memory in use", "100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)", "node", monPct, false, 100],
     ["Fullest disk", "100 * max by (node) (1 - node_filesystem_avail_bytes{" + fs + "} / node_filesystem_size_bytes{" + fs + "})", "node", monPct, false, 100],
-    ["Replication delay", 'max by (replica) (pgforge_pg_replica_lag_bytes)', "replica", bytes, false],
+    ["Replication delay", 'max by (replica) (pgfort_pg_replica_lag_bytes)', "replica", bytes, false],
   ], secs);
   const box = [simple];
   if (!document.body.classList.contains("simple")) {
     box.push(el("h3", "Details"), await monCharts([
       ["Time per disk request", "1000 * max by (node) ((rate(node_disk_read_time_seconds_total{" + dev + "}[5m]) + rate(node_disk_write_time_seconds_total{" + dev + "}[5m])) / (rate(node_disk_reads_completed_total{" + dev + "}[5m]) + rate(node_disk_writes_completed_total{" + dev + "}[5m]) > 0))", "node", (v) => v.toFixed(1) + " ms", false],
       ["Network, received and sent", "sum by (node) (rate(node_network_receive_bytes_total{" + nic + "}[5m]) + rate(node_network_transmit_bytes_total{" + nic + "}[5m]))", "node", (v) => bytes(v) + "/s", false],
-      ["WAL written", "rate(pgforge_pg_wal_position_bytes[5m]) and on (node) pgforge_pg_in_recovery == 0", "node", (v) => bytes(v) + "/s", false],
-      ["Longest transaction", "pgforge_pg_longest_transaction_seconds", "node", monAge, false],
-      ["Memory by service", "sum by (container) (pgforge_container_memory_bytes)", "container", bytes, true],
-      ["Slowest test write or read", "1000 * max by (service) (pgforge_probe_duration_seconds)", (m) => (m.service === "rw" ? "write" : "read"), (v) => v.toFixed(0) + " ms", false],
+      ["WAL written", "rate(pgfort_pg_wal_position_bytes[5m]) and on (node) pgfort_pg_in_recovery == 0", "node", (v) => bytes(v) + "/s", false],
+      ["Longest transaction", "pgfort_pg_longest_transaction_seconds", "node", monAge, false],
+      ["Memory by service", "sum by (container) (pgfort_container_memory_bytes)", "container", bytes, true],
+      ["Slowest test write or read", "1000 * max by (service) (pgfort_probe_duration_seconds)", (m) => (m.service === "rw" ? "write" : "read"), (v) => v.toFixed(0) + " ms", false],
     ], secs));
   }
   $("monServers").replaceChildren(...box);

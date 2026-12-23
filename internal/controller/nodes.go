@@ -149,9 +149,9 @@ func (s *Server) setEtcdMembers(w http.ResponseWriter, r *http.Request) {
 func (s *Server) membership(w http.ResponseWriter, r *http.Request, kind string, replace []string, opts orchestrator.MemberOptions, mutate func(*spec.Cluster) error) {
 	name := r.PathValue("name")
 	dry := r.URL.Query().Get("dry_run") == "1"
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	if reason == "" && !dry {
-		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		writeErr(w, http.StatusBadRequest, errors.New("X-PgFort-Reason is required"))
 		return
 	}
 	row, err := s.Store.GetCluster(r.Context(), name)

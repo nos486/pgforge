@@ -76,7 +76,7 @@ var tuningRows = []TuningSetting{
 	{Name: "work_mem", Group: "Memory", PerServer: true, Help: "Memory for one sort or hash. A query can use it several times, and every connection can run a query."},
 	{Name: "maintenance_work_mem", Group: "Memory", PerServer: true, Help: "Memory for CREATE INDEX and VACUUM."},
 	{Name: "autovacuum_work_mem", Group: "Memory", PerServer: true, Help: "Memory for each autovacuum worker."},
-	{Name: "huge_pages", Group: "Memory", PerServer: true, Help: "PGForge reserves huge pages on the server when shared_buffers grows. With on, PostgreSQL does not start without them."},
+	{Name: "huge_pages", Group: "Memory", PerServer: true, Help: "PgFort reserves huge pages on the server when shared_buffers grows. With on, PostgreSQL does not start without them."},
 	{Name: "max_parallel_workers", Group: "Workers", PerServer: true, Help: "Workers that parallel queries share on this server. About the number of CPUs."},
 	{Name: "max_parallel_workers_per_gather", Group: "Workers", PerServer: true, Help: "Workers one query step may take."},
 	{Name: "autovacuum_max_workers", Group: "Workers", PerServer: true, Help: "Tables vacuumed at the same time."},
@@ -238,7 +238,7 @@ func (s *Server) getTuning(w http.ResponseWriter, r *http.Request) {
 		if f, ok := live[sc.Server]; ok && f.MemTotalMB > 0 {
 			t.Live = &TuningLive{RAMMB: f.MemTotalMB, AvailableMB: f.MemAvailableMB, SwapUsedMB: f.SwapTotalMB - f.SwapFreeMB, HugePages: f.HugePagesTotal}
 			if d := f.MemTotalMB - sv.RAMMB; sv.RAMMB > 0 && (d*10 > sv.RAMMB || -d*10 > sv.RAMMB) {
-				t.Issues = append(t.Issues, tune.Issue{Level: tune.Warn, Param: "ram_mb", Message: "the server has " + tune.HumanBytes(int64(f.MemTotalMB)<<20) + ", PGForge has " + tune.HumanBytes(int64(sv.RAMMB)<<20) + " on record; the recommended values correct it"})
+				t.Issues = append(t.Issues, tune.Issue{Level: tune.Warn, Param: "ram_mb", Message: "the server has " + tune.HumanBytes(int64(f.MemTotalMB)<<20) + ", PgFort has " + tune.HumanBytes(int64(sv.RAMMB)<<20) + " on record; the recommended values correct it"})
 			}
 		}
 		out.Servers = append(out.Servers, t)

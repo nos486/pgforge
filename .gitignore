@@ -3,7 +3,7 @@
 *.tar.zst
 *.key
 !internal/**/*.key
-/pgforge-signing.*
+/*-signing.*
 /packages/
 /catalog/pg*.json
 /offline/

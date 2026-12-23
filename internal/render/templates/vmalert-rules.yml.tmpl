@@ -1,4 +1,4 @@
-# Rendered by PGForge for cluster {{ .C.Name }}: the alerts of plan §12.
+# Rendered by PgFort for cluster {{ .C.Name }}: the alerts of plan §12.
 # runbook_url points at docs/runbooks/<alert>.md on the controller panel; runbook is the plan section.
 {{- $c := .C.Name }}
 {{- /* Runbooks are served by the controller panel (docs/runbooks). */}}
@@ -6,8 +6,8 @@
 {{- /* A DR standby site has a standby_leader and no primary, takes no backups and needs no synchronous standby. */}}
 {{- $primarySite := printf "unless on () max(patroni_standby_leader{cluster=%q}) == 1" $c }}
 {{- /* While a backup runs the limits are longer: a full one of terabytes takes long. A first one may take three days. */}}
-{{- $running := printf "max(pgforge_backup_running{cluster=%q})" $c }}
-{{- $backupRuns := printf "unless on () (max(pgforge_backup_running{cluster=%q}) == 1 and on () min(min_over_time(pgforge_backup_running{cluster=%q}[3d])) == 0)" $c $c }}
+{{- $running := printf "max(pgfort_backup_running{cluster=%q})" $c }}
+{{- $backupRuns := printf "unless on () (max(pgfort_backup_running{cluster=%q}) == 1 and on () min(min_over_time(pgfort_backup_running{cluster=%q}[3d])) == 0)" $c $c }}
 {{- /* A database server behind a weak network may be cut off now and then: WeakNodeDown reports that, not every service on it. */}}
 {{- $cut := "" }}{{- $ownWal := "" }}
 {{- if .Weak }}
@@ -25,7 +25,7 @@ groups:
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "No PostgreSQL primary in {{ $c }}", runbook: "11.3", runbook_url: "{{ $rb }}/PatroniNoLeader" }
       - alert: PatroniTwoPrimaries
-        expr: count(pgforge_pg_in_recovery{cluster="{{ $c }}"} == 0) > 1
+        expr: count(pgfort_pg_in_recovery{cluster="{{ $c }}"} == 0) > 1
         for: 1m
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "{{ "{{ $value }}" }} servers of {{ $c }} accept writes at the same time", runbook: "11.3", runbook_url: "{{ $rb }}/PatroniTwoPrimaries" }
@@ -76,7 +76,7 @@ groups:
         annotations: { summary: "Patroni in {{ $c }} runs in failsafe mode: etcd is not reachable", runbook: "11.12", runbook_url: "{{ $rb }}/PatroniFailsafeActive" }
 {{- if gt (len .Promotable) 1 }}
       - alert: PatroniNoFailoverCandidate
-        expr: count(pgforge_pg_in_recovery{cluster="{{ $c }}"} == 0) > 0 unless on () count(pgforge_pg_replica_lag_bytes{cluster="{{ $c }}",replica=~"{{ names .Promotable }}"} <= {{ .C.Replication.MaxLagOnFailover }}) > 0
+        expr: count(pgfort_pg_in_recovery{cluster="{{ $c }}"} == 0) > 0 unless on () count(pgfort_pg_replica_lag_bytes{cluster="{{ $c }}",replica=~"{{ names .Promotable }}"} <= {{ .C.Replication.MaxLagOnFailover }}) > 0
         for: 5m
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "No replica of {{ $c }} could take over from the primary", runbook: "11.3", runbook_url: "{{ $rb }}/PatroniNoFailoverCandidate" }
@@ -116,17 +116,17 @@ groups:
 {{- end }}
 {{- if .SlotAlertBytes }}
       - alert: PgSlotRetainedBytes
-        expr: max by (node, slot) (pgforge_pg_replication_slot_retained_bytes{cluster="{{ $c }}"} unless on (node, slot) pgforge_replica_wal_left_bytes{cluster="{{ $c }}"}) > {{ .SlotAlertBytes }}
+        expr: max by (node, slot) (pgfort_pg_replication_slot_retained_bytes{cluster="{{ $c }}"} unless on (node, slot) pgfort_replica_wal_left_bytes{cluster="{{ $c }}"}) > {{ .SlotAlertBytes }}
         for: 10m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "Slot {{ "{{ $labels.slot }}" }} on {{ "{{ $labels.node }}" }} keeps over 80% of max_slot_wal_keep_size", runbook: "11.24", runbook_url: "{{ $rb }}/PgSlotRetainedBytes" }
       - alert: ReplicaWalLow
-        expr: (pgforge_replica_wal_left_bytes{cluster="{{ $c }}"} < {{ .SlotShare 40 }}) or (pgforge_replica_wal_left_seconds{cluster="{{ $c }}"} < 7200)
+        expr: (pgfort_replica_wal_left_bytes{cluster="{{ $c }}"} < {{ .SlotShare 40 }}) or (pgfort_replica_wal_left_seconds{cluster="{{ $c }}"} < 7200)
         for: 5m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "Replica {{ "{{ $labels.slot }}" }} is behind, and {{ "{{ $labels.node }}" }} removes the WAL it needs soon", runbook: "11.8", runbook_url: "{{ $rb }}/ReplicaWalLow" }
       - alert: ReplicaWalLowCritical
-        expr: (pgforge_replica_wal_left_bytes{cluster="{{ $c }}"{{ $ownWal }}} < {{ .SlotShare 15 }}) or (pgforge_replica_wal_left_seconds{cluster="{{ $c }}"{{ $ownWal }}} < 1800)
+        expr: (pgfort_replica_wal_left_bytes{cluster="{{ $c }}"{{ $ownWal }}} < {{ .SlotShare 15 }}) or (pgfort_replica_wal_left_seconds{cluster="{{ $c }}"{{ $ownWal }}} < 1800)
         for: 2m
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "Replica {{ "{{ $labels.slot }}" }} is about to lose the WAL it needs from {{ "{{ $labels.node }}" }}", runbook: "11.8", runbook_url: "{{ $rb }}/ReplicaWalLowCritical" }
@@ -147,7 +147,7 @@ groups:
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "Database {{ "{{ $labels.datname }}" }} is over 1 billion transactions from wraparound", runbook: "11.19", runbook_url: "{{ $rb }}/PgXidAge" }
       - alert: PgChecksumFailures
-        expr: pgforge_pg_checksum_failures_total{cluster="{{ $c }}"} > 0
+        expr: pgfort_pg_checksum_failures_total{cluster="{{ $c }}"} > 0
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "Data checksum failures on {{ "{{ $labels.node }}" }}", runbook: "11.23", runbook_url: "{{ $rb }}/PgChecksumFailures" }
       - alert: PgbouncerMaxWait
@@ -156,35 +156,35 @@ groups:
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "Clients wait over 5s for a PgBouncer connection on {{ "{{ $labels.node }}" }}", runbook: "11.21", runbook_url: "{{ $rb }}/PgbouncerMaxWait" }
       - alert: PgUnexpectedRestart
-        expr: changes(pgforge_pg_start_time_seconds{cluster="{{ $c }}"}[10m]) > 0 unless on () max(max_over_time(pgforge_job_running{cluster="{{ $c }}"}[15m])) > 0
+        expr: changes(pgfort_pg_start_time_seconds{cluster="{{ $c }}"}[10m]) > 0 unless on () max(max_over_time(pgfort_job_running{cluster="{{ $c }}"}[15m])) > 0
         labels: { severity: warning, cluster: "{{ $c }}" }
-        annotations: { summary: "PostgreSQL on {{ "{{ $labels.node }}" }} restarted outside a PGForge job", runbook: "11.4", runbook_url: "{{ $rb }}/PgUnexpectedRestart" }
+        annotations: { summary: "PostgreSQL on {{ "{{ $labels.node }}" }} restarted outside a PgFort job", runbook: "11.4", runbook_url: "{{ $rb }}/PgUnexpectedRestart" }
 {{- if gt (len .DB) 1 }}
       - alert: ReplicaWalMissing
-        expr: pgforge_replica_streamable{cluster="{{ $c }}"{{ $ownWal }}} == 0
+        expr: pgfort_replica_streamable{cluster="{{ $c }}"{{ $ownWal }}} == 0
         for: 1m
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "Replica {{ "{{ $labels.slot }}" }} needs WAL that {{ "{{ $labels.node }}" }} has removed{{ if .C.HasArchive }}: it must catch up from the backup repository{{ else }}: it needs a rebuild{{ end }}", runbook: "11.8", runbook_url: "{{ $rb }}/ReplicaWalMissing" }
       - alert: PgReplicationLagBytes
-        expr: pgforge_pg_replica_lag_bytes{cluster="{{ $c }}",replica=~"{{ names .Strong }}"} > 64 * 1024 * 1024
+        expr: pgfort_pg_replica_lag_bytes{cluster="{{ $c }}",replica=~"{{ names .Strong }}"} > 64 * 1024 * 1024
         for: 5m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "Replica {{ "{{ $labels.replica }}" }} of {{ $c }} is {{ "{{ $value | humanize1024 }}" }}B behind the primary", runbook: "11.1", runbook_url: "{{ $rb }}/PgReplicationLagBytes" }
       - alert: PgReplicationLagBytesCritical
-        expr: pgforge_pg_replica_lag_bytes{cluster="{{ $c }}",replica=~"{{ names .Strong }}"} > 1024 * 1024 * 1024
+        expr: pgfort_pg_replica_lag_bytes{cluster="{{ $c }}",replica=~"{{ names .Strong }}"} > 1024 * 1024 * 1024
         for: 5m
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "Replica {{ "{{ $labels.replica }}" }} of {{ $c }} is {{ "{{ $value | humanize1024 }}" }}B behind the primary", runbook: "11.1", runbook_url: "{{ $rb }}/PgReplicationLagBytesCritical" }
 {{- if gt (len .Strong) 1 }}
       - alert: PgReplicaCountLow
-        expr: (count(pgforge_pg_replica_lag_bytes{cluster="{{ $c }}",replica=~"{{ names .Strong }}"}) or vector(0)) < {{ dec (len .Strong) }} and on () count(pgforge_pg_in_recovery{cluster="{{ $c }}"} == 0) > 0
+        expr: (count(pgfort_pg_replica_lag_bytes{cluster="{{ $c }}",replica=~"{{ names .Strong }}"}) or vector(0)) < {{ dec (len .Strong) }} and on () count(pgfort_pg_in_recovery{cluster="{{ $c }}"} == 0) > 0
         for: 5m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "{{ $c }} has {{ "{{ $value }}" }} streaming replicas instead of {{ dec (len .Strong) }}", runbook: "11.7", runbook_url: "{{ $rb }}/PgReplicaCountLow" }
 {{- end }}
 {{- end }}
       - alert: PgSyncRepWaiters
-        expr: pgforge_pg_sync_waiters{cluster="{{ $c }}"} > 0
+        expr: pgfort_pg_sync_waiters{cluster="{{ $c }}"} > 0
         for: 1m
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "{{ "{{ $value }}" }} commits on {{ "{{ $labels.node }}" }} wait for a synchronous standby", runbook: "11.2", runbook_url: "{{ $rb }}/PgSyncRepWaiters" }
@@ -194,33 +194,33 @@ groups:
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "Queries on replica {{ "{{ $labels.node }}" }} are cancelled by recovery conflicts", runbook: "11.21", runbook_url: "{{ $rb }}/PgRecoveryConflicts" }
       - alert: PgSlotInactive
-        expr: {{ if .Weak }}(pgforge_pg_replication_slot_active{cluster="{{ $c }}",slot!~"{{ slots .Weak }}"} == 0 or max_over_time(pgforge_pg_replication_slot_active{cluster="{{ $c }}",slot=~"{{ slots .Weak }}"}[1h]) == 0){{ else }}pgforge_pg_replication_slot_active{cluster="{{ $c }}"} == 0{{ end }} and on (node) pgforge_pg_in_recovery{cluster="{{ $c }}"} == 0
+        expr: {{ if .Weak }}(pgfort_pg_replication_slot_active{cluster="{{ $c }}",slot!~"{{ slots .Weak }}"} == 0 or max_over_time(pgfort_pg_replication_slot_active{cluster="{{ $c }}",slot=~"{{ slots .Weak }}"}[1h]) == 0){{ else }}pgfort_pg_replication_slot_active{cluster="{{ $c }}"} == 0{{ end }} and on (node) pgfort_pg_in_recovery{cluster="{{ $c }}"} == 0
         for: 10m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "Nobody reads slot {{ "{{ $labels.slot }}" }} on {{ "{{ $labels.node }}" }}", runbook: "11.8", runbook_url: "{{ $rb }}/PgSlotInactive" }
       - alert: PgSlotLost
-        expr: pgforge_pg_replication_slot_lost{cluster="{{ $c }}"{{ $ownWal }}} == 1
+        expr: pgfort_pg_replication_slot_lost{cluster="{{ $c }}"{{ $ownWal }}} == 1
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "Slot {{ "{{ $labels.slot }}" }} on {{ "{{ $labels.node }}" }} lost WAL its consumer needs", runbook: "11.8", runbook_url: "{{ $rb }}/PgSlotLost" }
 {{- if .C.HasArchive }}
       - alert: PgArchiveLagSeconds
-        expr: pgforge_pg_archive_oldest_ready_seconds{cluster="{{ $c }}"} > 600
+        expr: pgfort_pg_archive_oldest_ready_seconds{cluster="{{ $c }}"} > 600
         for: 5m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "WAL on {{ "{{ $labels.node }}" }} waits {{ "{{ $value | humanizeDuration }}" }} to be archived", runbook: "11.9", runbook_url: "{{ $rb }}/PgArchiveLagSeconds" }
 {{- end }}
       - alert: PgWalDirSize
-        expr: pgforge_pg_wal_dir_bytes{cluster="{{ $c }}"} / pgforge_pg_wal_fs_size_bytes{cluster="{{ $c }}"} > 0.7
+        expr: pgfort_pg_wal_dir_bytes{cluster="{{ $c }}"} / pgfort_pg_wal_fs_size_bytes{cluster="{{ $c }}"} > 0.7
         for: 5m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "pg_wal on {{ "{{ $labels.node }}" }} uses {{ "{{ $value | humanizePercentage }}" }} of its disk", runbook: "11.8", runbook_url: "{{ $rb }}/PgWalDirSize" }
       - alert: PgWalDirSizeCritical
-        expr: pgforge_pg_wal_dir_bytes{cluster="{{ $c }}"} / pgforge_pg_wal_fs_size_bytes{cluster="{{ $c }}"} > 0.85
+        expr: pgfort_pg_wal_dir_bytes{cluster="{{ $c }}"} / pgfort_pg_wal_fs_size_bytes{cluster="{{ $c }}"} > 0.85
         for: 2m
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "pg_wal on {{ "{{ $labels.node }}" }} uses {{ "{{ $value | humanizePercentage }}" }} of its disk", runbook: "11.8", runbook_url: "{{ $rb }}/PgWalDirSizeCritical" }
       - alert: PgWalRateHigh
-        expr: rate(pgforge_pg_wal_position_bytes{cluster="{{ $c }}"}[15m]) > 3 * rate(pgforge_pg_wal_position_bytes{cluster="{{ $c }}"}[1d] offset 15m) and rate(pgforge_pg_wal_position_bytes{cluster="{{ $c }}"}[15m]) > 5 * 1024 * 1024 and on (node) pgforge_pg_in_recovery{cluster="{{ $c }}"} == 0
+        expr: rate(pgfort_pg_wal_position_bytes{cluster="{{ $c }}"}[15m]) > 3 * rate(pgfort_pg_wal_position_bytes{cluster="{{ $c }}"}[1d] offset 15m) and rate(pgfort_pg_wal_position_bytes{cluster="{{ $c }}"}[15m]) > 5 * 1024 * 1024 and on (node) pgfort_pg_in_recovery{cluster="{{ $c }}"} == 0
         for: 15m
         labels: { severity: info, cluster: "{{ $c }}" }
         annotations: { summary: "{{ "{{ $labels.node }}" }} writes three times its usual WAL ({{ "{{ $value | humanize1024 }}" }}B/s)", runbook: "11.8", runbook_url: "{{ $rb }}/PgWalRateHigh" }
@@ -230,22 +230,22 @@ groups:
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "Over half of the checkpoints on {{ "{{ $labels.node }}" }} are forced by WAL volume", runbook: "11.8", runbook_url: "{{ $rb }}/PgCheckpointsRequested" }
       - alert: PgLongRunningTx
-        expr: pgforge_pg_longest_transaction_seconds{cluster="{{ $c }}"} > 900
+        expr: pgfort_pg_longest_transaction_seconds{cluster="{{ $c }}"} > 900
         for: 1m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "A transaction on {{ "{{ $labels.node }}" }} has run for {{ "{{ $value | humanizeDuration }}" }}", runbook: "11.21", runbook_url: "{{ $rb }}/PgLongRunningTx" }
       - alert: PgLongRunningTxCritical
-        expr: pgforge_pg_longest_transaction_seconds{cluster="{{ $c }}"} > 3600
+        expr: pgfort_pg_longest_transaction_seconds{cluster="{{ $c }}"} > 3600
         for: 1m
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "A transaction on {{ "{{ $labels.node }}" }} has run for {{ "{{ $value | humanizeDuration }}" }}", runbook: "11.21", runbook_url: "{{ $rb }}/PgLongRunningTxCritical" }
       - alert: PgIdleInTransaction
-        expr: pgforge_pg_idle_in_transaction_seconds{cluster="{{ $c }}"} > 300
+        expr: pgfort_pg_idle_in_transaction_seconds{cluster="{{ $c }}"} > 300
         for: 1m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "A session on {{ "{{ $labels.node }}" }} is idle in a transaction for {{ "{{ $value | humanizeDuration }}" }}", runbook: "11.21", runbook_url: "{{ $rb }}/PgIdleInTransaction" }
       - alert: PgBlockedSessions
-        expr: pgforge_pg_blocked_sessions{cluster="{{ $c }}"} > 5
+        expr: pgfort_pg_blocked_sessions{cluster="{{ $c }}"} > 5
         for: 2m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "{{ "{{ $value }}" }} sessions on {{ "{{ $labels.node }}" }} wait for locks", runbook: "11.21", runbook_url: "{{ $rb }}/PgBlockedSessions" }
@@ -255,12 +255,12 @@ groups:
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "Database {{ "{{ $labels.datname }}" }} on {{ "{{ $labels.node }}" }} has over one deadlock a minute", runbook: "11.21", runbook_url: "{{ $rb }}/PgDeadlocksRate" }
       - alert: PgOldestXminAge
-        expr: pgforge_pg_oldest_xmin_seconds{cluster="{{ $c }}"} > 3600
+        expr: pgfort_pg_oldest_xmin_seconds{cluster="{{ $c }}"} > 3600
         for: 5m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "Vacuum on {{ "{{ $labels.node }}" }} is held back by a snapshot {{ "{{ $value | humanizeDuration }}" }} old", runbook: "11.19", runbook_url: "{{ $rb }}/PgOldestXminAge" }
       - alert: PgDeadTuplesRatio
-        expr: pgforge_pg_table_dead_rows{cluster="{{ $c }}"} / (pgforge_pg_table_dead_rows{cluster="{{ $c }}"} + pgforge_pg_table_live_rows{cluster="{{ $c }}"}) > 0.2 and pgforge_pg_table_dead_rows{cluster="{{ $c }}"} > 100000
+        expr: pgfort_pg_table_dead_rows{cluster="{{ $c }}"} / (pgfort_pg_table_dead_rows{cluster="{{ $c }}"} + pgfort_pg_table_live_rows{cluster="{{ $c }}"}) > 0.2 and pgfort_pg_table_dead_rows{cluster="{{ $c }}"} > 100000
         for: 2h
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "{{ "{{ $value | humanizePercentage }}" }} of {{ "{{ $labels.table }}" }} in {{ "{{ $labels.datname }}" }} are dead rows", runbook: "11.19", runbook_url: "{{ $rb }}/PgDeadTuplesRatio" }
@@ -270,12 +270,12 @@ groups:
         labels: { severity: info, cluster: "{{ $c }}" }
         annotations: { summary: "Queries on {{ "{{ $labels.node }}" }} write {{ "{{ $value | humanize1024 }}" }}B/s of temporary files", runbook: "11.21", runbook_url: "{{ $rb }}/PgTempFilesHigh" }
       - alert: ConfigFileError
-        expr: pgforge_pg_config_file_errors{cluster="{{ $c }}"} > 0
+        expr: pgfort_pg_config_file_errors{cluster="{{ $c }}"} > 0
         for: 1m
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "PostgreSQL on {{ "{{ $labels.node }}" }} rejects {{ "{{ $value }}" }} line(s) of its configuration", runbook: "8b.8", runbook_url: "{{ $rb }}/ConfigFileError" }
       - alert: PgLogVolumeHigh
-        expr: pgforge_log_dir_bytes{cluster="{{ $c }}"} > 10 * 1024 * 1024 * 1024
+        expr: pgfort_log_dir_bytes{cluster="{{ $c }}"} > 10 * 1024 * 1024 * 1024
         for: 30m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "Logs of {{ "{{ $labels.service }}" }} on {{ "{{ $labels.node }}" }} take {{ "{{ $value | humanize1024 }}" }}B", runbook: "11.10", runbook_url: "{{ $rb }}/PgLogVolumeHigh" }
@@ -328,7 +328,7 @@ groups:
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "etcd on {{ "{{ $labels.node }}" }} needs {{ "{{ $value | humanizeDuration }}" }} to write to disk", runbook: "11.12", runbook_url: "{{ $rb }}/EtcdSlowFsyncCritical" }
       - alert: EtcdAlarmActive
-        expr: max by (node, alarm) (pgforge_etcd_alarm{cluster="{{ $c }}"}) == 1
+        expr: max by (node, alarm) (pgfort_etcd_alarm{cluster="{{ $c }}"}) == 1
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "etcd of {{ $c }} raised the alarm {{ "{{ $labels.alarm }}" }}", runbook: "11.12", runbook_url: "{{ $rb }}/EtcdAlarmActive" }
 {{- if .LB }}
@@ -364,17 +364,17 @@ groups:
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "{{ "{{ $labels.proxy }}" }} on {{ "{{ $labels.node }}" }} uses {{ "{{ $value | humanizePercentage }}" }} of its connections", runbook: "11.13", runbook_url: "{{ $rb }}/HaproxySessionsHigh" }
       - alert: VipMissing
-        expr: sum(pgforge_vip_held{cluster="{{ $c }}"}) < 1
+        expr: sum(pgfort_vip_held{cluster="{{ $c }}"}) < 1
         for: 30s
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "No load balancer of {{ $c }} holds the virtual IP", runbook: "11.13", runbook_url: "{{ $rb }}/VipMissing" }
       - alert: VipDuplicate
-        expr: sum(pgforge_vip_held{cluster="{{ $c }}"}) > 1
+        expr: sum(pgfort_vip_held{cluster="{{ $c }}"}) > 1
         for: 1m
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "Two load balancers of {{ $c }} hold the virtual IP", runbook: "11.13", runbook_url: "{{ $rb }}/VipDuplicate" }
       - alert: VipTransitionsHigh
-        expr: sum(changes(pgforge_vip_held{cluster="{{ $c }}"}[10m])) > 4
+        expr: sum(changes(pgfort_vip_held{cluster="{{ $c }}"}[10m])) > 4
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "The virtual IP of {{ $c }} moved more than twice in 10 minutes", runbook: "11.13", runbook_url: "{{ $rb }}/VipTransitionsHigh" }
 {{- end }}
@@ -405,7 +405,7 @@ groups:
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "{{ "{{ $labels.mountpoint }}" }} on {{ "{{ $labels.node }}" }} is over 92% full", runbook: "11.11", runbook_url: "{{ $rb }}/NodeDiskUsageCritical" }
       - alert: NodeDiskWillFill
-        expr: predict_linear(node_filesystem_avail_bytes{cluster="{{ $c }}",fstype!~"tmpfs|overlay|squashfs"}[6h], 4 * 3600) < 0 and node_filesystem_avail_bytes{cluster="{{ $c }}"} / node_filesystem_size_bytes{cluster="{{ $c }}"} < 0.4 unless on (node) pgforge_backup_running{cluster="{{ $c }}"} == 1
+        expr: predict_linear(node_filesystem_avail_bytes{cluster="{{ $c }}",fstype!~"tmpfs|overlay|squashfs"}[6h], 4 * 3600) < 0 and node_filesystem_avail_bytes{cluster="{{ $c }}"} / node_filesystem_size_bytes{cluster="{{ $c }}"} < 0.4 unless on (node) pgfort_backup_running{cluster="{{ $c }}"} == 1
         for: 15m
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "{{ "{{ $labels.mountpoint }}" }} on {{ "{{ $labels.node }}" }} fills within 4 hours", runbook: "11.11", runbook_url: "{{ $rb }}/NodeDiskWillFill" }
@@ -419,20 +419,20 @@ groups:
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "Clock on {{ "{{ $labels.node }}" }} is off by over 500ms", runbook: "11.14", runbook_url: "{{ $rb }}/NodeClockSkew" }
       - alert: CertExpiresSoon
-        expr: (min by (node, path) (pgforge_cert_expiry_timestamp_seconds{cluster="{{ $c }}"}) - time()) < 7 * 86400
+        expr: (min by (node, path) (pgfort_cert_expiry_timestamp_seconds{cluster="{{ $c }}"}) - time()) < 7 * 86400
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "{{ "{{ $labels.path }}" }} on {{ "{{ $labels.node }}" }} expires within 7 days", runbook: "11.16", runbook_url: "{{ $rb }}/CertExpiresSoon" }
       - alert: CertExpiresSoonWarning
-        expr: (min by (node, path) (pgforge_cert_expiry_timestamp_seconds{cluster="{{ $c }}"}) - time()) < 30 * 86400
+        expr: (min by (node, path) (pgfort_cert_expiry_timestamp_seconds{cluster="{{ $c }}"}) - time()) < 30 * 86400
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "{{ "{{ $labels.path }}" }} on {{ "{{ $labels.node }}" }} expires within 30 days", runbook: "11.16", runbook_url: "{{ $rb }}/CertExpiresSoonWarning" }
       - alert: ConfigDrift
-        expr: sum by (kind) (pgforge_config_drift_items{cluster="{{ $c }}"}) > 0
+        expr: sum by (kind) (pgfort_config_drift_items{cluster="{{ $c }}"}) > 0
         for: 10m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "{{ "{{ $value }}" }} {{ "{{ $labels.kind }}" }} setting(s) in {{ $c }} differ from the desired state: revert or adopt them in the panel", runbook: "8b.1", runbook_url: "{{ $rb }}/ConfigDrift" }
       - alert: DriftCheckFailing
-        expr: pgforge_config_drift_check_errors{cluster="{{ $c }}"} > 0 or time() - pgforge_config_drift_checked_timestamp_seconds{cluster="{{ $c }}"} > 1800
+        expr: pgfort_config_drift_check_errors{cluster="{{ $c }}"} > 0 or time() - pgfort_config_drift_checked_timestamp_seconds{cluster="{{ $c }}"} > 1800
         for: 30m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "The drift check of {{ $c }} cannot read every node, or has not run for 30 minutes", runbook_url: "{{ $rb }}/DriftCheckFailing" }
@@ -440,38 +440,38 @@ groups:
         expr: up{cluster="{{ $c }}",job="agent"} == 0 unless on (node) up{cluster="{{ $c }}",job="node"} == 0
         for: 5m
         labels: { severity: warning, cluster: "{{ $c }}" }
-        annotations: { summary: "The PGForge agent on {{ "{{ $labels.node }}" }} does not answer", runbook: "11.15", runbook_url: "{{ $rb }}/AgentDown" }
+        annotations: { summary: "The PgFort agent on {{ "{{ $labels.node }}" }} does not answer", runbook: "11.15", runbook_url: "{{ $rb }}/AgentDown" }
       - alert: AgentCollectionStale
-        expr: time() - max by (node, part) (pgforge_monitor_collected_timestamp_seconds{cluster="{{ $c }}"}) > 600
+        expr: time() - max by (node, part) (pgfort_monitor_collected_timestamp_seconds{cluster="{{ $c }}"}) > 600
         for: 10m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "The agent on {{ "{{ $labels.node }}" }} has collected nothing for {{ "{{ $value | humanizeDuration }}" }}", runbook: "11.15", runbook_url: "{{ $rb }}/AgentCollectionStale" }
       - alert: DockerDaemonDown
-        expr: pgforge_docker_up{cluster="{{ $c }}"} == 0
+        expr: pgfort_docker_up{cluster="{{ $c }}"} == 0
         for: 1m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "Docker on {{ "{{ $labels.node }}" }} does not answer", runbook: "11.4", runbook_url: "{{ $rb }}/DockerDaemonDown" }
       - alert: ContainerDown
-        expr: pgforge_container_running{cluster="{{ $c }}"} == 0
+        expr: pgfort_container_running{cluster="{{ $c }}"} == 0
         for: 1m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "Container {{ "{{ $labels.container }}" }} on {{ "{{ $labels.node }}" }} is not running", runbook: "11.4", runbook_url: "{{ $rb }}/ContainerDown" }
       - alert: ContainerRestartLoop
-        expr: increase(pgforge_container_restarts_total{cluster="{{ $c }}"}[10m]) > 3
+        expr: increase(pgfort_container_restarts_total{cluster="{{ $c }}"}[10m]) > 3
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "Container {{ "{{ $labels.container }}" }} on {{ "{{ $labels.node }}" }} keeps restarting", runbook: "11.4", runbook_url: "{{ $rb }}/ContainerRestartLoop" }
       - alert: ContainerUnhealthy
-        expr: pgforge_container_healthy{cluster="{{ $c }}"} == 0
+        expr: pgfort_container_healthy{cluster="{{ $c }}"} == 0
         for: 5m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "Container {{ "{{ $labels.container }}" }} on {{ "{{ $labels.node }}" }} fails its health check", runbook: "11.4", runbook_url: "{{ $rb }}/ContainerUnhealthy" }
       - alert: FirewallDrift
-        expr: pgforge_firewall_loaded{cluster="{{ $c }}"} == 0
+        expr: pgfort_firewall_loaded{cluster="{{ $c }}"} == 0
         for: 2m
         labels: { severity: critical, cluster: "{{ $c }}" }
-        annotations: { summary: "PGForge's firewall rules are not loaded on {{ "{{ $labels.node }}" }}", runbook: "6.4", runbook_url: "{{ $rb }}/FirewallDrift" }
+        annotations: { summary: "PgFort's firewall rules are not loaded on {{ "{{ $labels.node }}" }}", runbook: "6.4", runbook_url: "{{ $rb }}/FirewallDrift" }
       - alert: UnexpectedOpenPort
-        expr: pgforge_container_published_port{cluster="{{ $c }}"} == 1
+        expr: pgfort_container_published_port{cluster="{{ $c }}"} == 1
         for: 5m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "Container {{ "{{ $labels.container }}" }} on {{ "{{ $labels.node }}" }} publishes port {{ "{{ $labels.host_port }}" }} past the firewall", runbook: "6.3", runbook_url: "{{ $rb }}/UnexpectedOpenPort" }
@@ -531,39 +531,39 @@ groups:
     interval: 15s
     rules:
       - alert: BackupFullTooOld
-        expr: (((time() - max by (repo) (max_over_time(pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind="full"}[14d]))) / on () group_left () (1 + 0.5 * {{ $running }} or vector(1)) or 1e9 * absent_over_time(pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind="full",repo="1"}[14d]) {{ $backupRuns }}{{ if .C.Backup.Repo2.Enabled }} or 1e9 * absent_over_time(pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind="full",repo="2"}[14d]) {{ $backupRuns }}{{ end }}) > {{ secs .C.DefaultBackupAges.Full }}) {{ $primarySite }}
+        expr: (((time() - max by (repo) (max_over_time(pgfort_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind="full"}[14d]))) / on () group_left () (1 + 0.5 * {{ $running }} or vector(1)) or 1e9 * absent_over_time(pgfort_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind="full",repo="1"}[14d]) {{ $backupRuns }}{{ if .C.Backup.Repo2.Enabled }} or 1e9 * absent_over_time(pgfort_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind="full",repo="2"}[14d]) {{ $backupRuns }}{{ end }}) > {{ secs .C.DefaultBackupAges.Full }}) {{ $primarySite }}
         for: 1h
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "No successful full backup of {{ $c }} on repo{{ "{{ $labels.repo }}" }} for longer than its schedule allows, or none at all", runbook: "11.17", runbook_url: "{{ $rb }}/BackupFullTooOld" }
       - alert: BackupAnyTooOld
-        expr: ((time() - max by (repo) (max_over_time(pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind=~"full|diff|incr"}[14d]))) / on () group_left () (1 + 2 * {{ $running }} or vector(1)) > {{ secs .C.DefaultBackupAges.Any }}) {{ $primarySite }}
+        expr: ((time() - max by (repo) (max_over_time(pgfort_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind=~"full|diff|incr"}[14d]))) / on () group_left () (1 + 2 * {{ $running }} or vector(1)) > {{ secs .C.DefaultBackupAges.Any }}) {{ $primarySite }}
         for: 30m
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "No successful backup of {{ $c }} on repo{{ "{{ $labels.repo }}" }} for longer than its schedule allows", runbook: "11.17", runbook_url: "{{ $rb }}/BackupAnyTooOld" }
       - alert: BackupFailed
-        expr: (pgforge_backup_last_run_ok{cluster="{{ $c }}",kind=~"full|diff|incr"} == 0) {{ $primarySite }}
+        expr: (pgfort_backup_last_run_ok{cluster="{{ $c }}",kind=~"full|diff|incr"} == 0) {{ $primarySite }}
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "The last {{ "{{ $labels.kind }}" }} backup of {{ $c }} on repo{{ "{{ $labels.repo }}" }} failed", runbook: "11.17", runbook_url: "{{ $rb }}/BackupFailed" }
       - alert: WalArchiveGap
-        expr: (max by (repo) (pgforge_archive_missing_segments{cluster="{{ $c }}"}) > 0) {{ $primarySite }}
+        expr: (max by (repo) (pgfort_archive_missing_segments{cluster="{{ $c }}"}) > 0) {{ $primarySite }}
         labels: { severity: critical, cluster: "{{ $c }}" }
-        annotations: { summary: "{{ "{{ $value }}" }} WAL files of {{ $c }} are missing in backup repo{{ "{{ $labels.repo }}" }} since the newest backup: a restore to a later moment fails until the next backup. PGForge takes one by itself when WAL arrives again", runbook: "11.9", runbook_url: "{{ $rb }}/WalArchiveGap" }
+        annotations: { summary: "{{ "{{ $value }}" }} WAL files of {{ $c }} are missing in backup repo{{ "{{ $labels.repo }}" }} since the newest backup: a restore to a later moment fails until the next backup. PgFort takes one by itself when WAL arrives again", runbook: "11.9", runbook_url: "{{ $rb }}/WalArchiveGap" }
       - alert: WalArchiveStalled
-        expr: (time() - max by (repo) (last_over_time(pgforge_archive_newest_timestamp_seconds{cluster="{{ $c }}"}[7d])) > 1800 and on () max(increase(pg_stat_archiver_archived_count{cluster="{{ $c }}"}[30m])) > 0) {{ $primarySite }}
+        expr: (time() - max by (repo) (last_over_time(pgfort_archive_newest_timestamp_seconds{cluster="{{ $c }}"}[7d])) > 1800 and on () max(increase(pg_stat_archiver_archived_count{cluster="{{ $c }}"}[30m])) > 0) {{ $primarySite }}
         for: 35m
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "No WAL of {{ $c }} reached backup repo{{ "{{ $labels.repo }}" }} for {{ "{{ $value | humanizeDuration }}" }}, although the primary reports it as archived: pgBackRest drops it", runbook: "11.9", runbook_url: "{{ $rb }}/WalArchiveStalled" }
       - alert: RestoreTestFailed
-        expr: (pgforge_backup_last_run_ok{cluster="{{ $c }}",kind="restore-test"} == 0) {{ $primarySite }}
+        expr: (pgfort_backup_last_run_ok{cluster="{{ $c }}",kind="restore-test"} == 0) {{ $primarySite }}
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "The last restore test of {{ $c }} failed: its newest backup may not restore", runbook: "11.17", runbook_url: "{{ $rb }}/RestoreTestFailed" }
       - alert: RestoreTestStale
-        expr: ((time() - max(max_over_time(pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind="restore-test"}[14d])) or (1e9 * absent_over_time(pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind="restore-test"}[14d]) and on () count(present_over_time(pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind="full"}[1h] offset 14d)) > 0)) > {{ secs .C.DefaultBackupAges.RestoreTest }}) {{ $primarySite }}
+        expr: ((time() - max(max_over_time(pgfort_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind="restore-test"}[14d])) or (1e9 * absent_over_time(pgfort_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind="restore-test"}[14d]) and on () count(present_over_time(pgfort_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind="full"}[1h] offset 14d)) > 0)) > {{ secs .C.DefaultBackupAges.RestoreTest }}) {{ $primarySite }}
         for: 1h
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "No successful restore test of {{ $c }} for longer than its schedule allows, or none at all: nobody knows whether its backups restore", runbook: "11.17", runbook_url: "{{ $rb }}/RestoreTestStale" }
       - alert: MinioDown
-        expr: pgforge_minio_up{cluster="{{ $c }}"} == 0
+        expr: pgfort_minio_up{cluster="{{ $c }}"} == 0
         for: 2m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "MinIO on {{ "{{ $labels.node }}" }} does not answer", runbook: "11.18", runbook_url: "{{ $rb }}/MinioDown" }
@@ -572,17 +572,17 @@ groups:
     interval: 15s
     rules:
       - alert: RepoDiskUsage
-        expr: 1 - max by (node, repo) (pgforge_repo_fs_avail_bytes{cluster="{{ $c }}"}) / max by (node, repo) (pgforge_repo_fs_size_bytes{cluster="{{ $c }}"}) > 0.75
+        expr: 1 - max by (node, repo) (pgfort_repo_fs_avail_bytes{cluster="{{ $c }}"}) / max by (node, repo) (pgfort_repo_fs_size_bytes{cluster="{{ $c }}"}) > 0.75
         for: 15m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "Backup repo{{ "{{ $labels.repo }}" }} of {{ $c }} on {{ "{{ $labels.node }}" }} is more than 75% full", runbook: "11.18", runbook_url: "{{ $rb }}/RepoDiskUsage" }
       - alert: RepoDiskUsageCritical
-        expr: 1 - max by (node, repo) (pgforge_repo_fs_avail_bytes{cluster="{{ $c }}"}) / max by (node, repo) (pgforge_repo_fs_size_bytes{cluster="{{ $c }}"}) > 0.85
+        expr: 1 - max by (node, repo) (pgfort_repo_fs_avail_bytes{cluster="{{ $c }}"}) / max by (node, repo) (pgfort_repo_fs_size_bytes{cluster="{{ $c }}"}) > 0.85
         for: 5m
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "Backup repo{{ "{{ $labels.repo }}" }} of {{ $c }} on {{ "{{ $labels.node }}" }} is more than 85% full: backups and WAL archiving will fail soon", runbook: "11.18", runbook_url: "{{ $rb }}/RepoDiskUsageCritical" }
       - alert: RepoDiskWillFill
-        expr: predict_linear(max by (node, repo) (pgforge_repo_fs_avail_bytes{cluster="{{ $c }}"})[8d:1h], 7 * 86400) < 0
+        expr: predict_linear(max by (node, repo) (pgfort_repo_fs_avail_bytes{cluster="{{ $c }}"})[8d:1h], 7 * 86400) < 0
         for: 2h
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "Backup repo{{ "{{ $labels.repo }}" }} of {{ $c }} on {{ "{{ $labels.node }}" }} will be full within 7 days at the current rate", runbook: "11.18", runbook_url: "{{ $rb }}/RepoDiskWillFill" }
@@ -592,16 +592,16 @@ groups:
     interval: 15s
     rules:
       - alert: AlertWatcherCannotSend
-        expr: max by (node) (pgforge_alert_watch_receiver_ok{cluster="{{ $c }}"}) == 0
+        expr: max by (node) (pgfort_alert_watch_receiver_ok{cluster="{{ $c }}"}) == 0
         for: 30m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "{{ "{{ $labels.node }}" }} reaches no alert receiver, so it could not tell you that the alerting itself is down", runbook: "11.15", runbook_url: "{{ $rb }}/AlertWatcherCannotSend" }
       - alert: DiskGuardEngaged
-        expr: max by (node) (pgforge_diskguard_engaged{cluster="{{ $c }}"}) == 1
+        expr: max by (node) (pgfort_diskguard_engaged{cluster="{{ $c }}"}) == 1
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "The disk guard on {{ "{{ $labels.node }}" }} paused non-essential jobs: a data filesystem is over 90% full", runbook: "11.11", runbook_url: "{{ $rb }}/DiskGuardEngaged" }
       - alert: DiskGuardFailing
-        expr: max by (node) (pgforge_diskguard_check_errors{cluster="{{ $c }}"}) > 0 or time() - max by (node) (pgforge_diskguard_checked_timestamp_seconds{cluster="{{ $c }}"}) > 600
+        expr: max by (node) (pgfort_diskguard_check_errors{cluster="{{ $c }}"}) > 0 or time() - max by (node) (pgfort_diskguard_checked_timestamp_seconds{cluster="{{ $c }}"}) > 600
         for: 15m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "The disk guard on {{ "{{ $labels.node }}" }} cannot check disks or resume the jobs it paused", runbook: "11.11", runbook_url: "{{ $rb }}/DiskGuardFailing" }
@@ -610,7 +610,7 @@ groups:
     interval: 15s
     rules:
       - alert: ChaosFaultNotUndone
-        expr: max by (node) (pgforge_chaos_undo_failed{cluster="{{ $c }}"}) == 1 or (max by (node) (pgforge_chaos_fault_active{cluster="{{ $c }}"}) == 1 and time() - max by (node) (pgforge_chaos_fault_since_timestamp_seconds{cluster="{{ $c }}"}) > 2700)
+        expr: max by (node) (pgfort_chaos_undo_failed{cluster="{{ $c }}"}) == 1 or (max by (node) (pgfort_chaos_fault_active{cluster="{{ $c }}"}) == 1 and time() - max by (node) (pgfort_chaos_fault_since_timestamp_seconds{cluster="{{ $c }}"}) > 2700)
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "A failover drill fault on {{ "{{ $labels.node }}" }} was not taken back", runbook: "17", runbook_url: "{{ $rb }}/ChaosFaultNotUndone" }
 
@@ -618,37 +618,37 @@ groups:
     interval: 15s
     rules:
       - alert: TsdbJobFailing
-        expr: pgforge_tsdb_job_failed{cluster="{{ $c }}"} == 1
+        expr: pgfort_tsdb_job_failed{cluster="{{ $c }}"} == 1
         for: 10m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "TimescaleDB job {{ "{{ $labels.job_id }}" }} ({{ "{{ $labels.proc }}" }}) in {{ "{{ $labels.datname }}" }} fails", runbook: "11.20", runbook_url: "{{ $rb }}/TsdbJobFailing" }
       - alert: TsdbPolicyPaused
-        expr: pgforge_tsdb_job_paused{cluster="{{ $c }}"} == 1 unless on () max(max_over_time(pgforge_diskguard_engaged{cluster="{{ $c }}"}[1h])) == 1
+        expr: pgfort_tsdb_job_paused{cluster="{{ $c }}"} == 1 unless on () max(max_over_time(pgfort_diskguard_engaged{cluster="{{ $c }}"}[1h])) == 1
         for: 1d
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "The {{ "{{ $labels.proc }}" }} of {{ "{{ $labels.hypertable }}" }} in {{ "{{ $labels.datname }}" }} has been paused for a day: nothing is compressed, dropped or refreshed", runbook: "11.20", runbook_url: "{{ $rb }}/TsdbPolicyPaused" }
       - alert: TsdbJobsLagging
-        expr: (pgforge_tsdb_job_late_seconds{cluster="{{ $c }}"} > 2 * pgforge_tsdb_job_interval_seconds{cluster="{{ $c }}"} or pgforge_tsdb_job_late_seconds{cluster="{{ $c }}"} > 3600) and pgforge_tsdb_job_late_seconds{cluster="{{ $c }}"} > 300
+        expr: (pgfort_tsdb_job_late_seconds{cluster="{{ $c }}"} > 2 * pgfort_tsdb_job_interval_seconds{cluster="{{ $c }}"} or pgfort_tsdb_job_late_seconds{cluster="{{ $c }}"} > 3600) and pgfort_tsdb_job_late_seconds{cluster="{{ $c }}"} > 300
         for: 5m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "TimescaleDB job {{ "{{ $labels.job_id }}" }} in {{ "{{ $labels.datname }}" }} is {{ "{{ $value | humanizeDuration }}" }} late", runbook: "11.20", runbook_url: "{{ $rb }}/TsdbJobsLagging" }
       - alert: TsdbUncompressedBacklog
-        expr: pgforge_tsdb_uncompressed_chunks{cluster="{{ $c }}"} > 10
+        expr: pgfort_tsdb_uncompressed_chunks{cluster="{{ $c }}"} > 10
         for: 2h
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "{{ "{{ $value }}" }} chunks of {{ "{{ $labels.hypertable }}" }} in {{ "{{ $labels.datname }}" }} should be compressed already", runbook: "11.20", runbook_url: "{{ $rb }}/TsdbUncompressedBacklog" }
       - alert: TableConversionUnfinished
-        expr: max_over_time(pgforge_convert_running{cluster="{{ $c }}"}[10m]) == 0
+        expr: max_over_time(pgfort_convert_running{cluster="{{ $c }}"}[10m]) == 0
         for: 30m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "The conversion of {{ "{{ $labels.table }}" }} in {{ "{{ $labels.datname }}" }} stands still and is not finished; its changes are logged until you continue or cancel it", runbook: "11.20", runbook_url: "{{ $rb }}/TableConversionUnfinished" }
       - alert: TsdbBgwExhausted
-        expr: pgforge_pg_background_workers{cluster="{{ $c }}"} / pgforge_pg_background_workers_max{cluster="{{ $c }}"} > 0.9
+        expr: pgfort_pg_background_workers{cluster="{{ $c }}"} / pgfort_pg_background_workers_max{cluster="{{ $c }}"} > 0.9
         for: 10m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "{{ "{{ $labels.node }}" }} uses {{ "{{ $value | humanizePercentage }}" }} of its background workers", runbook: "11.20", runbook_url: "{{ $rb }}/TsdbBgwExhausted" }
       - alert: TsdbCaggStale
-        expr: pgforge_tsdb_job_since_success_seconds{cluster="{{ $c }}",proc="policy_refresh_continuous_aggregate"} > 2 * pgforge_tsdb_job_interval_seconds{cluster="{{ $c }}",proc="policy_refresh_continuous_aggregate"} and pgforge_tsdb_job_since_success_seconds{cluster="{{ $c }}",proc="policy_refresh_continuous_aggregate"} > 600
+        expr: pgfort_tsdb_job_since_success_seconds{cluster="{{ $c }}",proc="policy_refresh_continuous_aggregate"} > 2 * pgfort_tsdb_job_interval_seconds{cluster="{{ $c }}",proc="policy_refresh_continuous_aggregate"} and pgfort_tsdb_job_since_success_seconds{cluster="{{ $c }}",proc="policy_refresh_continuous_aggregate"} > 600
         for: 10m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "A continuous aggregate in {{ "{{ $labels.datname }}" }} was last refreshed {{ "{{ $value | humanizeDuration }}" }} ago", runbook: "11.20", runbook_url: "{{ $rb }}/TsdbCaggStale" }
@@ -657,31 +657,31 @@ groups:
     interval: 15s
     rules:
       - alert: LogicalBackupFailed
-        expr: pgforge_logical_backup_last_run_ok{cluster="{{ $c }}"} == 0
+        expr: pgfort_logical_backup_last_run_ok{cluster="{{ $c }}"} == 0
         for: 1m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "The last table or database backup of schedule {{ "{{ $labels.schedule }}" }} failed in {{ $c }}", runbook: "11.6", runbook_url: "{{ $rb }}/LogicalBackupFailed" }
       - alert: ConfigApplyFailed
-        expr: pgforge_config_last_apply_ok{cluster="{{ $c }}"} == 0
+        expr: pgfort_config_last_apply_ok{cluster="{{ $c }}"} == 0
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "The last configuration rollout of {{ $c }} failed", runbook: "8b.8", runbook_url: "{{ $rb }}/ConfigApplyFailed" }
       - alert: DrTwoPrimaries
-        expr: max(pgforge_dr_replaced_site_running{cluster="{{ $c }}"}) == 1
+        expr: max(pgfort_dr_replaced_site_running{cluster="{{ $c }}"}) == 1
         for: 1m
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "{{ $c }} runs a primary although its DR site took its place: there are two primaries", runbook: "11.24", runbook_url: "{{ $rb }}/DrTwoPrimaries" }
       - alert: DrRoleChangeUnfinished
-        expr: max(pgforge_dr_role_change_unfinished{cluster="{{ $c }}"}) == 1
+        expr: max(pgfort_dr_role_change_unfinished{cluster="{{ $c }}"}) == 1
         for: 3m
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "A role change between {{ $c }} and its DR site stopped in between: maybe neither site takes writes", runbook: "11.24", runbook_url: "{{ $rb }}/DrRoleChangeUnfinished" }
       - alert: ServerLeftBehind
-        expr: time() - pgforge_config_left_behind_since_timestamp_seconds{cluster="{{ $c }}"} > 86400 and pgforge_config_left_behind_since_timestamp_seconds{cluster="{{ $c }}"} > 0
+        expr: time() - pgfort_config_left_behind_since_timestamp_seconds{cluster="{{ $c }}"} > 86400 and pgfort_config_left_behind_since_timestamp_seconds{cluster="{{ $c }}"} > 0
         for: 5m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "A server of {{ $c }} has run an older version of the settings for {{ "{{ $value | humanizeDuration }}" }}", runbook: "8b.8", runbook_url: "{{ $rb }}/ServerLeftBehind" }
       - alert: MigrationStalled
-        expr: max by (source) (pgforge_migration_stalled{cluster="{{ $c }}"}) > 0
+        expr: max by (source) (pgfort_migration_stalled{cluster="{{ $c }}"}) > 0
         for: 1h
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "The migration from {{ "{{ $labels.source }}" }} into {{ $c }} has not got on for an hour", runbook: "11.6", runbook_url: "{{ $rb }}/MigrationStalled" }
@@ -690,17 +690,17 @@ groups:
     interval: 15s
     rules:
       - alert: ClusterWriteFailed
-        expr: pgforge_probe_up{cluster="{{ $c }}",service="rw"} == 0
+        expr: pgfort_probe_up{cluster="{{ $c }}",service="rw"} == 0
         for: 30s
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "Clients cannot write to {{ $c }}: a test write through the virtual IP fails", runbook: "11.13", runbook_url: "{{ $rb }}/ClusterWriteFailed" }
       - alert: ClusterReadFailed
-        expr: pgforge_probe_up{cluster="{{ $c }}",service="ro"} == 0
+        expr: pgfort_probe_up{cluster="{{ $c }}",service="ro"} == 0
         for: 1m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "Clients cannot read from the replicas of {{ $c }} through the virtual IP", runbook: "11.13", runbook_url: "{{ $rb }}/ClusterReadFailed" }
       - alert: ClusterSlowForClients
-        expr: pgforge_probe_duration_seconds{cluster="{{ $c }}"} > 1 and pgforge_probe_up{cluster="{{ $c }}"} == 1
+        expr: pgfort_probe_duration_seconds{cluster="{{ $c }}"} > 1 and pgfort_probe_up{cluster="{{ $c }}"} == 1
         for: 5m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "A minimal {{ "{{ $labels.service }}" }} transaction on {{ $c }} takes {{ "{{ $value | humanizeDuration }}" }}", runbook: "11.21", runbook_url: "{{ $rb }}/ClusterSlowForClients" }

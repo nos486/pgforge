@@ -13,9 +13,9 @@ import (
 	"strings"
 )
 
-// Profile is what PGForge needs to know about a PostgreSQL image to add
+// Profile is what PgFort needs to know about a PostgreSQL image to add
 // packages to it: the installed packages, the extensions, the Debian
-// release and the repository keys the image trusts. `pgforge extension fetch`
+// release and the repository keys the image trusts. `pgfort extension fetch`
 // takes it as a file on a machine that has internet but no controller.
 type Profile struct {
 	Image      string            `json:"image,omitempty"`
@@ -33,7 +33,7 @@ type Profile struct {
 	Locales []string `json:"locales,omitempty"`
 }
 
-const localesFile = "usr/share/pgforge/locales"
+const localesFile = "usr/share/pgfort/locales"
 
 // HasLocale reports whether PostgreSQL can use a locale with the image. glibc
 // ignores the case and the punctuation of the encoding: UTF-8 is utf8.
@@ -152,7 +152,7 @@ func ReadProfile(next func() (io.ReadCloser, error)) (*Profile, error) {
 		}
 	}
 	if len(p.Packages) == 0 || p.Codename == "" {
-		return nil, errors.New("not a Debian based image: extensions can only be added to pgforge/postgres images")
+		return nil, errors.New("not a Debian based image: extensions can only be added to pgfort/postgres images")
 	}
 	sort.Strings(p.Versioned)
 	sort.Slice(p.Extensions, func(i, j int) bool {

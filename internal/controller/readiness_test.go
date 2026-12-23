@@ -45,7 +45,7 @@ func TestReadinessAPI(t *testing.T) {
 	body, _ := os.ReadFile("../../examples/standard.yaml")
 	put := func(base string) {
 		t.Helper()
-		if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": base, "X-PGForge-Reason": "x"}); resp.StatusCode != 200 {
+		if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": base, "X-PgFort-Reason": "x"}); resp.StatusCode != 200 {
 			t.Fatal(out)
 		}
 	}
@@ -227,7 +227,7 @@ func TestReadinessConversions(t *testing.T) {
 
 func TestOverviewConversions(t *testing.T) {
 	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("extra_label") != "cluster=main" || !strings.Contains(r.URL.Query().Get("query"), "pgforge_convert_running") {
+		if r.URL.Query().Get("extra_label") != "cluster=main" || !strings.Contains(r.URL.Query().Get("query"), "pgfort_convert_running") {
 			t.Errorf("query: %s", r.URL)
 		}
 		_, _ = io.WriteString(w, `{"status":"success","data":{"result":[{"metric":{},"value":[1,"2"]}]}}`)

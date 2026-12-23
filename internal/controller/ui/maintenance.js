@@ -13,7 +13,7 @@ $("windowSetBtn").addEventListener("click", async () => {
   const windows = $("windowInput").value.split(";").map((w) => w.trim()).filter(Boolean);
   if (!windows.length) windows.push($("windowInput").placeholder);
   try {
-    const r = await api("PUT", base("/maintenance"), { windows }, { "X-PGForge-Reason": reason() });
+    const r = await api("PUT", base("/maintenance"), { windows }, { "X-PgFort-Reason": reason() });
     report(r.changed ? "Maintenance window set (version " + r.version + "); no rollout is needed." : "The maintenance window is unchanged.", "ok");
     loadScheduled();
   } catch (e) {

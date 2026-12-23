@@ -8,7 +8,7 @@
 
 The controller compares the cluster with its desired state every few minutes: the Patroni dynamic
 configuration in etcd, `postgresql.auto.conf` (`ALTER SYSTEM`), the rendered files on every node,
-and per-database and per-role settings. Someone or something changed one of them outside PGForge.
+and per-database and per-role settings. Someone or something changed one of them outside PgFort.
 The `kind` label says which kind.
 
 ## Impact
@@ -19,7 +19,7 @@ members may differ from each other.
 ## Diagnose
 
 Panel **Configuration**, tab Drift: each item with its desired and actual value, the node and the source. The audit
-log shows whether a PGForge change was in progress at the time.
+log shows whether a PgFort change was in progress at the time.
 
 ## Fix
 

@@ -51,7 +51,7 @@ func TestPITRTimelines(t *testing.T) {
 		to       string // last segment
 		problem  string
 	}{
-		{"undo the restore", PITRTarget{Type: TargetName, Name: "pgforge_before_pitr_" + at(60).Format("20060102_150405")}, a2, 1, "0000003C", ""},
+		{"undo the restore", PITRTarget{Type: TargetName, Name: "pgfort_before_pitr_" + at(60).Format("20060102_150405")}, a2, 1, "0000003C", ""},
 		{"known point, before the second backup", PITRTarget{Type: TargetName, Name: "x", NamedAt: tm(40)}, a, 1, "00000028", ""},
 		{"unknown point: the newest", PITRTarget{Type: TargetName, Name: "x"}, b, 0, "00000070", ""},
 		{"time left behind", PITRTarget{Type: TargetTime, Time: tm(50)}, a2, 1, "00000032", ""},

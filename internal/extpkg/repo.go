@@ -115,7 +115,7 @@ func (f *Fetcher) get(ctx context.Context, u string, w io.Writer, limit int64) e
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", "pgforge")
+	req.Header.Set("User-Agent", "pgfort")
 	hc := f.HTTP
 	if hc == nil {
 		hc = http.DefaultClient

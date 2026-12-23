@@ -17,7 +17,7 @@ Applications get errors or hang, whatever the state of the single services.
 1. Other alerts at the same time usually name the cause: PatroniNoLeader, VipMissing, HaproxyDown, PgSyncRepWaiters, ContainerDown.
 2. The error of the probe, on the controller:
    ```sh
-   docker logs --since 15m pgforge | grep 'clients cannot use'
+   docker logs --since 15m pgfort | grep 'clients cannot use'
    ```
 3. By hand, from a client network:
    ```sh

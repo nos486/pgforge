@@ -38,7 +38,7 @@ func TestEntry(t *testing.T) {
 	for _, want := range []string{
 		"\norders = host=10.50.0.101 port=5432 auth_user=" + role + " auth_dbname=" + alias + " pool_size=50 pool_mode=transaction\n",
 		"\n" + alias + " = host=10.50.0.101 port=5432 dbname=postgres auth_user=" + role,
-		"\nreports = host=" + c.Network.VIP + " port=5432 auth_user=pgforge_entry_main auth_dbname=pgforge_auth_main pool_mode=session\n",
+		"\nreports = host=" + c.Network.VIP + " port=5432 auth_user=pgfort_entry_main auth_dbname=pgfort_auth_main pool_mode=session\n",
 		"\n* = host=" + c.Network.VIP + " ",
 	} {
 		if !strings.Contains(ini, want) {
@@ -106,7 +106,7 @@ func TestMoveReaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"ignore_slots":[{"plugin":"pgoutput","type":"logical"}]`, `hostssl all             pgforge_move 10.99.0.12/32`} {
+	for _, want := range []string{`"ignore_slots":[{"plugin":"pgoutput","type":"logical"}]`, `hostssl all             pgfort_move 10.99.0.12/32`} {
 		if !strings.Contains(string(cfg), want) {
 			t.Errorf("no %s in %s", want, cfg)
 		}
@@ -115,7 +115,7 @@ func TestMoveReaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if nft := string(find(files, "/app/pgforge-agent/config/nftables.nft").Content); !strings.Contains(nft, "tcp dport 5432 ip saddr @move_readers accept") {
+	if nft := string(find(files, "/app/pgfort-agent/config/nftables.nft").Content); !strings.Contains(nft, "tcp dport 5432 ip saddr @move_readers accept") {
 		t.Errorf("%s", nft)
 	}
 	c.Network.MoveReaders = []string{"everyone"}

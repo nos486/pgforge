@@ -128,7 +128,7 @@ func overrideAlerts(b []byte, over map[string]spec.AlertOverride) ([]byte, error
 	// A group without rules is an error for vmalert.
 	doc.Groups = slices.DeleteFunc(doc.Groups, func(g *ruleGroup) bool { return len(g.Rules) == 0 })
 	var out bytes.Buffer
-	out.WriteString("# Rendered by PGForge, changed by monitoring.alerts of the cluster.\n")
+	out.WriteString("# Rendered by PgFort, changed by monitoring.alerts of the cluster.\n")
 	enc := yaml.NewEncoder(&out)
 	enc.SetIndent(2)
 	if err := enc.Encode(doc); err != nil {

@@ -12,7 +12,7 @@ import (
 	"github.com/nos486/pgforge/internal/store"
 )
 
-// A server can hold the data of a cluster that PGForge does not manage: one
+// A server can hold the data of a cluster that PgFort does not manage: one
 // that was removed, or one of another controller. An installation on top of
 // it would start PostgreSQL with that data and other passwords.
 
@@ -20,7 +20,7 @@ import (
 // "state NAME VERSION SAVED" for every cluster whose settings the agent keeps.
 const leftoverScript = `[ ! -e /app/postgres/data/pgdata/PG_VERSION ] || echo "data db"
 [ ! -e /app/etcd/data/member ] || echo "data etcd"
-for f in /app/pgforge-agent/data/controller/state/*.json; do [ ! -e "$f" ] || { n=${f##*/}; echo "state ${n%.json}" $(sed -n 's/^  "version": \([0-9]*\),*$/\1/p' "$f") $(sed -n 's/^  "updated_at": "\([^"]*\)",*$/\1/p' "$f"); }; done`
+for f in /app/pgfort-agent/data/controller/state/*.json; do [ ! -e "$f" ] || { n=${f##*/}; echo "state ${n%.json}" $(sed -n 's/^  "version": \([0-9]*\),*$/\1/p' "$f") $(sed -n 's/^  "updated_at": "\([^"]*\)",*$/\1/p' "$f"); }; done`
 
 // leftover is the check of a server for such data, nil when there is none.
 func (s *Server) leftover(ctx context.Context, rm interface {
@@ -103,9 +103,9 @@ func leftoverCheck(roles []spec.Role, states, removed []string, controller bool)
 		what, projects = append(what, "the data of etcd"), append(projects, "etcd")
 		dirs = append(dirs, "/app/etcd/data")
 	}
-	of := "a cluster that PGForge does not manage"
+	of := "a cluster that PgFort does not manage"
 	if len(states) > 0 {
-		of = "cluster " + strings.Join(states, " or ") + ", which PGForge does not manage"
+		of = "cluster " + strings.Join(states, " or ") + ", which PgFort does not manage"
 	}
 	need := ""
 	if len(removed) > 0 {

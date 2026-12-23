@@ -15,7 +15,7 @@ const browseDatabasesSQL = `SELECT coalesce(json_agg(json_build_object('name', d
   'size_bytes', pg_database_size(d.oid), 'connections', (SELECT count(*) FROM pg_stat_activity a WHERE a.datid = d.oid AND a.backend_type = 'client backend'))
   ORDER BY d.datname), '[]') FROM pg_database d WHERE d.datallowconn AND NOT d.datistemplate`
 
-const browseHidden = `n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast', 'pgforge_convert') AND n.nspname !~ '^(pg_temp_|pg_toast_temp_|_timescaledb_|timescaledb_)'`
+const browseHidden = `n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast', 'pgfort_convert') AND n.nspname !~ '^(pg_temp_|pg_toast_temp_|_timescaledb_|timescaledb_)'`
 
 func browseTreeSQL(ts string) string {
 	hyper, size, rows := "false", "NULL::bigint", "NULL::bigint"
@@ -34,7 +34,7 @@ func browseTreeSQL(ts string) string {
      coalesce(`+size+`, (c.relpages + coalesce(t.relpages, 0) + coalesce((SELECT sum(ic.relpages) FROM pg_index i JOIN pg_class ic ON ic.oid = i.indexrelid
        WHERE i.indrelid = c.oid), 0)) * current_setting('block_size')::bigint) AS size_bytes
    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace LEFT JOIN pg_class t ON t.oid = c.reltoastrelid
-   WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND NOT c.relispartition AND NOT (c.relname ~ '^pgforge_new_[0-9]{1,10}$' AND EXISTS (SELECT 1 FROM pg_class src WHERE src.oid::text = substr(c.relname, 13))) AND `+browseHidden+`
+   WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND NOT c.relispartition AND NOT (c.relname ~ '^pgfort_new_[0-9]{1,10}$' AND EXISTS (SELECT 1 FROM pg_class src WHERE src.oid::text = substr(c.relname, 13))) AND `+browseHidden+`
    ORDER BY n.nspname, c.relname LIMIT 5000) r))`, "{ts}", ts)
 }
 
@@ -91,7 +91,7 @@ func browseTableSQL(ts string) string {
     SELECT CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee)::text END AS role, json_agg(x.privilege_type ORDER BY x.privilege_type) AS privileges
     FROM aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) x GROUP BY x.grantee) g),
  'roles', (SELECT coalesce(json_agg(r.rolname ORDER BY r.rolname), '[]') FROM pg_roles r
-    WHERE NOT r.rolsuper AND r.rolname !~ '^(pg_|pgforge_entry_)' AND r.rolname NOT IN ('replicator', 'rewind_user', 'pgbouncer_auth', 'pgforge_monitor', '`+spec.MoveRole+`', '`+BrowseReadRole+`', '`+BrowseWriteRole+`')),
+    WHERE NOT r.rolsuper AND r.rolname !~ '^(pg_|pgfort_entry_)' AND r.rolname NOT IN ('replicator', 'rewind_user', 'pgbouncer_auth', 'pgfort_monitor', '`+spec.MoveRole+`', '`+BrowseReadRole+`', '`+BrowseWriteRole+`')),
  'hypertable', `+hyper+`)
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = to_regclass($1::text) AND c.relkind IN ('r', 'p', 'v', 'm', 'f')`, "{ts}", ts)
 }

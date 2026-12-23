@@ -19,10 +19,10 @@ import (
 // host: the way back in when every admin is locked out (plan §14).
 func cmdAdmin(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: pgforge admin user|users|bootstrap-token ... -data DIR")
+		return errors.New("usage: pgfort admin user|users|bootstrap-token ... -data DIR")
 	}
 	fs := flag.NewFlagSet("admin "+args[0], flag.ExitOnError)
-	dataDir := fs.String("data", "/app/pgforge/data", "state directory")
+	dataDir := fs.String("data", "/app/pgfort/data", "state directory")
 	name := fs.String("name", "", "user name")
 	role := fs.String("role", "", "role on all clusters: none, viewer, auditor, operator, dba or admin")
 	clusters := fs.String("clusters", "", `roles on single clusters, "main=dba,shop=viewer" (replaces the list; "-" clears it)`)
@@ -85,8 +85,8 @@ func cmdAdmin(args []string) error {
 		u.Disabled = *disable
 		pw := ""
 		if u.Source == "local" {
-			// The password comes from stdin (or PGFORGE_PASSWORD), never argv.
-			pw = os.Getenv("PGFORGE_PASSWORD")
+			// The password comes from stdin (or PGFORT_PASSWORD), never argv.
+			pw = os.Getenv("PGFORT_PASSWORD")
 			if pw == "" {
 				fmt.Fprint(os.Stderr, "new password (empty keeps the current one): ")
 				line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
@@ -112,7 +112,7 @@ func cmdAdmin(args []string) error {
 	case "bootstrap-token":
 		v := fs.Arg(0)
 		if v != "on" && v != "off" {
-			return errors.New("usage: pgforge admin bootstrap-token -data DIR on|off")
+			return errors.New("usage: pgfort admin bootstrap-token -data DIR on|off")
 		}
 		return st.PutSetting(ctx, "bootstrap_token_disabled", fmt.Sprint(v == "off"), who)
 	}
