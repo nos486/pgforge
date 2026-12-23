@@ -59,7 +59,7 @@ func TestProposeValid(t *testing.T) {
 		}
 		// A maintenance window, so certificates renew without anyone setting one.
 		if w := p.Spec.Maintenance.Windows; len(w) != 1 || w[0] != spec.DefaultMaintenanceWindow ||
-			!strings.Contains(strings.Join(p.Notes, " "), "Maintenance window") {
+			!strings.Contains(strings.Join(p.Notes, " "), "maintenance window") {
 			t.Errorf("n=%d: window %v", n, w)
 		}
 	}
@@ -456,5 +456,47 @@ func TestProposeApplicationNetworks(t *testing.T) {
 	}
 	if p, _ = Propose(SetupRequest{Name: "c1", Servers: setupServers(4), VIP: "10.10.0.100"}); !slices.Equal(p.Spec.Network.ClientNets, []string{"10.10.0.0/24"}) || !strings.Contains(strings.Join(p.Notes, " "), "gives no answer") {
 		t.Fatalf("default client networks %v, notes %v", p.Spec.Network.ClientNets, p.Notes)
+	}
+}
+
+// The setup takes the time zone the person works in; schedules and the
+// maintenance window are read in it (final review, D10).
+func TestProposeTimezone(t *testing.T) {
+	p, err := Propose(SetupRequest{Name: "c1", Servers: setupServers(4), VIP: "10.10.0.100", Timezone: "Asia/Tehran"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Spec.Timezone != "Asia/Tehran" || !strings.Contains(strings.Join(p.Notes, " "), "Times are in Asia/Tehran") {
+		t.Fatalf("time zone %q, notes %v", p.Spec.Timezone, p.Notes)
+	}
+	if p, _ = Propose(SetupRequest{Name: "c1", Servers: setupServers(4), VIP: "10.10.0.100"}); p.Spec.Timezone != "UTC" {
+		t.Fatalf("default time zone %q", p.Spec.Timezone)
+	}
+	if _, err = Propose(SetupRequest{Name: "c1", Servers: setupServers(4), VIP: "10.10.0.100", Timezone: "Mars/Olympus"}); err == nil || !strings.Contains(err.Error(), "Mars/Olympus") {
+		t.Fatalf("an unknown time zone: %v", err)
+	}
+}
+
+// The proposal says where the backups go and how much room is there: the
+// place is chosen by memory size, so the disk has to be shown (final review, D4).
+func TestProposeSaysTheDiskRoom(t *testing.T) {
+	servers := setupServers(6)
+	for i := range servers {
+		servers[i].DiskFreeGB = 100 + 50*i
+	}
+	p, err := Propose(SetupRequest{Name: "c1", Servers: servers, VIP: "10.10.0.100"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	notes := strings.Join(p.Notes, "\n")
+	repo := p.Spec.With(spec.RoleRepo)
+	if len(repo) != 1 || !strings.Contains(notes, repo[0].Name+" keeps the backups and has ") || !strings.Contains(notes, "the limit for the database") {
+		t.Fatalf("notes:\n%s", notes)
+	}
+	if got := dfFreeGB("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 515928320 20971520 494956800 5% /\n"); got != 472 {
+		t.Fatalf("df: %d GB", got)
+	}
+	if dfFreeGB("") != 0 || dfFreeGB("df: no such file") != 0 {
+		t.Fatal("df output without numbers")
 	}
 }

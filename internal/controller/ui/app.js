@@ -209,16 +209,52 @@ function serversNote(c) {
   }
 }
 
-// applyVersion rolls a version out. When that adds, removes or rebuilds
-// servers it says so first.
-async function applyVersion(v) {
-  let ask = "Roll version " + v + " out to every node?";
+// applyVersion rolls a version out. It rolls out everything that was saved
+// since the last rollout, maybe by other people on other days, so it first
+// shows which versions and files that is, and whether servers are added,
+// removed or rebuilt.
+let applyAsked = 0;
+async function applyVersion(version) {
+  applyAsked = version;
+  $("applyTitle").textContent = "Roll out version " + version + " of " + cluster.name;
+  $("applyLead").textContent = "Reading what this changes...";
+  $("applyVersions").hidden = $("applyFiles").hidden = true;
+  $("applyDcs").textContent = "";
+  $("applySteps").replaceChildren();
+  $("applyGo").disabled = true;
+  $("applyGo").textContent = "Roll out version " + version;
+  $("applyDlg").showModal();
   try {
-    reason();
-    const p = await api("POST", base("/apply?dry_run=1&version=" + v));
-    if (p.steps.length) ask = "Roll version " + v + " out? This also changes the servers of the cluster:\n\n" + p.steps.map((s) => "- " + s).join("\n");
-  } catch (e) { report(e.message, "err"); return; }
-  await run("POST", base("/apply?version=" + v), ask);
+    const [d, hist, plan] = await Promise.all([api("GET", base("/diff?from=applied&to=" + version)), api("GET", base("/history")),
+      api("POST", base("/apply?dry_run=1&version=" + version)).catch(() => null)]);
+    const since = (hist || []).filter((h) => h.version > d.from && h.version <= version);
+    $("applyVersions").tBodies[0].replaceChildren(...since.map((h) => {
+      const tr = el("tr");
+      tr.append(el("td", "v" + h.version), el("td", h.author || ""), el("td", h.created_at ? new Date(h.created_at).toLocaleString() : ""), el("td", h.reason || ""));
+      return tr;
+    }));
+    $("applyVersions").hidden = since.length === 0;
+    if (plan && (plan.steps || []).length) {
+      $("applySteps").append(el("li", "This also changes the servers of the cluster:", "warn"), ...plan.steps.map((s) => el("li", s, "warn")));
+    }
+    const patch = d.dcs_patch && Object.keys(d.dcs_patch).length ? d.dcs_patch : null;
+    if (patch) $("applyDcs").textContent = "PostgreSQL and Patroni settings that change on the whole cluster: " + (typeof dcsSummary === "function" ? dcsSummary(patch) : Object.keys(patch).join(", ")) + ".";
+    $("applyFiles").tBodies[0].replaceChildren(...d.files.map((f) => {
+      const tr = el("tr");
+      tr.append(el("td", f.node), el("td", f.path + (f.status === "changed" ? "" : " (" + f.status + ")")), el("td", f.action || ""));
+      return tr;
+    }));
+    $("applyFiles").hidden = d.files.length === 0;
+    const servers = new Set(d.files.map((f) => f.node)).size;
+    $("applyLead").textContent = d.from === 0 ? "Nothing was rolled out to this cluster yet: this is its first rollout, to every server."
+      : d.from === version ? "The servers already run version " + version + ". Rolling it out again writes the same files and checks every service."
+      : d.from > version ? "The servers run version " + d.from + ", which is newer. This rollout takes them back to version " + version + (d.files.length ? ": " + d.files.length + " file(s) on " + servers + " server(s)." : ".")
+      : "The servers run version " + d.from + ". This rollout brings " + (since.length === 1 ? "one saved change" : "all " + since.length + " saved changes") + " to them at once" +
+        (d.files.length ? ": " + d.files.length + " file(s) on " + servers + " server(s)." : patch ? "." : ". No file on any server changes; users, databases and certificates are still checked.");
+  } catch (e) {
+    $("applyLead").textContent = "What this changes could not be read (" + e.message + "). You can still roll it out.";
+  }
+  $("applyGo").disabled = false;
 }
 
 // newerNote offers the version that the servers hold when this controller came
@@ -695,6 +731,8 @@ $("save").addEventListener("click", () => { sessionStorage.setItem(tokenKey, $("
 $("cluster").addEventListener("change", (e) => selectCluster(e.target.value));
 $("refresh").addEventListener("click", () => selectCluster(cluster.name));
 $("applyBtn").addEventListener("click", () => applyVersion(cluster.version));
+$("applyCancel").addEventListener("click", () => $("applyDlg").close());
+$("applyGo").addEventListener("click", () => { $("applyDlg").close(); run("POST", base("/apply?version=" + applyAsked)); });
 $("rollingBtn").addEventListener("click", () => run("POST", base("/restart"), "Restart every member that has a pending restart, one at a time?"));
 $("rollingWinBtn").addEventListener("click", async () => {
   try {

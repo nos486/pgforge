@@ -1445,6 +1445,20 @@
 
 <div id="toasts" aria-live="polite"></div>
 
+<dialog id="applyDlg" class="wide">
+  <h2 id="applyTitle">Apply version</h2>
+  <p id="applyLead" class="muted"></p>
+  <table id="applyVersions" hidden><thead><tr><th>Version</th><th>Saved by</th><th>When</th><th>Reason</th></tr></thead><tbody></tbody></table>
+  <ul id="applySteps" class="findings"></ul>
+  <p id="applyDcs"></p>
+  <table id="applyFiles" hidden><thead><tr><th>Server</th><th>File</th><th>What happens</th></tr></thead><tbody></tbody></table>
+  <div class="row">
+    <span class="spacer"></span>
+    <button type="button" id="applyCancel">Cancel</button>
+    <button type="button" class="primary" id="applyGo" data-replay>Roll out</button>
+  </div>
+</dialog>
+
 <dialog id="reasonDlg">
   <form method="dialog">
     <h2>Reason for this change</h2>

@@ -247,7 +247,8 @@ let replaying = false;
 let reasonOnce = "";
 
 document.addEventListener("click", (e) => {
-  if (replaying || e.target.closest("dialog")) return;
+  // Clicks inside a dialog are not replayed, except a button that starts an action itself.
+  if (replaying || (e.target.closest("dialog") && !e.target.closest("[data-replay]"))) return;
   lastClick = e.target;
   reasonOnce = "";
 }, true);

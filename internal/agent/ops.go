@@ -85,6 +85,8 @@ type Ops struct {
 
 	tableRuns tableRuns // database browser operations (browser_ops.go)
 	pulls     pullRuns  // image pulls (pull.go)
+	// changing holds the projects whose containers a call changes now (whole.go).
+	changing map[string]chan struct{}
 }
 
 // ComposeRequest starts or inspects a compose project under /app/<project>.
@@ -108,6 +110,13 @@ func (o *Ops) ComposeUp(ctx context.Context, r ComposeRequest) (string, error) {
 			return "", err
 		}
 	}
+	done, err := o.alone(ctx, r.Project)
+	if err != nil {
+		return "", err
+	}
+	defer done()
+	ctx, cancel := whole(ctx)
+	defer cancel()
 	out, err := o.X.Exec(ctx, "docker", composeArgs(r.Project, "up", "-d", "--remove-orphans")...)
 	if err != nil {
 		return out, err
@@ -271,6 +280,9 @@ var ErrNoRules = errors.New("firewall: rendered ruleset is missing")
 // ApplyFirewall checks the rendered ruleset with nft -c, saves the current
 // table, loads the new one atomically and arms the rollback timer.
 func (o *Ops) ApplyFirewall(ctx context.Context, r FirewallRequest) error {
+	// The new rules may cut the request itself, and the way back must be set.
+	ctx, cancel := whole(ctx)
+	defer cancel()
 	within := time.Duration(r.ConfirmSeconds) * time.Second
 	if within <= 0 {
 		within = 60 * time.Second

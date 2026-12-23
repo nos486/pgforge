@@ -56,13 +56,19 @@ function hasLogin() { const l = login(); return !!(l.key.trim() || l.password); 
 function addresses() { return $("suIPs").value.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean); }
 
 function saveForm() {
-  localStorage.setItem(formKey, JSON.stringify({ name: $("suName").value, ips: $("suIPs").value, user: $("suUser").value, auth: $("suAuth").value, port: $("suPort").value, vip: $("suVIP").value, admin: $("suAdmin").value, client: $("suClient").value }));
+  localStorage.setItem(formKey, JSON.stringify({ name: $("suName").value, ips: $("suIPs").value, user: $("suUser").value, auth: $("suAuth").value, port: $("suPort").value, vip: $("suVIP").value, admin: $("suAdmin").value, client: $("suClient").value, tz: $("suTZ").value }));
+}
+// The browser's time zone as an IANA name, or "" when it is not known.
+function browserTZ() {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) { return ""; }
 }
 function loadForm() {
+  try { $("suTZs").replaceChildren(...Intl.supportedValuesOf("timeZone").map((z) => { const o = el("option"); o.value = z; return o; })); } catch (e) { /* an old browser: type the name */ }
   try {
     const f = JSON.parse(localStorage.getItem(formKey)) || {};
     $("suName").value = f.name || ""; $("suIPs").value = f.ips || ""; $("suUser").value = f.user || "root";
     $("suAuth").value = f.auth || "password"; $("suPort").value = f.port || 22; $("suVIP").value = f.vip || ""; $("suAdmin").value = f.admin || ""; $("suClient").value = f.client || "";
+    $("suTZ").value = f.tz || browserTZ();
   } catch (e) { /* a broken draft is dropped */ }
 }
 function authFields() {
@@ -82,7 +88,7 @@ function showProbe() {
     tr.appendChild(el("td", (p.name || "") + (p.controller ? " (this panel)" : "")));
     tr.appendChild(el("td", p.os || ""));
     tr.appendChild(el("td", p.cpus || ""));
-    tr.appendChild(el("td", ramText(p.ram_mb)));
+    tr.appendChild(el("td", [ramText(p.ram_mb), p.disk_free_gb ? p.disk_free_gb + " GB disk free" : ""].filter(Boolean).join(", ")));
     const res = el("td");
     if (!p.ok) {
       res.append(el("span", "cannot log in", "badge sev-critical"), el("div", p.error, "err small"));
@@ -147,7 +153,7 @@ async function propose(open) {
       proposal = { yaml: r.yaml, spec: r.spec, report: r.report, needs: [], notes: ["This layout was changed in the detailed wizard."] };
     } else {
       proposal = await api("POST", "/api/v1/setup/propose", { name: $("suName").value.trim(), vip: $("suVIP").value.trim(),
-        admin_nets: $("suAdmin").value.split(/[\s,]+/).filter(Boolean), client_nets: $("suClient").value.split(/[\s,]+/).filter(Boolean), servers: probed.filter((p) => p.ok) });
+        admin_nets: $("suAdmin").value.split(/[\s,]+/).filter(Boolean), client_nets: $("suClient").value.split(/[\s,]+/).filter(Boolean), timezone: $("suTZ").value.trim(), servers: probed.filter((p) => p.ok) });
       proposal.seen = proposal.exists ? proposal.version : 0; // the version Install may continue from
     }
     showProposal();
@@ -165,13 +171,15 @@ function showProposal() {
   $("vipBox").hidden = lab || !!localStorage.getItem(yamlKey);
   $("adminBox").hidden = !!localStorage.getItem(yamlKey);
   $("clientBox").hidden = lab || !!localStorage.getItem(yamlKey);
+  $("tzBox").hidden = !!localStorage.getItem(yamlKey);
   const nets = (p.spec.network && p.spec.network.admin_nets) || [];
   $("suFrom").textContent = (p.from ? "You are at " + p.from + ". " : "") + (nets.length ? "Allowed after the install: " + nets.join(", ") + "." : "");
   $("layout").querySelector("tbody").replaceChildren(...p.spec.servers.map((s) => {
     const tr = el("tr");
     tr.appendChild(el("td", s.name));
     tr.appendChild(el("td", s.ip));
-    tr.appendChild(el("td", [s.cpus ? s.cpus + " CPUs" : "", ramText(s.ram_mb)].filter(Boolean).join(", ")));
+    const seen = probed.find((x) => x.ip === s.ip);
+    tr.appendChild(el("td", [s.cpus ? s.cpus + " CPUs" : "", ramText(s.ram_mb), seen && seen.disk_free_gb ? seen.disk_free_gb + " GB disk free" : ""].filter(Boolean).join(", ")));
     const td = el("td");
     for (const r of s.roles) {
       const b = el("span", RUNS[r] || r, "badge " + (r === "db" ? "leader" : ""));
@@ -321,7 +329,7 @@ $("retryBtn").addEventListener("click", () => {
   if (!proposal || !hasLogin()) { sessionStorage.removeItem(jobKey); show(1); $("probeMsg").className = "err"; $("probeMsg").textContent = "Enter the login again and check the servers; then Install continues the setup."; return; }
   install();
 });
-for (const id of ["suVIP", "suAdmin", "suClient"]) $(id).addEventListener("input", () => { saveForm(); clearTimeout(timer); timer = setTimeout(() => propose(false), 500); });
+for (const id of ["suVIP", "suAdmin", "suClient", "suTZ"]) $(id).addEventListener("input", () => { saveForm(); clearTimeout(timer); timer = setTimeout(() => propose(false), 500); });
 $("dropEdited").addEventListener("click", () => { localStorage.removeItem(yamlKey); $("editedBox").hidden = true; });
 $("toWizard").addEventListener("click", () => {
   if (!proposal) return;

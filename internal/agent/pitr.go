@@ -1181,6 +1181,8 @@ func (p *PITR) postgresDown(ctx context.Context) error {
 // StopPostgres stops Patroni and PostgreSQL on this node (the pgBackRest
 // TLS server keeps running) and confirms a clean shutdown.
 func (p *PITR) StopPostgres(ctx context.Context) error {
+	ctx, cancel := whole(ctx)
+	defer cancel()
 	// The checkpoint at the shutdown is short after this one.
 	_, _ = p.B.X.Exec(ctx, "docker", "exec", "-u", "postgres", "postgres", "psql", "-X", "-c", "CHECKPOINT")
 	if _, err := p.B.X.Exec(ctx, "docker", composeArgs("postgres", "stop", "-t", "1800", "postgres")...); err != nil {

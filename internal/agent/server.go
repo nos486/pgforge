@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/nos486/pgforge/internal/correlate"
@@ -421,6 +422,9 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 	if resp.StatusCode != http.StatusOK {
 		var e map[string]string
 		_ = json.NewDecoder(resp.Body).Decode(&e)
+		if resp.StatusCode == http.StatusNotFound && e == nil || resp.StatusCode == http.StatusBadRequest && strings.Contains(e["error"], "json: unknown field") {
+			e = map[string]string{"error": strings.TrimSpace(e["error"] + " (the agent on this server is older than the controller: update the images of the cluster, which updates the agents first)")}
+		}
 		return fmt.Errorf("agent %s %s: %s: %s", method, path, resp.Status, e["error"])
 	}
 	if out == nil {

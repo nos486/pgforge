@@ -27,6 +27,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	_ "time/tzdata" // the controller image has no zone files; the setup checks zone names
 
 	"gopkg.in/yaml.v3"
 
@@ -100,12 +101,14 @@ type ProbedServer struct {
 	OK    bool   `json:"ok"`
 	Error string `json:"error,omitempty"`
 	// HostKey is the SSH host key fingerprint; install connects only to it.
-	HostKey   string `json:"host_key,omitempty"`
-	Name      string `json:"name,omitempty"`
-	OS        string `json:"os,omitempty"`
-	CPUs      int    `json:"cpus,omitempty"`
-	RAMMB     int    `json:"ram_mb,omitempty"`
-	Interface string `json:"interface,omitempty"`
+	HostKey string `json:"host_key,omitempty"`
+	Name    string `json:"name,omitempty"`
+	OS      string `json:"os,omitempty"`
+	CPUs    int    `json:"cpus,omitempty"`
+	RAMMB   int    `json:"ram_mb,omitempty"`
+	// DiskFreeGB is the free space where PGForge keeps its data (/app).
+	DiskFreeGB int    `json:"disk_free_gb,omitempty"`
+	Interface  string `json:"interface,omitempty"`
 	// CIDR is the network of IP as the server has it configured.
 	CIDR string `json:"cidr,omitempty"`
 	// Controller is true for the server this controller runs on.
@@ -204,11 +207,28 @@ func (s *Server) probeOne(ctx context.Context, ip string, login SetupSSH) Probed
 	if out, err := rm.Run(ctx, "ip -o -4 addr show", nil); err == nil {
 		p.Interface, p.CIDR = ifaceOf(out, ip)
 	}
+	if out, err := rm.Run(ctx, "df -Pk /app 2>/dev/null || df -Pk /", nil); err == nil {
+		p.DiskFreeGB = dfFreeGB(out)
+	}
 	if out, err := rm.Run(ctx, "if [ -d /app/pgforge/data ]; then echo yes; fi", nil); err == nil {
 		p.Controller = strings.TrimSpace(out) == "yes"
 	}
 	p.OK = true
 	return p
+}
+
+// dfFreeGB reads the available space from "df -Pk" of one path.
+func dfFreeGB(out string) int {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	f := strings.Fields(lines[len(lines)-1])
+	if len(f) < 4 {
+		return 0
+	}
+	kb, err := strconv.ParseInt(f[3], 10, 64)
+	if err != nil || kb < 0 {
+		return 0
+	}
+	return int(kb >> 20)
 }
 
 // sshHint turns the common SSH failures into something a person can act on.
@@ -266,6 +286,7 @@ type SetupServer struct {
 	Name       string `json:"name,omitempty"`
 	CPUs       int    `json:"cpus,omitempty"`
 	RAMMB      int    `json:"ram_mb,omitempty"`
+	DiskFreeGB int    `json:"disk_free_gb,omitempty"`
 	Interface  string `json:"interface,omitempty"`
 	CIDR       string `json:"cidr,omitempty"`
 	Controller bool   `json:"controller,omitempty"`
@@ -283,6 +304,9 @@ type SetupRequest struct {
 	// from: only they and the servers' own network reach SSH and this panel
 	// once the firewall is loaded.
 	AdminNets []string `json:"admin_nets,omitempty"`
+	// Timezone is the IANA zone the backup schedules and the maintenance
+	// window are read in (default UTC), usually the browser's.
+	Timezone string `json:"timezone,omitempty"`
 	// From is the address the request came from, which must stay allowed.
 	From string `json:"-"`
 	// Shared is what other clusters already run on the controller server.
@@ -555,11 +579,41 @@ func Propose(in SetupRequest) (*Proposal, error) {
 		note("Memory settings are sized for %d GB of RAM, the smallest database server.", (tune.Nominal(minRAM)+512)/1024)
 	}
 	sizing.SetShm(c.Servers)
+	if tz := strings.TrimSpace(in.Timezone); tz != "" && tz != "Local" {
+		if _, err := time.LoadLocation(tz); err != nil {
+			return nil, fmt.Errorf("the time zone %q is not known; use a name like Europe/Berlin or Asia/Tehran, or UTC", tz)
+		}
+		c.Timezone = tz
+	}
 	c.ApplyDefaults()
 	if len(c.Maintenance.Windows) == 0 {
 		c.Maintenance.Windows = []string{spec.DefaultMaintenanceWindow}
-		note("Maintenance window: Saturdays 03:00-05:00 (%s). Certificate renewal and scheduled restarts run only then; change it on the Overview page.", c.Timezone)
 	}
+	// Where the backups and the data go, with the room that is there: both
+	// were decided above by memory size alone.
+	free := map[string]int{}
+	for _, sv := range in.Servers {
+		free[sv.IP] = sv.DiskFreeGB
+	}
+	for _, sv := range c.With(spec.RoleRepo) {
+		if g := free[sv.IP]; g > 0 {
+			note("%s keeps the backups and has %d GB free. Every full backup that is kept needs about the size of the database, so check that this is enough; another server can be chosen with Change the details.", sv.Name, g)
+		}
+	}
+	least, where := 0, ""
+	for _, sv := range c.With(spec.RoleDB) {
+		if g := free[sv.IP]; g > 0 && (least == 0 || g < least) {
+			least, where = g, sv.Name
+		}
+	}
+	if least > 0 && len(c.With(spec.RoleDB)) > 1 {
+		note("Every database server holds a full copy of the data. The one with the least room is %s with %d GB free, and that is the limit for the database.", where, least)
+	}
+	backups := ""
+	if len(c.With(spec.RoleRepo)) > 0 {
+		backups = "the full backup starts on Sundays at 01:00 and the others daily at 01:00, the restore test runs on Wednesdays at 04:00, and "
+	}
+	note("Times are in %s: %sthe maintenance window (certificate renewal, scheduled restarts) is Saturdays 03:00-05:00. Change the time zone above if the cluster's quiet hours are in another one.", c.Timezone, backups)
 	if sh := in.Shared; sh != nil && sh.Roles[spec.RoleRepo] && slices.Contains(roles[ctl.IP], spec.RoleRepo) {
 		c.Backup.OwnInstance = true
 		for sh.BackupPorts[c.Network.Ports.PgBackRest] {

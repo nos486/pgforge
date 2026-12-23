@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -10,13 +11,16 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/nos486/pgforge/internal/agent"
 	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/pgconfig"
 	"github.com/nos486/pgforge/internal/pgobjects"
+	"github.com/nos486/pgforge/internal/render"
 	"github.com/nos486/pgforge/internal/scram"
 	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgforge/internal/store"
 )
 
 // Users, databases and extensions (plan §7.3 Extensions page, wizard step 8):
@@ -175,9 +179,64 @@ func (s *Server) objectsSync(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnprocessableEntity, rep)
 		return
 	}
+	who, started := actor(r), time.Now()
 	s.startJob(w, r, "objects.sync", c.Name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
-		return "", s.syncObjects(ctx, c, emit)
+		if err := s.syncObjects(ctx, c, emit); err != nil {
+			return "", err
+		}
+		// A version that differs from the running one only in users,
+		// databases and extensions is fully applied by this sync.
+		if s.onlyObjectsPending(ctx, c, version) {
+			a := store.Apply{Job: "objects-" + newID(), Cluster: c.Name, Version: version, Kind: "objects.sync", Actor: who, Reason: reason,
+				Started: started, Finished: time.Now(), OK: true, Status: store.ReportSkipped}
+			if err := s.Store.AddApply(ctx, a); err != nil {
+				return "", err
+			}
+			emit(orchestrator.Event{Stage: "applied", Status: orchestrator.OK, Detail: fmt.Sprintf("version %d changed only users, databases or extensions, so it is fully applied now", version)})
+		}
+		return "", nil
 	})
+}
+
+// onlyObjectsPending reports whether the newest rolled-out version and
+// version write the same files on every server, so nothing but the declared
+// objects separates them.
+func (s *Server) onlyObjectsPending(ctx context.Context, c *spec.Cluster, version int) bool {
+	applied, err := s.appliedVersion(ctx, c.Name)
+	if err != nil || applied == 0 || applied >= version {
+		return false
+	}
+	if l, err := s.late(ctx, c.Name); err != nil || l != nil {
+		return false // some servers still wait for the running version
+	}
+	pv, err := s.Store.GetVersion(ctx, c.Name, applied)
+	if err != nil {
+		return false
+	}
+	prev, _, err := parseSpec(strings.NewReader(pv.Spec))
+	if err != nil {
+		return false
+	}
+	was, err := render.Cluster(prev)
+	if err != nil {
+		return false
+	}
+	now, err := render.Cluster(c)
+	if err != nil || len(was) != len(now) {
+		return false
+	}
+	for name, fs := range now {
+		old, ok := was[name]
+		if !ok || len(old) != len(fs) {
+			return false
+		}
+		for i := range fs {
+			if fs[i].Path != old[i].Path || fs[i].Mode != old[i].Mode || fs[i].UID != old[i].UID || fs[i].GID != old[i].GID || !bytes.Equal(fs[i].Content, old[i].Content) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // objectsDrop drops one unmanaged role, database or extension: the body
