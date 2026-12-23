@@ -335,7 +335,8 @@ databases, kept on the repository host or on a database server, each verified by
 `backup.repo2` adds a second pgBackRest repository on MinIO (`type: minio`, on a server with the
 `minio` role) or on an existing S3 store (`type: s3`). WAL is archived to both repositories,
 scheduled backups run on both with their own retention, PITR can restore from either, and the
-`RepoDiskUsage` alerts watch both disks. See [docs/backup-repo2.md](docs/backup-repo2.md).
+`RepoDiskUsage` alerts watch both disks. See [docs/backup-repo2.md](docs/backup-repo2.md), and
+[docs/backup-server-lost.md](docs/backup-server-lost.md) for the day the backup server is gone.
 
 ```yaml
 backup:

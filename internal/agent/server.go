@@ -306,6 +306,7 @@ func (s *Server) handler() http.Handler {
 	s.activityRoutes(mux)
 	s.browserRoutes(mux)
 	s.pitrRoutes(mux)
+	s.directRoutes(mux)
 	s.logicalRoutes(mux)
 	s.vaultRoutes(mux)
 	s.upgradeRoutes(mux)

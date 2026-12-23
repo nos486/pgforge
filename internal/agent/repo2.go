@@ -247,8 +247,8 @@ func (p *PITR) listWALRemote(ctx context.Context, repo int, stanza, archiveID st
 	if !stanzaRE.MatchString(stanza) || !repoLsArchiveIDRE.MatchString(archiveID) {
 		return nil, nil, fmt.Errorf("invalid stanza %q or archive id %q", stanza, archiveID)
 	}
-	out, err := p.B.X.Exec(ctx, "docker", "exec", p.B.project(), "pgbackrest", "--repo="+strconv.Itoa(repo),
-		"--output=json", "--recurse", "repo-ls", "archive/"+stanza+"/"+archiveID)
+	out, err := p.B.X.Exec(ctx, "docker", p.B.pgbackrest("--repo="+strconv.Itoa(repo),
+		"--output=json", "--recurse", "repo-ls", "archive/"+stanza+"/"+archiveID)...)
 	if err != nil {
 		return nil, nil, err
 	}

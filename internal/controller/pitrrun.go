@@ -299,7 +299,7 @@ func (x *inPlaceJob) steps(ctx context.Context) error {
 func (x *inPlaceJob) check(ctx context.Context) error {
 	target := x.run.Target
 	target.Set = x.run.Set
-	chk, err := x.pc.repoAg.PITRCheck(ctx, target)
+	chk, err := x.pc.check(ctx, target)
 	if err != nil {
 		return x.fail("pre-check", x.pc.repo.Name, err, "")
 	}
@@ -338,7 +338,7 @@ func (x *inPlaceJob) provenPoint(ctx context.Context, lsn string) error {
 	target := agent.PITRTarget{Type: agent.TargetLSN, LSN: lsn, Repo: x.run.Target.Repo}
 	deadline := time.Now().Add(pitrUndoTimeout)
 	for {
-		chk, err := x.pc.repoAg.PITRCheck(ctx, target)
+		chk, err := x.pc.check(ctx, target)
 		if err == nil && chk.OK {
 			return nil
 		}
@@ -481,10 +481,10 @@ func (x *inPlaceJob) start(ctx context.Context) error {
 	return nil
 }
 
-// newestLeadsHere reports whether the newest backup of repo1, which is what a
+// newestLeadsHere reports whether the newest backup of repo (0 for repo1), which is what a
 // new replica restores, is followed by the primary's timeline.
-func (x *inPlaceJob) newestLeadsHere(ctx context.Context) bool {
-	target := agent.PITRTarget{Type: agent.TargetLatest}
+func (x *inPlaceJob) newestLeadsHere(ctx context.Context, repo int) bool {
+	target := agent.PITRTarget{Type: agent.TargetLatest, Repo: repo}
 	if err := pitrRepo(x.pc.c, &target); err != nil {
 		return false
 	}
@@ -497,7 +497,7 @@ func (x *inPlaceJob) newestLeadsHere(ctx context.Context) bool {
 				primary = m.Timeline
 			}
 		}
-		chk, err := x.pc.repoAg.PITRCheck(ctx, target)
+		chk, err := x.pc.check(ctx, target)
 		if err == nil && primary > 0 && len(chk.Timelines) > 0 && chk.Timelines[len(chk.Timelines)-1].ID == primary {
 			return chk.Backup != nil && len(chk.Backups) > 0 && chk.Backup.Label == chk.Backups[len(chk.Backups)-1].Label
 		}
@@ -515,11 +515,11 @@ func (x *inPlaceJob) newestLeadsHere(ctx context.Context) bool {
 // backupIdle waits until no backup runs on repo1, or with both on any
 // repository: a schedule may have started one, or this job before the
 // controller stopped.
-func (x *inPlaceJob) backupIdle(ctx context.Context, both bool) (*agent.BackupState, error) {
+func (x *inPlaceJob) backupIdle(ctx context.Context, name string, n backupRunner, both bool) (*agent.BackupState, error) {
 	told := false
 	silent := time.Now()
 	for {
-		st, err := x.pc.conn.Nodes[x.pc.repo.Name].BackupStatus(ctx)
+		st, err := n.BackupStatus(ctx)
 		if err == nil {
 			silent = time.Now()
 			running := st.Running
@@ -531,7 +531,7 @@ func (x *inPlaceJob) backupIdle(ctx context.Context, both bool) (*agent.BackupSt
 			}
 			if !told {
 				told = true
-				x.ev("backup", x.pc.repo.Name, orchestrator.Started, "a %s backup already runs; waiting for it", running)
+				x.ev("backup", name, orchestrator.Started, "a %s backup already runs; waiting for it", running)
 			}
 		} else if time.Since(silent) > pitrStartTimeout {
 			return nil, err
@@ -545,18 +545,19 @@ func (x *inPlaceJob) backupIdle(ctx context.Context, both bool) (*agent.BackupSt
 }
 
 func (x *inPlaceJob) rejoin(ctx context.Context) error {
-	node, repo := x.run.Node, x.pc.repo.Name
+	node := x.run.Node
 	if len(x.dbs) > 1 && !x.run.Ready {
-		if _, err := x.backupIdle(ctx, false); err != nil {
+		repo, runner, only := x.backups(ctx)
+		if _, err := x.backupIdle(ctx, repo, runner, only == 2); err != nil {
 			return x.fail("backup", repo, err, node+" runs as the primary; the other nodes are stopped")
 		}
-		if !x.newestLeadsHere(ctx) {
+		if !x.newestLeadsHere(ctx, only) {
 			x.ev("backup", repo, orchestrator.Started, "the newest backup is from after the target: the replicas need one of the restored data")
-			req := agent.BackupRequest{Kind: agent.KindIncr}
-			if x.pc.c.Backup.Repo2.Enabled() {
+			req := agent.BackupRequest{Kind: agent.KindIncr, Repo: only}
+			if only == 0 && x.pc.c.Backup.Repo2.Enabled() {
 				req.Repo = 1
 			}
-			if err := runBackupAndWait(ctx, x.pc.conn.Nodes[repo], repo, req, x.poll, x.emit); err != nil {
+			if err := runBackupAndWait(ctx, runner, repo, req, x.poll, x.emit); err != nil {
 				return x.fail("backup", repo, err, node+" runs as the primary; the other nodes are stopped until a backup of the restored data exists")
 			}
 		}
@@ -596,8 +597,8 @@ func (x *inPlaceJob) join(ctx context.Context, name string) error {
 }
 
 func (x *inPlaceJob) backup(ctx context.Context) error {
-	repo := x.pc.repo.Name
-	st, err := x.backupIdle(ctx, true)
+	repo, runner, only := x.backups(ctx)
+	st, err := x.backupIdle(ctx, repo, runner, true)
 	if err != nil {
 		return x.fail("backup", repo, err, "")
 	}
@@ -606,11 +607,11 @@ func (x *inPlaceJob) backup(ctx context.Context) error {
 		since = x.run.PhaseAt
 	}
 	done := func(r *agent.BackupRun) bool { return r != nil && r.OK && !r.Started.Before(since) }
-	if done(st.Last[agent.KindFull]) && (!x.pc.c.Backup.Repo2.Enabled() || done(st.Repo2[agent.KindFull])) {
+	if (only == 2 || done(st.Last[agent.KindFull])) && (!x.pc.c.Backup.Repo2.Enabled() || done(st.Repo2[agent.KindFull])) {
 		x.ev("backup", repo, orchestrator.OK, "a full backup of the restored data exists already")
 		return nil
 	}
-	if err := runBackupAndWait(ctx, x.pc.conn.Nodes[repo], repo, agent.BackupRequest{Kind: agent.KindFull}, x.poll, x.emit); err != nil {
+	if err := runBackupAndWait(ctx, runner, repo, agent.BackupRequest{Kind: agent.KindFull, Repo: only}, x.poll, x.emit); err != nil {
 		return x.fail("backup", repo, err, "the cluster is complete; it has no full backup of the restored data yet")
 	}
 	return nil

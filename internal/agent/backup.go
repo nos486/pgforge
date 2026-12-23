@@ -33,6 +33,8 @@ type Backup struct {
 	// Instance is the cluster whose own pgBackRest instance this is; "" is
 	// the host's first one (spec.Backup.OwnInstance).
 	Instance string
+	// onDB: this is a database server that works on repo2 itself (direct.go).
+	onDB bool
 
 	mu      sync.Mutex
 	running string
@@ -132,6 +134,9 @@ func (b *Backup) dir() string     { return "/app/" + b.project() }
 
 // own makes a container name or a state file the instance's own.
 func (b *Backup) own(name string) string {
+	if b.onDB && name == backupStatePath {
+		return directStatePath
+	}
 	if b.Instance == "" {
 		return name
 	}
@@ -144,6 +149,9 @@ func (b *Backup) own(name string) string {
 func (b *Backup) path(p string) string { return filepath.Join(b.Root, p) }
 
 func (b *Backup) job() (*render.BackupJobSpec, error) {
+	if b.onDB {
+		return b.directJob()
+	}
 	raw, err := os.ReadFile(b.path(render.BackupJobFile(b.Instance)))
 	if err != nil {
 		return nil, fmt.Errorf("no backup schedule on this node: %w", err)
@@ -456,7 +464,7 @@ func withPgbackrestError(out string, err error) error {
 
 func (b *Backup) do(ctx context.Context, j *render.BackupJobSpec, kind string, repo int) (string, error) {
 	pgbr := func(args ...string) (string, error) {
-		full := []string{"exec", b.project(), "pgbackrest", "--stanza=" + j.Stanza}
+		full := b.pgbackrest("--stanza=" + j.Stanza)
 		if repo > 0 {
 			full = append(full, "--repo="+strconv.Itoa(repo))
 		}
@@ -478,7 +486,9 @@ func (b *Backup) do(ctx context.Context, j *render.BackupJobSpec, kind string, r
 		return pgbr("check")
 	case KindFull, KindDiff, KindIncr:
 		args := []string{"--type=" + kind}
-		if b.holdExpiry(ctx, j, repo, time.Now()) {
+		if b.onDB {
+			args = append(args, directArgs...)
+		} else if b.holdExpiry(ctx, j, repo, time.Now()) {
 			args = append(args, "--no-expire-auto")
 		}
 		return pgbr(append(args, "backup")...)
@@ -521,7 +531,7 @@ func (b *Backup) InfoRepo(ctx context.Context, repo int) (json.RawMessage, error
 	if err != nil {
 		return nil, err
 	}
-	args := []string{"exec", b.project(), "pgbackrest", "--stanza=" + j.Stanza, "--output=json"}
+	args := b.pgbackrest("--stanza="+j.Stanza, "--output=json")
 	if repo > 0 {
 		args = append(args, "--repo="+strconv.Itoa(repo))
 	}

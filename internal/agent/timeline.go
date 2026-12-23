@@ -225,8 +225,8 @@ func (p *PITR) history(ctx context.Context, repo int, stanza string) historyRead
 		if ok {
 			return raw, nil
 		}
-		raw, err := b.X.Exec(ctx, "docker", "exec", b.project(), "pgbackrest", "--stanza="+stanza, "--repo="+strconv.Itoa(max(repo, 1)),
-			"repo-get", "archive/"+stanza+"/"+archiveID+"/"+tl+".history")
+		raw, err := b.X.Exec(ctx, "docker", b.pgbackrest("--stanza="+stanza, "--repo="+strconv.Itoa(max(repo, 1)),
+			"repo-get", "archive/"+stanza+"/"+archiveID+"/"+tl+".history")...)
 		if err != nil {
 			return "", err
 		}

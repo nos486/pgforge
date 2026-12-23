@@ -121,6 +121,7 @@ func run() error {
 	go srv.Guard.Loop(ctx, 30*time.Second)
 	go srv.Slots.Loop(ctx, 30*time.Second)
 	go srv.Monitor.Loop(ctx)
+	go (&agent.WALRelief{X: agent.OSExec{}, Root: *filesRoot, Log: log}).Loop(ctx)
 	go (&agent.Watch{Root: *filesRoot, Roots: pool, Log: log}).Loop(ctx)
 	log.Info("pgforge-agent listening", "addr", *listen, "version", version.Version)
 	if err := hs.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {

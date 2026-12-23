@@ -12,7 +12,8 @@ S3 store (plan §2, §11.9, §11.18):
 
 | | |
 | --- | --- |
-| WAL archiving | `archive-push` on the database nodes pushes every segment to **both** repositories. PostgreSQL keeps a segment until it reached both, so a repo2 outage grows `pg_wal` like a repo1 outage would (runbook §11.9, `archive_push_queue_max`). |
+| WAL archiving | `archive-push` on the database nodes pushes every segment to **both** repositories. PostgreSQL keeps a segment until it reached both, so a repo2 outage grows `pg_wal` like a repo1 outage would (runbook §11.9, `archive_push_queue_max`). After five minutes the agent archives to each repository on its own, so the one that works misses nothing, even when the queue is full. |
+| Backup server down | Checks, in-place restores and backups work with repo2 from the database servers: [backup-server-lost.md](backup-server-lost.md). |
 | Scheduled backups | Each full/diff/incr runs on repo1 and then on repo2 (repo2 runs even when repo1 failed). The backup window roughly doubles. While a slow backup still runs on repo2, the next scheduled one runs on repo1 only. |
 | Retention | Per repository: `backup.retention_full`/`retention_diff` for repo1, `backup.repo2.retention_full`/`retention_diff` for repo2 (default: repo1's). Each backup expires old sets of its own repository. |
 | Missing WAL | Both repositories are checked for dropped WAL (repo2 every 30 minutes). A gap that is only in repo2 is closed with a backup to repo2 only. |
