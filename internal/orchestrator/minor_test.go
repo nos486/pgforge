@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/nos486/pgforge/internal/agent"
 	"github.com/nos486/pgforge/internal/patroni"
@@ -284,5 +285,120 @@ func TestMinorUpdateResumeSkipsUpdatedServices(t *testing.T) {
 		if strings.HasPrefix(l, "up ") || strings.HasPrefix(l, "switchover") {
 			t.Fatalf("a finished update restarted %q", l)
 		}
+	}
+}
+
+// workNode reports long work of its server.
+type workNode struct {
+	imageNode
+	work *sync.Map // node -> []agent.Work
+}
+
+func (n workNode) Facts(ctx context.Context) (agent.Facts, error) {
+	f, err := n.imageNode.Facts(ctx)
+	if w, ok := n.work.Load(n.name); ok {
+		f.Work = w.([]agent.Work)
+	}
+	return f, err
+}
+
+func withWork(u *MinorUpdate) *sync.Map {
+	work := &sync.Map{}
+	for name, n := range u.Nodes {
+		u.Nodes[name] = workNode{n.(imageNode), work}
+	}
+	return work
+}
+
+// A backup is not cut: the update does not start during one, and waits for one
+// that starts meanwhile.
+func TestMinorUpdateWaitsForLongWork(t *testing.T) {
+	w, before := upWorld(t)
+	after := clone(t, before)
+	after.Images.Postgres = "pgforge/postgres:18.9"
+	w.c = after
+	u, _ := newUpdate(t, w, before, after, nil)
+	work := withWork(u)
+	backup := []agent.Work{{What: "full backup of main", Since: time.Now()}}
+
+	work.Store("repo", backup)
+	if rep := u.Run(context.Background()); !strings.Contains(rep.Error, "full backup of main") || strings.Contains(strings.Join(w.log, "\n"), "pull ") {
+		t.Fatalf("started during a backup: %q", rep.Error)
+	}
+	// Work on a server that the update does not touch does not matter.
+	work.Delete("repo")
+	work.Store("controller", backup)
+	if busy, err := u.Busy(context.Background()); err != nil || busy != "" {
+		t.Fatalf("%q %v", busy, err)
+	}
+
+	work.Delete("controller")
+	if err := u.Prepare(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range w.log {
+		if strings.HasPrefix(l, "up ") || strings.HasPrefix(l, "files ") {
+			t.Fatalf("the preparation changed a server: %s", l)
+		}
+	}
+	// It starts right after the pre-flight.
+	pg := func() bool { return w.index("up pg-node2 postgres") >= 0 || w.index("up pg-node3 postgres") >= 0 }
+	u.OnEvent = func(e Event) {
+		if e.Stage == "preflight" && e.Status == OK {
+			work.Store("repo", backup)
+		}
+		if strings.HasPrefix(e.Detail, "waits for: full backup") {
+			if pg() || w.index("up repo pgbackrest") >= 0 {
+				t.Error("restarted during the backup")
+			}
+			work.Delete("repo")
+		}
+	}
+	if rep := u.Run(context.Background()); rep.Error != "" || !pg() {
+		t.Fatalf("%s\n%s", rep.Error, strings.Join(w.log, "\n"))
+	}
+	pulls := 0
+	for _, l := range w.log {
+		if strings.HasPrefix(l, "pull pg-node1") {
+			pulls++
+		}
+	}
+	if pulls != 1 {
+		t.Fatalf("pulled %d times", pulls)
+	}
+}
+
+func TestMinorUpdateGivesUpOnEndlessWork(t *testing.T) {
+	w, before := upWorld(t)
+	after := clone(t, before)
+	after.Images.Postgres = "pgforge/postgres:18.9"
+	w.c = after
+	u, _ := newUpdate(t, w, before, after, nil)
+	work := withWork(u)
+	u.Update.QuietTimeout = 20 * time.Millisecond
+	u.OnEvent = func(e Event) {
+		if e.Stage == "preflight" && e.Status == OK {
+			work.Store("pg-node2", []agent.Work{{What: "copy of tables into database app", Since: time.Now()}})
+		}
+	}
+	rep := u.Run(context.Background())
+	if !strings.Contains(rep.Error, "copy of tables into database app") || !strings.Contains(rep.Error, "resume") || w.index("up pg-node2 postgres") >= 0 {
+		t.Fatalf("%q\n%s", rep.Error, strings.Join(w.log, "\n"))
+	}
+}
+
+func TestMinorUpdateCentralLogs(t *testing.T) {
+	w, before := upWorld(t)
+	before.Monitoring.Loki.Enabled = true
+	before.ApplyDefaults()
+	after := clone(t, before)
+	after.Images.Loki, after.Images.Alloy = "pgforge/loki:3.9.9", "pgforge/alloy:1.99.0"
+	w.c = after
+	u, _ := newUpdate(t, w, before, after, nil)
+	if rep := u.Run(context.Background()); rep.Error != "" {
+		t.Fatalf("%s\n%s", rep.Error, strings.Join(w.log, "\n"))
+	}
+	if w.index("up controller loki") < 0 || w.index("up pg-node1 alloy") < 0 || w.index("up pg-node1 postgres") >= 0 {
+		t.Fatalf("%s", strings.Join(w.log, "\n"))
 	}
 }

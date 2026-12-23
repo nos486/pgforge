@@ -31,6 +31,8 @@ RUN groupadd -r -g 999 postgres \
  && useradd -r -u 999 -g 999 -d /var/lib/postgresql -s /bin/bash postgres \
  && mkdir -p /var/lib/postgresql && chown 999:999 /var/lib/postgresql
 
+# Several layers on purpose: a cut link loses only the layer it was in, and an
+# update brings only the layers that changed.
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends ca-certificates curl gnupg lsb-release; \
@@ -45,17 +47,41 @@ RUN set -eux; \
     # Do not let postgresql-common create a cluster inside the image.
     install -d /etc/postgresql-common/createcluster.d; \
     echo 'create_main_cluster = false' > /etc/postgresql-common/createcluster.d/pgforge.conf; \
+    apt-get install -y --no-install-recommends python3 python3-venv tini socat jq less procps iproute2 locales; \
+    apt-get purge -y --auto-remove gnupg; \
+    rm -rf /var/lib/apt/lists/*
+
+RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
       "postgresql-${PG_MAJOR}=${PG_VERSION}*" \
       "postgresql-client-${PG_MAJOR}=${PG_VERSION}*" \
+      pgbackrest; \
+    # backup-standby=prefer, and a lock of its own for each repository.
+    dpkg --compare-versions "$(dpkg-query -W -f='${Version}' pgbackrest)" ge 2.54; \
+    rm -rf /var/lib/apt/lists/*
+
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
       "timescaledb-2-postgresql-${PG_MAJOR}=${TIMESCALEDB_VERSION}*" \
       "timescaledb-2-loader-postgresql-${PG_MAJOR}=${TIMESCALEDB_VERSION}*" \
-      timescaledb-tools \
+      timescaledb-tools; \
+    rm -rf /var/lib/apt/lists/*
+
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
       "postgresql-${PG_MAJOR}-postgis-${POSTGIS_MAJOR}" \
       "postgresql-${PG_MAJOR}-postgis-${POSTGIS_MAJOR}-scripts" \
       "postgresql-${PG_MAJOR}-pgrouting" \
       "postgresql-${PG_MAJOR}-h3" \
+      proj-data; \
+    rm -rf /var/lib/apt/lists/*
+
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
       "postgresql-${PG_MAJOR}-cron" \
       "postgresql-${PG_MAJOR}-pgaudit" \
       "postgresql-${PG_MAJOR}-pg-wait-sampling" \
@@ -65,17 +91,16 @@ RUN set -eux; \
       "postgresql-${PG_MAJOR}-hypopg" \
       "postgresql-${PG_MAJOR}-pg-qualstats" \
       "postgresql-${PG_MAJOR}-pg-stat-kcache" \
-      "postgresql-${PG_MAJOR}-credcheck" \
-      proj-data \
-      pgbackrest \
-      python3 python3-venv python3-dev gcc libpq-dev \
-      tini socat jq less procps iproute2 locales; \
-    # backup-standby=prefer, and a lock of its own for each repository.
-    dpkg --compare-versions "$(dpkg-query -W -f='${Version}' pgbackrest)" ge 2.54; \
-    # Patroni in a pinned venv (plan §7.1).
+      "postgresql-${PG_MAJOR}-credcheck"; \
+    rm -rf /var/lib/apt/lists/*
+
+# Patroni in a pinned venv (plan §7.1).
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends python3-dev gcc libpq-dev; \
     python3 -m venv /opt/patroni; \
     /opt/patroni/bin/pip install --no-cache-dir "patroni[etcd3,psycopg3]==${PATRONI_VERSION}" "psycopg[binary]"; \
-    apt-get purge -y --auto-remove python3-dev gcc libpq-dev gnupg; \
+    apt-get purge -y --auto-remove python3-dev gcc libpq-dev; \
     rm -rf /var/lib/apt/lists/* /root/.cache
 
 RUN set -eux; \

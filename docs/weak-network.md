@@ -86,7 +86,8 @@ point-in-time recovery, and a replica that passes the limit must be rebuilt.
   limit; the section above says what happens then.
 - **Image updates and added extensions do not wait for it.** It gets the new image like the others
   and has to start with it, but it may be behind before and after. It must be reachable and running,
-  because every server gets the image.
+  because every server gets the image. Its agent fetches the image by itself: a slow link takes longer, a
+  cut one goes on afterwards, for a day at most, and nothing restarts anywhere until every server has it.
 
 It still receives every change and can serve reads while it is within the read limit. At least
 two servers without the mark are needed for automatic failover.

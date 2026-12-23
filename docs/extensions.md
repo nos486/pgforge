@@ -61,6 +61,10 @@ serve the original signed files.
   use: an extension that a database has, or a library that PostgreSQL loads at its start. The plan
   names what stays, and what leaves the image because nothing uses it. On a DR site everything added
   stays, because its databases cannot be asked.
+- **TimescaleDB** keeps a library for each version, and a database needs the one of its own version until
+  `ALTER EXTENSION UPDATE` runs in it. When the new image lacks it, PGForge moves the library over from the
+  running image, and drops it at the next image change once no database needs it. The plan says so. The same
+  happens on the way back to an older image.
 - **A lost controller.** The added packages are in no bundle, so the backup server and one database
   server keep a copy of them. A controller whose registry lacks the image puts it back by itself, once
   the bundle with the PostgreSQL image is imported again. Uploads and downloads that are in no

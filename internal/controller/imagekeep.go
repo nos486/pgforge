@@ -244,8 +244,8 @@ func (s *Server) collationCheck(ctx context.Context, p *UpdatePlan, ack bool, ol
 		if oldC != newC {
 			diff = append(diff, fmt.Sprintf("glibc %s to %s", oldC, newC))
 		}
-		if oldICU != newICU {
-			diff = append(diff, fmt.Sprintf("ICU %s to %s", cmp.Or(oldICU, "none"), cmp.Or(newICU, "none")))
+		if oldICU != "" && oldICU != newICU {
+			diff = append(diff, fmt.Sprintf("ICU %s to %s", oldICU, cmp.Or(newICU, "none")))
 		}
 		switch {
 		case len(diff) == 0:
