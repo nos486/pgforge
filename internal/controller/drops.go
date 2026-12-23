@@ -575,7 +575,9 @@ func (s *Server) drPromote(w http.ResponseWriter, r *http.Request) {
 			time.Sleep(s.pitrPoll())
 		}
 		if err == nil && after.InRecovery && after.Timeline > 0 {
-			mark.Timeline = after.Timeline
+			// The position has the timeline of the last restart point, which can be
+			// minutes behind the one that the site follows.
+			mark.Timeline = max(after.Timeline, s.lastFollowed(ctx, dsc))
 			if err := s.putSuperseded(ctx, pname, mark); err != nil {
 				return notPromoted("mark", err)
 			}

@@ -329,18 +329,31 @@ func TestSwitchoverStoppedAfterTheRolesWereStored(t *testing.T) {
 	}
 }
 
+// The position names the timeline of the last restart point. The mark needs the
+// one the site followed: the old primary site had it before the promotion.
+func TestPromotionMarksTheTimelineTheSiteFollowed(t *testing.T) {
+	c := newDRCalls(t)
+	if code, e := c.post("dr/dr/promote", promoteBody); code != 202 || e != "" {
+		t.Fatal(code, e)
+	}
+	if x, _ := c.s.supersededBy(context.Background(), "main"); x == nil || x.Timeline != 2 {
+		t.Fatalf("%+v", x)
+	}
+}
+
 // An old primary site that came back and was made a standby by hand streams, but
 // it may have rows of its own under that.
 func TestFailbackOfASiteThatCameBackCopies(t *testing.T) {
 	ctx := context.Background()
 	c := newDRCalls(t)
+	c.set(func() { c.w.sites["10.30."].history = "00000001.history" })
 	if code, e := c.post("dr/dr/promote", promoteBody); code != 202 || e != "" {
 		t.Fatal(code, e)
 	}
 	if x, _ := c.s.supersededBy(ctx, "main"); x == nil || x.Timeline != 1 || x.CameBack {
 		t.Fatalf("%+v", x)
 	}
-	c.set(func() { c.w.sites["10.10."].down = false })
+	c.set(func() { c.w.sites["10.10."].down, c.w.sites["10.30."].history = false, "" })
 	c.s.watchSuperseded(ctx)
 	for i := 0; c.s.jobs.busy("main") && i < 1000; i++ {
 		time.Sleep(5 * time.Millisecond)
