@@ -87,6 +87,9 @@ job say what is left to do. See [Shared address](shared-address.md#with-a-dr-sit
 
 ### Terabytes
 
+Both need the site that they copy from: while it runs no primary, PGForge touches nothing, because
+the data here may be the last copy. If that site is lost, promote this one instead.
+
 Failback and Rebuild take two choices.
 
 | Choice | What happens | When |

@@ -644,6 +644,10 @@ func (s *Server) drRebuild(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("only a DR site is rebuilt from its primary site; a primary site is restored from a backup (PITR)"))
 		return
 	}
+	if err := s.sourceRuns(ctx, sc.c.DR.StandbyOf.Cluster); err != nil {
+		writeErr(w, http.StatusConflict, err)
+		return
+	}
 	space := s.siteSpace(ctx, sc)
 	if err := b.room(sc.c, space); err != nil {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "space": space})
@@ -729,6 +733,12 @@ func (s *Server) drFailback(w http.ResponseWriter, r *http.Request) {
 	}
 	next := asStandbySite(osc.c, np)
 	follows := up && m.Role == "standby_leader" && s.follows(ctx, osc, next)
+	if !follows {
+		if err := s.sourceRuns(ctx, np.Name); err != nil {
+			writeErr(w, http.StatusConflict, err)
+			return
+		}
+	}
 	fs := drFindings(next, np)
 	for _, f := range append(s.report(r.Context(), next).Findings, fs...) {
 		if f.Severity == spec.Blocker {

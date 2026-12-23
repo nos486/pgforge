@@ -594,6 +594,41 @@ func TestFailbackRewindAndSpace(t *testing.T) {
 	}
 }
 
+// The data of a site is not touched while the site to copy from is away: it
+// may be the last copy.
+func TestRebuildNeedsItsSource(t *testing.T) {
+	s, w, ts := drServer(t)
+	reason := map[string]string{"X-PGForge-Reason": "dr test"}
+	u := ts.URL + "/api/v1/clusters/dr/dr/rebuild"
+	body := []byte(`{"confirm":"dr","discard_old_data":true}`)
+	w.sites["10.10."].down = true
+	if resp, out := req(t, "POST", u, body, reason); resp.StatusCode != 409 || !strings.Contains(stringify(out), "last copy") || len(w.calls) != 0 {
+		t.Fatalf("%d %v %v", resp.StatusCode, out, w.calls)
+	}
+	// It goes away while the servers stop.
+	limit := drStartLimit
+	drStartLimit = 50 * time.Millisecond
+	defer func() { drStartLimit = limit }()
+	ctx := context.Background()
+	sc, err := s.siteContext(ctx, "dr", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.rebuildSite(ctx, sc, rebuildHow{Discard: true}, func(string, string, orchestrator.Status, string, ...any) {})
+	if err == nil || !strings.Contains(err.Error(), "as it was") || slices.ContainsFunc(w.calls, func(c string) bool { return !strings.HasPrefix(c, "stop ") }) {
+		t.Fatalf("%v %v", err, w.calls)
+	}
+	w.sites["10.10."].down = false
+	resp, out := req(t, "POST", u, body, reason)
+	if resp.StatusCode != 202 {
+		t.Fatalf("%d %v", resp.StatusCode, out)
+	}
+	waitJob(t, ts.URL, out["job"].(string))
+	if !slices.ContainsFunc(w.calls, func(c string) bool { return strings.HasPrefix(c, "discard ") }) {
+		t.Fatalf("%v", w.calls)
+	}
+}
+
 // A role change by hand: the old site follows already, so nothing is copied.
 func TestFailbackAdoptsFollower(t *testing.T) {
 	s, w, ts := drServer(t)
