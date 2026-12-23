@@ -120,8 +120,12 @@ func TestSilencesIT(t *testing.T) {
 	}
 	send("ContainerDown", "pg-node3", "warning")
 	send("PatroniNoLeader", "pg-node3", "critical")
-	if a := arrived(); strings.Contains(a, "ContainerDown") || !strings.Contains(a, "PatroniNoLeader") {
-		t.Errorf("a job must mute warnings only: %s", a)
+	send(testAlert, "test-1", "info")
+	if a := arrived(); strings.Contains(a, "ContainerDown") || !strings.Contains(a, "PatroniNoLeader") || !strings.Contains(a, testAlert) {
+		t.Errorf("a job must mute warnings only, and no test: %s", a)
+	}
+	if l := list(); len(l) != 1 || l[0].Alert != "" {
+		t.Errorf("the silence of a job names an alert: %+v", l)
 	}
 	end()
 	time.Sleep(500 * time.Millisecond)
