@@ -99,7 +99,7 @@ const READS = [
   ["activity", "loadActivity", "live"], ["queries", "loadQueries", "live"], ["correlation", "loadCorrelation"],
   ["cfgTemplate", "loadTemplates"], ["driftItems", "loadDrift", "live"], ["tuningBox", "loadTuning", "form"], ["replicaWAL", "loadReplicaWAL", "form"],
   ["storageBox", "loadStorage"], ["objItems", "loadObjects", "live"], ["tsOut", "loadTimescale", "live"], ["extBox", "loadExtPage"],
-  ["compForms", "loadComponents", "form"], ["nodesTable", "loadNodes", "live"], ["rotation", "loadRotation", "live"], ["clusterAccess", "loadClusterAccess"],
+  ["compForms", "loadComponents", "form"], ["nodesTable", "loadNodes", "live"], ["rmBox", "loadRemoval", "form"], ["rotation", "loadRotation", "live"], ["clusterAccess", "loadClusterAccess"],
   ["backupRuns", "loadBackups", "live"], ["logical", "loadLogical"], ["repo2Page", "loadRepo2"], ["pitr", "loadPITR"],
   ["migration", "loadMigration"], ["replBox", "loadReplication", "form"], ["netBox", "loadNetworks", "form"], ["drills", "loadDrills"], ["drBox", "loadDR"],
   ["updates", "loadUpdates"], ["upgradeBox", "loadUpgrade"], ["jobs", "loadJobs", "live"], ["history", "loadHistory", "live"],
@@ -107,7 +107,7 @@ const READS = [
 // The same for the pages that belong to no cluster; they are read again when
 // they are opened later.
 const FLEET_READS = {
-  clusters: () => loadOverview(fleetReadAt.clusters ? true : undefined), registry: () => loadRegistry(), audit: () => loadAudit(),
+  clusters: () => { loadOverview(fleetReadAt.clusters ? true : undefined); loadRemoved(); }, registry: () => loadRegistry(), audit: () => loadAudit(),
   users: () => { if (can("admin")) loadAdmin(); }, account: () => { if (me.kind !== "bootstrap") loadAccount(); }, approvals: () => loadApprovals(),
 };
 // These read on a timer too and check themselves whether they are on the screen.

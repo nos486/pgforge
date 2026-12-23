@@ -1288,7 +1288,7 @@ func (s *Server) buildExtensionImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	who := actor(r)
-	s.startJob(w, r, "extension-image", "(images)", 0, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+	s.startJob(w, r, "extension-image", imagesJob, 0, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		prof, err := s.profile(ctx, im)
 		if err != nil {
 			return "", err

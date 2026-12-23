@@ -36,6 +36,7 @@ func TestJobsSurviveARestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
+	storeNames(t, st, "main", "other")
 	s, url := jobServer(t, st)
 	hold := make(chan struct{})
 	defer close(hold)
@@ -108,6 +109,7 @@ func TestStopAJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
+	storeNames(t, st, "main", "other")
 	s, url := jobServer(t, st)
 	why := map[string]string{"X-PGForge-Reason": "wrong version"}
 	wait := func(ctx context.Context, _ func(orchestrator.Event)) (string, error) {
@@ -215,6 +217,7 @@ func TestTakeoverWaitsForARunningJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
+	storeNames(t, st, "main")
 	ha, err := NewControllerHA(t.TempDir(), "", "")
 	if err != nil {
 		t.Fatal(err)

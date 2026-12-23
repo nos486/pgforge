@@ -65,6 +65,12 @@ var routePerms = map[string]string{
 	"PUT /api/v1/clusters/{name}/access/{user}":    PermAdmin,
 	"DELETE /api/v1/clusters/{name}/access/{user}": PermAdmin,
 
+	// Which clusters depend on this one, and the end of its management.
+	"GET /api/v1/clusters/{name}/remove":           PermAdmin,
+	"POST /api/v1/clusters/{name}/remove":          PermAdmin,
+	"GET /api/v1/removed-clusters":                 PermAdmin,
+	"POST /api/v1/removed-clusters/{id}/take-back": PermAdmin,
+
 	// The first setup logs in to servers over SSH and creates a cluster.
 	"POST /api/v1/setup/probe":   PermAdmin,
 	"POST /api/v1/setup/propose": PermAdmin,

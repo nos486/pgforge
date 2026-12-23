@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/nos486/pgforge/internal/agent"
@@ -421,6 +422,8 @@ type NodeCerts struct {
 	Node  string       `json:"node"`
 	Error string       `json:"error,omitempty"`
 	Certs []CertStatus `json:"certs"`
+
+	gone bool // nothing answered: no server there, or no agent
 }
 
 // Expiry thresholds of plan §11.16 (leaves; the CA warns from 180 days).
@@ -469,6 +472,7 @@ func (s *Server) collectCerts(ctx context.Context, c *spec.Cluster, conn *orches
 			list, err := cn.Certs(cctx)
 			if err != nil {
 				nc.Error = err.Error()
+				nc.gone = dialer.Silent(err) || errors.Is(err, syscall.ECONNREFUSED)
 			}
 			for _, ci := range list {
 				d, st := certStatus(ci.NotAfter, ci.IsCA, now)

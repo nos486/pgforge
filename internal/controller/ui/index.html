@@ -156,6 +156,12 @@
         <div id="ovSync"></div>
       </div>
       <p id="ovMsg" class="muted"></p>
+      <details id="rmdBox" data-detail data-need-all="admin" hidden>
+        <summary>Removed clusters</summary>
+        <p class="help">Clusters that PGForge no longer manages. Their settings and passwords are kept here, also the passphrases of their backups. Take back puts a cluster into PGForge as it was; it changes nothing on its servers.</p>
+        <table id="rmdList"><thead><tr><th>Cluster</th><th>Servers</th><th>Removed</th><th>By</th><th>Reason</th><th></th></tr></thead><tbody></tbody></table>
+      </details>
+      <p id="rmdMsg" class="muted"></p>
     </section>
 
     <section data-page="f:alerts" id="alertsSlot">
@@ -1075,6 +1081,28 @@
       <div class="row" id="etcdMembers"></div>
       <button id="etcdPlan">Plan</button>
       <div id="nodePlan"></div>
+      <details id="rmBox" data-detail data-need="admin">
+        <summary>Remove from PGForge</summary>
+        <p class="help">For a first installation that failed for good, or a cluster that is retired. PGForge forgets the cluster, so its name and its servers are free for a new one. No server, database or backup is touched. The settings and passwords are kept, and the cluster can be taken back on the Clusters page.</p>
+        <p id="rmMsg" class="muted"></p>
+        <ul id="rmBlockers" class="findings"></ul>
+        <div id="rmForm" hidden>
+          <table id="rmServers"><thead><tr><th>Server</th><th>IP</th><th>Agent</th></tr></thead><tbody></tbody></table>
+          <div id="rmWarnBox" hidden>
+            <h3>If it goes on running</h3>
+            <ul id="rmWarnings" class="findings"></ul>
+          </div>
+          <h3>What stays behind</h3>
+          <ul id="rmStays" class="findings"></ul>
+          <p id="rmRunBox" hidden><label><input id="rmRunning" type="checkbox"> <span id="rmWhy"></span>. It may go on without PGForge</label></p>
+          <div class="row">
+            <label for="rmConfirm">Type the name of the cluster</label>
+            <input id="rmConfirm" size="20" autocomplete="off" spellcheck="false">
+            <button id="rmRun" disabled>Remove from PGForge</button>
+          </div>
+        </div>
+        <p class="muted"><a href="https://github.com/nos486/pgforge/blob/main/docs/remove-cluster.md" target="_blank" rel="noopener">How to empty a server and what to do with the backups</a></p>
+      </details>
     </section>
 
     <section data-page="c:security" id="rotation">
@@ -1592,6 +1620,7 @@
 <script src="repo2.js"></script>
 <script src="dr.js"></script>
 <script src="nodes.js"></script>
+<script src="removecluster.js"></script>
 <script src="correlate.js"></script>
 <script src="rotate.js"></script>
 <script src="maintenance.js"></script>

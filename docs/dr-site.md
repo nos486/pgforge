@@ -168,6 +168,20 @@ would otherwise start its PostgreSQL as a primary of its own etcd, on its own VI
 waits up to 30 minutes for the servers and stops PostgreSQL on each one as soon as its agent
 answers, so start them right after it. Keep clients away from the old VIP until it is done.
 
+## End a pair
+
+A DR site that is no longer wanted is [removed from PGForge](remove-cluster.md) like any cluster. While
+the primary site has `dr.site_slot`, it keeps WAL for the DR site, and the removal is refused. Turn that
+off first:
+
+1. **Configuration, Templates, Export cluster.yaml** of the primary site. Set `site_slot: false` under
+   `dr:`, and take out `site_nets` too if nothing else is in that network.
+2. `pgforge cluster put -cluster main -reason "the DR site is retired" -f main.yaml`, then **Apply
+   version** on its Overview. The slot is dropped, and the WAL it kept is removed.
+3. Remove the DR site, and stop its servers.
+
+A DR site with `source: archive` has no slot on the primary site and can be removed directly.
+
 ## DR drill
 
 `POST .../dr/drills` stores a report; **Report (.md)** exports it for auditors and change

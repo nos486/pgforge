@@ -76,6 +76,9 @@ func newID() string {
 	return hex.EncodeToString(b)
 }
 
+// imagesJob stands for the cluster of a job that works for none.
+const imagesJob = "(images)"
+
 // jobFunc runs in the background; emit appends to the job's event log.
 type jobFunc func(ctx context.Context, emit func(orchestrator.Event)) (primary string, err error)
 
@@ -113,10 +116,10 @@ func (s *Server) begin(w http.ResponseWriter, r *http.Request, j jobStart) {
 	job, err := s.launch(r.Context(), j)
 	var busy errBusy
 	switch {
-	case errors.As(err, &busy):
+	case errors.As(err, &busy) && busy.job != held:
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "job": busy.job})
 		return
-	case errors.As(err, &errSuperseded{}), errors.As(err, &errSiteChange{}), errors.As(err, &errCopied{}):
+	case errors.As(err, &busy), errors.As(err, &errSuperseded{}), errors.As(err, &errSiteChange{}), errors.As(err, &errCopied{}):
 		writeErr(w, http.StatusConflict, err)
 		return
 	case err != nil:
@@ -212,6 +215,10 @@ func (s *Server) launch(ctx context.Context, j jobStart) (*Job, error) {
 			return nil, errBusy{id}
 		}
 	}
+	if s.jobs.active[name] == held {
+		s.jobs.mu.Unlock()
+		return nil, errBusy{held}
+	}
 	job := &Job{ID: newID(), Kind: kind, Cluster: name, Version: j.version, Actor: j.who, Reason: j.reason, Started: time.Now().UTC(), Running: true, Events: []orchestrator.Event{}}
 	if stoppable[kind] {
 		job.Stoppable, job.stop = true, make(chan struct{})
@@ -230,19 +237,27 @@ func (s *Server) launch(ctx context.Context, j jobStart) (*Job, error) {
 			}
 		}
 	}
-	if j.store != nil {
-		version, err := j.store(ctx)
-		s.jobs.mu.Lock()
-		if err != nil {
-			free()
-			delete(s.jobs.byID, job.ID)
-			s.jobs.mu.Unlock()
-			s.jobs.wg.Done()
-			return nil, err
+	version, err := j.version, error(nil)
+	if name != imagesJob {
+		// The caller may have read the cluster a while ago. From here on
+		// nothing removes it, because the removal looks for this job.
+		if _, gerr := s.Store.GetCluster(ctx, name); errors.Is(gerr, store.ErrNotFound) {
+			err = fmt.Errorf("cluster %s: %w", name, gerr)
 		}
-		job.Version = version
-		s.jobs.mu.Unlock()
 	}
+	if j.store != nil && err == nil {
+		version, err = j.store(ctx)
+	}
+	s.jobs.mu.Lock()
+	if err != nil {
+		free()
+		delete(s.jobs.byID, job.ID)
+		s.jobs.mu.Unlock()
+		s.jobs.wg.Done()
+		return nil, err
+	}
+	job.Version = version
+	s.jobs.mu.Unlock()
 	id := *job // what does not change while the job runs
 
 	s.keepJob(s.Store.AddJob(context.WithoutCancel(ctx), store.Job{ID: id.ID, Kind: kind, Cluster: name, Version: id.Version, Actor: id.Actor, Reason: id.Reason, Started: id.Started}))

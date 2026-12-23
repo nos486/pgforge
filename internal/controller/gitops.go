@@ -337,6 +337,25 @@ func (s *Server) keepGitopsStored(ctx context.Context, x *gitopsStored) error {
 	return s.Store.SetState(ctx, gitopsStoredKey, string(b))
 }
 
+// forgetGitops lets the file of a cluster count as new again.
+func (s *Server) forgetGitops(ctx context.Context, cluster string) error {
+	s.gitops.poll.Lock()
+	defer s.gitops.poll.Unlock()
+	v, err := s.Store.Setting(ctx, gitopsStoredKey)
+	if err != nil || v == "" {
+		return err
+	}
+	var x gitopsStored
+	if err := json.Unmarshal([]byte(v), &x); err != nil {
+		return err
+	}
+	if _, ok := x.Files[cluster]; !ok {
+		return nil
+	}
+	delete(x.Files, cluster)
+	return s.keepGitopsStored(ctx, &x)
+}
+
 func gitopsReason(c *gitops.Commit) string { return fmt.Sprintf("gitops %s: ", c.Short()) }
 
 // storeGitOps stores the files of a clean commit that changed since the last one.
