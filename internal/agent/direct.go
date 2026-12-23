@@ -82,6 +82,14 @@ func (s *Server) directRoutes(mux *http.ServeMux) {
 		out, err := b.InfoRepo(r.Context(), 2)
 		s.reply(w, r, "", out, err)
 	})
+	mux.HandleFunc("GET /v1/backup/direct/writer", func(w http.ResponseWriter, r *http.Request) {
+		out, err := b.repo2Writer(r.Context())
+		s.reply(w, r, "", out, err)
+	})
+	// Whether this server reads the first repository, on the backup server.
+	mux.HandleFunc("GET /v1/backup/direct/repo1", func(w http.ResponseWriter, r *http.Request) {
+		s.reply(w, r, "", map[string]bool{"reachable": true}, b.repo1Answers(r.Context()))
+	})
 	mux.HandleFunc("POST /v1/backup/direct/check", func(w http.ResponseWriter, r *http.Request) {
 		var t PITRTarget
 		if err := decode(r, &t); err != nil {
@@ -120,6 +128,29 @@ func (s *Server) directRoutes(mux *http.ServeMux) {
 func (c *Client) DirectStatus(ctx context.Context) (*BackupState, error) {
 	var out BackupState
 	return &out, c.do(ctx, http.MethodGet, "/v1/backup/direct", nil, &out)
+}
+
+func (b *Backup) repo1Answers(ctx context.Context) error {
+	j, err := b.job()
+	if err != nil {
+		return err
+	}
+	out, err := b.X.Exec(ctx, "docker", b.pgbackrest("--repo=1", "repo-ls", "backup/"+j.Stanza)...)
+	return withPgbackrestError(out, err)
+}
+
+// DirectWriter is the other server that writes a backup into the second
+// repository now, nil for none.
+func (c *Client) DirectWriter(ctx context.Context) (*Repo2Writer, error) {
+	var out *Repo2Writer
+	err := c.do(ctx, http.MethodGet, "/v1/backup/direct/writer", nil, &out)
+	return out, err
+}
+
+// DirectRepo1 fails when this server does not reach the first repository.
+func (c *Client) DirectRepo1(ctx context.Context) error {
+	var out map[string]bool
+	return c.do(ctx, http.MethodGet, "/v1/backup/direct/repo1", nil, &out)
 }
 
 // DirectInfo lists the second repository from a database server.

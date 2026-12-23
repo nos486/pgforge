@@ -25,6 +25,7 @@ import (
 func newBackupRepo2(t *testing.T, x *fakeExec) *Backup {
 	t.Helper()
 	b := newBackup(t, x)
+	b.claim = func(string) (func(), error) { return func() {}, nil }
 	c, err := spec.Load("../../examples/standard.yaml")
 	if err != nil {
 		t.Fatal(err)

@@ -560,7 +560,7 @@ func (x *inPlaceJob) backupIdle(ctx context.Context, name string, n backupRunner
 func (x *inPlaceJob) rejoin(ctx context.Context) error {
 	node := x.run.Node
 	if len(x.dbs) > 1 && !x.run.Ready {
-		repo, runner, only := x.backups(ctx)
+		repo, runner, only := x.backups(ctx, true)
 		if _, err := x.backupIdle(ctx, repo, runner, only == 2); err != nil {
 			return x.fail("backup", repo, err, node+" runs as the primary; the other nodes are stopped")
 		}
@@ -610,7 +610,7 @@ func (x *inPlaceJob) join(ctx context.Context, name string) error {
 }
 
 func (x *inPlaceJob) backup(ctx context.Context) error {
-	repo, runner, only := x.backups(ctx)
+	repo, runner, only := x.backups(ctx, false)
 	st, err := x.backupIdle(ctx, repo, runner, true)
 	if err != nil {
 		return x.fail("backup", repo, err, "")

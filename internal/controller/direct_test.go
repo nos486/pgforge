@@ -21,6 +21,9 @@ type downNode struct {
 	pitrNode
 	repo bool
 	info string
+	// writer is another server that writes into repo2; repo1 answers.
+	writer *agent.Repo2Writer
+	repo1  bool
 }
 
 func (n downNode) BackupStatus(ctx context.Context) (*agent.BackupState, error) {
@@ -46,6 +49,15 @@ func (n downNode) DirectInfo(context.Context) (json.RawMessage, error) {
 	return json.RawMessage(n.info), nil
 }
 
+func (n downNode) DirectWriter(context.Context) (*agent.Repo2Writer, error) { return n.writer, nil }
+
+func (n downNode) DirectRepo1(context.Context) error {
+	if n.repo1 {
+		return nil
+	}
+	return errors.New("unable to connect")
+}
+
 func (n downNode) DirectStatus(context.Context) (*agent.BackupState, error) {
 	n.w.mu.Lock()
 	defer n.w.mu.Unlock()
@@ -66,7 +78,7 @@ func infoOf(stanza string, backups ...string) string {
 }
 
 func infoBackupAt(kind string, at time.Time) string {
-	return fmt.Sprintf(`{"type":%q,"timestamp":{"start":%d,"stop":%d}}`, kind, at.Unix(), at.Unix()+60)
+	return fmt.Sprintf(`{"type":%q,"timestamp":{"start":%d,"stop":%d}}`, kind, at.Unix()-60, at.Unix())
 }
 
 func TestDirectDue(t *testing.T) {
@@ -98,11 +110,12 @@ func TestDirectRepo2(t *testing.T) {
 	now := time.Now()
 	s.Clock = func() time.Time { return now }
 	info := infoOf("pgf-main")
+	var writer *agent.Repo2Writer
 	s.Connect = func(c *spec.Cluster) (*orchestrator.Conn, error) {
 		info = strings.Replace(info, "pgf-main", c.Backup.Stanza, 1)
 		nodes := map[string]orchestrator.Node{}
 		for _, sv := range c.Servers {
-			nodes[sv.Name] = downNode{pitrNode{okNode{make(chan struct{})}, sv.Name, w}, sv.Has(spec.RoleRepo), info}
+			nodes[sv.Name] = downNode{pitrNode{okNode{make(chan struct{})}, sv.Name, w}, sv.Has(spec.RoleRepo), info, writer, false}
 		}
 		return &orchestrator.Conn{Nodes: nodes, Probe: okProbe{}, Patroni: w}, nil
 	}
@@ -153,6 +166,16 @@ func TestDirectRepo2(t *testing.T) {
 	}
 
 	// By itself, half an hour after the server went away, and once.
+	// Not while the silent backup server writes there.
+	w.calls = nil
+	writer = &agent.Repo2Writer{Who: "the backup server", Kind: "full"}
+	busy := map[string]*directState{"main": {down: now.Add(-time.Hour)}}
+	s.directBackups(t.Context(), busy)
+	if len(w.calls) > 0 || !busy["main"].tried.IsZero() {
+		t.Fatal(w.calls)
+	}
+	writer = nil
+
 	// A restore whose last backup failed waits for a person; the cluster runs.
 	w.calls = nil
 	if err := s.putInPlace(t.Context(), &inPlaceRun{PITRRequest: PITRRequest{Cluster: "main"}, Phase: inPlaceBackup, Error: "full failed", By: "alice"}); err != nil {
@@ -188,5 +211,34 @@ func TestDirectRepo2(t *testing.T) {
 	}
 	if got := strings.Join(w.calls, ","); !strings.Contains(got, "restore pg-node1") || !strings.HasSuffix(got, "direct pg-node1,backup full") {
 		t.Fatal(got)
+	}
+}
+
+// TestInPlaceWaitsForRepo1: only the agent of the backup server is silent. A backup for the
+// replicas in repo2 would not help them: they read repo1.
+func TestInPlaceWaitsForRepo1(t *testing.T) {
+	w, _, _ := pitrServer(t)
+	c, err := spec.Load("../../examples/standard.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Backup.Repo2 = spec.Repo2{Type: spec.Repo2MinIO}
+	repo := c.With(spec.RoleRepo)[0]
+	db := downNode{pitrNode: pitrNode{okNode{make(chan struct{})}, "pg-node1", w}, repo1: true}
+	x := &inPlaceJob{pc: &pitrCtx{c: c, repo: repo, conn: &orchestrator.Conn{Nodes: map[string]orchestrator.Node{
+		repo.Name: downNode{pitrNode: pitrNode{okNode{make(chan struct{})}, repo.Name, w}, repo: true}, "pg-node1": db}}},
+		run: &inPlaceRun{PITRRequest: PITRRequest{Node: "pg-node1"}}, poll: time.Millisecond, emit: func(orchestrator.Event) {}}
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if name, _, only := x.backups(ctx, true); name != repo.Name || only != 0 {
+		t.Fatalf("%s %d", name, only)
+	}
+	if name, _, only := x.backups(t.Context(), false); name != "pg-node1" || only != 2 {
+		t.Fatalf("%s %d", name, only)
+	}
+	db.repo1 = false
+	x.pc.conn.Nodes["pg-node1"] = db
+	if name, _, only := x.backups(t.Context(), true); name != "pg-node1" || only != 2 {
+		t.Fatalf("%s %d", name, only)
 	}
 }

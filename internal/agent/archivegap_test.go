@@ -163,6 +163,7 @@ func TestGapBackupWaits(t *testing.T) {
 // A gap that is only in the second repository is found there and closed there.
 func TestGapInRepo2(t *testing.T) {
 	b, x, now := gapHost(t)
+	b.claim = func(string) (func(), error) { return func() {}, nil }
 	fakeRepo{t, b.Root, nil}.seg("00000001", 0xF5, now.Add(-2*time.Hour)) // repo1 has it
 	raw, _ := json.Marshal(pitrInfo())
 	ls := map[string]repoLsEntry{}
