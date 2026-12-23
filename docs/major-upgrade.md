@@ -1,6 +1,6 @@
 # Major upgrade of PostgreSQL
 
-**Updates and upgrades → Major upgrade** takes a cluster to a new PostgreSQL major with `pg_upgrade`.
+**Updates and upgrades → Major upgrade** (in the detailed view of the panel) takes a cluster to a new PostgreSQL major with `pg_upgrade`.
 The database is down from the first stop until the new primary leads. With link mode, the default,
 that time does not depend much on the size of the data.
 

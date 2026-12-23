@@ -1222,7 +1222,7 @@ func (s *Server) resumeUpgrade(ctx context.Context, name string) error {
 
 // errUpgradeOpen keeps other operations away from a cluster that is stopped
 // for a major upgrade.
-var errUpgradeOpen = errors.New("a major upgrade of this cluster is not finished and its servers are stopped: continue, undo or drop it first (Updates and upgrades → Major upgrade)")
+var errUpgradeOpen = errors.New("a major upgrade of this cluster is not finished and its servers are stopped: continue, undo or drop it first (detailed view, Updates and upgrades, Major upgrade)")
 
 func (s *Server) refuseDuringUpgrade(ctx context.Context, j jobStart) error {
 	if strings.HasPrefix(j.kind, "upgrade") || j.kind == "alert-settings" {
