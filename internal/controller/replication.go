@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"sort"
 	"strconv"
@@ -430,6 +431,11 @@ func (s *Server) putReplication(w http.ResponseWriter, r *http.Request) {
 			return "", err
 		}
 		ex := s.executor(old, cur, plan, conn, secrets, emit)
+		ro := &orchestrator.Rollout{Cluster: cur, Previous: old, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets,
+			Options: s.ApplyOptions, HTTP: conn.HTTP, Patroni: ex.Patroni, OnEvent: emit}
+		if err := s.rememberUnfinished(ctx, ro); err != nil {
+			return "", err
+		}
 		var late error
 		if len(plan.Changes) > 0 {
 			// The limit goes first: it protects the primary's disk even when
@@ -440,9 +446,15 @@ func (s *Server) putReplication(w http.ResponseWriter, r *http.Request) {
 				return "", err
 			}
 		}
-		ro := &orchestrator.Rollout{Cluster: cur, Previous: old, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets,
-			Options: s.ApplyOptions, HTTP: conn.HTTP, Patroni: ex.Patroni, OnEvent: emit}
-		err := errors.Join(late, ro.RunReplication(ctx))
+		left, err := ro.RunReplication(ctx)
+		if left == nil {
+			left = map[string]orchestrator.Left{}
+		}
+		maps.Copy(left, ex.Left)
+		if len(left) > 0 {
+			err = errors.Join(err, s.keepLate(ctx, cur, version, base, left, false))
+		}
+		err = errors.Join(late, err)
 		noteStored(ctx, name, base, version)
 		return view.Primary, err
 	})
