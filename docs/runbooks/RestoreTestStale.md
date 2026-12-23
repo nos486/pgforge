@@ -1,8 +1,8 @@
 # RestoreTestStale
 
-> No successful restore test in the last 14 days.
+> No successful restore test for longer than the schedule allows, or none at all.
 
-**Severity:** warning · **Fires when:** the newest successful restore test is older than 14 days, for 1h · **Plan:** §11.17
+**Severity:** warning · **Fires when:** the newest successful restore test is older than the longest pause in its schedule plus a week (at least 14 days), or the cluster has had backups for 14 days and none was ever tested, for 1h · **Plan:** §11.17
 
 ## What it means
 
@@ -10,7 +10,7 @@ On its schedule, the agent on the repository host restores the latest backup int
 directory, starts PostgreSQL on it with no network until recovery finishes and it promotes, opens
 every database, and removes everything again. A large backup is tested as a **sample**: the small
 databases are restored for real (up to 20 GB), the large ones as empty files, and then every file
-of the backup is read and its checksum compared. Backups keep running during the test. Fourteen days
+of the backup is read and its checksum compared. Backups keep running during the test. A long time
 without a successful test means nobody knows whether the backups restore.
 
 A backup that has not been restored is not a backup.

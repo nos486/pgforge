@@ -2,7 +2,7 @@
 
 > At the current rate, a filesystem fills within 4 hours.
 
-**Severity:** critical · **Fires when:** `predict_linear` over the last 6h says free space reaches 0 within 4h, for 15m · **Plan:** §11.11
+**Severity:** critical · **Fires when:** `predict_linear` over the last 6h says free space reaches 0 within 4h, for 15m, less than 40% is free and no backup is being written there · **Plan:** §11.11
 
 ## What it means
 

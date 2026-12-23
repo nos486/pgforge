@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -92,6 +93,9 @@ type BackupState struct {
 	// Repo2 holds the last backup runs on the second repository; Last
 	// holds repo1's (and the operations that are not per repository).
 	Repo2 map[string]*BackupRun `json:"repo2,omitempty"`
+	// Success is the end of the last successful run per repository and kind
+	// ("1/full"). A failed run after it does not remove it.
+	Success map[string]time.Time `json:"success,omitempty"`
 	// Seen are the schedules the agent knows.
 	Seen map[string]ScheduleSeen `json:"seen,omitempty"`
 	// Next is the next scheduled time per kind, in the cluster's time zone.
@@ -170,6 +174,20 @@ func (b *Backup) loadState() {
 		b.state.Repo2 = map[string]*BackupRun{}
 	}
 	b.state.Running, b.state.RunningRepo2 = "", ""
+	if b.state.Success == nil { // written by an agent that did not keep it
+		b.state.Success = map[string]time.Time{}
+		for repo, l := range map[int]map[string]*BackupRun{1: b.state.Last, 2: b.state.Repo2} {
+			for _, r := range l {
+				b.state.succeeded(repo, r)
+			}
+		}
+	}
+}
+
+func (s *BackupState) succeeded(repo int, r *BackupRun) {
+	if r != nil && r.OK && r.Finished != nil {
+		s.Success[strconv.Itoa(repo)+"/"+r.Kind] = *r.Finished
+	}
 }
 
 func (b *Backup) saveState() {
@@ -187,7 +205,7 @@ func (b *Backup) Status(now time.Time) BackupState {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.loadState()
-	st := BackupState{Running: b.running, RunningRepo2: b.running2, Testing: b.testing, Last: map[string]*BackupRun{}, Next: map[string]time.Time{}}
+	st := BackupState{Running: b.running, RunningRepo2: b.running2, Testing: b.testing, Last: map[string]*BackupRun{}, Next: map[string]time.Time{}, Success: maps.Clone(b.state.Success)}
 	for k, v := range b.state.Last {
 		c := *v
 		st.Last[k] = &c
@@ -343,8 +361,10 @@ func (b *Backup) Start(ctx context.Context, r BackupRequest, trigger string) (*B
 			}
 			if repo == 2 && r.Kind != KindRepo2Init {
 				b.state.Repo2[r.Kind] = run
+				b.state.succeeded(2, run)
 			} else {
 				b.state.Last[r.Kind] = run
+				b.state.succeeded(1, run)
 			}
 			b.countResult(repo, r.Kind, run.OK)
 			switch {

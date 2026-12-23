@@ -82,7 +82,7 @@ everything in it may then reach the databases.
 
 ## The weak-network mark
 
-`weak_network: true` on a server changes six things:
+`weak_network: true` on a server changes seven things:
 
 - **Commits never wait for it.** A synchronous replica on a slow link adds its round trip to
   every commit, and a cut stops all commits until the replica is dropped from the synchronous
@@ -99,6 +99,10 @@ everything in it may then reach the databases.
 - **Image updates and added extensions do not wait for it.** It gets the new image like the others
   and has to start with it, but it may be behind before and after. It must be reachable and running,
   because every server gets the image.
+- **Alerts expect it to be away.** A cut link raises one warning after 30 minutes (WeakNodeDown)
+  and nothing for each service on the server. Lag raises a warning only when the replica did not
+  catch up once in a whole day (WeakReplicaBehind). With a backup repository, WAL that the primary
+  no longer has is no alert either.
 
 It still receives every change and can serve reads while it is within the read limit. At least
 two servers without the mark are needed for automatic failover.

@@ -2,7 +2,7 @@
 
 > The primary has removed WAL that a replica still needs.
 
-**Severity:** critical · **Fires when:** the next WAL a replica needs is no longer on the primary, for 1 minute · **Plan:** §11.8
+**Severity:** critical · **Fires when:** the next WAL a replica needs is no longer on the primary, for 1 minute; not for a replica behind a weak network when there is a backup repository, because it catches up from there · **Plan:** §11.8
 
 ## What it means
 

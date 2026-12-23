@@ -18,7 +18,7 @@ Clients are cut at every change, and with asynchronous replicas each failover ca
    ```sh
    docker exec postgres patronictl -c /etc/patroni/patroni.yml list
    docker exec postgres patronictl -c /etc/patroni/patroni.yml history
-   docker logs --since 1h postgres | grep -iE 'demot|promot|lock|timeout|watchdog'
+   grep -iE 'demot|promot|lock|timeout|watchdog' /app/postgres/logs/patroni/patroni.log | tail -50
    ```
 2. Look for alerts on the same nodes: EtcdSlowFsync, EtcdLeaderChanges, NodeIoLatency, NodeMemoryPressure, NodeOomKill.
 

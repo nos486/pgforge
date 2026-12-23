@@ -2,7 +2,7 @@
 
 > A replica is more than 1GB behind and unlikely to catch up soon.
 
-**Severity:** critical · **Fires when:** a replica is more than 1GB of WAL behind for 5m · **Plan:** §11.1
+**Severity:** critical · **Fires when:** a replica is more than 1GB of WAL behind for 5m; not for a replica behind a weak network, see [WeakReplicaBehind](WeakReplicaBehind.md) · **Plan:** §11.1
 
 ## What it means
 

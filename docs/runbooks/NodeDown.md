@@ -2,7 +2,7 @@
 
 > A node is unreachable: neither node_exporter nor the PGForge agent answer.
 
-**Severity:** critical · **Fires when:** both the node exporter and the agent targets of a node are down for 1m · **Plan:** §11.5
+**Severity:** critical · **Fires when:** both the node exporter and the agent targets of a node are down for 1m; a server behind a weak network has [WeakNodeDown](WeakNodeDown.md) instead · **Plan:** §11.5
 
 ## What it means
 
@@ -39,6 +39,6 @@ Depends on the roles of the node:
 
 ## Prevent
 
-- For planned reboots, switch over first (panel **Switchover**) so the node is not the primary,
+- For planned reboots, switch over first (panel **Failover and DR**) so the node is not the primary,
   and reboot one node at a time.
 - Spread nodes over separate hosts, racks and power feeds.

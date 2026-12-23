@@ -2,7 +2,7 @@
 
 > A client opened a transaction and stopped using it.
 
-**Severity:** warning · **Fires when:** a session has been idle inside a transaction for over 5 minutes · **Plan:** §11.21
+**Severity:** warning · **Fires when:** a session has been idle inside a transaction for over 5 minutes; PGForge's own table backups, migrations and conversions count only after a day · **Plan:** §11.21
 
 ## What it means
 
@@ -14,7 +14,7 @@ It keeps its locks and holds back vacuum, and with transaction pooling it occupi
 
 ## Diagnose
 
-1. Panel, Activity: filter for `idle in transaction` and note the application name.
+1. Panel **Activity and locks**: filter for `idle in transaction` and note the application name.
 
 ## Fix
 

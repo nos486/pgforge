@@ -2,7 +2,7 @@
 
 > At the current rate, a backup repository fills within 7 days.
 
-**Severity:** warning · **Fires when:** `predict_linear` over the last 2 days says the repository filesystem has no free space within 7 days, for 2h · **Plan:** §11.18
+**Severity:** warning · **Fires when:** `predict_linear` over the last 8 days says the repository filesystem has no free space within 7 days, for 2h · **Plan:** §11.18
 
 ## What it means
 

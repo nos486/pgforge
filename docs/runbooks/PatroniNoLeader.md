@@ -17,11 +17,11 @@ down. Writes fail until a leader exists.
 
 ## Diagnose
 
-1. Panel **Status**: which members are up, their role and state, and whether Patroni is paused.
+1. Panel **Overview**: which members are up, their role and state, and whether Patroni is paused.
 2. On any database node:
    ```sh
    docker exec postgres patronictl -c /etc/patroni/patroni.yml list
-   docker logs --since 15m postgres | grep -iE 'leader|promot|demot|lock|failsafe'
+   grep -iE 'leader|promot|demot|lock|failsafe' /app/postgres/logs/patroni/patroni.log | tail -50
    ```
 3. Check etcd: `PatroniDcsUnreachable`, `EtcdNoLeader` or `EtcdMemberDown` firing at the same
    time points at the DCS, not at PostgreSQL.

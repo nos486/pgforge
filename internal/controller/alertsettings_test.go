@@ -119,12 +119,20 @@ func TestAlertSettingsApply(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(got) != 1 {
-		t.Fatalf("%d servers were written, want only the controller", len(got))
+	if len(got) != 3 || got["controller"].Files == nil || got["lb-a"].Files == nil || got["lb-b"].Files == nil {
+		t.Fatalf("%d servers were written, want the controller and the two that watch it", len(got))
 	}
-	for _, r := range got {
+	for name, r := range got {
 		if r.Secrets[spec.SecretTelegramToken] != "12:abc" || len(r.Secrets) != 1 {
 			t.Errorf("wrong secrets sent: %d", len(r.Secrets))
+		}
+		if name != "controller" {
+			for _, f := range r.Files {
+				if !strings.HasPrefix(f.Path, "/app/pgforge-agent/config/watch.") {
+					t.Errorf("%s was written on %s", f.Path, name)
+				}
+			}
+			continue
 		}
 		rules := false
 		for _, f := range r.Files {

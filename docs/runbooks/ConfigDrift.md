@@ -18,7 +18,7 @@ members may differ from each other.
 
 ## Diagnose
 
-Panel **Drift**: each item with its desired and actual value, the node and the source. The audit
+Panel **Configuration**, tab Drift: each item with its desired and actual value, the node and the source. The audit
 log shows whether a PGForge change was in progress at the time.
 
 ## Fix
