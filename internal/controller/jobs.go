@@ -188,6 +188,9 @@ func (s *Server) launch(ctx context.Context, j jobStart) (*Job, error) {
 	if err := s.refuseSiteChange(ctx, j); err != nil {
 		return nil, err
 	}
+	if err := s.refuseDuringUpgrade(ctx, j); err != nil {
+		return nil, err
+	}
 	s.jobs.mu.Lock()
 	if s.jobs.byID == nil {
 		s.jobs.byID, s.jobs.active = map[string]*Job{}, map[string]string{}
@@ -558,7 +561,7 @@ func afterInterruption(kind string, held bool) string {
 		return "Look at the page of what it changes; nothing goes on without you"
 	case kind == "apply":
 		return "Press Apply to finish it"
-	case kind == "finish-servers", kind == "rotate", kind == "pitr-inplace", strings.HasPrefix(kind, "move."):
+	case kind == "finish-servers", kind == "rotate", kind == "pitr-inplace", strings.HasPrefix(kind, "move."), kind == "upgrade" || strings.HasPrefix(kind, "upgrade-") && kind != "upgrade-rehearsal":
 		return "PGForge goes on with it by itself where that is safe; its page shows how far it is"
 	case stoppable[kind]:
 		return "The Overview page offers to finish the change or to take it back"

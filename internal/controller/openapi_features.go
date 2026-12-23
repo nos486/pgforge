@@ -101,13 +101,19 @@ var featureDocs = map[string]routeDoc{
 
 	// Major upgrade.
 	"GET /api/v1/clusters/{name}/upgrade": {Tag: "upgrade", Summary: "Plan a major upgrade (parameter migration, findings) or show the running one",
-		Query: []string{"to: target major", "image: target image", "bridge_image: image with both majors"}},
+		Query: []string{"to: target major", "image: target image", "bridge_image: image with both majors", "keep_replica: replica that stays on the old major, or none", "ack_collation: 1 confirms the reindex plan"}},
 	"POST /api/v1/clusters/{name}/upgrade/rehearse": {Tag: "upgrade", Summary: "Rehearse pg_upgrade on a restored backup on the repository host",
 		Body: "`{to, image, bridge_image}`", Reason: true, Job: true},
 	"POST /api/v1/clusters/{name}/upgrade": {Tag: "upgrade", Summary: "Cut over to the new major (four-eyes; needs a passed rehearsal)",
-		Body: "`{to, image, bridge_image}`", Reason: true, IfMatch: true, Job: true},
+		Body: "`{to, image, bridge_image, keep_replica?, ack_collation?}`", Reason: true, IfMatch: true, Job: true},
+	"POST /api/v1/clusters/{name}/upgrade/continue": {Tag: "upgrade", Summary: "Go on with an upgrade, a finalize or a rollback that stopped with an error; without names dead servers to leave out",
+		Body: "`{without?: [...]}`", Reason: true, Job: true},
+	"POST /api/v1/clusters/{name}/upgrade/undo": {Tag: "upgrade", Summary: "Bring the old major back before the new one started (nothing is lost)",
+		Body: "`{without?: [...]}`", Reason: true, Job: true},
+	"DELETE /api/v1/clusters/{name}/upgrade":        {Tag: "upgrade", Summary: "Forget an unfinished upgrade after a repair by hand; no server is touched", Reason: true},
 	"POST /api/v1/clusters/{name}/upgrade/finalize": {Tag: "upgrade", Summary: "Drop the kept old-major replica and the old data", Reason: true, Job: true},
-	"POST /api/v1/clusters/{name}/upgrade/rollback": {Tag: "upgrade", Summary: "Go back to the old major (four-eyes; writes since the upgrade are lost)", Reason: true, Job: true},
+	"POST /api/v1/clusters/{name}/upgrade/rollback": {Tag: "upgrade", Summary: "Go back to the old major (four-eyes; writes since the upgrade are lost); without names dead servers to leave out",
+		Body: "`{without?: [...]}`", Reason: true, Job: true},
 
 	// Backups of single tables and databases.
 	"GET /api/v1/clusters/{name}/logical": {Tag: "backups", Summary: "Table and database backups on every server that can store them, with the running operation, schedules and free space"},

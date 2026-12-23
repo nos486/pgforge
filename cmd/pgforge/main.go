@@ -182,7 +182,7 @@ Commands:
                             add, remove or rebuild a node (plan §11.25)
   etcd set -cluster NAME -members a,b,c[,d,e] -reason TEXT [-dry-run]
                             etcd membership, one member at a time (plan §11.12)
-  upgrade plan|rehearse|run|finalize|rollback -cluster NAME -to MAJOR [-reason TEXT]
+  upgrade plan|rehearse|run|continue|undo|finalize|rollback|drop -cluster NAME [-to MAJOR] [-without NODE,...] [-reason TEXT]
            [-bridge-image IMG] [-image IMG] [-keep-replica NODE]
                             PostgreSQL major upgrade: plan, rehearsal on a backup
                             copy, cut-over (four-eyes), finalize or rollback
@@ -460,6 +460,7 @@ func cmdServe(args []string) error {
 		go srv.SupersededLoop(wctx, 30*time.Second)
 		go srv.SiteSwitchLoop(wctx, 15*time.Second)
 		go srv.InPlaceLoop(wctx, 30*time.Second)
+		go srv.UpgradeLoop(wctx, 30*time.Second)
 		go srv.DirectBackupLoop(wctx, 5*time.Minute)
 		go srv.ReadinessLoop(wctx, *driftEvery+time.Minute, 15*time.Minute)
 		go srv.ProbeLoop(wctx, 15*time.Second)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 )
 
 // upgradeRoutes registers the major-upgrade endpoints.
@@ -15,6 +16,9 @@ func (s *Server) upgradeRoutes(mux *http.ServeMux) {
 		s.PITR = &PITR{B: s.Backup}
 	}
 	u, stopped := s.Upgrade, s.PITR.postgresStopped
+	if s.Backup != nil {
+		u.Resume()
+	}
 	busy := func(w http.ResponseWriter, r *http.Request, msg string, v any, err error) {
 		if errors.Is(err, ErrUpgradeBusy) {
 			writeErr(w, http.StatusConflict, err)
@@ -24,6 +28,20 @@ func (s *Server) upgradeRoutes(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("GET /v1/upgrade", func(w http.ResponseWriter, r *http.Request) {
 		s.reply(w, r, "", u.Status(), nil)
+	})
+	mux.HandleFunc("GET /v1/upgrade/live", func(w http.ResponseWriter, r *http.Request) {
+		major, _ := strconv.Atoi(r.URL.Query().Get("old"))
+		out, err := u.Live(r.Context(), major)
+		s.reply(w, r, "", out, err)
+	})
+	mux.HandleFunc("POST /v1/upgrade/position", func(w http.ResponseWriter, r *http.Request) {
+		var req UpgradeRequest
+		if err := decode(r, &req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		out, err := u.Position(r.Context(), req)
+		s.reply(w, r, "", out, err)
 	})
 	mux.HandleFunc("POST /v1/upgrade/rehearse", func(w http.ResponseWriter, r *http.Request) {
 		var req UpgradeRequest
@@ -57,7 +75,7 @@ func (s *Server) upgradeRoutes(mux *http.ServeMux) {
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
-		msg, err := u.SetAside(r.Context(), req.OldMajor, stopped)
+		msg, err := u.SetAside(r.Context(), req.OldMajor, req.Drop, stopped)
 		s.reply(w, r, "old data set aside", map[string]string{"result": msg}, err)
 	})
 	mux.HandleFunc("POST /v1/upgrade/finalize", func(w http.ResponseWriter, r *http.Request) {
@@ -75,6 +93,19 @@ func (s *Server) upgradeRoutes(mux *http.ServeMux) {
 func (c *Client) UpgradeStatus(ctx context.Context) (*UpgradeRun, error) {
 	var out *UpgradeRun
 	return out, c.do(ctx, http.MethodGet, "/v1/upgrade", nil, &out)
+}
+
+// UpgradeLive lists what stops pg_upgrade on the running primary.
+func (c *Client) UpgradeLive(ctx context.Context, oldMajor int) ([]UpgradeProblem, error) {
+	var out []UpgradeProblem
+	return out, c.do(ctx, http.MethodGet, "/v1/upgrade/live?old="+strconv.Itoa(oldMajor), nil, &out)
+}
+
+// UpgradePosition says how far the data of a server is. The bridge image and
+// the old major are needed for a server that is stopped.
+func (c *Client) UpgradePosition(ctx context.Context, req UpgradeRequest) (*UpgradePosition, error) {
+	var out UpgradePosition
+	return &out, c.do(ctx, http.MethodPost, "/v1/upgrade/position", req, &out)
 }
 
 // UpgradeRehearse starts a rehearsal on the repository host.
@@ -107,8 +138,9 @@ func (c *Client) UpgradeCommit(ctx context.Context) error {
 }
 
 // UpgradeSetAside moves a stopped replica's old data out of the way.
-func (c *Client) UpgradeSetAside(ctx context.Context, oldMajor int) (string, error) {
-	return c.upgradeCall(ctx, "/v1/upgrade/set-aside", UpgradeRequest{OldMajor: oldMajor})
+// With drop it is deleted when the disk has no room for a second copy.
+func (c *Client) UpgradeSetAside(ctx context.Context, oldMajor int, drop bool) (string, error) {
+	return c.upgradeCall(ctx, "/v1/upgrade/set-aside", UpgradeRequest{OldMajor: oldMajor, Drop: drop})
 }
 
 // UpgradeFinalize removes the old data and WAL.

@@ -1,0 +1,268 @@
+package controller
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nos486/pgforge/internal/agent"
+	"github.com/nos486/pgforge/internal/orchestrator"
+	"github.com/nos486/pgforge/internal/spec"
+)
+
+// upgStep posts one step and returns its job.
+func upgStep(t *testing.T, url, path, body string, want int) map[string]any {
+	t.Helper()
+	resp, out := req(t, "POST", url+"/api/v1/clusters/main/upgrade"+path, []byte(body), map[string]string{"X-PGForge-Reason": "x", "If-Match": "1"})
+	if resp.StatusCode != want {
+		t.Fatalf("%s: %d %v", path, resp.StatusCode, out)
+	}
+	if want != 202 {
+		return out
+	}
+	return waitJob(t, url, out["job"].(string))
+}
+
+func upgState(t *testing.T, s *Server) *UpgradeState {
+	t.Helper()
+	st, err := s.upgradeState(context.Background(), "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+func upgMajor(t *testing.T, s *Server) int {
+	t.Helper()
+	c, err := s.loadSpec(context.Background(), "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c.PGMajor
+}
+
+func TestUpgradeStopsForWhatPGUpgradeRefuses(t *testing.T) {
+	w, u, _, url := upgradeServer(t)
+	u.live = []agent.UpgradeProblem{{Code: "database.locked", Message: "the database app_old takes no connections"}}
+	out := upgStep(t, url, "/rehearse", `{"to":19}`, 422)
+	if !strings.Contains(out["error"].(string), "app_old") || len(w.calls) != 0 {
+		t.Fatalf("%v %v", out, w.calls)
+	}
+	u.live = nil
+	rehearse(t, url, "19")
+	// It appears during the hours of the backup.
+	w.calls = nil
+	u.hook = func(c string) {
+		if c == "backing up full" {
+			u.live = []agent.UpgradeProblem{{Code: "prepared.transaction", Message: "the prepared transaction x is open"}}
+		}
+	}
+	j := upgStep(t, url, "", `{"to":19}`, 202)
+	if got := strings.Join(w.calls, " | "); j["error"] == nil || strings.Contains(got, "stop") {
+		t.Fatalf("%v\n%s", j["error"], got)
+	}
+}
+
+func TestUpgradeKeptReplicaIsBehind(t *testing.T) {
+	w, u, s, url := upgradeServer(t)
+	rehearse(t, url, "19")
+	u.ends["pg-node1"], w.calls = "4/F", nil
+	j := upgStep(t, url, "", `{"to":19}`, 202)
+	got := strings.Join(w.calls, " | ")
+	if e, _ := j["error"].(string); !strings.Contains(e, "would lose transactions") || strings.Contains(got, "pg_upgrade") || strings.Contains(got, "dcs") {
+		t.Fatalf("%v\n%s", j["error"], got)
+	}
+	if st := upgState(t, s); st.Phase != upgradeUndone || len(w.up) != 3 || w.leader != "pg-node2" {
+		t.Fatalf("%+v %v %s", st, w.up, w.leader)
+	}
+	// Without a way back it goes on.
+	if j := upgStep(t, url, "", `{"to":19,"keep_replica":"none"}`, 202); j["error"] != nil {
+		t.Fatal(j["error"])
+	}
+	if st := upgState(t, s); st.can(false).Rollback || !st.can(false).Finalize {
+		t.Fatalf("%+v", st)
+	}
+}
+
+func TestUpgradeUndo(t *testing.T) {
+	w, u, s, url := upgradeServer(t)
+	rehearse(t, url, "19")
+	saved := dcsLeader
+	dcsLeader = func(context.Context, *orchestrator.Conn, *spec.Cluster) (string, error) {
+		return "", context.DeadlineExceeded
+	}
+	j := upgStep(t, url, "", `{"to":19}`, 202)
+	dcsLeader = saved
+	st := upgState(t, s)
+	if j["error"] == nil || st.Phase != upgradeBusy || st.Step != stepFiles || st.Error == "" || upgMajor(t, s) != 19 {
+		t.Fatalf("%v %+v", j["error"], st)
+	}
+	// Nothing else may start the servers now, and rollback and finalize are closed.
+	resp, out := req(t, "POST", url+"/api/v1/clusters/main/apply", nil, map[string]string{"X-PGForge-Reason": "x"})
+	if resp.StatusCode != 409 || !strings.Contains(out["error"].(string), "major upgrade") {
+		t.Fatalf("apply: %d %v", resp.StatusCode, out)
+	}
+	upgStep(t, url, "/rollback", "", 409)
+	upgStep(t, url, "/finalize", "", 409)
+	upgStep(t, url, "", `{"to":19}`, 409)
+	if j := upgStep(t, url, "/undo", "", 202); j["error"] != nil {
+		t.Fatal(j["error"])
+	}
+	if st := upgState(t, s); st.Phase != upgradeUndone || upgMajor(t, s) != 18 || u.majors["pg-node2"] != 18 || len(w.up) != 3 {
+		t.Fatalf("%+v %d %v %v", st, upgMajor(t, s), u.majors, w.up)
+	}
+	upgStep(t, url, "/continue", "", 409)
+}
+
+func TestUpgradeContinuesAfterErrors(t *testing.T) {
+	w, u, s, url := upgradeServer(t)
+	rehearse(t, url, "19")
+	// The image does not start, and later the replica cannot be rebuilt.
+	u.failOn["up pg-node2"] = 1000
+	j := upgStep(t, url, "", `{"to":19}`, 202)
+	st := upgState(t, s)
+	if j["error"] == nil || st.Phase != upgradeBusy || st.Step != stepStart {
+		t.Fatalf("%v %+v", j["error"], st)
+	}
+	if can := st.can(false); can.Undo || !can.Continue || !can.Rollback || can.Finalize {
+		t.Fatalf("%+v", can)
+	}
+	u.failOn = map[string]int{"set-aside pg-node3": 1}
+	w.calls = nil
+	j = upgStep(t, url, "/continue", "", 202)
+	st = upgState(t, s)
+	if j["error"] == nil || st.Phase != upgradeDone || st.Step != stepReplicas || strings.Contains(strings.Join(w.calls, " "), "pg_upgrade") {
+		t.Fatalf("%v %+v", j["error"], st)
+	}
+	w.calls = nil
+	if j = upgStep(t, url, "/continue", "", 202); j["error"] != nil {
+		t.Fatal(j["error"])
+	}
+	if got := strings.Join(w.calls, " | "); strings.Contains(got, "backup full") || !strings.Contains(got, "up pg-node3") {
+		t.Fatalf("the backup ran again, or the replica was left: %s", got)
+	}
+
+	// Finalize closes the way back as soon as it begins.
+	u.failOn["finalize pg-node3"] = 1000
+	if j = upgStep(t, url, "/finalize", "", 202); j["error"] == nil {
+		t.Fatal("finalize succeeded")
+	}
+	if st = upgState(t, s); st.Phase != upgradeFinalizing || st.can(false).Rollback {
+		t.Fatalf("%+v", st)
+	}
+	w.calls = nil
+	upgStep(t, url, "/rollback", "", 409)
+	if len(w.calls) != 0 {
+		t.Fatal(w.calls)
+	}
+	u.failOn = map[string]int{}
+	if j = upgStep(t, url, "/continue", "", 202); j["error"] != nil || upgState(t, s).Phase != upgradeFinal {
+		t.Fatalf("%v %+v", j["error"], upgState(t, s))
+	}
+}
+
+func TestUpgradeRollback(t *testing.T) {
+	w, u, s, url := upgradeServer(t)
+	rehearse(t, url, "19")
+	if j := upgStep(t, url, "", `{"to":19}`, 202); j["error"] != nil {
+		t.Fatal(j["error"])
+	}
+	// A kept replica that is not on the old major any more is no way back.
+	u.majors["pg-node1"], w.calls = 19, nil
+	if j := upgStep(t, url, "/rollback", "", 202); j["error"] == nil || slices.Contains(w.calls, "stop pg-node2") || upgState(t, s).Phase != upgradeDone {
+		t.Fatalf("%v %v", j["error"], w.calls)
+	}
+	u.majors["pg-node1"] = 18
+	// The host of the upgraded primary is dead.
+	u.failOn["stopping pg-node2"] = 100000
+	if j := upgStep(t, url, "/rollback", "", 202); j["error"] == nil || upgState(t, s).Step != stepStop {
+		t.Fatalf("%v", j["error"])
+	}
+	upgStep(t, url, "/continue", `{"without":["pg-node1"]}`, 400)
+	w.calls = nil
+	j := upgStep(t, url, "/continue", `{"without":["pg-node2"]}`, 202)
+	got := strings.Join(w.calls, " | ")
+	if j["error"] != nil || upgState(t, s).Phase != upgradeWentBack || upgMajor(t, s) != 18 || strings.Contains(got, "set-aside pg-node2") || !strings.Contains(got, "set-aside pg-node3") {
+		t.Fatalf("%v %+v\n%s", j["error"], upgState(t, s), got)
+	}
+}
+
+func TestUpgradeRollbackKeepsTheNewRows(t *testing.T) {
+	w, _, _, url := upgradeServer(t)
+	rehearse(t, url, "19")
+	upgStep(t, url, "", `{"to":19}`, 202)
+	w.calls = nil
+	if j := upgStep(t, url, "/rollback", "", 202); j["error"] != nil {
+		t.Fatal(j["error"])
+	}
+	if !slices.Contains(w.calls, "keep pg-node2") || slices.Contains(w.calls, "keep pg-node3") {
+		t.Fatal(w.calls)
+	}
+}
+
+// A controller that restarts goes on by itself, from each step.
+func TestUpgradeResumes(t *testing.T) {
+	for _, step := range []string{stepStop, stepPGUpgrade, stepStore, stepFiles, stepStart} {
+		t.Run(step, func(t *testing.T) {
+			w, u, s, url := upgradeServer(t)
+			rehearse(t, url, "19")
+			w.calls = nil
+			ctx := context.Background()
+			st := upgState(t, s)
+			*st = UpgradeState{From: 18, To: 19, Bridge: "pgforge/postgres:18-to-19", Image: "pgforge/postgres:19", Rehearsal: st.Rehearsal, Phase: upgradeBusy, Step: step,
+				StepAt: s.now(), Primary: "pg-node2", KeptReplica: "pg-node1", OldVersion: 1, By: "ops", Reason: "x"}
+			if step != stepStop {
+				w.up, w.leader = map[string]bool{}, ""
+			}
+			if step != stepStop {
+				// pg_upgrade ended while the controller was away, and it did not note the start.
+				u.majors["pg-node2"] = 19
+				u.runs["pg-node2"] = &agent.UpgradeRun{Kind: "data", Request: agent.UpgradeRequest{OldMajor: 18, NewMajor: 19}, Status: agent.PITRDone, Phase: agent.PhaseUpgraded, Started: time.Now()}
+			}
+			if err := s.putUpgradeState(ctx, "main", "ops", st); err != nil {
+				t.Fatal(err)
+			}
+			if step == stepFiles || step == stepStart {
+				uc, _, err := s.upgradeContextOf(ctx, "main")
+				if err != nil {
+					t.Fatal(err)
+				}
+				x := s.upgradeSteps(uc, st, func(orchestrator.Event) {})
+				if err := x.store(ctx); err != nil {
+					t.Fatal(err)
+				}
+				_ = x.enter(ctx, upgradeBusy, step)
+			}
+			s.resumeUpgrades(ctx)
+			for i := 0; i < 1000 && s.jobs.busy("main"); i++ {
+				time.Sleep(5 * time.Millisecond)
+			}
+			got := strings.Join(w.calls, " | ")
+			if st = upgState(t, s); st.Phase != upgradeDone || st.Step != "" || upgMajor(t, s) != 19 || (step != stepStop) == strings.Contains(got, "pg_upgrade pg-node2") {
+				t.Fatalf("%+v\n%s", st, got)
+			}
+		})
+	}
+}
+
+func TestUpgradeWaitsAfterALongAbsence(t *testing.T) {
+	w, _, s, url := upgradeServer(t)
+	rehearse(t, url, "19")
+	st := upgState(t, s)
+	st.From, st.To, st.Phase, st.Step, st.StepAt, st.Primary = 18, 19, upgradeBusy, stepStop, s.now().Add(-2*time.Hour), "pg-node2"
+	if err := s.putUpgradeState(context.Background(), "main", "ops", st); err != nil {
+		t.Fatal(err)
+	}
+	w.calls = nil
+	s.resumeUpgrades(context.Background())
+	if st = upgState(t, s); st.Error == "" || len(w.calls) != 0 || s.jobs.busy("main") {
+		t.Fatalf("%+v %v", st, w.calls)
+	}
+	// A person repaired it by hand.
+	resp, out := req(t, "DELETE", url+"/api/v1/clusters/main/upgrade", nil, map[string]string{"X-PGForge-Reason": "x"})
+	if resp.StatusCode != 200 || upgState(t, s).Phase != upgradeDropped {
+		t.Fatalf("%d %v", resp.StatusCode, out)
+	}
+}
