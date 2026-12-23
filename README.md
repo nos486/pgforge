@@ -357,6 +357,8 @@ Promotion is manual, from the panel with a checklist and a second approver; fail
 switchover and quarterly DR drills with a report are in the same place. See
 [docs/dr-site.md](docs/dr-site.md) and [examples/dr-site.yaml](examples/dr-site.yaml).
 
+[docs/major-upgrade.md](docs/major-upgrade.md) is the guide for a major upgrade of PostgreSQL, also for a step that fails.
+
 ## Development and testing
 
 Tests run in two layers so GitHub CI stays light and fast:

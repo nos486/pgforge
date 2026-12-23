@@ -36,7 +36,10 @@
 
 <div id="app" hidden>
   <aside class="side">
-    <a class="brand" href="#/clusters"><span class="logo" aria-hidden="true"></span>PGForge <span id="ver"></span></a>
+    <div class="side-head">
+      <a class="brand" href="#/clusters"><span class="logo" aria-hidden="true"></span>PGForge <span id="ver"></span></a>
+      <button id="menuBtn" type="button" aria-expanded="false" title="Show or hide the menu">Menu</button>
+    </div>
 
     <nav id="navFleet" aria-label="All clusters">
       <div class="cap">Fleet</div>
@@ -63,7 +66,7 @@
       <a data-nav="c:monitoring">Monitoring</a>
       <a data-nav="c:logs" data-need="ops">Logs</a>
       <a data-nav="c:activity">Activity and locks</a>
-      <a data-nav="c:queries" data-detail>Query insights</a>
+      <a data-nav="c:queries">Query insights</a>
       <div class="cap">Data</div>
       <a data-nav="c:databases">Databases and users</a>
       <a data-nav="c:browser" data-need="data.read">Database browser</a>
@@ -898,7 +901,7 @@
         <span class="spacer"></span>
         <button id="stRefresh">Refresh</button>
       </div>
-      <p class="help">When the data disk of each server fills up if it keeps growing as it did. A full disk stops the database, so add space or shorten the data lifetime before that.</p>
+      <p class="help">When the data disk of each server fills up if it keeps growing as it did. A full disk stops the database, so add space or shorten the data lifetime before that. Only the disk that holds the data directory is counted; backups and logs kept on another disk are not in these numbers.</p>
       <p id="stMsg" class="muted"></p>
       <div id="stHead"></div>
       <div id="stDisks"></div>
@@ -979,6 +982,7 @@
       <button id="pgbAdd">Add database</button>
       <h3>pg_hba</h3>
       <p class="muted">Rules are checked top to bottom; the first match decides. PGForge's own rules (grey) cannot be edited.</p>
+      <p class="help">These rules see only connections that reach PostgreSQL directly: replication, the servers themselves, and tools on the direct port. Applications come through the pooler (PgBouncer) on the cluster address, and the pooler reaches PostgreSQL over a local socket, so PostgreSQL never sees the application's network address. A rule such as "reject user X from network Y" therefore does not stop pooled connections. Which networks may connect at all is set under Configuration, Networks; which users may log in is set under Databases and users.</p>
       <table id="hbaRules"><thead><tr><th>#</th><th>Type</th><th>Database</th><th>User</th><th>Address</th><th>Method</th><th></th></tr></thead><tbody></tbody></table>
       <button id="hbaAdd">Add rule</button>
       <div class="row sim">
@@ -989,6 +993,7 @@
         <label><input id="simSSL" type="checkbox" checked> TLS</label>
         <button id="simRun">Test</button>
         <span id="simOut"></span>
+        <span class="muted">The test answers for a direct connection to PostgreSQL. Type "local" as the client to see what a pooled connection meets.</span>
       </div>
       <ul id="compFindings" class="findings"></ul>
       <div id="compDiff"></div>
@@ -1305,6 +1310,17 @@
       <p class="help">A second copy of the cluster in another location that follows this one. It takes over when the whole primary site is lost.</p>
         <p class="muted">A DR site is a separate cluster with its own etcd that follows this one as a Patroni standby cluster (dr.standby_of), streaming from the primary site's VIP through the permanent slot dr_site and, with repo2, replaying its WAL archive. Promotion is always manual: two sites cannot tell a dead site from a cut link.</p>
         <ul id="drFindings"></ul>
+        <div id="drReplaced" hidden>
+          <p id="drReplacedText"></p>
+          <div class="row">
+            <button id="drStopOld" data-need="config.apply" title="Stop PostgreSQL on every database server of this site">Stop this site now</button>
+            <button id="drRelease" data-need="config.apply" title="Do not stop this site any more: it runs on its own, with its own data">Release this site</button>
+          </div>
+        </div>
+        <div id="drUnfinished" hidden>
+          <p id="drUnfinishedText" class="err"></p>
+          <div class="row"><button id="drFinish" data-need="config.apply" title="Look at both sites and end the role change now">End the role change now</button></div>
+        </div>
         <p id="drLag" class="muted"></p>
         <table id="drParams" hidden><thead><tr><th>Parameter</th><th>DR site</th><th>Primary site</th><th></th></tr></thead><tbody></tbody></table>
         <div class="row" id="drSyncRow" hidden>
@@ -1317,7 +1333,7 @@
           <ol id="drChecklist" class="muted"></ol>
           <label><input type="checkbox" id="drDown"> The primary site is dead</label><br>
           <label><input type="checkbox" id="drFenced"> The primary site is fenced (PostgreSQL stopped and cannot restart)</label><br>
-          <label><input type="checkbox" id="drFence"> Fence it now (stop PostgreSQL on every server of the primary site)</label><br>
+          <label><input type="checkbox" id="drFence"> Fence it: stop PostgreSQL on every server of the primary site now, or as soon as it answers</label><br>
           <label>Accepted data loss (bytes) <input id="drRPO" type="number" min="0" size="14"></label><br>
           <label><input type="checkbox" id="drRedirect"> Clients will be redirected to this site's VIP</label><br>
           <label>Type the cluster name <input id="drConfirm" size="12"></label>
@@ -1388,7 +1404,7 @@
       <table id="updBundles"><thead><tr><th>Bundle</th><th>Status</th><th>Version</th><th>PostgreSQL</th><th>Images</th><th>Uploaded</th><th></th></tr></thead><tbody></tbody></table>
       <div class="row">
         <button id="updResume" title="Finish an image update that stopped">Plan resume</button>
-        <input id="updRollback" type="number" min="1" placeholder="version">
+        <select id="updRollback" title="An earlier version of this cluster"><option value="">Earlier version…</option></select>
         <button id="updRollbackPlan" title="Roll the images of an earlier version out the same way">Plan rollback to version</button>
       </div>
       <div id="updPlan"></div>

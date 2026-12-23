@@ -445,6 +445,8 @@ func cmdServe(args []string) error {
 		go srv.CertRenewLoop(wctx, *certRenewEvery)
 		go srv.MigrationLoop(wctx, 30*time.Second)
 		go srv.MoveLoop(wctx, 30*time.Second)
+		go srv.SupersededLoop(wctx, 30*time.Second)
+		go srv.SiteSwitchLoop(wctx, 15*time.Second)
 		go srv.InPlaceLoop(wctx, 30*time.Second)
 		go srv.UpgradeLoop(wctx, 30*time.Second)
 		go srv.DirectBackupLoop(wctx, 5*time.Minute)

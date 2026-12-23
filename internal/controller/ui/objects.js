@@ -46,7 +46,7 @@ function userNoLogin(name) {
 async function rotatePassword(user) {
   try {
     const why = reason();
-    if (!window.confirm("Set a new password for " + user + "? Applications using the old one stop connecting.")) return;
+    if (!window.confirm("Set a new password for " + user + " and show it once?\n\nA user that was just created has a password nobody has seen, so this is how you get one for the application. If an application already uses the current password, it stops connecting until it gets the new one.")) return;
     const r = await api("POST", base("/users/" + encodeURIComponent(user) + "/password"), undefined, { "X-PGForge-Reason": why });
     $("objSecret").hidden = false;
     $("objSecret").dataset.cluster = cluster.name;
@@ -151,7 +151,7 @@ async function saveObjects() {
     await api("PUT", base(""), objectDraft(), { "If-Match": String(cluster.version), "X-PGForge-Reason": why });
     await selectCluster(cluster.name);
     $("objEdit").open = true;
-    out.replaceChildren(el("li", "Stored as version " + cluster.version + ". Press Sync now (or Apply version) to create the objects.", "ok"));
+    out.replaceChildren(el("li", "Stored as version " + cluster.version + ". Press Sync now (or Apply version) to create the objects. A new user gets a password nobody has seen: press New password in its row afterwards to get one for the application.", "ok"));
   } catch (e) {
     const rep = e.data || {};
     const items = (rep.findings || []).filter((f) => f.severity !== "info").map((f) => el("li", f.severity + " - " + f.rule + ": " + f.message, f.severity === "blocker" ? "err" : "warn"));

@@ -51,6 +51,24 @@ async function loadDR() {
         el("td", p.lower ? "must be at least the primary's" : p.required ? "required ≥" : "", p.lower ? "err" : "muted"));
       return tr;
     }));
+    const old = st.replaced;
+    $("drReplaced").hidden = !old;
+    if (old) {
+      $("drReplacedText").textContent = old.by + " took the place of this site on " + when(old.at) + ". " +
+        (old.running ? "This site runs a primary again, so there are two. " + (old.held ? "This controller's record may be old, so PGForge does not stop it by itself." : "PGForge is stopping it.")
+          : old.stopped ? "PGForge stopped it on " + when(old.stopped) + ". Run Failback to make it the DR site." : "It does not run a primary. PGForge stops it if it comes back with one. Run Failback to make it the DR site.") +
+        (old.error ? " Last error: " + old.error : "");
+      $("drReplacedText").className = old.running ? "err" : "warn";
+      $("drStopOld").hidden = !old.running;
+      if (!$("drNewPrimary").value) $("drNewPrimary").value = old.by;
+    }
+    const open = st.unfinished;
+    $("drUnfinished").hidden = !open;
+    if (open) {
+      $("drUnfinishedText").textContent = "The role change from " + open.from + " to " + open.to + " (" + when(open.at) + ") stopped in between. Maybe neither site takes writes. " +
+        (open.held ? "This controller's record may be old, so PGForge does not end it by itself." : "PGForge ends it by itself: forward if " + open.to + " is already promoted, back if not.") +
+        (open.error ? " Last error: " + open.error : "");
+    }
     $("drSyncRow").hidden = !dr;
     $("drPromoteBox").hidden = !dr;
     $("drDrillRow").hidden = !dr;
@@ -127,7 +145,7 @@ function drProblems(e) {
 $("drPromoteCheck").addEventListener("click", async () => {
   try {
     const r = await api("POST", base("/dr/promote?dry_run=1"), promoteBody(), { "X-PGForge-Reason": reason() });
-    drMsg("Checklist complete. " + (r.primary_running ? "The primary site still runs and will be fenced first. " : "The primary site is not running. ") +
+    drMsg("Checklist complete. " + (r.primary_running ? "The primary site still runs and will be fenced first. " : r.primary_reachable ? "The primary site runs no primary. " : "The primary site does not answer. It may still take writes in its own network; PGForge stops it as soon as it answers. ") +
       (r.lag ? "Lag now " + fmtBytes(r.lag.bytes) + ". " : "") + "Steps: " + r.steps.join("; ") + ".", "ok");
   } catch (e) { drMsg(drProblems(e), "err"); }
 });
@@ -155,6 +173,18 @@ $("drFailback").addEventListener("click", () => {
   if (!p) { drMsg("Enter the new primary site's cluster.", "err"); return; }
   run("POST", base("/dr/failback"), "Turn " + cluster.name + " into a DR site of " + p + "? Its data is set aside (kept, never deleted) and cloned again from " + p + ".",
     { confirm: cluster.name, primary: p });
+});
+
+const drOld = (action, ask) => run("POST", base("/dr/replaced"), ask, { action, confirm: cluster.name });
+$("drStopOld").addEventListener("click", () => drOld("stop", "Stop PostgreSQL on every database server of " + cluster.name + "? Its data stays."));
+$("drFinish").addEventListener("click", () => run("POST", base("/dr/finish"), "End the unfinished role change now?", { confirm: cluster.name }));
+$("drRelease").addEventListener("click", async () => {
+  if (!window.confirm("Release " + cluster.name + "? PGForge no longer stops it, so two separate primaries may run. Their data does not come together again.")) return;
+  try {
+    await api("POST", base("/dr/replaced"), { action: "release", confirm: cluster.name }, { "X-PGForge-Reason": reason() });
+    drMsg("Released.", "ok");
+    await loadDR();
+  } catch (e) { drMsg(e.message, "err"); }
 });
 
 $("drDrillCheck").addEventListener("click", async () => {

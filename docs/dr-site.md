@@ -81,6 +81,52 @@ All of them are under **DR site** in the panel and need `config.apply` and a sec
 The shared address and a database move do not follow a role change by themselves; the dry run and the
 job say what is left to do. See [Shared address](shared-address.md#with-a-dr-site).
 
+### Large primaries
+
+PostgreSQL stops with a checkpoint, and writes stand still until it is done. The planned switchover
+therefore runs checkpoints first, while writes go on, and then waits up to 15 minutes for the stop. The
+DR site has time for the last WAL as long as more of it arrives. It reads that WAL through `rw_direct`,
+which on a site with a DR pair leads to the leader whatever its role is. Apply both sites once after an
+update of PGForge from a version before this, so that HAProxy has that check.
+
+### When a role change stops in between
+
+The controller may restart, or a site may stop answering, while neither site takes writes. The role
+change is written down before its first step, and PGForge ends it by itself: forward when the DR site
+is already promoted, back to the old primary site when it is not. Until then other operations on both
+sites are refused, and the DR site page has **End the role change now**. When it does not get on,
+[DrRoleChangeUnfinished](runbooks/DrRoleChangeUnfinished.md) fires. If the old primary site is lost
+in the middle, use Promote.
+
+### When the old site comes back
+
+A site that does not answer is often only cut off, and still takes writes from applications in its own
+network. A promotion therefore marks the old site as replaced. When it answers and runs a primary, and
+the new site has one too, PGForge stops PostgreSQL there. Until then the alert
+[DrTwoPrimaries](runbooks/DrTwoPrimaries.md) fires. Apply and other operations on the old site are
+refused, because they could start it again. Then:
+
+- **Failback** makes it the DR site. It may run while the old primary still runs.
+- **Release this site** ends all this: both sites run on their own.
+
+What the old site wrote after the promotion is only in its own data. Look for it before Failback,
+which sets that data aside.
+
+### Promote without the controller
+
+The panel needs a working controller. Keep it, or a [standby controller](controller-standby.md),
+outside the primary site. Without one, promote on a database server of the DR site:
+
+```bash
+docker exec postgres patronictl -c /etc/patroni/patroni.yml list      # a "Standby Leader" that is up
+docker exec postgres patronictl -c /etc/patroni/patroni.yml edit-config --force -s standby_cluster=null
+docker exec postgres patronictl -c /etc/patroni/patroni.yml list      # "Leader" after some seconds
+```
+
+First make sure that the primary site is off or takes no writes: nothing checks it here. When a
+controller works again, run **Promote** in the panel. It stores the role the site already has, and
+starts the backups.
+
 Run Failback before the old primary site's servers start again after a promotion: Docker
 would otherwise start its PostgreSQL as a primary of its own etcd, on its own VIP. Failback
 waits up to 30 minutes for the servers and stops PostgreSQL on each one as soon as its agent
@@ -107,6 +153,7 @@ The report compares the measured values with `rto_target` and `rpo_target`.
 | `POST .../dr/sync` | `{parameters: "required"\|"all", secrets: bool}` |
 | `POST .../dr/promote` | `{confirm, primary_site_down, primary_site_fenced, fence_primary, accept_rpo_bytes, clients_redirect_planned}` |
 | `POST .../dr/failback` | `{confirm, primary}` on the old primary site |
+| `POST .../dr/finish` | `{confirm}`: end a role change that stopped in between |
 | `POST .../dr/switchover` | `{confirm, max_lag_bytes?}` on the DR site |
 | `POST .../dr/rebuild` | `{confirm}` on a DR site |
 | `POST .../dr/drills`, `GET .../dr/drills`, `GET .../dr/drills/{id}[?format=md]` | `{mode: "check"\|"switchover", confirm?}` |

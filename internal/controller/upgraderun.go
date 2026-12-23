@@ -1224,12 +1224,16 @@ func (s *Server) resumeUpgrade(ctx context.Context, name string) error {
 // for a major upgrade.
 var errUpgradeOpen = errors.New("a major upgrade of this cluster is not finished and its servers are stopped: continue, undo or drop it first (Updates and upgrades → Major upgrade)")
 
-func (s *Server) notDuringUpgrade(ctx context.Context, kind, cluster string) error {
-	if strings.HasPrefix(kind, "upgrade") || kind == "alert-settings" {
+func (s *Server) refuseDuringUpgrade(ctx context.Context, j jobStart) error {
+	if strings.HasPrefix(j.kind, "upgrade") || j.kind == "alert-settings" {
 		return nil
 	}
-	if st, err := s.upgradeState(ctx, cluster); err == nil && st.down() {
-		return errUpgradeOpen
+	for _, n := range slices.Compact(append([]string{j.cluster}, j.slots...)) {
+		if st, err := s.upgradeState(ctx, n); err != nil {
+			return err
+		} else if st.down() {
+			return errUpgradeOpen
+		}
 	}
 	return nil
 }

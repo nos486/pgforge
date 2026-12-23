@@ -660,6 +660,16 @@ groups:
         expr: pgforge_config_last_apply_ok{cluster="{{ $c }}"} == 0
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "The last configuration rollout of {{ $c }} failed", runbook: "8b.8", runbook_url: "{{ $rb }}/ConfigApplyFailed" }
+      - alert: DrTwoPrimaries
+        expr: max(pgforge_dr_replaced_site_running{cluster="{{ $c }}"}) == 1
+        for: 1m
+        labels: { severity: critical, cluster: "{{ $c }}" }
+        annotations: { summary: "{{ $c }} runs a primary although its DR site took its place: there are two primaries", runbook: "11.24", runbook_url: "{{ $rb }}/DrTwoPrimaries" }
+      - alert: DrRoleChangeUnfinished
+        expr: max(pgforge_dr_role_change_unfinished{cluster="{{ $c }}"}) == 1
+        for: 3m
+        labels: { severity: critical, cluster: "{{ $c }}" }
+        annotations: { summary: "A role change between {{ $c }} and its DR site stopped in between: maybe neither site takes writes", runbook: "11.24", runbook_url: "{{ $rb }}/DrRoleChangeUnfinished" }
       - alert: MigrationStalled
         expr: max by (source) (pgforge_migration_stalled{cluster="{{ $c }}"}) > 0
         for: 1h
