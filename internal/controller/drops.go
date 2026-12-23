@@ -878,6 +878,7 @@ func (s *Server) drFailback(w http.ResponseWriter, r *http.Request) {
 				err = s.reconfigure(ctx, osc, ev)
 			}
 		case copying:
+			ev("clone", "", orchestrator.Started, "the copy that was started before goes on")
 			leader, err = s.endCopy(ctx, osc, b.rebuildHow, false, ev)
 		default:
 			leader, err = s.rebuildSite(ctx, osc, b.rebuildHow, ev)
