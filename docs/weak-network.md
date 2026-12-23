@@ -129,7 +129,8 @@ goes on.
 
 ## Changes while a server is off
 
-**Apply** and changes of servers do not need every server at once. They go on without:
+**Apply**, changed parameters, the settings of this page and changes of servers do not need every
+server at once. They go on without:
 
 - **a server that does not answer.** It keeps what it has and gets the rest later.
 - **a replica that copies the database.** Its settings are written; when its container has to be
@@ -164,6 +165,12 @@ The primary must answer, and so must every server of a cluster that does not run
 nothing is changed. Adding a server is done when it is part of the cluster, after 10 minutes at
 most: a longer copy goes on by itself, and the replica joins when it is complete. A change that also
 takes a server away waits for the copy, so that the cluster is not left with too few servers.
+
+A rolling restart goes on without a server marked **weak network** that is off, and waits for every
+other one, because that one may have to take over. A server that was off during a change of a
+parameter starts with the new value; when it was only cut off, the panel shows a restart that is
+pending there. More `shared_buffers` with `huge_pages=on` needs the server: it reserves the memory
+first.
 
 ## etcd
 
