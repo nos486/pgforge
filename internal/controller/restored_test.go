@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -189,6 +190,14 @@ func TestNewerVersionOnTheServers(t *testing.T) {
 	s.SyncDesiredState(ctx)
 	if vs := s.vault.get("main"); vs.Newer == nil || vs.Newer.Version != 7 || len(calls) != 0 {
 		t.Fatalf("%+v %v", vs, calls)
+	}
+	for _, x := range []string{"/apply", "/dr/switchover", "/secrets/pg_replication/rotate"} {
+		if resp, out := req(t, "POST", u+x, nil, why); resp.StatusCode != 409 || !strings.Contains(fmt.Sprint(out["error"]), "version 7") {
+			t.Fatal(x, resp.StatusCode, out)
+		}
+	}
+	if resp, _ := req(t, "POST", u+"/apply?dry_run=1", nil, nil); resp.StatusCode != 200 {
+		t.Fatal(resp.StatusCode)
 	}
 	if resp, _ := req(t, "POST", u+"/newer-version", nil, nil); resp.StatusCode != 400 {
 		t.Fatal(resp.StatusCode)

@@ -122,8 +122,10 @@ Each page says so and offers to continue or to drop it. Scheduled restarts are c
 them again.
 
 **Settings saved after the archive** are still on the servers: every server keeps a copy of the
-newest version of its cluster. The Overview page then offers to take that version over. Do that
-before you change anything, because the next change you save replaces the copies. After a change of
+newest version of its cluster. The Overview page then offers to take that version over. Until then
+Apply and every other change of the servers is refused, because the older version can name another
+primary site or have older passwords. To keep the controller's own version, save it again: that
+replaces the copies. After a change of
 passwords PGForge takes a controller backup at once.
 
 The restored CA is the one the agents trust, so the controller reaches them

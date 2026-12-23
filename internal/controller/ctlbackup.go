@@ -236,6 +236,30 @@ func newerCopy(ctx context.Context, c *spec.Cluster, conn *orchestrator.Conn, ou
 	return best
 }
 
+// refuseOldVersion refuses work on a cluster while its servers hold a newer
+// version than this controller, which came back from an older backup. The old
+// version can have another primary site, other servers and older passwords.
+// Saving a version of the cluster is the way to keep what this controller has.
+func (s *Server) refuseOldVersion(w http.ResponseWriter, r *http.Request, pattern string) bool {
+	action, ok := strings.CutPrefix(pattern, "POST /api/v1/clusters/{name}/")
+	if !ok || permFor(r.Method, pattern) == PermRead || r.URL.Query().Get("dry_run") == "1" ||
+		action == "newer-version" || action == "backups" || strings.HasSuffix(action, "/stop") {
+		return false
+	}
+	name := r.PathValue("name")
+	vs := s.vault.get(name)
+	if vs == nil || vs.Newer == nil {
+		return false
+	}
+	row, err := s.Store.GetCluster(r.Context(), name)
+	if err != nil || row.Version != vs.Version {
+		return false
+	}
+	writeErr(w, http.StatusConflict, fmt.Errorf("the servers hold version %d of this cluster, saved %s, and this controller came back from an older backup with version %d. Nothing was changed. Take the newer version over on the Overview page first, or save this controller's version again to keep it",
+		vs.Newer.Version, vs.Newer.UpdatedAt, row.Version))
+	return true
+}
+
 // takeNewerCopy makes the version that the servers hold the newest one of
 // this controller. It changes no server.
 func (s *Server) takeNewerCopy(w http.ResponseWriter, r *http.Request) {

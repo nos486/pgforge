@@ -359,6 +359,9 @@ func (s *Server) auth(api *http.ServeMux) http.Handler {
 		if s.refuseWhenFenced(w, r, pattern) {
 			return
 		}
+		if s.refuseOldVersion(w, r, pattern) {
+			return
+		}
 		if s.holdForApproval(w, r, p, pattern) {
 			return
 		}
