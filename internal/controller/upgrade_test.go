@@ -77,7 +77,13 @@ func (n upgNode) ComposeUp(ctx context.Context, project string, b bool) error {
 	if err := n.call("up " + n.name); err != nil {
 		return err
 	}
-	return n.pitrNode.ComposeUp(ctx, project, b)
+	err := n.pitrNode.ComposeUp(ctx, project, b)
+	n.w.mu.Lock()
+	defer n.w.mu.Unlock()
+	if m, ok := n.u.majors[n.name]; ok && m == 0 { // Patroni copies the primary
+		n.u.majors[n.name] = n.u.majors[n.w.leader]
+	}
+	return err
 }
 
 func (n upgNode) PITRStopPostgres(ctx context.Context) error {
@@ -323,7 +329,7 @@ func TestMajorUpgrade(t *testing.T) {
 		t.Fatal("a failed pg_upgrade succeeded")
 	}
 	got = strings.Join(w.calls, " | ")
-	for _, c := range []string{"up pg-node2", "up pg-node1", "up pg-node3"} {
+	for _, c := range []string{"revert pg-node2", "up pg-node2", "up pg-node1", "up pg-node3"} {
 		if !strings.Contains(got, c) {
 			t.Fatalf("failure path lacks %q: %s", c, got)
 		}

@@ -579,8 +579,10 @@ func afterInterruption(kind string, held bool) string {
 		return "Look at the page of what it changes; nothing goes on without you"
 	case kind == "apply":
 		return "Press Apply to finish it"
-	case kind == "finish-servers", kind == "rotate", kind == "pitr-inplace", strings.HasPrefix(kind, "move."), kind == "upgrade" || strings.HasPrefix(kind, "upgrade-") && kind != "upgrade-rehearsal":
+	case kind == "finish-servers", kind == "rotate", kind == "pitr-inplace", strings.HasPrefix(kind, "move."), strings.HasPrefix(kind, "upgrade-") && kind != "upgrade-rehearsal":
 		return "PGForge goes on with it by itself where that is safe; its page shows how far it is"
+	case kind == "upgrade":
+		return "If it had begun to stop the servers, PGForge goes on with it by itself where that is safe; its page shows the step. Before that nothing was changed, and you start it again"
 	case stoppable[kind]:
 		return "The Overview page offers to finish the change or to take it back"
 	case kind == "node-prepare":

@@ -81,6 +81,13 @@ type UpgradeState struct {
 	// are replicas again.
 	Copying []string `json:"copying,omitempty"`
 	Joined  []string `json:"joined,omitempty"`
+	// BackFrom and BackTo are the versions before and after the way back stored
+	// the old major again.
+	BackFrom int `json:"back_from,omitempty"`
+	BackTo   int `json:"back_to,omitempty"`
+	// Newest is the server that led before a rollback: it has the newest rows
+	// of the new major.
+	Newest string `json:"newest,omitempty"`
 	// Without are dead servers that a person said to go on without.
 	Without []string `json:"without,omitempty"`
 }
@@ -163,7 +170,7 @@ func (s *Server) upgradePlan(ctx context.Context, c *spec.Cluster, b upgradeBody
 	for _, d := range s.drSitesOf(ctx, c.Name) {
 		fs = append(fs, pgupgrade.Finding{Severity: pgupgrade.Warning, Code: "dr.site",
 			Message: "the DR site " + d.Name + " cannot follow over a major upgrade: there is no working DR site from the upgrade until it is copied again from the beginning",
-			Fix:     "after the upgrade, set its images and pg_major to the new ones and rebuild it from the DR site page"})
+			Fix:     "after Finalize, set its images and pg_major to the new ones and rebuild it from the DR site page. Not before: a rollback is refused while it is copied, and would make the copy useless"})
 	}
 	if len(c.With(spec.RoleRepo)) == 0 {
 		fs = append(fs, pgupgrade.Finding{Severity: pgupgrade.Blocker, Code: "backup.repo", Message: "a backup repository is required: the upgrade is rehearsed on a restored backup"})

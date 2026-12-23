@@ -27,7 +27,7 @@ type UpgradePosition struct {
 }
 
 func (u *Upgrade) psql(ctx context.Context, q string) ([]string, error) {
-	out, err := u.B.X.Exec(ctx, "docker", "exec", "-u", "postgres", "postgres", "psql", "-X", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-c", q)
+	out, err := u.B.X.Exec(ctx, "docker", "exec", "-u", "postgres", "-e", "PGOPTIONS=-c search_path=pg_catalog", "postgres", "psql", "-X", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-c", q)
 	if err != nil {
 		return nil, err
 	}

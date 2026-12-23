@@ -358,6 +358,12 @@ func (s *Server) rotateOne(ctx context.Context, c *spec.Cluster, conn *orchestra
 		if c, _, err = parseSpec(strings.NewReader(v.Spec)); err != nil {
 			return err
 		}
+		// A file of one major breaks a server that runs the other at its next restart.
+		if now, err := s.loadSpec(ctx, c.Name); err != nil {
+			return err
+		} else if now.PGMajor != c.PGMajor {
+			return fmt.Errorf("version %d, the last one known to run, is on PostgreSQL %d, and the cluster is on %d: Apply the current version first", version, c.PGMajor, now.PGMajor)
+		}
 		if conn, err = s.Connect(c); err != nil {
 			return err
 		}

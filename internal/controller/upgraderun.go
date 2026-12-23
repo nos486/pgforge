@@ -250,6 +250,13 @@ func (x *upgradeRunner) prepare(ctx context.Context) error {
 			return unchanged("pull", sv.Name, err)
 		}
 	}
+	for _, sv := range x.dbs { // an older agent shows here, and not after the point of no return
+		if p, err := x.position(ctx, sv.Name); err != nil {
+			return unchanged("pre-check", sv.Name, err)
+		} else if p.Major != st.From {
+			return unchanged("pre-check", sv.Name, fmt.Errorf("its data is PostgreSQL %d, not %d", p.Major, st.From))
+		}
+	}
 	x.ev("pre-check", "", orchestrator.OK, "primary %s, %d database node(s), images on every node", leader, len(x.dbs))
 	// The servers stop later on, and stanza-upgrade needs both repositories.
 	if bs, err := x.node(repo).BackupStatus(ctx); err != nil {
@@ -292,10 +299,15 @@ func (x *upgradeRunner) prepare(ctx context.Context) error {
 			return unchanged("pre-check", kept, err)
 		}
 	}
-	if fs, err := x.s.upgradeLive(ctx, c, x.uc.conn, x.uc.secrets); err != nil {
+	// A prepared transaction or an idle slot may last only a moment.
+	if err := x.patiently(ctx, func() error {
+		fs, err := x.s.upgradeLive(ctx, c, x.uc.conn, x.uc.secrets)
+		if err == nil && blocked(fs) {
+			err = errors.New(firstUpgradeBlocker(fs))
+		}
+		return err
+	}); err != nil {
 		return unchanged("pre-check", leader, err)
-	} else if blocked(fs) {
-		return unchanged("pre-check", leader, errors.New(firstUpgradeBlocker(fs)))
 	}
 	// The configuration may have changed meanwhile.
 	uc, _, err := x.s.upgradeContextOf(ctx, c.Name)
@@ -373,6 +385,12 @@ func (x *upgradeRunner) stop(ctx context.Context) error {
 		if m, ok := cl.Leader(); ok && m.Name != st.Primary {
 			return x.giveUp(ctx, x.fail("stop", m.Name, errors.New("it is the primary now")))
 		}
+	}
+	// The record of a controller that was restored can be older than the servers.
+	if p, err := x.position(ctx, st.Primary); err != nil {
+		return x.giveUp(ctx, x.fail("stop", st.Primary, err))
+	} else if p.Major != st.From {
+		return x.fail("stop", st.Primary, fmt.Errorf("its data is PostgreSQL %d already, so this record of the upgrade is older than the servers. Nothing was stopped. Look at the cluster, then drop the upgrade", p.Major))
 	}
 	for _, sv := range x.dbs {
 		if sv.Name != st.Primary && sv.Name != st.KeptReplica && !x.without(sv.Name) {
@@ -583,7 +601,6 @@ func (x *upgradeRunner) store(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		noteStored(ctx, x.uc.c.Name, x.uc.version, v)
 		st.NewVersion = v
 		return x.reload(ctx)
 	})
@@ -646,10 +663,28 @@ func (x *upgradeRunner) start(ctx context.Context) error {
 		x.ev("start", st.Primary, orchestrator.Skipped, "the agent did not note the start: %v", err)
 	}
 	x.ev("start", st.Primary, orchestrator.OK, "primary on PostgreSQL %d", st.To)
+	x.applied(ctx, st.OldVersion, st.NewVersion)
 	st.PrimaryAt = x.s.now().UTC()
 	st.At = st.PrimaryAt.Format(time.RFC3339)
 	st.Joined, st.Copying = nil, nil
 	return x.enter(ctx, upgradeDone, stepRepo)
+}
+
+// applied records that the servers went from one version to another. The job
+// that stored the version may have ended long ago.
+func (x *upgradeRunner) applied(ctx context.Context, from, to int) {
+	if from == 0 || to == 0 {
+		return
+	}
+	if err := x.s.Store.LinkApplied(ctx, x.uc.c.Name, from, to); err != nil {
+		x.ev("store", "", orchestrator.Skipped, "the applied version was not recorded: %v; press Apply when the upgrade is done", err)
+	}
+}
+
+// appliedBack is applied for the way back, also when the new major never led.
+func (x *upgradeRunner) appliedBack(ctx context.Context) {
+	x.applied(ctx, x.st.OldVersion, x.st.NewVersion)
+	x.applied(ctx, x.st.BackFrom, x.st.BackTo)
 }
 
 func (x *upgradeRunner) lead(ctx context.Context, node string) error {
@@ -727,6 +762,7 @@ func (x *upgradeRunner) undo(ctx context.Context) error {
 	if err := errors.Join(bad...); err != nil {
 		return err
 	}
+	x.appliedBack(ctx)
 	return x.enter(ctx, upgradeUndone, "")
 }
 
@@ -759,8 +795,14 @@ func (x *upgradeRunner) oldData(ctx context.Context) error {
 // oldVersion makes the specification of the old major the current one.
 func (x *upgradeRunner) oldVersion(ctx context.Context, why string) error {
 	return x.s.retry(ctx, min(time.Minute, upgradePatience), func() error {
-		if err := x.reload(ctx); err != nil || x.uc.c.PGMajor == x.st.From {
+		if err := x.reload(ctx); err != nil {
 			return err
+		}
+		if x.uc.c.PGMajor == x.st.From {
+			if x.st.BackFrom != 0 && x.st.BackTo == 0 { // stored before an interruption
+				x.st.BackTo = x.uc.version
+			}
+			return nil
 		}
 		old, err := x.s.Store.GetVersion(ctx, x.uc.c.Name, x.st.OldVersion)
 		if err != nil {
@@ -777,11 +819,15 @@ func (x *upgradeRunner) oldVersion(ctx context.Context, why string) error {
 		if err != nil {
 			return err
 		}
+		x.st.BackFrom, x.st.BackTo = x.uc.version, 0
+		if err := x.put(ctx); err != nil {
+			return err
+		}
 		v, err := x.s.Store.PutCluster(ctx, c.Name, string(text), x.uc.version, x.st.By, why)
 		if err != nil {
 			return err
 		}
-		noteStored(ctx, c.Name, x.uc.version, v)
+		x.st.BackTo = v
 		x.ev("store", "", orchestrator.OK, "version %d (PostgreSQL %d)", v, x.st.From)
 		return x.reload(ctx)
 	})
@@ -869,8 +915,9 @@ func (x *upgradeRunner) replicas(ctx context.Context) error {
 			x.ev("replica", sv.Name, orchestrator.Skipped, "left out; when it is back, replace it from the Servers page")
 			continue
 		}
-		// After a rollback the old primary has rows that exist nowhere else.
-		if err := x.rebuild(ctx, sv.Name, !(st.Phase == upgradeBack && sv.Name == st.Primary)); err != nil {
+		// After a rollback these have rows that exist nowhere else.
+		newest := st.Phase == upgradeBack && (sv.Name == st.Primary || sv.Name == st.Newest)
+		if err := x.rebuild(ctx, sv.Name, !newest); err != nil {
 			if ctx.Err() != nil {
 				return err
 			}
@@ -1007,6 +1054,7 @@ func (x *upgradeRunner) backStart(ctx context.Context) error {
 		return err
 	}
 	x.ev("start", x.st.KeptReplica, orchestrator.OK, "primary on PostgreSQL %d", x.st.From)
+	x.appliedBack(ctx)
 	x.st.PrimaryAt, x.st.Joined, x.st.Copying = x.s.now().UTC(), nil, nil
 	return x.enter(ctx, upgradeBack, stepRepo)
 }
@@ -1135,6 +1183,13 @@ func (s *Server) upgradeRollback(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			x.ev("warning", "", orchestrator.OK, "writes made after the upgrade (%s) are lost", orText(x.st.At, "none: it did not lead"))
+			// After a failover another server has the newest rows.
+			x.st.Newest = ""
+			if cl, err := x.ex.State(ctx); err == nil {
+				if m, ok := cl.Leader(); ok {
+					x.st.Newest = m.Name
+				}
+			}
 			x.st.Reason = reason
 			return x.enter(ctx, upgradeBack, stepStop)
 		})
@@ -1201,8 +1256,19 @@ func (s *Server) resumeUpgrades(ctx context.Context) {
 
 func (s *Server) resumeUpgrade(ctx context.Context, name string) error {
 	st, err := s.upgradeState(ctx, name)
-	if err != nil || !st.open() || st.Error != "" {
+	if err != nil || !st.open() {
 		return err
+	}
+	// A failback made it a DR site: its data comes from the other site now.
+	if c, err := s.loadSpec(ctx, name); err != nil {
+		return err
+	} else if c.IsStandbyCluster() {
+		_ = s.Store.Audit(ctx, "controller", "upgrade.drop", name, st.Phase+", step "+st.Step+": the cluster is a DR site now")
+		st.Phase, st.Step, st.Error = upgradeDropped, "", ""
+		return s.putUpgradeState(ctx, name, "controller", st)
+	}
+	if st.Error != "" {
+		return nil
 	}
 	// Somebody may have started the servers again by hand since then.
 	if before := st.Step == stepStop || st.Step == stepFiles || st.Step == stepPGUpgrade && st.RunAt.IsZero(); before && s.now().Sub(st.StepAt) > inPlaceMaxGap {
@@ -1229,8 +1295,12 @@ func (s *Server) resumeUpgrade(ctx context.Context, name string) error {
 // for a major upgrade.
 var errUpgradeOpen = errors.New("a major upgrade of this cluster is not finished and its servers are stopped: continue, undo or drop it first (detailed view, Updates and upgrades, Major upgrade)")
 
+// duringUpgrade are other jobs that may run then: they do not start the
+// servers of this cluster, stop them for good, or are the way out.
+var duringUpgrade = []string{"alert-settings", "etcd-members", "dr-fence", "dr-promote", "dr-finish", "dr-failback"}
+
 func (s *Server) refuseDuringUpgrade(ctx context.Context, j jobStart) error {
-	if strings.HasPrefix(j.kind, "upgrade") || j.kind == "alert-settings" {
+	if strings.HasPrefix(j.kind, "upgrade") || slices.Contains(duringUpgrade, j.kind) {
 		return nil
 	}
 	for _, n := range slices.Compact(append([]string{j.cluster}, j.slots...)) {
