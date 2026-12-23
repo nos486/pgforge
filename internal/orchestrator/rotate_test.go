@@ -27,6 +27,7 @@ type rotWorld struct {
 	loginFail bool
 	reloads   []string // "node pw"
 	patroniPW string   // password the Patroni members accept
+	refuses   int      // times Patroni refuses the new password: it reads the file later
 	certs     map[string][]agent.CertInfo
 	stopped   string // DB member Patroni reports as stopped
 	unhealthy string // DB member whose /health says that PostgreSQL is stopped
@@ -175,6 +176,10 @@ func (p rotPatroni) Reload(_ context.Context, base string) error {
 	defer p.rw.mu.Unlock()
 	if _, err := p.rw.patroniOf(base); err != nil {
 		return err
+	}
+	if p.pw == "n3w" && p.rw.refuses > 0 {
+		p.rw.refuses--
+		return errors.New("patroni: HTTP 401: not authenticated")
 	}
 	if p.rw.patroniPW != "" && p.pw != p.rw.patroniPW {
 		return errors.New("patroni: HTTP 401")
@@ -431,6 +436,7 @@ func TestRotateWithAReplicaThatDoesNotRun(t *testing.T) {
 
 func TestRotatePatroniRESTUsesOldThenNewPassword(t *testing.T) {
 	rw, nodes := newRotWorld(t)
+	rw.refuses = 2
 	x := newRotation(t, rw, nodes, "patroni_rest")
 	res := x.Run(context.Background())
 	if res.Err != nil {

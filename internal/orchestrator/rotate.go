@@ -465,6 +465,21 @@ func (x *SecretRotation) patroniReload(ctx context.Context, r *Rollout, s spec.S
 	return r.waitFor(ctx, time.Minute, r.patroniURL(s, "/health"), statusOK)
 }
 
+// acceptsNew waits until Patroni takes the new password. It answers a reload
+// at once, but reads the file in its next loop, up to loop_wait later.
+func (x *SecretRotation) acceptsNew(ctx context.Context, r *Rollout, s spec.Server) error {
+	deadline := time.Now().Add(min(r.Options.EtcdTimeout, 45*time.Second))
+	for {
+		err := x.Patroni(x.New).Reload(ctx, r.patroniURL(s, ""))
+		if err == nil || !strings.Contains(err.Error(), "HTTP 401") || time.Now().After(deadline) {
+			return err
+		}
+		if err := pause(ctx, r.Options.PollInterval); err != nil {
+			return err
+		}
+	}
+}
+
 // arrived waits until the new password came with the primary site's WAL.
 func (x *SecretRotation) arrived(ctx context.Context, r *Rollout, leader string) error {
 	s, _ := x.Cluster.Server(leader)
@@ -542,7 +557,7 @@ func (x *SecretRotation) verify(ctx context.Context, r *Rollout, primary string)
 				continue
 			}
 			r.emit(stage, s.Name, Started, "Patroni accepts the new password")
-			if err := x.Patroni(x.New).Reload(ctx, r.patroniURL(s, "")); err != nil {
+			if err := x.acceptsNew(ctx, r, s); err != nil {
 				r.emit(stage, s.Name, Failed, err.Error())
 				return fmt.Errorf("Patroni on %s refuses the new password: %w", s.Name, err)
 			}
