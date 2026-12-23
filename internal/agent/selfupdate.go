@@ -56,6 +56,9 @@ func (o *Ops) UpdateAgent(ctx context.Context, r AgentUpdateRequest) error {
 	if !imageRefRE.MatchString(r.Image) || !strings.HasSuffix(repo, "/"+AgentProject) {
 		return fmt.Errorf("%q is not an agent image", r.Image)
 	}
+	if l := currentWork(); len(l) > 0 {
+		return fmt.Errorf("the agent cannot be replaced now, it would cut this: %s", l[0])
+	}
 	old, err := o.X.Exec(ctx, "docker", "inspect", "-f", "{{.Config.Image}}", AgentProject)
 	if err != nil {
 		return fmt.Errorf("find the agent's image: %w", err)
@@ -63,7 +66,7 @@ func (o *Ops) UpdateAgent(ctx context.Context, r AgentUpdateRequest) error {
 	if old = strings.TrimSpace(old); !imageRefRE.MatchString(old) {
 		return fmt.Errorf("the running agent has no usable image name (%q)", old)
 	}
-	if _, err := o.X.Exec(ctx, "docker", "pull", "--quiet", r.Image); err != nil {
+	if err := o.pullOne(ctx, r.Image); err != nil {
 		return err
 	}
 	_, err = o.X.Exec(ctx, "docker", "run", "-d", "--rm", "--name", agentUpdateContainer, "--network", "none",

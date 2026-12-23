@@ -345,6 +345,12 @@ func (s *Server) createBundle(w http.ResponseWriter, r *http.Request) {
 	if req.Kind == "bundle" {
 		req.Kind = ""
 	}
+	// The upload, its unpacked content and one image at a time lie here.
+	if d := registryDisk(b.Dir); d != nil && int64(d.Size)-int64(d.Used) < req.Size*5/2 {
+		writeErr(w, http.StatusInsufficientStorage, fmt.Errorf("%s has %d MB free and this upload needs about %d MB: delete bundles you no longer need, or give the disk more space",
+			b.Dir, (int64(d.Size)-int64(d.Used))>>20, (req.Size*5/2)>>20+1))
+		return
+	}
 	st := &BundleState{ID: newID(), Kind: req.Kind, PGMajor: req.PGMajor, FileName: name, Size: req.Size, Status: BundleUploading, Actor: actor(r), Created: time.Now().UTC()}
 	if err := os.MkdirAll(b.path(st.ID), 0o700); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -590,6 +596,11 @@ func (s *Server) pushImage(ctx context.Context, b *Bundles, id string, im bundle
 		return registry.Pushed{}, err
 	}
 	defer a.Close()
+	done, err := s.registry.gate.write(ctx)
+	if err != nil {
+		return registry.Pushed{}, err
+	}
+	defer done()
 	var p registry.Pushed
 	if st, _ := b.load(id); st != nil && st.Manifest != nil {
 		p, err = b.Registry.PushKeeping(ctx, a, im.Ref, repo, tag, st.Manifest.Version)

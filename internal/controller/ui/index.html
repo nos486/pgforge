@@ -1350,7 +1350,7 @@
         <button id="updRefresh">Refresh</button>
       </div>
       <p class="help">Move the cluster to newer images (PostgreSQL minor versions, Patroni, PgBouncer and so on) from a signed bundle, one server at a time, with a rollback path.</p>
-      <p class="muted">The bundle this controller was installed or updated from is already listed. For another one, upload a signed bundle; the controller checks its signature and every checksum, then pushes its images to the internal registry. A rolling update pre-pulls them on every node, then updates the PGForge agents, etcd, the replicas one at a time, switches over and updates the old primary, then the load balancers. The previous images stay on the nodes for a rollback.</p>
+      <p class="muted">The bundle this controller was installed or updated from is already listed. For another one, upload a signed bundle; the controller checks its signature and every checksum, then pushes its images to the internal registry. A rolling update pre-pulls them on every node, then updates the PGForge agents, etcd, the replicas one at a time, switches over and updates the old primary, then the load balancers, and MinIO, the exporters and the logs. A slow or cut link only makes the first step longer: nothing restarts and no new version is saved before every server has its images. The update does not start while a backup, a restore or a table copy runs that it would cut. The previous images stay on the nodes for a rollback.</p>
       <div class="row">
         <input id="updFile" type="file" accept=".zst,.tar,.gz">
         <select id="updKind" title="A plain docker save archive is not signed; its images land under unverified/ until an admin trusts them">
@@ -1375,6 +1375,7 @@
       <h3>Extension updates</h3>
       <p class="muted">A separate step once every database server runs the new image. It is the point of no return: a restore point is created first, and afterwards the previous images can no longer be rolled back.</p>
       <p id="updExtMsg" class="muted"></p>
+      <ul id="updColl" class="findings"></ul>
       <table id="updExt"><thead><tr><th>Database</th><th>Extension</th><th>Installed</th><th>Available</th></tr></thead><tbody></tbody></table>
       <div class="row">
         <input id="updRP" placeholder="restore point name (optional)" size="32">

@@ -944,6 +944,7 @@ func (p *PITR) goSide(run *PITRRun, req PITRSideRequest, resume bool) {
 	step := run.Step
 	keepSidePort(req.Port, p.B.own(pitrContainer))
 	go func() {
+		defer working("restore into a side instance")()
 		// PostgreSQL has the port itself by then.
 		defer freeSidePort(p.B.own(pitrContainer))
 		ctx, cancel := context.WithCancelCause(context.Background())
@@ -1232,6 +1233,7 @@ func (p *PITR) StartRestore(ctx context.Context, req PITRRestoreRequest) (*PITRR
 func (p *PITR) goInPlace(run *PITRRun, req PITRRestoreRequest, resume bool) {
 	step := run.Step
 	go func() {
+		defer working("restore in place")()
 		log, err := p.inPlace(context.Background(), run, req, step, resume)
 		p.finish(run, PITRDone, log, err)
 	}()

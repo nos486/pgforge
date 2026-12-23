@@ -326,6 +326,12 @@ func (b *Backup) Start(ctx context.Context, r BackupRequest, trigger string) (*B
 	b.mu.Unlock()
 
 	exec := func(ctx context.Context) *BackupRun {
+		what := r.Kind
+		switch r.Kind {
+		case KindFull, KindDiff, KindIncr:
+			what += " backup"
+		}
+		defer working("%s of %s", what, j.Stanza)()
 		for i, repo := range repos {
 			run := runs[i]
 			if i > 0 {

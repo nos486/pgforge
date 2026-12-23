@@ -38,6 +38,8 @@ type Facts struct {
 	// Addresses are the host's IP addresses (the agent uses host networking),
 	// so the controller can tell which load balancer holds the VIP.
 	Addresses []string `json:"addresses,omitempty"`
+	// Work is long work that a restart of the agent or of a container cuts.
+	Work []Work `json:"work,omitempty"`
 }
 
 // root lets tests point fact gathering at a fake filesystem.

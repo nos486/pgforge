@@ -145,6 +145,7 @@ func (p *PITR) StartWALMove(ctx context.Context, req WALMoveRequest) (*PITRRun, 
 	}
 	started := copyRun(run)
 	go func() {
+		defer working("move of pg_wal to the WAL disk")()
 		log, err := p.moveWAL(context.Background(), req)
 		p.finish(run, PITRDone, log, err)
 	}()

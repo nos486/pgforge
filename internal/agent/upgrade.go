@@ -252,6 +252,7 @@ func (u *Upgrade) StartData(ctx context.Context, q UpgradeRequest, stopped func(
 	}
 	started := *run
 	go func() {
+		defer working("pg_upgrade")()
 		t0 := time.Now()
 		// revertFiles puts pgdata.pg<old> back after a failure: it must be
 		// this run's directory, never one left by a rolled back upgrade.
@@ -491,6 +492,7 @@ func (u *Upgrade) StartRehearsal(q UpgradeRequest) (*UpgradeRun, error) {
 	}
 	started := *run
 	go func() {
+		defer working("rehearsal of a major upgrade")()
 		ctx, cancel := context.WithTimeout(context.Background(), upgradeRunTimeout)
 		defer cancel()
 		ctx, stop := context.WithCancelCause(ctx)

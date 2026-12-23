@@ -15,6 +15,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/nos486/pgforge/internal/agent"
+	"github.com/nos486/pgforge/internal/extpkg"
 	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/patroni"
 	"github.com/nos486/pgforge/internal/registry"
@@ -69,6 +70,8 @@ type UpdatePlan struct {
 	before, after *spec.Cluster
 	store         bool
 	composed      *registry.Composed // the new image with the added extension packages
+	on            *registry.PGImage  // the image it stands on
+	keep          []keptLibrary      // libraries that the job adds to composed
 }
 
 func (p *UpdatePlan) check(level, f string, a ...any) {
@@ -90,6 +93,7 @@ func imageFields(im *spec.Images) []struct {
 		{"postgres", &im.Postgres}, {"etcd", &im.Etcd}, {"haproxy", &im.HAProxy}, {"keepalived", &im.Keepalived},
 		{"pgbouncer", &im.PgBouncer}, {"agent", &im.Agent}, {"node_exporter", &im.NodeExporter},
 		{"postgres_exporter", &im.PostgresExporter}, {"pgbouncer_exporter", &im.PgBouncerExporter},
+		{"loki", &im.Loki}, {"alloy", &im.Alloy}, {"minio", &im.MinIO},
 	}
 }
 
@@ -173,6 +177,7 @@ func (s *Server) planUpdate(ctx context.Context, name string, req UpdateRequest)
 		if st.Status == BundlePushed {
 			s.keepSameImages(ctx, p)
 			s.carryPackages(ctx, p)
+			s.keepTimescale(ctx, p)
 		}
 		for _, im := range st.Images {
 			if !used[im.Ref] && !req.AgentsOnly {
@@ -193,6 +198,7 @@ func (s *Server) planUpdate(ctx context.Context, name string, req UpdateRequest)
 		// The controller talks to the agents: they stay at its version.
 		p.after.Images.Agent = cur.Images.Agent
 		s.keepUsedPackages(ctx, p)
+		s.keepTimescale(ctx, p)
 		newBase, baseKnown = s.baseImage(ctx, p.after.Images.Postgres)
 	default:
 		// Resume: the running images are those of the last version before
@@ -245,6 +251,8 @@ func (s *Server) planUpdate(ctx context.Context, name string, req UpdateRequest)
 	}
 	if len(p.Changes) > 0 {
 		p.Steps = orchestrator.UpdateSteps(p.after, p.Changes)
+	} else if !orchestrator.AgentChanges(p.before, p.after) {
+		p.check("ok", "no server uses the images that change: only the cluster's configuration names them")
 	}
 	if orchestrator.AgentChanges(p.before, p.after) {
 		p.Steps = append([]string{"the PGForge agents, one server at a time; PostgreSQL keeps running, and an agent that does not start goes back to its previous image"}, p.Steps...)
@@ -252,16 +260,11 @@ func (s *Server) planUpdate(ctx context.Context, name string, req UpdateRequest)
 
 	if p.before.Images.Postgres != p.after.Images.Postgres {
 		oldBase, oldKnown := s.baseImage(ctx, p.before.Images.Postgres)
-		switch {
-		case !oldKnown || !baseKnown || oldBase == "" || newBase == "":
-			p.check("warning", "the base image of the running or the new PostgreSQL image is unknown; make sure glibc and ICU do not change (collations)")
-		case oldBase != newBase && !req.AckCollation:
-			p.check("blocker", "the base image changes (%s to %s): glibc or ICU collations may differ and text indexes may need REINDEX; plan the reindex, then confirm with ack_collation", oldBase, newBase)
-		case oldBase != newBase:
-			p.check("warning", "the base image changes (%s to %s); the reindex plan was confirmed", oldBase, newBase)
-		default:
-			p.check("ok", "same base image (%s): glibc and ICU do not change", newBase)
+		if !oldKnown || !baseKnown {
+			oldBase, newBase = "", ""
 		}
+		s.collationCheck(ctx, p, req.AckCollation, oldBase, newBase)
+		s.localeCheck(ctx, p)
 	}
 	if rep := s.report(ctx, p.after); rep.Blocked {
 		p.check("blocker", "the new version does not validate: %s", firstBlocker(rep))
@@ -400,6 +403,11 @@ func (s *Server) liveUpdateChecks(ctx context.Context, p *UpdatePlan) {
 			p.check("blocker", "%s is %s; the bundle is built for %s", sv.Name, f.Arch, p.Arch)
 		}
 	}
+	if !p.Blocked {
+		if busy, err := s.minorUpdate(p.before, p.after, conn, nil, orchestrator.UpdateOptions{}).Busy(ctx); err == nil && busy != "" {
+			p.check("blocker", "a restart would cut this: %s; start the update after it", busy)
+		}
+	}
 	repos := p.after.With(spec.RoleRepo)
 	if len(repos) == 0 {
 		p.check("warning", "no backup repository: there is no backup to fall back on")
@@ -457,8 +465,8 @@ func (s *Server) updatePlan(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, p)
 }
 
-// startUpdate stores the target version (not for resume) and runs the
-// rolling update as a job.
+// startUpdate runs the rolling update as a job. The job stores the target
+// version (not for resume) once every server has its images.
 func (s *Server) startUpdate(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	reason, ok := requireReason(w, r)
@@ -492,57 +500,91 @@ func (s *Server) startUpdate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	if p.composed != nil {
-		if err := s.Bundles.Registry.PutComposed(r.Context(), p.composed); err != nil {
-			writeErr(w, http.StatusBadGateway, fmt.Errorf("nothing was changed: the image with the added extensions: %w", err))
-			return
-		}
-		p.after.Images.Postgres = p.composed.Ref()
-	}
-	version := p.Version
-	if p.store {
-		text, err := yaml.Marshal(p.after)
-		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err)
-			return
-		}
-		if version, err = s.Store.PutCluster(r.Context(), name, string(text), p.Version, actor(r), reason); err != nil {
-			writeStoreErr(w, err)
-			return
-		}
-	}
 	who := actor(r)
-	u := s.minorUpdate(p.before, p.after, conn, secrets, orchestrator.UpdateOptions{MaxLagBytes: req.MaxLagBytes, Arch: p.Arch})
-	s.startJob(w, r, "image-update", name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
-		u.OnEvent = emit
-		if p.composed != nil {
-			// The packages were tried on the old image: try them on the new one
-			// before a node runs it.
-			if err := s.tryPackages(ctx, p.after, conn, secrets, p.composed.Packages, emit); err != nil {
-				if !p.store {
-					return "", fmt.Errorf("no server was changed: %w", err)
-				}
-				// No server runs the new version, so the old one goes back.
-				text, rerr := yaml.Marshal(p.before)
-				if rerr == nil {
-					_, rerr = s.Store.PutCluster(ctx, name, string(text), version, who, "rolled back: the added extensions do not work with the new image")
-				}
-				if rerr != nil {
-					return "", fmt.Errorf("%w (no server was changed, but version %d is stored: roll back to the previous version; %v)", err, version, rerr)
-				}
-				return "", fmt.Errorf("nothing was changed: %w", err)
-			}
+	s.startJob(w, r, "image-update", name, p.Version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+		return s.runUpdate(ctx, name, p, req, conn, secrets, who, reason, emit)
+	})
+}
+
+// runUpdate prepares everything the update needs before it stores the new
+// version: until then the servers run what the stored version says, however long
+// the images take, and a failure leaves nothing to undo.
+func (s *Server) runUpdate(ctx context.Context, name string, p *UpdatePlan, req UpdateRequest, conn *orchestrator.Conn, secrets map[string]string, who, reason string, emit func(orchestrator.Event)) (string, error) {
+	before, version := p.before, p.Version
+	opt := orchestrator.UpdateOptions{MaxLagBytes: req.MaxLagBytes, Arch: p.Arch}
+	store := func(c *spec.Cluster, why string) error {
+		text, err := yaml.Marshal(c)
+		if err != nil {
+			return err
 		}
-		if err := s.settle(ctx, u.Rollout, conn, emit); err != nil {
-			return "", err
+		v, err := s.Store.PutCluster(ctx, name, string(text), version, who, why)
+		if err != nil {
+			return fmt.Errorf("the cluster's configuration changed meanwhile; plan the update again: %w", err)
 		}
-		noteStored(ctx, name, p.Version, version)
+		noteStored(ctx, name, version, v)
+		version = v
+		emit(orchestrator.Event{Stage: "version", Status: orchestrator.OK, Detail: "version " + strconv.Itoa(v) + " is stored"})
+		return nil
+	}
+	run := func(u *orchestrator.MinorUpdate) (string, error) {
 		rep := u.Run(ctx)
 		if rep.Error != "" {
 			return rep.Primary, errors.New(rep.Error + " (version " + strconv.Itoa(version) + " is stored; the services updated so far run the new images: fix the cause and resume, or roll back to the previous version, whose images are still on every node)")
 		}
 		return rep.Primary, nil
-	})
+	}
+	prepare := func(u *orchestrator.MinorUpdate) error {
+		u.OnEvent = emit
+		if err := s.settle(ctx, u.Rollout, conn, emit); err != nil {
+			return err
+		}
+		return u.Prepare(ctx)
+	}
+	changed := "no server was changed"
+	if p.store && orchestrator.AgentChanges(before, p.after) && len(p.Changes) > 0 {
+		// The agents go first, as a version of their own: the new ones pull
+		// images over a slow link for as long as it takes.
+		agents := cloneSpec(before)
+		agents.Images.Agent = p.after.Images.Agent
+		u := s.minorUpdate(before, agents, conn, secrets, opt)
+		if err := prepare(u); err != nil {
+			return "", fmt.Errorf("%s: %w", changed, err)
+		}
+		if err := store(agents, reason+" (agents)"); err != nil {
+			return "", err
+		}
+		if primary, err := run(u); err != nil {
+			return primary, err
+		}
+		before, changed = agents, "only the agents were updated"
+	}
+	if err := s.putImage(ctx, p, emit); err != nil {
+		return "", fmt.Errorf("%s: the image with the added extensions: %w", changed, err)
+	}
+	if len(p.Changes) == 0 && !orchestrator.AgentChanges(before, p.after) {
+		return "", store(p.after, reason) // no server uses the images that change
+	}
+	u := s.minorUpdate(before, p.after, conn, secrets, opt)
+	if err := prepare(u); err != nil {
+		return "", fmt.Errorf("%s: %w", changed, err)
+	}
+	if p.composed != nil {
+		// The packages were tried on the old image: try them on the new one
+		// before a node runs it.
+		if err := s.tryPackages(ctx, p.after, conn, secrets, p.composed.Packages, emit); err != nil {
+			return "", fmt.Errorf("%s: %w", changed, err)
+		}
+	}
+	if p.store {
+		if err := store(p.after, reason); err != nil {
+			return "", fmt.Errorf("%s: %w", changed, err)
+		}
+	}
+	primary, err := run(u)
+	if err == nil {
+		s.reportCollations(ctx, p, emit)
+	}
+	return primary, err
 }
 
 // minorUpdate prepares the rolling update between two versions.
@@ -693,24 +735,30 @@ type PendingExtension struct {
 	DefaultVersion string `json:"default_version"`
 }
 
-func (s *Server) pendingExtensions(ctx context.Context, c *spec.Cluster) (string, objectsNode, []PendingExtension, error) {
+// newerVersion reports whether the image has a newer version than the database.
+// After an image rollback it can have an older one, which is no update.
+func newerVersion(e agent.PGExtension) bool {
+	return e.DefaultVersion != "" && extpkg.CompareVersions(e.DefaultVersion, e.Version) > 0
+}
+
+func (s *Server) pendingExtensions(ctx context.Context, c *spec.Cluster) (string, objectsNode, []PendingExtension, *agent.PGObjects, error) {
 	primary, n, _, err := s.primaryObjects(ctx, c)
 	if err != nil {
-		return "", nil, nil, err
+		return "", nil, nil, nil, err
 	}
 	objs, err := n.Objects(ctx)
 	if err != nil {
-		return primary, nil, nil, err
+		return primary, nil, nil, nil, err
 	}
 	out := []PendingExtension{}
 	for _, db := range objs.Databases {
 		for _, e := range db.Extensions {
-			if e.DefaultVersion != "" && e.Version != e.DefaultVersion {
+			if newerVersion(e) {
 				out = append(out, PendingExtension{Database: db.Name, Name: e.Name, Version: e.Version, DefaultVersion: e.DefaultVersion})
 			}
 		}
 	}
-	return primary, n, out, nil
+	return primary, n, out, objs, nil
 }
 
 // extensionStatus lists the extension updates waiting after an image update
@@ -725,11 +773,11 @@ func (s *Server) extensionStatus(w http.ResponseWriter, r *http.Request) {
 	if msg := s.postgresNotUniform(r.Context(), c); msg != "" {
 		out["not_ready"] = msg
 	}
-	primary, _, pending, err := s.pendingExtensions(r.Context(), c)
+	primary, _, pending, objs, err := s.pendingExtensions(r.Context(), c)
 	if err != nil {
 		out["error"] = err.Error()
 	} else {
-		out["primary"], out["pending"] = primary, pending
+		out["primary"], out["pending"], out["collations"] = primary, pending, collationChanges(objs)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -810,7 +858,7 @@ func (s *Server) updateExtensions(w http.ResponseWriter, r *http.Request) {
 		ev := func(st orchestrator.Status, node, f string, a ...any) {
 			emit(orchestrator.Event{Stage: "extensions", Node: node, Status: st, Detail: fmt.Sprintf(f, a...)})
 		}
-		primary, n, pending, err := s.pendingExtensions(ctx, c)
+		primary, n, pending, _, err := s.pendingExtensions(ctx, c)
 		if err != nil {
 			ev(orchestrator.Failed, primary, "%v", err)
 			return primary, err

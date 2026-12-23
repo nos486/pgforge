@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -40,6 +41,7 @@ type updWorld struct {
 	leader   string
 	log      []string
 	restored []string
+	noPull   string // images with this in their name cannot be pulled
 }
 
 func (w *updWorld) record(s string) {
@@ -92,6 +94,15 @@ func (n updNode) Apply(_ context.Context, r agent.ApplyRequest) ([]agent.FileRes
 		out = append(out, agent.FileResult{Path: f.Path})
 	}
 	return out, nil
+}
+
+func (n updNode) Pull(_ context.Context, images []string) error {
+	n.w.mu.Lock()
+	defer n.w.mu.Unlock()
+	if n.w.noPull != "" && strings.Contains(strings.Join(images, " "), n.w.noPull) {
+		return errors.New("no route to registry")
+	}
+	return nil
 }
 
 func (n updNode) ComposeUp(_ context.Context, project string, _ bool) error {

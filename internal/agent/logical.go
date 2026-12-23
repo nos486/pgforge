@@ -566,7 +566,9 @@ func (l *Logical) start(run *LogicalRun, conn LogicalConn, fn func(ctx context.C
 
 	o := &op{l: l, run: run, conn: conn}
 	go func() {
+		finished := working("%s of a table or database (%s)", run.Kind, run.Database)
 		err := o.guarded(ctx, cancel, fn)
+		finished()
 		l.mu.Lock()
 		now := time.Now().UTC()
 		run.Finished, run.Status, run.Step, run.Waiting, run.Done, run.Total = &now, PITRDone, "", "", 0, 0

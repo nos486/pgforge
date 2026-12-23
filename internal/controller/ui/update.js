@@ -171,7 +171,7 @@ async function planUpdate(query, body, title) {
       const r = reason();
       if (!window.confirm(title + (body.agents_only ? "? Only the PGForge agents restart." : "? Services restart one at a time; a switchover moves the primary."))) return;
       const res = await api("POST", base("/update"), Object.assign({ ack_collation: ack }, body), { "X-PGForge-Reason": r });
-      updMsg("Version " + res.version + " stored; the update runs in the Job section.", "ok");
+      updMsg("The update runs in the Job section. It saves the new version once every server has its images.", "ok");
       out.replaceChildren();
       followJob(res.job);
     } catch (e) {
@@ -217,6 +217,7 @@ async function loadServices() {
 async function loadExtensions() {
   const tb = $("updExt").querySelector("tbody");
   tb.replaceChildren();
+  $("updColl").replaceChildren();
   $("updExtRun").disabled = true;
   try {
     const st = await api("GET", base("/update/extensions"));
@@ -228,6 +229,9 @@ async function loadExtensions() {
       tr.append(el("td", p.database), el("td", p.name), el("td", p.version), el("td", p.default_version));
       tb.appendChild(tr);
     }
+    for (const c of st.collations || []) $("updColl").appendChild(el("li",
+      "Reindex needed in " + c.database + ": its text indexes have the sort order of other library versions (" + c.collations.join(", ") +
+      "). Run REINDEX DATABASE CONCURRENTLY there, then ALTER DATABASE ... REFRESH COLLATION VERSION and ALTER COLLATION ... REFRESH VERSION.", "warn"));
     $("updExtRun").disabled = !st.pending.length || !!st.not_ready;
   } catch (e) {
     $("updExtMsg").textContent = e.message;
