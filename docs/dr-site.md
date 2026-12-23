@@ -77,13 +77,34 @@ All of them are under **DR site** in the panel and need `config.apply` and a sec
 
 | Operation | Where | What happens |
 | --- | --- | --- |
-| Promote | DR site | Checklist: the primary site is dead, fenced, or to be fenced now (`fence_primary` stops PostgreSQL on its servers, replicas first); the shown lag is accepted as the real RPO; clients will be redirected. Refused while the primary still runs a primary and is not fenced. Then `standby_cluster` is removed from the DCS, the time to a running leader is the RTO, the site is stored as a primary site with the slot for the old one, its files are rewritten, its stanza created and a full backup started. |
-| Failback | old primary site | After a promotion: the old site is stored as a standby of the new primary site, its data is **set aside** (kept as `pgdata.dr-rebuild-<time>`, never deleted), its DCS state removed and it is cloned again. Its data may hold writes the new site never received, so it is not rewound. |
+| Promote | DR site | Checklist: the primary site is dead, fenced, or to be fenced now (`fence_primary` stops PostgreSQL on its servers, replicas first); the shown lag is accepted as the real RPO; clients will be redirected. Refused while the primary still runs a primary and is not fenced. Then `standby_cluster` is removed from the DCS, the time to a running leader is the RTO, the site is stored as a primary site with the slot for the old one, its files are rewritten, its stanza created and a backup started. |
+| Failback | old primary site | After a promotion: the old site is stored as a standby of the new primary site, PostgreSQL stops, and it is copied again. See [Terabytes](#terabytes) for how. A site that follows the new one already, for example after a role change by hand, keeps its data and is only stored as the DR site. |
 | Planned switchover | DR site | Both sites healthy and the DR site streaming within 16MB: the primary site is demoted to a standby cluster of the DR site (writes stop), the DR site must receive its last WAL (otherwise the primary site is promoted again and nothing changes), then the DR site is promoted and the old site follows it. No data is lost. Use it after a failback to move the primary home. |
 | Rebuild | DR site | Re-clone a DR site (its slot was invalidated and it has no archive, or its data is damaged). |
 
 The shared address and a database move do not follow a role change by themselves; the dry run and the
 job say what is left to do. See [Shared address](shared-address.md#with-a-dr-site).
+
+### Terabytes
+
+Failback and Rebuild take two choices.
+
+| Choice | What happens | When |
+| --- | --- | --- |
+| Clone (default) | The whole database comes over the link once, and the other servers of the site copy from the first one. | The old site may have writes that you need. |
+| Rewind | `pg_rewind` takes the first server back to where the sites parted and copies only what changed since. The other servers are cloned from it inside the site. **Writes that only the old site has are lost.** | The link is poor and the old site's own writes do not matter. |
+
+A rewind needs the WAL from before the sites parted on the first server. When it is gone, the job says so
+after some minutes; run Rebuild without the rewind then.
+
+The old data of a server that is cloned is set aside as `/app/postgres/data/pgdata.dr-rebuild-<time>`, which
+needs the disk space of a second copy. PGForge refuses when it does not fit, and can delete the old data
+instead. **Show disk space and old copies** lists the copies, each with a button to delete it: nothing
+else removes them. A clone may take up to 7 days. Meanwhile the primary site works as usual, except
+for an in-place restore, a major upgrade and another role change.
+
+A new primary site starts with an incremental backup, which is a full one if its repository is empty.
+A drill takes a backup only at its end. The site can be restored to times after that backup ends.
 
 ### Large primaries
 
@@ -156,8 +177,9 @@ The report compares the measured values with `rto_target` and `rpo_target`.
 | `GET /api/v1/clusters/{name}/dr` | Role, standby_leader, lag, slot, parameter differences, secrets that differ, findings, the promotion checklist, events, next and last drill |
 | `POST .../dr/sync` | `{parameters: "required"\|"all", secrets: bool}` |
 | `POST .../dr/promote` | `{confirm, primary_site_down, primary_site_fenced, fence_primary, accept_rpo_bytes, clients_redirect_planned}` |
-| `POST .../dr/failback` | `{confirm, primary}` on the old primary site |
+| `POST .../dr/failback` | `{confirm, primary, rewind?, discard_old_data?}` on the old primary site |
+| `GET .../dr/space`, `POST .../dr/drop-copy` | free space and old copies; `{server, copy, confirm}` deletes one |
 | `POST .../dr/finish` | `{confirm}`: end a role change that stopped in between |
 | `POST .../dr/switchover` | `{confirm, max_lag_bytes?}` on the DR site |
-| `POST .../dr/rebuild` | `{confirm}` on a DR site |
+| `POST .../dr/rebuild` | `{confirm, rewind?, discard_old_data?}` on a DR site |
 | `POST .../dr/drills`, `GET .../dr/drills`, `GET .../dr/drills/{id}[?format=md]` | `{mode: "check"\|"switchover", confirm?}` |

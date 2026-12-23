@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -93,7 +95,19 @@ func (p *PITR) SetAsideData(ctx context.Context, suffix string, now time.Time) (
 		return "", err
 	}
 	_ = os.Chown(cur, 999, 999)
-	return "moved the data directory to " + old, nil
+	return movedTo + old, nil
+}
+
+const movedTo = "moved the data directory to "
+
+// discard deletes what SetAsideData has just moved. A rename first: a stop in
+// between leaves no half of a data directory that looks whole.
+func (p *PITR) discard(msg string) (string, error) {
+	old, ok := strings.CutPrefix(msg, movedTo)
+	if !ok {
+		return msg, nil // there was none
+	}
+	return "deleted the data directory", p.DropCopy(filepath.Base(old))
 }
 
 // StopForRebuild stops Patroni and PostgreSQL on a node whose data will be
@@ -123,6 +137,104 @@ func setAsideRE(s string) bool {
 // SetAsideRequest names the copy.
 type SetAsideRequest struct {
 	Suffix string `json:"suffix"`
+	// Discard deletes the data instead of keeping it.
+	Discard bool `json:"discard,omitempty"`
+}
+
+// DRSpace says whether a second copy of a node's data fits beside it.
+type DRSpace struct {
+	DataBytes int64 `json:"data_bytes"` // without pg_wal
+	FreeBytes int64 `json:"free_bytes"`
+	// Copies were set aside before.
+	Copies []DataCopy `json:"copies"`
+}
+
+// DataCopy is a data directory that was set aside.
+type DataCopy struct {
+	Name  string    `json:"name"`
+	Bytes int64     `json:"bytes"`
+	At    time.Time `json:"at"`
+}
+
+const drCopyPrefix = "pgdata.dr-rebuild-"
+
+// Space measures the data directory and the copies beside it.
+func (p *PITR) Space(ctx context.Context) (*DRSpace, error) {
+	u, err := p.B.statfs(p.B.path(pgDataParentHost))
+	if err != nil {
+		return nil, err
+	}
+	out := &DRSpace{FreeBytes: int64(u.AvailBytes), Copies: []DataCopy{}}
+	if out.DataBytes, err = treeBytes(ctx, p.B.path(pgDataHost)); err != nil {
+		return nil, err
+	}
+	dirs, err := filepath.Glob(p.B.path(filepath.Join(pgDataParentHost, drCopyPrefix+"*")))
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range dirs {
+		c := DataCopy{Name: filepath.Base(d)}
+		c.At, _ = time.Parse("20060102T150405", strings.TrimPrefix(c.Name, drCopyPrefix))
+		if c.Bytes, err = treeBytes(ctx, d); err != nil {
+			return nil, err
+		}
+		out.Copies = append(out.Copies, c)
+	}
+	return out, nil
+}
+
+// treeBytes is the disk space of a directory. Links are not followed: pg_wal
+// is on another mount. Files may go away meanwhile.
+func treeBytes(ctx context.Context, dir string) (int64, error) {
+	var n int64
+	err := filepath.WalkDir(dir, func(_ string, e fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if fi, err := e.Info(); err == nil {
+			if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+				n += st.Blocks * 512
+			}
+		}
+		return nil
+	})
+	return n, err
+}
+
+// walOf is the directory on the WAL mount that a data directory uses, "" when
+// it has none of its own.
+func (p *PITR) walOf(data string) string {
+	link, err := os.Readlink(filepath.Join(data, "pg_wal"))
+	rel, ok := strings.CutPrefix(filepath.Clean(link), walMountContainer+"/")
+	if err != nil || !ok || strings.Contains(rel, "/") {
+		return ""
+	}
+	return p.B.path(filepath.Join(pgWALHost, rel))
+}
+
+// DropCopy deletes a data directory that was set aside, and its WAL.
+func (p *PITR) DropCopy(name string) error {
+	if !strings.HasPrefix(name, drCopyPrefix) || filepath.Base(name) != name {
+		return fmt.Errorf("invalid name %q", name)
+	}
+	dir := p.B.path(filepath.Join(pgDataParentHost, name))
+	if fi, err := os.Lstat(dir); err != nil {
+		return err
+	} else if !fi.IsDir() {
+		return fmt.Errorf("%s is not a directory", dir)
+	}
+	if wal := p.walOf(dir); wal != "" && wal != p.walOf(p.B.path(pgDataHost)) {
+		if err := os.RemoveAll(wal); err != nil {
+			return err
+		}
+	}
+	return os.RemoveAll(dir)
 }
 
 func (s *Server) drRoutes(mux *http.ServeMux) {
@@ -132,6 +244,26 @@ func (s *Server) drRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/pg/position", func(w http.ResponseWriter, r *http.Request) {
 		out, err := s.Ops.Position(r.Context())
 		s.reply(w, r, "", out, err)
+	})
+	mux.HandleFunc("GET /v1/dr/space", func(w http.ResponseWriter, r *http.Request) {
+		if s.PITR.B == nil {
+			writeErr(w, http.StatusUnprocessableEntity, errors.New("this agent has no data directory"))
+			return
+		}
+		out, err := s.PITR.Space(r.Context())
+		s.reply(w, r, "", out, err)
+	})
+	mux.HandleFunc("POST /v1/dr/drop-copy", func(w http.ResponseWriter, r *http.Request) {
+		var req DataCopy
+		if err := decode(r, &req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		if s.PITR.B == nil {
+			writeErr(w, http.StatusUnprocessableEntity, errors.New("this agent has no data directory"))
+			return
+		}
+		s.reply(w, r, "deleted the old data "+req.Name, map[string]bool{"done": true}, s.PITR.DropCopy(req.Name))
 	})
 	mux.HandleFunc("POST /v1/dr/checkpoint", func(w http.ResponseWriter, r *http.Request) {
 		s.reply(w, r, "checkpoint before a DR switchover", map[string]bool{"done": true}, s.Ops.Checkpoint(r.Context()))
@@ -154,6 +286,9 @@ func (s *Server) drRoutes(mux *http.ServeMux) {
 			return
 		}
 		msg, err := s.PITR.SetAsideData(r.Context(), req.Suffix, time.Now())
+		if err == nil && req.Discard {
+			msg, err = s.PITR.discard(msg)
+		}
 		s.reply(w, r, "data set aside for a DR rebuild", map[string]string{"result": msg}, err)
 	})
 }
@@ -177,10 +312,22 @@ func (c *Client) StopForRebuild(ctx context.Context) error {
 }
 
 // SetAsideData moves a stopped node's data directory out of the way.
-func (c *Client) SetAsideData(ctx context.Context, suffix string) (string, error) {
+func (c *Client) SetAsideData(ctx context.Context, suffix string, discard bool) (string, error) {
 	var out map[string]string
-	err := c.do(ctx, http.MethodPost, "/v1/dr/set-aside", SetAsideRequest{Suffix: suffix}, &out)
+	err := c.do(ctx, http.MethodPost, "/v1/dr/set-aside", SetAsideRequest{Suffix: suffix, Discard: discard}, &out)
 	return out["result"], err
+}
+
+// DRSpace measures the node's data and the copies set aside.
+func (c *Client) DRSpace(ctx context.Context) (*DRSpace, error) {
+	var out DRSpace
+	return &out, c.do(ctx, http.MethodGet, "/v1/dr/space", nil, &out)
+}
+
+// DropCopy deletes a copy that was set aside.
+func (c *Client) DropCopy(ctx context.Context, name string) error {
+	var out map[string]bool
+	return c.do(ctx, http.MethodPost, "/v1/dr/drop-copy", DataCopy{Name: name}, &out)
 }
 
 // LSN parses a pg_lsn text ("16/B374D848") into bytes since the start of WAL.

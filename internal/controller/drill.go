@@ -335,7 +335,7 @@ func (s *Server) drillStart(w http.ResponseWriter, r *http.Request) {
 			ev("report", "", orchestrator.OK, "drill %s: ok=%v RTO %s / back %s, RPO %s", rep.ID, rep.OK, rep.RTO, rep.RTOBack, rep.RPO)
 			return "", err
 		}
-		there, err := s.siteSwitch(ctx, d, p, who, "DR drill "+rep.ID+": "+reason, ev)
+		there, err := s.siteSwitch(ctx, d, p, who, "DR drill "+rep.ID+": "+reason, false, ev)
 		if there == nil {
 			return finish(err, 0)
 		}
@@ -356,9 +356,10 @@ func (s *Server) drillStart(w http.ResponseWriter, r *http.Request) {
 			time.Sleep(s.pitrPoll())
 		}
 		if len(probs) > 0 {
+			s.startBackups(ctx, d, ev) // it stays the primary site
 			return finish(fmt.Errorf("cannot switch back to %s: %s (the primary stays on %s; switch back by hand)", p.c.Name, strings.Join(probs, "; "), d.c.Name), there.RTO)
 		}
-		back, err := s.siteSwitch(ctx, p, d, who, "DR drill "+rep.ID+" (back): "+reason, ev)
+		back, err := s.siteSwitch(ctx, p, d, who, "DR drill "+rep.ID+" (back): "+reason, true, ev)
 		if back != nil {
 			rep.RTOBack = back.RTO.Round(time.Second).String()
 		}

@@ -164,15 +164,40 @@ $("drSwitchover").addEventListener("click", async () => {
   } catch (e) { drMsg(drProblems(e), "err"); }
 });
 
+const drHow = () => ({ rewind: $("drRewind").checked, discard_old_data: $("drDiscard").checked });
+const drHowText = () => ($("drRewind").checked ? "The first server is rewound: writes that only this site has are LOST. The others are cloned from it. "
+  : "PostgreSQL stops and the whole database is cloned again. ") +
+  ($("drDiscard").checked ? "The old data is DELETED." : "The old data is set aside and kept.");
+
+$("drSpace").addEventListener("click", async () => {
+  try {
+    const r = await api("GET", base("/dr/space"));
+    $("drSpaceTable").hidden = false;
+    $("drSpaceTable").querySelector("tbody").replaceChildren(...r.servers.map((s) => {
+      const tr = el("tr");
+      if (s.error) { tr.append(el("td", s.server), el("td", s.error, "err")); return tr; }
+      const copies = el("td");
+      for (const c of s.copies) {
+        const b = el("button", "Delete");
+        b.dataset.need = "config.apply";
+        b.addEventListener("click", () => run("POST", base("/dr/drop-copy"), "Delete " + c.name + " on " + s.server + "? This cannot be undone.",
+          { confirm: cluster.name, server: s.server, copy: c.name }));
+        copies.append(el("span", c.name + " (" + fmtBytes(c.bytes) + ") "), b);
+      }
+      tr.append(el("td", s.server), el("td", fmtBytes(s.data_bytes)), el("td", fmtBytes(s.free_bytes)), el("td", s.fits ? "fits" : "does not fit", s.fits ? "ok" : "warn"), copies);
+      return tr;
+    }));
+  } catch (e) { drMsg(e.message, "err"); }
+});
+
 $("drRebuild").addEventListener("click", () =>
-  run("POST", base("/dr/rebuild"), "Rebuild " + cluster.name + " from its primary site? Its data is set aside (kept) and the whole database is cloned again.",
-    { confirm: cluster.name }));
+  run("POST", base("/dr/rebuild"), "Rebuild " + cluster.name + " from its primary site? " + drHowText(), Object.assign({ confirm: cluster.name }, drHow())));
 
 $("drFailback").addEventListener("click", () => {
   const p = $("drNewPrimary").value.trim();
   if (!p) { drMsg("Enter the new primary site's cluster.", "err"); return; }
-  run("POST", base("/dr/failback"), "Turn " + cluster.name + " into a DR site of " + p + "? Its data is set aside (kept, never deleted) and cloned again from " + p + ".",
-    { confirm: cluster.name, primary: p });
+  run("POST", base("/dr/failback"), "Turn " + cluster.name + " into a DR site of " + p + "? If it follows " + p + " already, its data stays. Otherwise: " + drHowText(),
+    Object.assign({ confirm: cluster.name, primary: p }, drHow()));
 });
 
 const drOld = (action, ask) => run("POST", base("/dr/replaced"), ask, { action, confirm: cluster.name });
