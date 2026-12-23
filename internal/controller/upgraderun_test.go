@@ -10,6 +10,7 @@ import (
 	"github.com/nos486/pgforge/internal/agent"
 	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgforge/internal/store"
 )
 
 // upgStep posts one step and returns its job.
@@ -264,5 +265,140 @@ func TestUpgradeWaitsAfterALongAbsence(t *testing.T) {
 	resp, out := req(t, "DELETE", url+"/api/v1/clusters/main/upgrade", nil, map[string]string{"X-PGForge-Reason": "x"})
 	if resp.StatusCode != 200 || upgState(t, s).Phase != upgradeDropped {
 		t.Fatalf("%d %v", resp.StatusCode, out)
+	}
+}
+
+// appliedMajor is the major of the version that rotations write their files from.
+func appliedMajor(t *testing.T, s *Server) (version, major int) {
+	t.Helper()
+	ctx := context.Background()
+	version, err := s.appliedVersion(ctx, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.Store.GetVersion(ctx, "main", version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _, err := parseSpec(strings.NewReader(v.Spec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return version, c.PGMajor
+}
+
+func appliedOnce(t *testing.T, s *Server) {
+	t.Helper()
+	now := time.Now()
+	if err := s.Store.AddApply(context.Background(), store.Apply{Cluster: "main", Job: "first", Kind: "apply", Version: 1, Started: now, Finished: now, OK: true}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUpgradeAppliedVersion(t *testing.T) {
+	_, u, s, url := upgradeServer(t)
+	appliedOnce(t, s)
+	rehearse(t, url, "19")
+	// The job that stores the version fails, and another one finishes it.
+	u.failOn["set-aside pg-node3"] = 1
+	upgStep(t, url, "", `{"to":19}`, 202)
+	if _, major := appliedMajor(t, s); major != 19 {
+		t.Fatalf("the servers run 19, applied is %d", major)
+	}
+	if j := upgStep(t, url, "/continue", "", 202); j["error"] != nil {
+		t.Fatal(j["error"])
+	}
+	if j := upgStep(t, url, "/rollback", "", 202); j["error"] != nil {
+		t.Fatal(j["error"])
+	}
+	if v, major := appliedMajor(t, s); major != 18 || v == 1 {
+		t.Fatalf("after the rollback applied is version %d on %d", v, major)
+	}
+}
+
+func TestUpgradeAppliedVersionAfterRollbackFromStart(t *testing.T) {
+	_, u, s, url := upgradeServer(t)
+	appliedOnce(t, s)
+	rehearse(t, url, "19")
+	u.failOn["up pg-node2"] = 1000
+	upgStep(t, url, "", `{"to":19}`, 202)
+	if _, major := appliedMajor(t, s); major != 18 {
+		t.Fatalf("19 never led, applied is %d", major)
+	}
+	u.failOn = map[string]int{}
+	if j := upgStep(t, url, "/rollback", "", 202); j["error"] != nil {
+		t.Fatal(j["error"])
+	}
+	if v, major := appliedMajor(t, s); major != 18 || v == 1 {
+		t.Fatalf("applied is version %d on %d", v, major)
+	}
+}
+
+func TestRotationRefusesFilesOfAnotherMajor(t *testing.T) {
+	_, _, s, url := upgradeServer(t)
+	appliedOnce(t, s)
+	c, err := s.loadSpec(context.Background(), "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := s.upgradeSteps(&upgradeCtx{c: c, conn: &orchestrator.Conn{}}, &UpgradeState{From: 18, To: 19, Image: "pgforge/postgres:19"}, nil)
+	_, text, err := x.next(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Store.PutCluster(context.Background(), "main", text, 1, "ops", "x"); err != nil {
+		t.Fatal(err)
+	}
+	err = s.rotateOne(context.Background(), c, nil, orchestrator.ManagedSecret{Name: "patroni_rest"}, "ops", "x", func(orchestrator.Event) {})
+	if err == nil || !strings.Contains(err.Error(), "PostgreSQL 18") {
+		t.Fatalf("%v (%s)", err, url)
+	}
+}
+
+// The record of a restored controller says "stop", and the upgrade is long done.
+func TestUpgradeStaleStop(t *testing.T) {
+	w, u, s, url := upgradeServer(t)
+	rehearse(t, url, "19")
+	st := upgState(t, s)
+	st.From, st.To, st.Phase, st.Step, st.StepAt, st.Primary, st.KeptReplica = 18, 19, upgradeBusy, stepStop, s.now(), "pg-node2", "pg-node1"
+	st.Bridge, st.Error = "pgforge/postgres:18-to-19", "held"
+	if err := s.putUpgradeState(context.Background(), "main", "ops", st); err != nil {
+		t.Fatal(err)
+	}
+	for n := range u.majors {
+		u.majors[n] = 19
+	}
+	w.calls = nil
+	j := upgStep(t, url, "/continue", "", 202)
+	if e, _ := j["error"].(string); !strings.Contains(e, "older than the servers") || len(w.calls) != 0 || len(w.up) != 3 || upgState(t, s).Phase != upgradeBusy {
+		t.Fatalf("%v %v", j["error"], w.calls)
+	}
+}
+
+func TestUpgradeDownLetsTheDRSiteTakeOver(t *testing.T) {
+	_, _, s, _ := upgradeServer(t)
+	ctx := context.Background()
+	if err := s.putUpgradeState(ctx, "main", "ops", &UpgradeState{From: 18, To: 19, Phase: upgradeBusy, Step: stepStart, Error: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	for kind, ok := range map[string]bool{"dr-fence": true, "dr-promote": true, "etcd-members": true, "apply": false, "node-replace": false, "restart": false} {
+		if err := s.refuseDuringUpgrade(ctx, jobStart{kind: kind, cluster: "main", slots: []string{"main"}}); (err == nil) != ok {
+			t.Errorf("%s: %v", kind, err)
+		}
+	}
+}
+
+func TestUpgradeRollbackAfterFailoverKeepsTheNewestRows(t *testing.T) {
+	w, _, _, url := upgradeServer(t)
+	rehearse(t, url, "19")
+	upgStep(t, url, "", `{"to":19}`, 202)
+	w.mu.Lock()
+	w.leader, w.calls = "pg-node3", nil
+	w.mu.Unlock()
+	if j := upgStep(t, url, "/rollback", "", 202); j["error"] != nil {
+		t.Fatal(j["error"])
+	}
+	if !slices.Contains(w.calls, "keep pg-node2") || !slices.Contains(w.calls, "keep pg-node3") {
+		t.Fatal(w.calls)
 	}
 }

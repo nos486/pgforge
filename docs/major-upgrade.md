@@ -52,7 +52,8 @@ The state line names the step, and the message says what the servers do now.
 - When the controller restarts, it goes on by itself. After more than an hour with stopped servers it
   waits for you, because somebody may have started them by hand. `pg_upgrade` goes on when the agent
   restarts.
-- While the servers are stopped for the upgrade, PGForge refuses every other operation on the cluster.
+- While the servers are stopped for the upgrade, PGForge refuses other operations on the cluster. A
+  change of the etcd members and the switch to a DR site stay open.
 - **A server is dead:** write its name in "Go on without" and continue, or roll back without it.
   Replace it from the Servers page when it is back.
 - **Finalize has started:** there is no way back any more, also when it stopped with an error. Continue.
@@ -62,8 +63,9 @@ The state line names the step, and the message says what the servers do now.
 ## With a DR site
 
 A DR site cannot follow over a major upgrade. From the upgrade until it is copied again there is no
-working DR site. After the upgrade, set `pg_major` and the images of the DR site to the new ones, then
-use **DR site → Rebuild**.
+working DR site. After **Finalize**, set `pg_major` and the images of the DR site to the new ones, then
+use **DR site → Rebuild**. Do not rebuild it earlier: the copy can take days, a rollback is refused while
+it runs, and a rollback would make the copy useless.
 
 ## Command line
 
