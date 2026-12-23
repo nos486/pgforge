@@ -153,7 +153,7 @@ func (s *Server) rotateSecret(w http.ResponseWriter, r *http.Request) {
 			return "", err
 		}
 		for _, m := range list {
-			if err := s.rotateOne(ctx, c, conn, m, who, reason, emit); err != nil {
+			if err := s.rotateOne(ctx, c, conn, 0, m, who, reason, emit); err != nil {
 				return "", err
 			}
 		}
@@ -221,18 +221,19 @@ func (s *Server) pendingRotations(ctx context.Context, cluster string) ([]orches
 }
 
 // finishRotations finishes the unfinished rotations inside a job of the
-// cluster and brings secrets up to date.
-func (s *Server) finishRotations(ctx context.Context, c *spec.Cluster, conn *orchestrator.Conn, secrets map[string]string, emit func(orchestrator.Event)) error {
+// cluster and brings secrets up to date. applying is the version of c when the
+// job is an Apply of it, else 0.
+func (s *Server) finishRotations(ctx context.Context, c *spec.Cluster, conn *orchestrator.Conn, applying int, secrets map[string]string, emit func(orchestrator.Event)) error {
 	list, _, err := s.pendingRotations(ctx, c.Name)
 	if err != nil || len(list) == 0 {
 		return err
 	}
-	return s.finishThese(ctx, c, conn, secrets, list, emit)
+	return s.finishThese(ctx, c, conn, applying, secrets, list, emit)
 }
 
-func (s *Server) finishThese(ctx context.Context, c *spec.Cluster, conn *orchestrator.Conn, secrets map[string]string, list []orchestrator.ManagedSecret, emit func(orchestrator.Event)) error {
+func (s *Server) finishThese(ctx context.Context, c *spec.Cluster, conn *orchestrator.Conn, applying int, secrets map[string]string, list []orchestrator.ManagedSecret, emit func(orchestrator.Event)) error {
 	for _, m := range list {
-		if err := s.rotateOne(ctx, c, conn, m, "pgforge", "finish the unfinished rotation", emit); err != nil {
+		if err := s.rotateOne(ctx, c, conn, applying, m, "pgforge", "finish the unfinished rotation", emit); err != nil {
 			// A rotation that went back to the old password is finished as well.
 			if l, _, perr := s.pendingRotations(ctx, c.Name); perr != nil || slices.ContainsFunc(l, func(x orchestrator.ManagedSecret) bool { return x.Name == m.Name }) {
 				return fmt.Errorf("the change of a password has to be finished first: %w", err)
@@ -245,9 +246,10 @@ func (s *Server) finishThese(ctx context.Context, c *spec.Cluster, conn *orchest
 	return err
 }
 
-// settle finishes the unfinished rotations before a rollout.
-func (s *Server) settle(ctx context.Context, ro *orchestrator.Rollout, conn *orchestrator.Conn, emit func(orchestrator.Event)) error {
-	if err := s.finishRotations(ctx, ro.Cluster, conn, ro.Secrets, emit); err != nil {
+// settle finishes the unfinished rotations before a rollout. applying is the
+// version that ro applies, 0 for other jobs.
+func (s *Server) settle(ctx context.Context, ro *orchestrator.Rollout, conn *orchestrator.Conn, applying int, emit func(orchestrator.Event)) error {
+	if err := s.finishRotations(ctx, ro.Cluster, conn, applying, ro.Secrets, emit); err != nil {
 		return err
 	}
 	if conn.Patroni == nil && conn.HTTP != nil {
@@ -292,7 +294,7 @@ func (s *Server) finishRotationOf(ctx context.Context, name string) error {
 		why = "take over the password change of " + from
 	}
 	_, err = s.launchJob(ctx, "pgforge", "rotate", name, version, why, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
-		err := s.finishThese(ctx, c, conn, secrets, list, emit)
+		err := s.finishThese(ctx, c, conn, 0, secrets, list, emit)
 		if left, lerr := s.stillBehind(ctx, name, list); err == nil && !pending {
 			if err = lerr; left {
 				err = errors.New("the change has not arrived yet; PGForge tries again")
@@ -343,7 +345,7 @@ func patroniFor(conn *orchestrator.Conn) func(string) orchestrator.PatroniAPI {
 	}
 }
 
-func (s *Server) rotateOne(ctx context.Context, c *spec.Cluster, conn *orchestrator.Conn, m orchestrator.ManagedSecret, who, reason string, emit func(orchestrator.Event)) error {
+func (s *Server) rotateOne(ctx context.Context, c *spec.Cluster, conn *orchestrator.Conn, applying int, m orchestrator.ManagedSecret, who, reason string, emit func(orchestrator.Event)) error {
 	// The files come from the version the servers run: a saved change that
 	// nobody applied yet does not slip in.
 	version, err := s.appliedVersion(ctx, c.Name)
@@ -355,10 +357,18 @@ func (s *Server) rotateOne(ctx context.Context, c *spec.Cluster, conn *orchestra
 		if err != nil {
 			return err
 		}
-		if c, _, err = parseSpec(strings.NewReader(v.Spec)); err != nil {
+		runs, _, err := parseSpec(strings.NewReader(v.Spec))
+		if err != nil {
 			return err
 		}
-		if conn, err = s.Connect(c); err != nil {
+		if err := s.sameMajor(ctx, runs, version); err == nil {
+			c = runs
+			if conn, err = s.Connect(c); err != nil {
+				return err
+			}
+		} else if applying > 0 && s.sameMajor(ctx, c, applying) == nil {
+			version = applying
+		} else {
 			return err
 		}
 	} else if _, _, version, err = s.storedCluster(ctx, c.Name); err != nil {
@@ -407,6 +417,21 @@ func (s *Server) rotateOne(ctx context.Context, c *spec.Cluster, conn *orchestra
 		_ = s.Store.Audit(ctx, who, "secret.rotate.pending", target, res.Err.Error())
 	}
 	return fmt.Errorf("%s: %w", m.Name, res.Err)
+}
+
+// sameMajor refuses c, the version that counts as applied, when the newest one
+// has another PostgreSQL major. Only an upgrade changes it, so the servers run
+// the newest, and the files of c would start the wrong PostgreSQL.
+func (s *Server) sameMajor(ctx context.Context, c *spec.Cluster, version int) error {
+	newest, _, stored, err := s.storedCluster(ctx, c.Name)
+	if err != nil || newest.PGMajor == c.PGMajor {
+		return err
+	}
+	how := "apply"
+	if newest.IsStandbyCluster() {
+		how = "rebuild this DR site if that is still open, then apply"
+	}
+	return fmt.Errorf("version %d counts as applied and has PostgreSQL %d, but version %d has PostgreSQL %d: %s version %d first", version, c.PGMajor, stored, newest.PGMajor, how, stored)
 }
 
 // CertStatus is one certificate file on one node.

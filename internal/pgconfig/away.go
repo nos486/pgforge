@@ -55,7 +55,7 @@ func (e *Executor) hold(name, wait, detail, event string) {
 
 func (e *Executor) holdAway(name string, err error) {
 	e.hold(name, orchestrator.WaitAgent, err.Error(),
-		"does not answer: "+err.Error()+". The change goes on without it, and PGForge finishes this server by itself when it is back")
+		"does not answer: "+err.Error()+". The change goes on without it")
 }
 
 // away reports whether the server does not answer.

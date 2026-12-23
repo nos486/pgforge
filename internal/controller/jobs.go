@@ -39,8 +39,9 @@ type Job struct {
 	Stoppable bool `json:"stoppable,omitempty"`
 	Stopping  bool `json:"stopping,omitempty"`
 
-	stop  chan struct{} // closed by stopJob, nil for a job that cannot stop
-	saved int           // events that are in the store
+	stop   chan struct{} // closed by stopJob, nil for a job that cannot stop
+	byHand bool          // a person stopped it, not the end of the controller
+	saved  int           // events that are in the store
 }
 
 type jobs struct {
@@ -68,6 +69,15 @@ func (j *jobs) busy(cluster string) bool {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	return j.active[cluster] != ""
+}
+
+// stoppedByHand tells whether a person stopped the operation of a cluster that
+// is about to end.
+func (j *jobs) stoppedByHand(cluster string) bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	x := j.byID[j.active[cluster]]
+	return x != nil && x.byHand
 }
 
 func newID() string {
@@ -490,7 +500,7 @@ func (s *Server) stopJob(w http.ResponseWriter, r *http.Request) {
 	case j.stop == nil:
 		err = fmt.Errorf("%s cannot be stopped from here; look at the page of what it changes", j.Kind)
 	case !j.Stopping:
-		j.Stopping = true
+		j.Stopping, j.byHand = true, true
 		close(j.stop)
 	}
 	s.jobs.mu.Unlock()
@@ -575,6 +585,8 @@ func (s *Server) CloseInterruptedJobs(ctx context.Context, held bool) error {
 // afterInterruption says what happens to an operation that was cut off.
 func afterInterruption(kind string, held bool) string {
 	switch {
+	case held && kind == "finish-servers":
+		return "Check the version, then press Apply to finish it"
 	case held && kind != "apply" && !stoppable[kind]:
 		return "Look at the page of what it changes; nothing goes on without you"
 	case kind == "apply":

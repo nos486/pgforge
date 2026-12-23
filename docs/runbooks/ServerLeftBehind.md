@@ -21,11 +21,14 @@ was taken off the list can still connect there. After a failover to it, the old 
    controller reach port 9443?
 3. "Became the primary": its new container needs a switchover, which PGForge does not do without a person.
 4. "The last attempt failed": the page "Jobs and versions" has the steps.
+5. "Someone stopped finishing them", or a controller that came back from a backup: PGForge waits
+   for a person. A change of servers that is not finished comes first as well, see the note about it.
 
 ## Fix
 
 1. Bring the server or its link back; PGForge does the rest.
 2. For a server that became the primary, press **Apply** at a quiet time. It moves the primary first.
+   Press it too when PGForge waits for a person.
 3. If the server is gone for good, remove it from the cluster or replace it.
 
 ## Prevent

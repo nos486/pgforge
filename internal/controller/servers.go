@@ -129,7 +129,9 @@ func (s *Server) serverChangeTo(ctx context.Context, name string, after *spec.Cl
 }
 
 // changeServers runs the change as part of a job. ro is the rollout of the
-// target version; its settings are used, and it does not run here.
+// target version; its settings are used, and it does not run here. When the
+// change is only the first part of a job, the caller ends it (serversIn) with
+// the rest: until then the newest applied version is not what the servers run.
 func (s *Server) changeServers(ctx context.Context, x *serverChange, ro *orchestrator.Rollout, conn *orchestrator.Conn, name string, version int, opts orchestrator.MemberOptions, emit func(orchestrator.Event)) (orchestrator.Report, error) {
 	nodes := maps.Clone(conn.Nodes)
 	for _, v := range x.versions { // servers that leave, and the old address of a rebuilt one
@@ -164,13 +166,34 @@ func (s *Server) changeServers(ctx context.Context, x *serverChange, ro *orchest
 	rep := m.Run(ctx)
 	switch {
 	case rep.Error == "":
-		return rep, s.serversIn(ctx, name, version)
+		x.state = st
+		return rep, nil
 	case m.Untouched:
 		return rep, errors.Join(errors.New(rep.Error), s.setServerState(ctx, name, x.state))
 	}
-	st.Error = rep.Error
-	how := fmt.Sprintf("the servers are between version %d and version %d: fix the cause, then apply version %d to finish the change or version %d to take it back", st.In, version, version, st.In)
-	return rep, errors.Join(errors.New(rep.Error+" ("+how+")"), s.setServerState(ctx, name, st))
+	x.state = st
+	return rep, s.serversOpen(ctx, name, version, x, errors.New(rep.Error))
+}
+
+// serversOpen notes why a job ended before every server had the version it
+// changes the servers to.
+func (s *Server) serversOpen(ctx context.Context, name string, version int, x *serverChange, cause error) error {
+	st := x.state
+	st.Error = cause.Error()
+	to := st.target()
+	return errors.Join(fmt.Errorf("%w (the servers are between version %d and version %d: fix the cause, then apply version %d to finish the change or version %d to take it back)", cause, st.In, to, to, st.In),
+		s.setServerState(ctx, name, st))
+}
+
+// target is the version that the open change leads to. Taking it back tried
+// In last, and is still the same change.
+func (st serverState) target() int {
+	for _, v := range slices.Backward(st.Open) {
+		if v != st.In {
+			return v
+		}
+	}
+	return st.In
 }
 
 // serversIn records that every server of a version is in place.
@@ -191,7 +214,7 @@ func (s *Server) serversView(ctx context.Context, name string) *ServersView {
 	if err != nil || len(st.Open) == 0 {
 		return nil
 	}
-	return &ServersView{Version: st.Open[len(st.Open)-1], Back: st.In, Since: st.Since, Error: st.Error}
+	return &ServersView{Version: st.target(), Back: st.In, Since: st.Since, Error: st.Error}
 }
 
 // ApplyPlan is what POST /clusters/{name}/apply?dry_run=1 answers: what an

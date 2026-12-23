@@ -94,6 +94,9 @@ func TestReplicationAPI(t *testing.T) {
 	t.Cleanup(ts.Close)
 	body, _ := os.ReadFile("../../examples/standard.yaml")
 	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"})
+	if err := st.AddApply(t.Context(), store.Apply{Job: "a", Cluster: "main", Version: 1, Kind: "apply", Started: time.Now(), Finished: time.Now(), OK: true}); err != nil {
+		t.Fatal(err)
+	}
 	u := ts.URL + "/api/v1/clusters/main/replication"
 
 	resp, out := req(t, "GET", u, nil, nil)

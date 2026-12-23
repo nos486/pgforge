@@ -535,7 +535,7 @@ func (s *Server) runUpdate(ctx context.Context, name string, p *UpdatePlan, req 
 	}
 	prepare := func(u *orchestrator.MinorUpdate) error {
 		u.OnEvent = emit
-		if err := s.settle(ctx, u.Rollout, conn, emit); err != nil {
+		if err := s.settle(ctx, u.Rollout, conn, 0, emit); err != nil {
 			return err
 		}
 		return u.Prepare(ctx)

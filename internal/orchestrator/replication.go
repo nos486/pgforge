@@ -104,7 +104,7 @@ func (r *Rollout) runReplication(ctx context.Context) error {
 			cancel()
 			if ferr != nil {
 				r.hold(s.Name, WaitAgent, ferr.Error())
-				r.emit("files", s.Name, Skipped, "does not answer: "+ferr.Error()+". PGForge finishes this server by itself when it is back")
+				r.emit("files", s.Name, Skipped, "does not answer: "+ferr.Error()+". The change goes on without it")
 				continue
 			}
 			r.emit("files", s.Name, Failed, err.Error())

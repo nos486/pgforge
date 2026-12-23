@@ -427,7 +427,7 @@ func (s *Server) putReplication(w http.ResponseWriter, r *http.Request) {
 		version, err = s.Store.PutCluster(ctx, name, string(text), base, who, reason)
 		return version, err
 	}, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
-		if err := s.finishRotations(ctx, old, conn, secrets, emit); err != nil {
+		if err := s.finishRotations(ctx, old, conn, 0, secrets, emit); err != nil {
 			return "", err
 		}
 		ex := s.executor(old, cur, plan, conn, secrets, emit)
@@ -451,9 +451,7 @@ func (s *Server) putReplication(w http.ResponseWriter, r *http.Request) {
 			left = map[string]orchestrator.Left{}
 		}
 		maps.Copy(left, ex.Left)
-		if len(left) > 0 {
-			err = errors.Join(err, s.keepLate(ctx, cur, version, base, left, false))
-		}
+		err = errors.Join(err, s.keepLateSettings(ctx, cur, version, base, left, emit))
 		err = errors.Join(late, err)
 		noteStored(ctx, name, base, version)
 		return view.Primary, err

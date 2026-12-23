@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/nos486/pgforge/internal/agent"
 	"github.com/nos486/pgforge/internal/ca"
 	"github.com/nos486/pgforge/internal/compat"
@@ -388,5 +390,76 @@ func TestUnsealGate(t *testing.T) {
 	}
 	if code, body := get("/"); code != 200 || body != "panel" {
 		t.Fatalf("after unseal: %d %s", code, body)
+	}
+}
+
+// Files of another PostgreSQL major are never written for a password: when the
+// record of what is applied is behind an upgrade, only an Apply goes on.
+func TestRotationAfterAnUpgradeThatIsNotOnRecord(t *testing.T) {
+	st, _ := store.Open(t.TempDir())
+	t.Cleanup(func() { st.Close() })
+	cf, _ := compat.Load("../../compat.yaml")
+	var mu sync.Mutex
+	var log []string
+	off := ""
+	s := &Server{Store: st, Compat: cf, Token: "t0ken", Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		ApplyOptions: orchestrator.Options{PollInterval: time.Millisecond, EtcdTimeout: time.Second},
+		Connect: func(c *spec.Cluster) (*orchestrator.Conn, error) {
+			nodes := map[string]orchestrator.Node{}
+			for _, sv := range c.Servers {
+				nodes[sv.Name] = rotNode{name: sv.Name, mu: &mu, log: &log, off: &off}
+			}
+			return &orchestrator.Conn{Nodes: nodes, Probe: okProbe{}, Patroni: &livePG{dcs: map[string]string{}}}, nil
+		}}
+	ctx := t.Context()
+	text, _ := os.ReadFile("../../examples/standard.yaml")
+	c, _, err := parseSpec(strings.NewReader(string(text)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(base int) {
+		t.Helper()
+		text, err := yaml.Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.PutCluster(ctx, "main", string(text), base, "ops", "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(0)
+	if err := st.AddApply(ctx, store.Apply{Job: "a", Cluster: "main", Version: 1, Kind: "apply", Started: time.Now(), Finished: time.Now(), OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	c.PGMajor++
+	put(1)
+	m, _ := orchestrator.LookupSecret("pg_monitor")
+	if err := s.storeSecretsFor(ctx, "main", c); err != nil {
+		t.Fatal(err)
+	}
+	conn, _ := s.Connect(c)
+	emit := func(orchestrator.Event) {}
+	if err := s.rotateOne(ctx, c, conn, 0, m, "ops", "test", emit); err == nil || !strings.Contains(err.Error(), "apply version 2 first") {
+		t.Fatal(err)
+	}
+	if rot, _ := st.Rotations(ctx, "main"); len(rot) > 0 || len(log) > 0 {
+		t.Fatalf("%v %v", rot, log)
+	}
+	// The same for a server that was left out: the panel says why it waits.
+	if err := s.setLate(ctx, "main", &lateServers{Version: 1, Servers: map[string]orchestrator.Left{"pg-node3": {Wait: orchestrator.WaitAgent}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.finishLateOf(ctx, "main"); err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := s.late(ctx, "main"); len(log) > 0 || !strings.Contains(l.view().Error, "apply version 2 first") {
+		t.Fatalf("%+v %v", l, log)
+	}
+	// An Apply of the newest version finishes a rotation with its files.
+	if err := s.rotateOne(ctx, c, conn, 2, m, "ops", "test", emit); err != nil {
+		t.Fatal(err)
+	}
+	if rot, _ := st.Rotations(ctx, "main"); rot["pg_monitor"].State != store.RotationDone {
+		t.Fatalf("%+v", rot)
 	}
 }

@@ -76,6 +76,20 @@ func noteStored(ctx context.Context, cluster string, from, to int) {
 	}
 }
 
+// runsNow is appliedVersion with the versions that the running job has brought
+// the servers to; they count as applied only when it succeeds.
+func (s *Server) runsNow(ctx context.Context, cluster string) (int, error) {
+	v, err := s.appliedVersion(ctx, cluster)
+	if l, ok := ctx.Value(storedKey{}).(*storedVersions); ok && err == nil {
+		for _, n := range *l {
+			if n.cluster == cluster && n.from == v {
+				v = n.to
+			}
+		}
+	}
+	return v, err
+}
+
 func (s *Server) linkApplied(l storedVersions) {
 	for _, v := range l {
 		if err := s.Store.LinkApplied(context.Background(), v.cluster, v.from, v.to); err != nil && s.Log != nil {
