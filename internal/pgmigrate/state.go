@@ -15,6 +15,7 @@ import (
 type runState struct {
 	Source   string    `json:"source"`
 	Phase    string    `json:"phase"`
+	Run      string    `json:"run,omitempty"`
 	Prepared bool      `json:"prepared"`
 	Started  time.Time `json:"started"`
 	// Shapes is the source schema the copy was made with, a hash per table.
@@ -49,11 +50,26 @@ type runState struct {
 	Logical  []string `json:"logical,omitempty"`
 	Slot     string   `json:"slot,omitempty"`
 	Timeline string   `json:"timeline,omitempty"`
+	// Applied is set when replication may have written to tables that already
+	// had a schema change which was not accepted yet.
+	Applied bool `json:"applied,omitempty"`
 	// Notes are things the user must do by hand.
 	Notes []string `json:"notes,omitempty"`
 	// Access are the logins, memberships and grants the target lacks.
 	Access     []string   `json:"access,omitempty"`
 	SwitchedAt *time.Time `json:"switched_at,omitempty"`
+	// Settings are those the new database gets at the switch.
+	Settings []setting `json:"settings,omitempty"`
+	// Defs are hashes of the source's functions, views and the like when the
+	// copy began, Changed says what is different since.
+	Defs    map[string]string `json:"defs,omitempty"`
+	Changed string            `json:"changed,omitempty"`
+	// Seal is the state of the source at the last copy of a switch, and
+	// Closed whether its database was read-only by default then. NotesKept
+	// is how many notes are older than the switch.
+	Seal      string `json:"seal,omitempty"`
+	Closed    bool   `json:"closed,omitempty"`
+	NotesKept int    `json:"notes_kept,omitempty"`
 }
 
 // record is a copied piece.
@@ -81,12 +97,17 @@ CREATE TABLE IF NOT EXISTS ` + StateSchema + `.part (rel text, name text, copy t
 `
 
 func (e *Engine) saveRun(ctx context.Context) error {
-	b, err := json.Marshal(e.run)
+	q, err := e.run.saveSQL()
 	if err != nil {
 		return err
 	}
-	_, err = e.Dst.Query(ctx, `INSERT INTO `+StateSchema+`.run (data) VALUES (`+pgcopy.Literal(string(b))+`) ON CONFLICT (id) DO UPDATE SET data = excluded.data;`)
+	_, err = e.Dst.Query(ctx, q)
 	return err
+}
+
+func (r *runState) saveSQL() (string, error) {
+	b, err := json.Marshal(r)
+	return `INSERT INTO ` + StateSchema + `.run (data) VALUES (` + pgcopy.Literal(string(b)) + `) ON CONFLICT (id) DO UPDATE SET data = excluded.data;`, err
 }
 
 // loadRun returns nil when the target has no migration yet.
@@ -140,7 +161,7 @@ func ReadState(ctx context.Context, dst pgcopy.DB) (*Status, error) {
 	if err != nil || out != "t" {
 		return nil, err
 	}
-	out, err = dst.Query(ctx, `SELECT pg_catalog.jsonb_build_object('source', data->'source', 'phase', data->'phase', 'started', data->'started', 'last_pass', data->'switched_at', 'problems', coalesce(data->'notes', '[]') || coalesce(data->'access', '[]'), 'settled', coalesce((data->>'settled')::bool, false),
+	out, err = dst.Query(ctx, `SELECT pg_catalog.jsonb_build_object('source', data->'source', 'run', coalesce(data->>'run', ''), 'phase', data->'phase', 'started', data->'started', 'last_pass', data->'switched_at', 'problems', coalesce(data->'notes', '[]') || coalesce(data->'access', '[]') || coalesce(data->'changed', '[]'), 'settled', coalesce((data->>'settled')::bool, false),
  'pieces_done', p.n, 'pieces', p.n, 'pieces_verified', p.v, 'bytes_done', p.b, 'bytes', p.b, 'rows', p.r) FROM `+StateSchema+`.run,
  (SELECT pg_catalog.count(*) AS n, pg_catalog.count(*) FILTER (WHERE (data->>'verified')::bool) AS v, coalesce(pg_catalog.sum((data->>'bytes')::int8), 0) AS b,
    coalesce(pg_catalog.sum((data->'digest'->>'rows')::int8), 0) AS r FROM `+StateSchema+`.piece) p;`)

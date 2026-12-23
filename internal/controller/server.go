@@ -101,14 +101,17 @@ type Server struct {
 	renew    renewState
 	registry registryState
 	drift    driftCache
-	probes   probeCache
-	pitr     pitrRequests
-	points   sync.Mutex // the list of restore points
-	vault    vaultState
-	images   imageCopies
-	drills   drillRuns
-	gitops   gitopsState
-	browser  browserState
+	// migrationTrouble says per cluster/source why a wanted copy does not get
+	// on. MigrationLoop writes it.
+	migrationTrouble sync.Map
+	probes           probeCache
+	pitr             pitrRequests
+	points           sync.Mutex // the list of restore points
+	vault            vaultState
+	images           imageCopies
+	drills           drillRuns
+	gitops           gitopsState
+	browser          browserState
 
 	readiness readinessCache
 

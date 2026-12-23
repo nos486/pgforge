@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
@@ -287,6 +288,8 @@ type MigrationTarget struct {
 	FreeMB     int64                `json:"free_mb"`
 	// Preload is shared_preload_libraries.
 	Preload string `json:"preload"`
+	// Locales are those of the image, as "locale -a" writes them.
+	Locales []string `json:"locales,omitempty"`
 }
 
 const migrationTargetSQL = `SELECT json_build_object('version', current_setting('server_version'), 'version_num', current_setting('server_version_num')::int,
@@ -303,6 +306,9 @@ func (o *Ops) MigrationTargetFacts(ctx context.Context) (*MigrationTarget, error
 	t := &MigrationTarget{FreeMB: Gather("").AppFreeMB}
 	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), t); err != nil {
 		return nil, fmt.Errorf("unexpected psql output: %w", err)
+	}
+	if out, err := exec.CommandContext(ctx, "docker", "exec", "postgres", "locale", "-a").Output(); err == nil {
+		t.Locales = strings.Fields(string(out))
 	}
 	return t, nil
 }
