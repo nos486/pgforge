@@ -195,6 +195,34 @@ func TestUnfinishedBackupInRepo2(t *testing.T) {
 	}
 }
 
+// TestRestartedAgentKeepsItsMark: the agent restarted while pgBackRest goes on. Its next
+// try fails on the lock of pgBackRest, and must not end the mark.
+func TestRestartedAgentKeepsItsMark(t *testing.T) {
+	shortWriter(t)
+	ctx := context.Background()
+	f := newFakeBucket(t)
+	x := repo2Exec(time.Minute) // files still arrive
+	mine, other := f.backup(t, x, true), f.backup(t, x, true)
+	j, err := mine.job()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, _ := readRepo2(mine.Root, mine.dir())
+	c, _ := r.client()
+	if err := r.putWriter(ctx, c, j.Stanza, Repo2Writer{ID: mine.writerID(), Kind: KindFull}); err != nil {
+		t.Fatal(err)
+	}
+	release, err := mine.claimRepo2(ctx, j, KindFull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	time.Sleep(repo2WriterStale + 1100*time.Millisecond)
+	if _, err := other.claimRepo2(ctx, j, KindFull); !errors.Is(err, ErrRepo2InUse) {
+		t.Fatalf("the other server may write while the first backup runs: %v", err)
+	}
+}
+
 // TestRepo2InUseIsNoFailure: the backup waits, and the tries do not run out.
 func TestRepo2InUseIsNoFailure(t *testing.T) {
 	x := &fakeExec{}
