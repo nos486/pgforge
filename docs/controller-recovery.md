@@ -126,7 +126,8 @@ newest version of its cluster. The Overview page then offers to take that versio
 Apply and every other change of the servers is refused, because the older version can name another
 primary site or have older passwords. To keep the controller's own version, save it again: that
 replaces the copies. After a change of
-passwords PGForge takes a controller backup at once.
+passwords PGForge takes a controller backup at once, and within a minute after it made a new password
+or encryption key.
 
 The restored CA is the one the agents trust, so the controller reaches them
 right away.

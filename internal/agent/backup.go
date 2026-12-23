@@ -127,6 +127,9 @@ type BackupRequest struct {
 	// Repo limits a backup to one repository (1 or 2); 0 backs up to every
 	// configured repository, repo1 first.
 	Repo int `json:"repo,omitempty"`
+	// Skip are the addresses of database servers that are off, or kept on the
+	// previous major: stanza-create and check leave them out.
+	Skip []string `json:"skip,omitempty"`
 	// Mode of a restore test: auto, full or sample; empty is the
 	// cluster's setting (backup.restore_test_mode).
 	Mode string `json:"mode,omitempty"`
@@ -372,7 +375,7 @@ func (b *Backup) Start(ctx context.Context, r BackupRequest, trigger string) (*B
 			if test {
 				out, mode, err = b.restoreTest(ctx, j, r.Mode)
 			} else {
-				out, err = b.do(ctx, j, r.Kind, repo)
+				out, err = b.do(ctx, j, r.Kind, repo, r.Skip...)
 			}
 			fin := time.Now().UTC()
 			b.mu.Lock()
@@ -476,7 +479,7 @@ func withPgbackrestError(out string, err error) error {
 	return err
 }
 
-func (b *Backup) do(ctx context.Context, j *render.BackupJobSpec, kind string, repo int) (string, error) {
+func (b *Backup) do(ctx context.Context, j *render.BackupJobSpec, kind string, repo int, skip ...string) (string, error) {
 	pgbr := func(args ...string) (string, error) {
 		full := b.pgbackrest("--stanza=" + j.Stanza)
 		if repo > 0 {
@@ -485,9 +488,15 @@ func (b *Backup) do(ctx context.Context, j *render.BackupJobSpec, kind string, r
 		out, err := b.X.Exec(ctx, "docker", append(full, args...)...)
 		return out, withPgbackrestError(out, err)
 	}
+	without := func(op string) (string, error) {
+		if len(skip) > 0 && !b.onDB {
+			return b.checkWithout(ctx, j.Stanza, op, skip...)
+		}
+		return pgbr(op)
+	}
 	switch kind {
 	case KindStanzaCreate:
-		out, err := pgbr("stanza-create")
+		out, err := without("stanza-create")
 		// A database under load archives all the time, and archive-push holds
 		// the lock stanza-create needs. It can only do that on a stanza that exists.
 		if err != nil && strings.Contains(err.Error(), "unable to acquire lock") && b.stanzaExists(ctx, j.Stanza) {
@@ -497,9 +506,9 @@ func (b *Backup) do(ctx context.Context, j *render.BackupJobSpec, kind string, r
 	case KindStanzaUpgrade:
 		return pgbr("stanza-upgrade")
 	case KindCheck:
-		out, err := pgbr("check")
-		if host := otherVersion(out); err != nil && host != "" && !b.onDB {
-			return b.checkWithout(ctx, j.Stanza, host)
+		out, err := without("check")
+		if host := otherVersion(out); err != nil && host != "" && !b.onDB && len(skip) == 0 {
+			return b.checkWithout(ctx, j.Stanza, "check", host)
 		}
 		return out, err
 	case KindFull, KindDiff, KindIncr:
@@ -544,25 +553,39 @@ func otherVersion(out string) string {
 	return ""
 }
 
-// checkWithout checks the archive without one database server. Between a major
-// upgrade and Finalize the kept replica runs the image of the old major, and
-// pgBackRest does not talk to another version of itself. A backup leaves such a
-// server out with a warning, but the check fails. pgBackRest always
-// needs a pg1, so the last server takes the place of the one left out.
-func (b *Backup) checkWithout(ctx context.Context, stanza, host string) (string, error) {
+// checkWithout runs op without some database servers, named by address or by
+// their number in the configuration. A server that is off costs pgBackRest
+// minutes and fails the check. Between a major upgrade and Finalize the kept
+// replica runs the image of the old major, and pgBackRest does not talk to
+// another version of itself. The other servers get new numbers, because
+// pgBackRest always needs a pg1.
+func (b *Backup) checkWithout(ctx context.Context, stanza, op string, hosts ...string) (string, error) {
 	script := `set -e
 umask 077
 from=/etc/pgbackrest/pgbackrest.conf
 to=$(mktemp)
 trap 'rm -f "$to"' EXIT
-last=$(grep -o '^pg[0-9]*-' $from | sort -uV | tail -n 1)
-sed "/^pg$1-/d;s/^$last/pg$1-/" $from > "$to"
-pgbackrest --config="$to" --stanza="$2" check`
-	out, err := b.X.Exec(ctx, "docker", "exec", b.project(), "bash", "-c", script, "check", host, stanza)
+stanza=$1 op=$2 skip=" "
+shift 2
+for h in "$@"; do
+  case $h in
+    *[!0-9]*) n=$(awk -F= -v h="$h" '$2 == h && $1 ~ /^pg[0-9]+-host$/ { sub(/^pg/, "", $1); sub(/-host$/, "", $1); print $1 }' $from) ;;
+    *) n=$h ;;
+  esac
+  skip="$skip$n "
+done
+awk -v skip="$skip" 'match($0, /^pg[0-9]+-/) {
+  n = substr($0, 3, RLENGTH - 3)
+  if (index(skip, " " n " ")) next
+  if (!(n in to)) to[n] = ++c
+  $0 = "pg" to[n] substr($0, RLENGTH)
+} { print }' $from > "$to"
+pgbackrest --config="$to" --stanza="$stanza" "$op"`
+	out, err := b.X.Exec(ctx, "docker", append([]string{"exec", b.project(), "bash", "-c", script, op, stanza, op}, hosts...)...)
 	if err != nil {
 		return out, withPgbackrestError(out, err)
 	}
-	return "checked without pg" + host + ", which runs another version of pgBackRest\n" + out, nil
+	return op + " without " + strings.Join(hosts, ", ") + "\n" + out, nil
 }
 
 // foreignStanza explains the refusal of a repository that holds the backups of

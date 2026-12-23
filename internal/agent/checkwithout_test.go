@@ -33,8 +33,18 @@ func TestCheckLeavesOutAnotherVersion(t *testing.T) {
 			t.Fatal(err)
 		}
 		l := x.lines()
-		if run.OK != again || strings.HasSuffix(l[len(l)-1], "check 1 pgf-main") != again {
+		if run.OK != again || strings.HasSuffix(l[len(l)-1], "check pgf-main check 1") != again {
 			t.Errorf("%s: %+v %q", warn, run, l[len(l)-1])
 		}
+	}
+}
+
+func TestCheckSkipsServersThatAreOff(t *testing.T) {
+	x := &fakeExec{}
+	if _, err := newBackup(t, x).Start(context.Background(), BackupRequest{Kind: KindStanzaCreate, Wait: true, Skip: []string{"10.0.0.1"}}, "controller"); err != nil {
+		t.Fatal(err)
+	}
+	if l := x.lines(); !strings.HasSuffix(l[len(l)-1], "stanza-create pgf-main stanza-create 10.0.0.1") {
+		t.Error(l)
 	}
 }

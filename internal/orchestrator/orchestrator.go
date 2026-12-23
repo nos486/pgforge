@@ -862,9 +862,15 @@ func (r *Rollout) backupStanza(ctx context.Context, changed map[string]map[strin
 		r.emit("backup", "", Skipped, "DR site: the stanza is created when the site is promoted")
 		return nil
 	}
+	var skip []string
+	for _, d := range r.Cluster.With(spec.RoleDB) {
+		if r.away(d.Name) || d.Name == r.Kept {
+			skip = append(skip, d.IP)
+		}
+	}
 	return r.forEach(ctx, "backup", r.here(repos[:1]), func(ctx context.Context, s spec.Server) (string, error) {
 		for _, kind := range []string{agent.KindStanzaCreate, agent.KindCheck} {
-			run, err := r.Nodes[s.Name].BackupRun(ctx, agent.BackupRequest{Kind: kind, Wait: true})
+			run, err := r.Nodes[s.Name].BackupRun(ctx, agent.BackupRequest{Kind: kind, Wait: true, Skip: skip})
 			if running := r.doneBefore(ctx, s, err, kind); running != "" {
 				return "stanza " + r.Cluster.Backup.Stanza + " was ready before; not checked again while a backup runs (" + running + ")" + r.checkLater(s, changed), nil
 			}

@@ -323,6 +323,15 @@ func allOK(m map[string]string) bool {
 	return len(m) > 0
 }
 
+// versionToCopy reports whether a cluster has another version than the last look.
+func (s *Server) versionToCopy(ctx context.Context) bool {
+	l, err := s.Store.ListClusters(ctx)
+	return err == nil && slices.ContainsFunc(l, func(row store.ClusterRow) bool {
+		prev := s.vault.get(row.Name)
+		return prev == nil || prev.Version != row.Version
+	})
+}
+
 // VaultSyncLoop runs SyncDesiredState every interval (and once at start).
 func (s *Server) VaultSyncLoop(ctx context.Context, every time.Duration) {
 	if every <= 0 || s.Connect == nil {
@@ -330,12 +339,21 @@ func (s *Server) VaultSyncLoop(ctx context.Context, every time.Duration) {
 	}
 	t := time.NewTicker(every)
 	defer t.Stop()
+	// A new version goes to the servers at once. A controller that is lost
+	// a moment later is restored without it, and learns of it only there.
+	quick := time.NewTicker(min(every, 3*time.Second))
+	defer quick.Stop()
+	s.SyncDesiredState(ctx)
 	for {
-		s.SyncDesiredState(ctx)
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			s.SyncDesiredState(ctx)
+		case <-quick.C:
+			if s.versionToCopy(ctx) {
+				s.SyncDesiredState(ctx)
+			}
 		}
 	}
 }

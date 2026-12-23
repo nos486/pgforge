@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -84,6 +85,10 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, p)
 		return
 	}
+	if err := s.sameSiteRole(r.Context(), c); err != nil {
+		writeErr(w, http.StatusConflict, err)
+		return
+	}
 	// A rollout that changes who may manage the cluster is confirmed on the
 	// controller's server only after this browser got through the new rules.
 	opt := s.ApplyOptions
@@ -94,6 +99,32 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.startJob(w, r, "apply", name, version, reason, run)
+}
+
+// sameSiteRole refuses a version whose role among the sites is not the one
+// that Patroni runs. The rollout would wait for a leader that never comes, and
+// it would write the files of the other role. A cluster that does not answer
+// passes: it may be new.
+func (s *Server) sameSiteRole(ctx context.Context, c *spec.Cluster) error {
+	if c.DR.StandbyOf == nil && !c.DR.SiteSlot {
+		return nil
+	}
+	if x, err := s.siteChangeOf(ctx, c.Name); err != nil || x != nil {
+		return nil // a role change that did not end is refused as one
+	}
+	sc, err := s.siteContext(ctx, c.Name, nil)
+	if err != nil {
+		return nil
+	}
+	m, ok := s.leaderRunning(ctx, sc)
+	if !ok || (m.Role == "standby_leader") == c.IsStandbyCluster() {
+		return nil
+	}
+	is, has := "the primary site", "a DR site"
+	if m.Role == "standby_leader" {
+		is, has = has, is
+	}
+	return fmt.Errorf("%s runs as %s (%s), and this version has it as %s. Nothing was changed. Change the roles on the DR site page (Promote, Failback, planned switchover). If this controller came back from an older backup, the servers may hold a newer version: the Overview page offers it", c.Name, is, m.Name, has)
 }
 
 // rolloutJob builds the job that rolls version of cluster name out through

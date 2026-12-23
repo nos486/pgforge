@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -195,7 +196,7 @@ func (s *Server) reconfigure(ctx context.Context, sc *siteCtx, ev func(string, s
 		}
 		ev("files", sv.Name, orchestrator.OK, "%d file(s) written", n)
 	}
-	live, err := sc.ex.Patroni.Config(ctx, sc.base(sc.c.With(spec.RoleDB)[0]))
+	live, err := sc.config(ctx)
 	if err == nil {
 		if p, _ := orchestrator.ClusterPatch(sc.c, live); len(p) > 0 {
 			err = sc.patch(ctx, p)
@@ -209,6 +210,30 @@ func (s *Server) reconfigure(ctx context.Context, sc *siteCtx, ev func(string, s
 	return nil
 }
 
+// offDBs are the addresses of the database servers whose agent does not answer.
+func (sc *siteCtx) offDBs(ctx context.Context) []string {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	var off []string
+	for _, sv := range sc.c.With(spec.RoleDB) {
+		wg.Go(func() {
+			if n, ok := sc.conn.Nodes[sv.Name]; ok {
+				if _, err := n.Facts(ctx); err == nil {
+					return
+				}
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			off = append(off, sv.IP)
+		})
+	}
+	wg.Wait()
+	slices.Sort(off)
+	return off
+}
+
 // startBackups creates the stanza of a newly promoted site, checks
 // archiving and starts a backup.
 func (s *Server) startBackups(ctx context.Context, sc *siteCtx, ev func(string, string, orchestrator.Status, string, ...any)) {
@@ -218,8 +243,9 @@ func (s *Server) startBackups(ctx context.Context, sc *siteCtx, ev func(string, 
 		return
 	}
 	node := sc.conn.Nodes[repos[0].Name]
+	skip := sc.offDBs(ctx)
 	for _, kind := range []string{agent.KindStanzaCreate, agent.KindCheck} {
-		run, err := node.BackupRun(ctx, agent.BackupRequest{Kind: kind, Wait: true})
+		run, err := node.BackupRun(ctx, agent.BackupRequest{Kind: kind, Wait: true, Skip: skip})
 		if err == nil && !run.OK {
 			err = errors.New(run.Error)
 		}

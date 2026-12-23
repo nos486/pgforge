@@ -29,6 +29,9 @@ type Store struct {
 	sig ed25519.PrivateKey
 
 	auditSeen auditChecked
+
+	// OnSecret, when set, is called after a secret of a cluster was stored.
+	OnSecret func(cluster string)
 }
 
 const schema = `
@@ -463,6 +466,9 @@ func (s *Store) PutSecret(ctx context.Context, cluster, name, value string) erro
 	ct := s.aes.Seal(nil, nonce, []byte(value), []byte(cluster+"/"+name))
 	_, err := s.db.ExecContext(ctx, `INSERT INTO secrets(cluster,name,nonce,value) VALUES(?,?,?,?)
 		ON CONFLICT(cluster,name) DO UPDATE SET nonce=excluded.nonce, value=excluded.value`, cluster, name, nonce, ct)
+	if err == nil && s.OnSecret != nil {
+		s.OnSecret(cluster)
+	}
 	return err
 }
 

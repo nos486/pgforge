@@ -471,6 +471,7 @@ func cmdServe(args []string) error {
 		go srv.ExtensionImageLoop(wctx, cbf.stateSync)
 		if srv.CtlBackup != nil && cbf.at != "off" {
 			go srv.CtlBackup.Loop(wctx)
+			srv.BackupNewSecrets(time.Minute)
 		}
 		go srv.CorrelateLoop(wctx, time.Minute)
 		go srv.AnnounceLoop(wctx, 5*time.Minute)
