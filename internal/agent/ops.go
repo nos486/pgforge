@@ -84,6 +84,7 @@ type Ops struct {
 	pending string
 
 	tableRuns tableRuns // database browser operations (browser_ops.go)
+	pulls     pullRuns  // image pulls (pull.go)
 }
 
 // ComposeRequest starts or inspects a compose project under /app/<project>.
@@ -230,7 +231,7 @@ func (o *Ops) Pull(ctx context.Context, r PullRequest) error {
 		if !imageRefRE.MatchString(ref) {
 			return fmt.Errorf("invalid image reference %q", ref)
 		}
-		if _, err := o.X.Exec(ctx, "docker", "pull", "--quiet", ref); err != nil {
+		if err := o.pullOne(ctx, ref); err != nil {
 			return err
 		}
 	}

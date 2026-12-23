@@ -865,6 +865,7 @@ func (p *PITR) StartSide(req PITRSideRequest) (*PITRRun, error) {
 	}
 	started := copyRun(run) // before the goroutine can change run
 	go func() {
+		defer working("restore into a side instance")()
 		ctx, cancel := context.WithCancelCause(context.Background())
 		defer cancel(nil)
 		go p.B.watchRestoreDisk(ctx, cancel)
@@ -1088,6 +1089,7 @@ func (p *PITR) StartRestore(ctx context.Context, req PITRRestoreRequest) (*PITRR
 	}
 	started := copyRun(run) // before the goroutine can change run
 	go func() {
+		defer working("restore in place")()
 		log, err := p.inPlace(context.Background(), req)
 		p.finish(run, PITRDone, log, err)
 	}()

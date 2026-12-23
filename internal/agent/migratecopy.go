@@ -81,9 +81,10 @@ func (a *MigrationAction) Validate() error {
 }
 
 type migrationRun struct {
-	e      *pgmigrate.Engine
-	cancel context.CancelFunc
-	done   chan struct{}
+	e       *pgmigrate.Engine
+	cancel  context.CancelFunc
+	done    chan struct{}
+	started time.Time
 }
 
 var (
@@ -221,7 +222,7 @@ func (o *Ops) MigrationCopyStart(r MigrationCopyRequest) error {
 	}
 	e.Init()
 	ctx, cancel := context.WithCancel(context.Background())
-	m := &migrationRun{e: e, cancel: cancel, done: make(chan struct{})}
+	m := &migrationRun{e: e, cancel: cancel, done: make(chan struct{}), started: time.Now().UTC()}
 	migrationRuns[r.Database] = m
 	go func() {
 		defer close(m.done)

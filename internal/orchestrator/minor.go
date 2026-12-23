@@ -41,7 +41,10 @@ type ImageChange struct {
 }
 
 // composeProjects lists the projects the update restarts, in order.
-var composeProjects = []string{"etcd", "postgres", "pgbouncer", spec.EntryProject, "haproxy", "keepalived", "exporters"}
+var composeProjects = []string{"etcd", "postgres", "pgbouncer", spec.EntryProject, "haproxy", "keepalived", "minio", "exporters", "loki", "alloy"}
+
+// lastProjects are updated at the end, server by server; no client waits for them.
+var lastProjects = []string{"minio", "exporters", "loki", "alloy"}
 
 func composePath(project string) string { return "/app/" + project + "/docker-compose.yml" }
 
@@ -129,8 +132,8 @@ func UpdateSteps(after *spec.Cluster, changes []ImageChange) []string {
 	if len(weak) > 0 {
 		pre += fmt.Sprintf(" (%s: weak network, only has to run; the update does not wait until it has caught up)", strings.Join(weak, ", "))
 	}
-	add("%s", pre)
-	add("pre-pull the new images on %d servers; the update does not start unless every pull succeeds", len(by))
+	add("%s", pre+"; no backup or other long work runs that a restart would cut")
+	add("pre-pull the new images on %d servers; the new version is saved and the update starts only when every server has them, however long that takes", len(by))
 	for _, s := range after.With(spec.RoleEtcd) {
 		if by[s.Name]["etcd"] {
 			add("%s: etcd with the new image (followers first, the leader last), healthy before the next member", s.Name)
@@ -161,14 +164,16 @@ func UpdateSteps(after *spec.Cluster, changes []ImageChange) []string {
 			add("%s: HAProxy and keepalived with the new image, pg_rw checked (the VIP holder goes last)", s.Name)
 		}
 	}
-	n := 0
-	for _, p := range by {
-		if p["exporters"] {
-			n++
+	for _, project := range lastProjects {
+		n := 0
+		for _, p := range by {
+			if p[project] {
+				n++
+			}
 		}
-	}
-	if n > 0 {
-		add("exporters with the new images on %d servers", n)
+		if n > 0 {
+			add("%s with the new image on %d servers", project, n)
+		}
 	}
 	add("all nodes: final files; the previous images stay on every node, so the previous version can be rolled out again")
 	return out
@@ -194,6 +199,9 @@ type UpdateOptions struct {
 	Arch string
 	// AgentTimeout is how long an updated agent may take to answer (default 90 s).
 	AgentTimeout time.Duration
+	// QuietTimeout is how long a backup that starts meanwhile may hold up the
+	// next restart (default 1 h).
+	QuietTimeout time.Duration
 }
 
 // MinorUpdate moves a running cluster from Previous to Cluster, two
@@ -204,6 +212,7 @@ type MinorUpdate struct {
 
 	m      *Membership // its helpers: per-node writes, lag wait, switchover
 	change map[string]map[string]bool
+	pulled bool
 	work   map[string]map[string]bool // DB projects still to update, per server
 	want   map[string][]string        // server/project -> image refs of the target
 }
@@ -222,20 +231,38 @@ func (u *MinorUpdate) Run(ctx context.Context) Report {
 	return rep
 }
 
-func (u *MinorUpdate) run(ctx context.Context) (string, error) {
+// Prepare checks the cluster and brings the new images to every server.
+// Nothing changes on the servers, so the new version can be stored after it.
+func (u *MinorUpdate) Prepare(ctx context.Context) error {
+	u.Options.defaults()
+	changes, err := u.setup()
+	if err != nil {
+		return err
+	}
+	if err := u.preflight(ctx, changes); err != nil {
+		return err
+	}
+	if err := u.prepull(ctx); err != nil {
+		return err
+	}
+	u.pulled = true
+	return nil
+}
+
+func (u *MinorUpdate) setup() ([]ImageChange, error) {
 	if u.Previous == nil {
-		return "", errors.New("the running version is needed for an image update")
+		return nil, errors.New("the running version is needed for an image update")
 	}
 	changes, err := DiffImages(u.Previous, u.Cluster)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if len(changes) == 0 && !AgentChanges(u.Previous, u.Cluster) {
-		return "", errors.New("no image changes on any server")
+		return nil, errors.New("no image changes on any server")
 	}
 	for _, s := range u.Cluster.Servers {
 		if u.Nodes[s.Name] == nil {
-			return "", fmt.Errorf("no agent connection for server %s", s.Name)
+			return nil, fmt.Errorf("no agent connection for server %s", s.Name)
 		}
 	}
 	u.change = byServer(changes)
@@ -247,7 +274,14 @@ func (u *MinorUpdate) run(ctx context.Context) (string, error) {
 	u.m.Member.defaults()
 	u.m.cur = u.Cluster
 	u.m.dead, u.m.fresh, u.m.reload, u.m.changed = map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]map[string]bool{}
+	return changes, nil
+}
 
+func (u *MinorUpdate) run(ctx context.Context) (string, error) {
+	changes, err := u.setup()
+	if err != nil {
+		return "", err
+	}
 	if err := u.preflight(ctx, changes); err != nil {
 		return "", err
 	}
@@ -257,8 +291,10 @@ func (u *MinorUpdate) run(ctx context.Context) (string, error) {
 	if len(changes) == 0 {
 		return u.currentPrimary(ctx), nil
 	}
-	if err := u.prepull(ctx); err != nil {
-		return "", err
+	if !u.pulled {
+		if err := u.prepull(ctx); err != nil {
+			return "", err
+		}
 	}
 	if err := u.etcd(ctx); err != nil {
 		return "", err
@@ -273,7 +309,7 @@ func (u *MinorUpdate) run(ctx context.Context) (string, error) {
 	if err := u.balancers(ctx); err != nil {
 		return primary, err
 	}
-	if err := u.exporters(ctx); err != nil {
+	if err := u.last(ctx); err != nil {
 		return primary, err
 	}
 	if err := u.m.write(ctx, "files", u.Cluster, u.Cluster.Servers); err != nil {
@@ -302,6 +338,11 @@ func (u *MinorUpdate) preflight(ctx context.Context, changes []ImageChange) erro
 		if u.Update.Arch != "" && f.Arch != "" && f.Arch != u.Update.Arch {
 			return fail(s.Name, "%s is %s; the images are built for %s", s.Name, f.Arch, u.Update.Arch)
 		}
+	}
+	if busy, err := u.busy(ctx, false); err != nil {
+		return fail("", "%v", err)
+	} else if busy != "" {
+		return fail("", "a restart would cut this: %s; start the update after it", busy)
 	}
 	if len(u.Cluster.With(spec.RoleEtcd)) > 0 && !u.etcdHealthy(ctx) {
 		return fail("", "etcd is not healthy; fix it before an update")
@@ -349,6 +390,86 @@ func (u *MinorUpdate) preflight(ctx context.Context, changes []ImageChange) erro
 	}
 	u.emit(stage, "", OK, msg)
 	return nil
+}
+
+// busy names long work on a server that the update restarts something of, or
+// on a backup server: restarts of the backup container or of a database end a
+// backup, and a new agent ends what the old one was doing.
+// running leaves out servers that do not answer, except backup servers.
+func (u *MinorUpdate) busy(ctx context.Context, running bool) (string, error) {
+	agents := AgentChanges(u.Previous, u.Cluster)
+	db := false
+	for _, s := range u.Cluster.With(spec.RoleDB) {
+		db = db || u.change[s.Name]["postgres"]
+	}
+	for _, s := range u.Cluster.Servers {
+		repo := s.Has(spec.RoleRepo) && (db || u.change[s.Name]["minio"])
+		if !agents && len(u.change[s.Name]) == 0 && !repo {
+			continue
+		}
+		f, err := u.m.facts(ctx, s.Name)
+		if err != nil && running && !s.Has(spec.RoleRepo) {
+			continue // its own turn says so
+		}
+		if err != nil {
+			return "", fmt.Errorf("the agent on %s does not answer: %w", s.Name, err)
+		}
+		if len(f.Work) > 0 {
+			return f.Work[0].String() + " on " + s.Name, nil
+		}
+		if !s.Has(spec.RoleRepo) {
+			continue
+		}
+		// Agents from before Facts.Work; and a backup of an own instance.
+		st, err := u.Nodes[s.Name].BackupStatus(ctx)
+		if err != nil {
+			return "", fmt.Errorf("could not see whether a backup runs on %s: %w", s.Name, err)
+		}
+		if st != nil {
+			for _, kind := range []string{st.Running, st.RunningRepo2} {
+				if kind != "" {
+					return kind + " (pgBackRest) on " + s.Name, nil
+				}
+			}
+			if st.Testing {
+				return "a restore test on " + s.Name, nil
+			}
+		}
+	}
+	return "", nil
+}
+
+// quiet waits for work that started during the update, such as a scheduled
+// backup, before the next restart that would cut it.
+func (u *MinorUpdate) quiet(ctx context.Context, stage string) error {
+	wait := u.Update.QuietTimeout
+	if wait <= 0 {
+		wait = time.Hour
+	}
+	deadline, said := time.Now().Add(wait), ""
+	for {
+		busy, err := u.busy(ctx, true)
+		if err == nil && busy == "" {
+			return nil
+		}
+		if err != nil {
+			busy = err.Error()
+		}
+		if said == "" {
+			u.emit(stage, "", Started, "waits for: "+busy)
+		}
+		said = busy
+		if time.Now().After(deadline) {
+			err := fmt.Errorf("stopped before the next restart, which would cut this: %s; resume the update after it", busy)
+			u.emit(stage, "", Failed, err.Error())
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(u.Options.PollInterval):
+		}
+	}
 }
 
 // prepull pulls the new images on every server that gets one; one failed
@@ -477,6 +598,9 @@ func (u *MinorUpdate) repository(ctx context.Context) error {
 		if len(u.pending(ctx, s, "repository", u.Cluster.RepoProject())) == 0 {
 			continue
 		}
+		if err := u.quiet(ctx, "repository"); err != nil {
+			return err
+		}
 		u.emit("repository", s.Name, Started, "")
 		if err := u.up(ctx, s, u.Cluster.RepoProject()); err != nil {
 			u.emit("repository", s.Name, Failed, err.Error())
@@ -542,6 +666,9 @@ func (u *MinorUpdate) databases(ctx context.Context) (string, error) {
 			u.emit("switchover", primary, Failed, err.Error())
 			return primary, err
 		}
+		if err := u.quiet(ctx, "switchover"); err != nil {
+			return primary, err
+		}
 		if err := u.m.switchAway(ctx, cl, base, primary); err != nil {
 			return primary, err
 		}
@@ -560,6 +687,9 @@ func (u *MinorUpdate) database(ctx context.Context, s spec.Server, path string) 
 	stage := "postgres"
 	var done []string
 	if u.work[s.Name]["postgres"] {
+		if err := u.quiet(ctx, stage); err != nil {
+			return err
+		}
 		u.emit(stage, s.Name, Started, "new image; out of the pool until its health check passes")
 		if err := u.up(ctx, s, "postgres"); err != nil {
 			u.emit(stage, s.Name, Failed, err.Error())
@@ -636,17 +766,32 @@ func (u *MinorUpdate) balancers(ctx context.Context) error {
 	return nil
 }
 
-func (u *MinorUpdate) exporters(ctx context.Context) error {
-	var servers []spec.Server
-	for _, s := range u.Cluster.Servers {
-		if len(u.pending(ctx, s, "exporters", "exporters")) > 0 {
-			servers = append(servers, s)
+// last updates what no client waits for: MinIO, the exporters and the logs.
+func (u *MinorUpdate) last(ctx context.Context) error {
+	for _, project := range lastProjects {
+		var servers []spec.Server
+		for _, s := range u.Cluster.Servers {
+			if len(u.pending(ctx, s, project, project)) > 0 {
+				servers = append(servers, s)
+			}
+		}
+		if len(servers) == 0 {
+			continue
+		}
+		if project == "minio" { // a backup may write into it
+			if err := u.quiet(ctx, project); err != nil {
+				return err
+			}
+		}
+		err := u.forEach(ctx, project, servers, func(ctx context.Context, s spec.Server) (string, error) {
+			if err := u.up(ctx, s, project); err != nil {
+				return "", err
+			}
+			return u.verify(ctx, s, project)
+		})
+		if err != nil {
+			return err
 		}
 	}
-	return u.forEach(ctx, "exporters", servers, func(ctx context.Context, s spec.Server) (string, error) {
-		if err := u.up(ctx, s, "exporters"); err != nil {
-			return "", err
-		}
-		return u.verify(ctx, s, "exporters")
-	})
+	return nil
 }

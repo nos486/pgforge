@@ -22,8 +22,16 @@ func TestUpdateAgent(t *testing.T) {
 	if err := o.UpdateAgent(context.Background(), AgentUpdateRequest{Image: img}); err != nil {
 		t.Fatal(err)
 	}
-	if len(x.calls) != 3 || !strings.Contains(x.calls[1].cmd, "pull --quiet "+img) || !strings.HasSuffix(x.calls[2].cmd, " sh reg:5000/pgforge/pgforge-agent:1") {
+	if len(x.calls) != 4 || !strings.Contains(x.calls[2].cmd, "pull --quiet "+img) || !strings.HasSuffix(x.calls[3].cmd, " sh reg:5000/pgforge/pgforge-agent:1") {
 		t.Fatalf("%+v", x.calls)
+	}
+	done := working("full backup of main")
+	if err := o.UpdateAgent(context.Background(), AgentUpdateRequest{Image: img}); err == nil || !strings.Contains(err.Error(), "full backup of main") || len(x.calls) != 4 {
+		t.Fatalf("replaced during a backup: %v", err)
+	}
+	done()
+	if l := currentWork(); len(l) != 0 {
+		t.Fatalf("work left: %v", l)
 	}
 	if out, err := exec.Command("sh", "-n", "-c", agentUpdateScript).CombinedOutput(); err != nil {
 		t.Fatalf("script: %v %s", err, out)

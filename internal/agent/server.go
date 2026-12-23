@@ -72,6 +72,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/facts", func(w http.ResponseWriter, r *http.Request) {
 		f := Gather(s.Version)
 		f.PostgresShmMB = s.Ops.postgresShmMB(r.Context())
+		f.Work = currentWork()
 		writeJSON(w, http.StatusOK, f)
 	})
 	mux.HandleFunc("POST /v1/files/apply", func(w http.ResponseWriter, r *http.Request) {
@@ -128,6 +129,7 @@ func (s *Server) handler() http.Handler {
 		s.reply(w, r, "", map[string][]string{"containers": out}, err)
 	})
 	mux.HandleFunc("GET /v1/images/running", s.runningImages)
+	mux.HandleFunc("POST /v1/images/fetch", s.pullImages)
 	mux.HandleFunc("POST /v1/images/pull", func(w http.ResponseWriter, r *http.Request) {
 		var req PullRequest
 		if err := decode(r, &req); err != nil {
@@ -455,12 +457,6 @@ func (c *Client) ComposeRecreates(ctx context.Context, project string) ([]string
 	var out map[string][]string
 	err := c.do(ctx, http.MethodGet, "/v1/compose/recreates?project="+url.QueryEscape(project), nil, &out)
 	return out["containers"], err
-}
-
-// Pull pre-pulls images on the node.
-func (c *Client) Pull(ctx context.Context, images []string) error {
-	var out map[string]int
-	return c.do(ctx, http.MethodPost, "/v1/images/pull", PullRequest{Images: images}, &out)
 }
 
 // ReloadHAProxy validates and reloads HAProxy on the node.

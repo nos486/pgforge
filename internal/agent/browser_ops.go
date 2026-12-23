@@ -467,6 +467,7 @@ func (o *Ops) startRun(db, script string, after func(error) error) (*TableOpRun,
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		defer working("work on a table in database %s", db)()
 		out, err := o.psqlInput(context.Background(), db, script)
 		if after != nil {
 			err = after(err)
