@@ -239,7 +239,12 @@ func (x *upgradeRunner) prepare(ctx context.Context) error {
 	if err != nil {
 		return unchanged("pre-check", "", err)
 	}
+	// PostgreSQL starts with the stored settings, also those that still wait for a restart.
+	if err := x.ex.ReserveHostMemory(ctx); err != nil {
+		return unchanged("pre-check", "", err)
+	}
 	repo := x.uc.repo.Name
+	x.ev("pre-check", "", orchestrator.Started, "the images %s and %s go to every server", st.Bridge, st.Image)
 	for _, sv := range append(slices.Clone(x.dbs), x.uc.repo) {
 		if err := x.node(sv.Name).Pull(ctx, []string{x.bridge, next.Images.Registry + "/" + next.Images.Postgres}); err != nil {
 			return unchanged("pull", sv.Name, err)

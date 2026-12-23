@@ -190,6 +190,13 @@ func kernelFor(c *spec.Cluster, s spec.Server) (standards.Kernel, map[string]str
 	return standards.ComputeKernel(c, standards.Host{Server: s}, p), p, nil
 }
 
+// ReserveHostMemory is for work that starts PostgreSQL with the stored
+// settings in another way than a rolling restart: a value that still waits for
+// its restart takes effect there too.
+func (e *Executor) ReserveHostMemory(ctx context.Context) error {
+	return e.reserveHostMemory(ctx, false)
+}
+
 // reserveHostMemory makes sure the host reserves the huge pages the desired
 // shared_buffers needs. With huge_pages=on PostgreSQL would not start
 // without them, so a failure stops the work; with "try" it only warns.

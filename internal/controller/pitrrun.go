@@ -315,6 +315,10 @@ func (x *inPlaceJob) check(ctx context.Context) error {
 			return x.fail("pre-check", x.run.Node, err, "nothing was changed")
 		}
 	}
+	// PostgreSQL starts with the stored settings, also those that still wait for a restart.
+	if err := x.ex.ReserveHostMemory(ctx); err != nil {
+		return x.fail("pre-check", "", err, "nothing was changed")
+	}
 
 	if cl, err := x.ex.State(ctx); err == nil {
 		if m, ok := cl.Leader(); ok {

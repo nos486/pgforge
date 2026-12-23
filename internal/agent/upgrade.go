@@ -303,7 +303,7 @@ printf 'local all all trust\n' > /tmp/pgu_hba.conf
 "$NEWB/pg_ctl" -D "$D/pgdata" -w -t 600 -o "$SMALL -c hba_file=/tmp/pgu_hba.conf -c listen_addresses= -c unix_socket_directories=/tmp -c archive_mode=off ${PRELOAD:+-c shared_preload_libraries=$PRELOAD}" start >/dev/null
 q() { "$NEWB/psql" -h /tmp -U postgres -d "$1" -X -A -t -c "$2"; }
 echo "== server: $(q postgres 'SHOW server_version')"
-for db in $(q postgres "SELECT datname FROM pg_database WHERE datallowconn ORDER BY 1"); do
+q postgres "SELECT datname FROM pg_database WHERE datallowconn ORDER BY 1" | while IFS= read -r db; do
   echo "== $db: $(q "$db" "SELECT count(*) || ' tables, extensions: ' || coalesce((SELECT string_agg(extname || ' ' || extversion, ', ' ORDER BY extname) FROM pg_extension), '') FROM pg_class WHERE relkind IN ('r','p')")"
 done
 "$NEWB/vacuumdb" -h /tmp -U postgres --all --analyze-only --jobs=2 >/dev/null && echo "== analyze ok"
