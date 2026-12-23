@@ -167,6 +167,9 @@ type DRSpace struct {
 	FreeBytes int64 `json:"free_bytes"`
 	// Copies were set aside before.
 	Copies []DataCopy `json:"copies"`
+	// History is the newest timeline history file of the data, its name in the
+	// first line. Empty: the server was never promoted.
+	History string `json:"history,omitempty"`
 }
 
 // DataCopy is a data directory that was set aside.
@@ -200,7 +203,23 @@ func (p *PITR) Space(ctx context.Context) (*DRSpace, error) {
 		}
 		out.Copies = append(out.Copies, c)
 	}
-	return out, nil
+	out.History, err = p.newestHistory()
+	return out, err
+}
+
+// newestHistory reads the newest timeline history file.
+func (p *PITR) newestHistory() (string, error) {
+	dir := p.walOf(p.B.path(pgDataHost))
+	if dir == "" {
+		dir = p.B.path(pgDataHost + "/pg_wal")
+	}
+	files, err := filepath.Glob(dir + "/[0-9A-F]*.history") // sorted, and all names have the same length
+	if err != nil || len(files) == 0 {
+		return "", err
+	}
+	f := files[len(files)-1]
+	b, err := os.ReadFile(f)
+	return filepath.Base(f) + "\n" + strings.TrimSpace(string(b)), err
 }
 
 // treeBytes is the disk space of a directory. Links are not followed: pg_wal

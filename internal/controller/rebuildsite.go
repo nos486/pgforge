@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -184,6 +185,11 @@ func (s *Server) rebuildSite(ctx context.Context, sc *siteCtx, how rebuildHow, e
 	if err := s.retry(ctx, drStartLimit, func() error { return s.sourceRuns(ctx, sc.c.DR.StandbyOf.Cluster) }); err != nil {
 		return fail("source", "", fmt.Errorf("PostgreSQL is stopped, its data is as it was: %w; run Rebuild when it runs", err))
 	}
+	if how.Rewind {
+		if err := s.partedClearly(ctx, sc, first.Name); err != nil {
+			return fail("rewind", first.Name, fmt.Errorf("PostgreSQL is stopped, its data is as it was: %w", err))
+		}
+	}
 	if !how.Rewind {
 		for _, sv := range dbs {
 			if err := s.setAside(ctx, sc, sv.Name, how, ev); err != nil {
@@ -225,6 +231,45 @@ func (s *Server) rebuildSite(ctx context.Context, sc *siteCtx, how rebuildHow, e
 		}
 	}
 	return s.endCopy(ctx, sc, how, true, ev)
+}
+
+// partedClearly refuses a rewind that pg_rewind would skip. PostgreSQL numbers
+// its timelines, and an old primary site that elects a leader when it comes back
+// takes the same number as the DR site took at its promotion. pg_rewind sees the
+// same timeline on both sides, says that there is nothing to do, and the old
+// site would go on with rows of its own under the WAL of the new one.
+func (s *Server) partedClearly(ctx context.Context, sc *siteCtx, first string) error {
+	ag, err := sc.agentOf(first)
+	if err != nil {
+		return err
+	}
+	old, err := ag.DRSpace(ctx)
+	if err != nil {
+		return err
+	}
+	name := sc.c.DR.StandbyOf.Cluster
+	p, err := s.siteContext(ctx, name, nil)
+	if err != nil {
+		return err
+	}
+	m, pag, err := s.siteLeader(ctx, p)
+	if err != nil {
+		return err
+	}
+	now, err := pag.DRSpace(ctx)
+	if err != nil {
+		return err
+	}
+	if now.History == "" {
+		return fmt.Errorf("the agent on %s cannot tell the history of its data, which a rewind has to compare: update the agents, or run Rebuild without the rewind", m.Name)
+	}
+	a, _, _ := strings.Cut(old.History, "\n")
+	b, _, _ := strings.Cut(now.History, "\n")
+	if a == b && old.History != now.History {
+		return fmt.Errorf("both sites were promoted to timeline %s after they parted, and pg_rewind cannot tell the two apart. Switch over once inside %s (its page Nodes and components), which gives it a new timeline, and run Rebuild with the rewind then; or run Rebuild without the rewind",
+			strings.TrimLeft(strings.TrimSuffix(a, ".history"), "0"), name)
+	}
+	return nil
 }
 
 func (s *Server) setAside(ctx context.Context, sc *siteCtx, name string, how rebuildHow, ev func(string, string, orchestrator.Status, string, ...any)) error {

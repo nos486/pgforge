@@ -57,7 +57,14 @@ func TestSetAsideData(t *testing.T) {
 	wal := filepath.Join(p.B.Root, pgWALHost, "pg18")
 	_ = os.MkdirAll(wal, 0o700)
 	_ = os.Symlink(walMountContainer+"/pg18", filepath.Join(kept, "pg_wal"))
+	_ = os.Symlink(walMountContainer+"/pg18", filepath.Join(data, "pg_wal"))
+	_ = os.WriteFile(filepath.Join(wal, "00000002.history"), []byte("1\t0/5\tx\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(wal, "0000000A.history"), []byte("1\t0/5\tx\n9\t0/9\ty\n"), 0o600)
 	sp, err := p.Space(context.Background())
+	if err == nil && sp.History != "0000000A.history\n1\t0/5\tx\n9\t0/9\ty" {
+		t.Fatalf("history %q", sp.History)
+	}
+	_ = os.Remove(filepath.Join(data, "pg_wal"))
 	if err != nil || len(sp.Copies) != 1 || sp.Copies[0].Name != filepath.Base(kept) || !sp.Copies[0].At.Equal(now) || sp.FreeBytes == 0 {
 		t.Fatalf("%+v %v", sp, err)
 	}

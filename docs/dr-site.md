@@ -101,6 +101,10 @@ Failback and Rebuild take two choices.
 A rewind needs the WAL from before the sites parted on the first server. When it is gone, the job says so
 after some minutes; run Rebuild without the rewind then.
 
+An old primary site that elects a leader when it comes back often takes the same timeline number as the DR
+site took at its promotion. A rewind cannot tell the two apart, so PGForge refuses it before anything changes.
+Switch over once inside the new primary site and run Rebuild with the rewind, or rebuild without it.
+
 The old data of a server that is cloned is set aside as `/app/postgres/data/pgdata.dr-rebuild-<time>`, which
 needs the disk space of a second copy. PGForge refuses when it does not fit, and can delete the old data
 instead. **Show disk space and old copies** lists the copies, each with a button to delete it: nothing
