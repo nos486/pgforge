@@ -690,8 +690,13 @@ func (x *upgradeRunner) appliedBack(ctx context.Context) {
 // reserve makes room for shared_buffers on every server. The check before the
 // upgrade did it; since then the servers may have restarted.
 func (x *upgradeRunner) reserve(ctx context.Context) {
-	if err := x.ex.ReserveHostMemory(ctx); err != nil {
-		x.ev("start", "", orchestrator.Skipped, "%v", err)
+	for _, sv := range x.dbs {
+		if x.without(sv.Name) {
+			continue
+		}
+		if err := x.ex.ReserveHostMemory(ctx, sv.Name); err != nil {
+			x.ev("start", sv.Name, orchestrator.Skipped, "%v", err)
+		}
 	}
 }
 

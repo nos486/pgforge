@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -192,9 +193,9 @@ func kernelFor(c *spec.Cluster, s spec.Server) (standards.Kernel, map[string]str
 
 // ReserveHostMemory is for work that starts PostgreSQL with the stored
 // settings in another way than a rolling restart: a value that still waits for
-// its restart takes effect there too.
-func (e *Executor) ReserveHostMemory(ctx context.Context) error {
-	return e.reserveHostMemory(ctx, false)
+// its restart takes effect there too. Without names it is for every server.
+func (e *Executor) ReserveHostMemory(ctx context.Context, names ...string) error {
+	return e.reserveHostMemory(ctx, false, names...)
 }
 
 // reserveHostMemory makes sure the host reserves the huge pages the desired
@@ -203,9 +204,12 @@ func (e *Executor) ReserveHostMemory(ctx context.Context) error {
 // changedOnly looks at the servers whose reservation this plan raises;
 // otherwise every server is compared with what its kernel reports (a rolling
 // restart may bring in values that were stored another way).
-func (e *Executor) reserveHostMemory(ctx context.Context, changedOnly bool) error {
+func (e *Executor) reserveHostMemory(ctx context.Context, changedOnly bool, names ...string) error {
 	var bad []error
 	for _, s := range e.Cluster.With(spec.RoleDB) {
+		if len(names) > 0 && !slices.Contains(names, s.Name) {
+			continue
+		}
 		want, params, err := kernelFor(e.Cluster, s)
 		if err != nil {
 			return err
