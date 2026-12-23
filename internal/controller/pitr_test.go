@@ -37,7 +37,8 @@ type pitrWorld struct {
 	// lsnProblem is what a check of an LSN finds.
 	lsnProblem string
 	rebuilt    map[string]int
-	busy       int // how many more status answers show a running full backup
+	neverLeads string // a server whose PostgreSQL does not start
+	busy       int    // how many more status answers show a running full backup
 }
 
 func (w *pitrWorld) log(s string) {
@@ -54,11 +55,13 @@ func (w *pitrWorld) Cluster(context.Context, string) (*patroni.Cluster, error) {
 		if !w.up[n] {
 			continue
 		}
-		role := "replica"
-		if n == w.leader {
+		role, state := "replica", "running"
+		if n == w.neverLeads {
+			state = "start failed"
+		} else if n == w.leader {
 			role = "leader"
 		}
-		cl.Members = append(cl.Members, patroni.Member{Name: n, Role: role, State: "running", Timeline: 2})
+		cl.Members = append(cl.Members, patroni.Member{Name: n, Role: role, State: state, Timeline: 2})
 	}
 	return cl, nil
 }

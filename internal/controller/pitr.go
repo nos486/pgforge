@@ -574,8 +574,8 @@ func otherNodes(dbs []spec.Server, except string) string {
 	return strings.Join(n, ", ")
 }
 
-func waitLeader(ctx context.Context, ex *pgconfig.Executor, name string, poll, limit time.Duration) error {
-	return waitState(ctx, ex, poll, limit, func(cl *patroni.Cluster) bool {
+func waitLeader(ctx context.Context, ex *pgconfig.Executor, name string, poll, limit time.Duration, w *startWatch) error {
+	return waitStart(ctx, ex, poll, limit, w, func(cl *patroni.Cluster) bool {
 		m, ok := cl.Leader()
 		return ok && m.Name == name && m.State == "running"
 	}, name+" did not become the running primary")
@@ -589,13 +589,22 @@ func waitMember(ctx context.Context, ex *pgconfig.Executor, name string, poll, l
 }
 
 func waitState(ctx context.Context, ex *pgconfig.Executor, poll, limit time.Duration, done func(*patroni.Cluster) bool, msg string) error {
+	return waitStart(ctx, ex, poll, limit, nil, done, msg)
+}
+
+// waitStart is waitState for a server that was just started. It ends early
+// when the log says that PostgreSQL fails again and again.
+func waitStart(ctx context.Context, ex *pgconfig.Executor, poll, limit time.Duration, w *startWatch, done func(*patroni.Cluster) bool, msg string) error {
 	deadline := time.Now().Add(limit)
 	for {
 		if cl, err := ex.State(ctx); err == nil && done(cl) {
 			return nil
 		}
+		if err := w.look(ctx); err != nil {
+			return err
+		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("%s within %s", msg, limit)
+			return fmt.Errorf("%s within %s%s", msg, limit, w.said())
 		}
 		select {
 		case <-ctx.Done():

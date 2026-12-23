@@ -483,10 +483,11 @@ func (x *inPlaceJob) start(ctx context.Context) error {
 		}
 	}
 	x.ev("start", node, orchestrator.Started, "Patroni takes the leader key")
+	w := watchStart(ctx, x.pc.conn.Nodes[node], node, startFailsFor, x.ev)
 	if err := x.pc.conn.Nodes[node].ComposeUp(ctx, "postgres", false); err != nil {
 		return x.fail("start", node, err, x.stopped()+"; "+node+" holds the restored data")
 	}
-	if err := waitLeader(ctx, x.ex, node, x.poll, pitrStartTimeout); err != nil {
+	if err := waitLeader(ctx, x.ex, node, x.poll, pitrStartTimeout, w); err != nil {
 		return x.fail("start", node, err, "only "+node+" was started; the other nodes are stopped")
 	}
 	x.ev("start", node, orchestrator.OK, "primary on the new timeline")
