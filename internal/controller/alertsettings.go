@@ -12,6 +12,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/nos486/pgforge/internal/orchestrator"
+	"github.com/nos486/pgforge/internal/render"
 	"github.com/nos486/pgforge/internal/spec"
 	"github.com/nos486/pgforge/internal/store"
 )
@@ -46,7 +47,11 @@ func (s *Server) getAlertSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"settings": settingsOf(c.Monitoring), "receiver": c.Monitoring.HasReceiver(),
+	watchers := []string{}
+	for _, sv := range render.Watchers(c) {
+		watchers = append(watchers, sv.Name)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"watchers": watchers, "settings": settingsOf(c.Monitoring), "receiver": c.Monitoring.HasReceiver(),
 		"smtp_password_set": secrets[spec.SecretSMTPPassword] != "", "telegram_token_set": secrets[spec.SecretTelegramToken] != ""})
 }
 

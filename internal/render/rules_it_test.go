@@ -191,6 +191,8 @@ func healthySeries() series {
 	add("pgforge_repo_fs_avail_bytes", `node="repo",repo="1"`, flat(500*gb))
 	add("pgforge_repo_fs_size_bytes", `node="repo",repo="1"`, flat(1000*gb))
 	add("pgforge_logical_backup_last_run_ok", `node="repo",schedule="nightly"`, flat(1))
+	add("pgforge_alert_watch_receiver_ok", `node="lb-a",channel="webhook"`, flat(1))
+	add("pgforge_alert_watch_receiver_ok", `node="lb-a",channel="mail"`, flat(0)) // the other way is enough
 	add("pgforge_minio_up", `node="repo"`, flat(1))
 	add("pgforge_chaos_fault_active", `node="pg-node1"`, flat(0))
 	add("pgforge_chaos_undo_failed", `node="pg-node1"`, flat(0))
@@ -385,18 +387,19 @@ func TestRulesIT(t *testing.T) {
 		"NodeNetworkErrors":      set(perMin(600), n("node_network_receive_errs_total", "pg-node1", `device="eth0"`)),
 		"NodeClockUnsynced":      set(flat(0), n("node_timex_sync_status", "repo", "")),
 
-		"BackupFullTooOld":      set(ago(9*86400), n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="full"`)),
-		"BackupAnyTooOld":       set(ago(30*3600), n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="full"`), n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="diff"`), n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="incr"`)),
-		"BackupFailed":          set(flat(0), n("pgforge_backup_last_run_ok", "repo", `repo="1",kind="diff"`)),
-		"RestoreTestFailed":     set(flat(0), n("pgforge_backup_last_run_ok", "repo", `repo="1",kind="restore-test"`)),
-		"RestoreTestStale":      set(ago(20*86400), n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="restore-test"`)),
-		"MinioDown":             set(flat(0), n("pgforge_minio_up", "repo", "")),
-		"RepoDiskUsage":         set(flat(200*gb), n("pgforge_repo_fs_avail_bytes", "repo", `repo="1"`)),
-		"RepoDiskUsageCritical": set(flat(100*gb), n("pgforge_repo_fs_avail_bytes", "repo", `repo="1"`)),
-		"RepoDiskWillFill":      set(func(_, m float64) float64 { return 500*gb - m*gb/10 }, n("pgforge_repo_fs_avail_bytes", "repo", `repo="1"`)),
-		"DiskGuardEngaged":      set(flat(1), n("pgforge_diskguard_engaged", "pg-node1", "")),
-		"DiskGuardFailing":      set(ago(900), n("pgforge_diskguard_checked_timestamp_seconds", "pg-node1", "")),
-		"ChaosFaultNotUndone":   set(flat(1), n("pgforge_chaos_undo_failed", "pg-node1", "")),
+		"BackupFullTooOld":       set(ago(9*86400), n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="full"`)),
+		"BackupAnyTooOld":        set(ago(30*3600), n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="full"`), n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="diff"`), n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="incr"`)),
+		"BackupFailed":           set(flat(0), n("pgforge_backup_last_run_ok", "repo", `repo="1",kind="diff"`)),
+		"RestoreTestFailed":      set(flat(0), n("pgforge_backup_last_run_ok", "repo", `repo="1",kind="restore-test"`)),
+		"RestoreTestStale":       set(ago(20*86400), n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="restore-test"`)),
+		"MinioDown":              set(flat(0), n("pgforge_minio_up", "repo", "")),
+		"RepoDiskUsage":          set(flat(200*gb), n("pgforge_repo_fs_avail_bytes", "repo", `repo="1"`)),
+		"RepoDiskUsageCritical":  set(flat(100*gb), n("pgforge_repo_fs_avail_bytes", "repo", `repo="1"`)),
+		"RepoDiskWillFill":       set(func(_, m float64) float64 { return 500*gb - m*gb/10 }, n("pgforge_repo_fs_avail_bytes", "repo", `repo="1"`)),
+		"AlertWatcherCannotSend": set(flat(0), n("pgforge_alert_watch_receiver_ok", "lb-a", `channel="webhook"`)),
+		"DiskGuardEngaged":       set(flat(1), n("pgforge_diskguard_engaged", "pg-node1", "")),
+		"DiskGuardFailing":       set(ago(900), n("pgforge_diskguard_checked_timestamp_seconds", "pg-node1", "")),
+		"ChaosFaultNotUndone":    set(flat(1), n("pgforge_chaos_undo_failed", "pg-node1", "")),
 
 		"TsdbJobFailing":            set(flat(1), n("pgforge_tsdb_job_failed", "pg-node1", ts)),
 		"TsdbPolicyPaused":          set(flat(1), n("pgforge_tsdb_job_paused", "pg-node1", ts)),

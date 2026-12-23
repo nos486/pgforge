@@ -44,6 +44,7 @@ type Server struct {
 	Backup  *Backup
 	Guard   *DiskGuard
 	Slots   *SlotWatch
+	Watch   *Watch // reports a lost controller
 	PITR    *PITR
 	// Logical takes and restores table and database backups (logical.go).
 	Logical *Logical
@@ -192,6 +193,14 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/monitoring/reload", func(w http.ResponseWriter, r *http.Request) {
 		done, err := s.Ops.ReloadMonitoring(r.Context())
 		s.reply(w, r, "monitoring reloaded", map[string][]string{"reloaded": done}, err)
+	})
+	mux.HandleFunc("POST /v1/watch/test", func(w http.ResponseWriter, r *http.Request) {
+		if s.Watch == nil {
+			writeErr(w, http.StatusNotImplemented, errors.New("this agent does not watch the controller"))
+			return
+		}
+		out, err := s.Watch.Test(r.Context())
+		s.reply(w, r, "test message of the controller watch", out, err)
 	})
 	mux.HandleFunc("POST /v1/pg/settings", func(w http.ResponseWriter, r *http.Request) {
 		var req PGSettingsRequest
@@ -568,6 +577,12 @@ func (c *Client) RegistryGC(ctx context.Context) (string, error) {
 	var out map[string]string
 	err := c.do(ctx, http.MethodPost, "/v1/registry/gc", struct{}{}, &out)
 	return out["output"], err
+}
+
+// TestWatch sends a test message from the server that reports a lost controller.
+func (c *Client) TestWatch(ctx context.Context) ([]WatchDelivery, error) {
+	var out []WatchDelivery
+	return out, c.do(ctx, http.MethodPost, "/v1/watch/test", struct{}{}, &out)
 }
 
 // ReloadEntry sends SIGHUP to the pooler of the shared address.

@@ -10,11 +10,15 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/nos486/pgforge/internal/agent"
 	"github.com/nos486/pgforge/internal/render"
+	"github.com/nos486/pgforge/internal/spec"
 )
 
 // Silence keeps matching alerts of one cluster from being sent for a while.
@@ -228,7 +232,8 @@ func (s *Server) deleteSilence(w http.ResponseWriter, r *http.Request) {
 }
 
 // postTestAlert sends a harmless alert through the cluster's real route, so
-// somebody can check that the webhook and the mailbox receive it.
+// somebody can check that the webhook and the mailbox receive it. The servers
+// that report a dead controller have their own way out and send one each.
 func (s *Server) postTestAlert(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	c, err := s.loadSpec(r.Context(), name)
@@ -252,7 +257,56 @@ func (s *Server) postTestAlert(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.Store.Audit(r.Context(), actor(r), "alert.test", name, "test alert sent")
-	writeJSON(w, http.StatusAccepted, map[string]string{"status": "Sent. Alertmanager delivers it within a minute, and tells when it ends."})
+	writeJSON(w, http.StatusAccepted, map[string]any{"status": "Sent. Alertmanager delivers it within a minute, and tells when it ends.",
+		"watchers": s.testWatchers(r.Context(), c)})
+}
+
+// watcherTest is what one server that reports a dead controller said about
+// one way to the people.
+type watcherTest struct {
+	Server  string `json:"server"`
+	Channel string `json:"channel,omitempty"` // empty: the server itself could not be asked
+	Error   string `json:"error,omitempty"`
+}
+
+func (s *Server) testWatchers(ctx context.Context, c *spec.Cluster) []watcherTest {
+	out := []watcherTest{}
+	l := render.Watchers(c)
+	if len(l) == 0 {
+		return out
+	}
+	conn, _, err := s.connect(ctx, c)
+	if err != nil {
+		for _, sv := range l {
+			out = append(out, watcherTest{Server: sv.Name, Error: err.Error()})
+		}
+		return out
+	}
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	res := make([][]watcherTest, len(l))
+	var wg sync.WaitGroup
+	for i, sv := range l {
+		wg.Go(func() {
+			n, ok := conn.Nodes[sv.Name].(interface {
+				TestWatch(context.Context) ([]agent.WatchDelivery, error)
+			})
+			if !ok {
+				res[i] = []watcherTest{{Server: sv.Name, Error: "no connection"}}
+				return
+			}
+			ways, err := n.TestWatch(ctx)
+			if err != nil {
+				res[i] = []watcherTest{{Server: sv.Name, Error: err.Error()}}
+				return
+			}
+			for _, d := range ways {
+				res[i] = append(res[i], watcherTest{Server: sv.Name, Channel: d.Channel, Error: d.Error})
+			}
+		})
+	}
+	wg.Wait()
+	return slices.Concat(res...)
 }
 
 // getAlertRules lists what is watched on a cluster, with the cluster's changes.

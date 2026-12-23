@@ -525,6 +525,8 @@
       </div>
       <p class="help">Choose who is told when something goes wrong. Fill in one or more of the ways below, save, then send a test alert to see that it arrives. Saving loads the settings at once and does not touch the databases.</p>
       <p id="alMsg" class="muted"></p>
+      <ul id="alWatchTest"></ul>
+      <p id="alWatchers" class="muted"></p>
       <h3>Webhook</h3>
       <div class="grid2">
         <label for="alWebhook">Address</label><input id="alWebhook" placeholder="https://chat.internal/hooks/alerts" autocomplete="off">
@@ -542,7 +544,7 @@
         <label for="alPass">Password</label><input id="alPass" type="password" autocomplete="new-password">
       </div>
       <h3>Messenger bot</h3>
-      <p class="muted">Telegram, or a messenger with the same bot API at its own address. The controller must be able to reach that address.</p>
+      <p class="muted">Telegram, or a messenger with the same bot API at its own address. The controller and the servers named above must be able to reach that address.</p>
       <div class="grid2">
         <label for="alChat">Chat id</label><input id="alChat" placeholder="-1001234567890" inputmode="numeric" autocomplete="off">
         <label for="alToken">Bot token</label><input id="alToken" type="password" autocomplete="new-password">

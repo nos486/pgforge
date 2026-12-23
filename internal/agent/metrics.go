@@ -88,6 +88,9 @@ func (s *Server) writeMetrics(w io.Writer, root string, now time.Time, backups b
 	if s.Slots != nil {
 		s.Slots.WriteMetrics(w, now)
 	}
+	if s.Watch != nil {
+		s.Watch.WriteMetrics(w)
+	}
 	if s.Chaos != nil {
 		s.Chaos.WriteMetrics(w)
 	}
