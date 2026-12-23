@@ -18,9 +18,11 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -241,48 +243,159 @@ type repoLsEntry struct {
 
 var repoLsArchiveIDRE = regexp.MustCompile(`^[0-9]+-[0-9]+$`)
 
+// remoteWAL remembers the WAL directories of a repository that is not on this
+// host. Three weeks of a busy database are 100,000 files and more; asking for
+// all of them takes many minutes over a poor link, and the older directories
+// do not change.
+type remoteWAL struct {
+	mu   sync.Mutex
+	full time.Time // when everything was asked
+	dirs map[string]remoteWALDir
+}
+
+type remoteWALDir struct {
+	segs   []walSeg
+	closed bool // no segment arrives there any more
+}
+
+const (
+	// remoteWALAgain is when everything is asked again, for files that somebody
+	// removed by hand.
+	remoteWALAgain = 24 * time.Hour
+	// remoteWALOpen is how long a segment may arrive after the last one of its directory.
+	remoteWALOpen = time.Hour
+	// remoteWALAsks is how many directories are asked one by one.
+	remoteWALAsks = 12
+)
+
 // listWALRemote lists an archive id of a repository that is not on this
 // host's disk (repo2) with `pgbackrest repo-ls`, in the format listWAL uses.
 func (p *PITR) listWALRemote(ctx context.Context, repo int, stanza, archiveID string) ([]walSeg, []historyFile, error) {
 	if !stanzaRE.MatchString(stanza) || !repoLsArchiveIDRE.MatchString(archiveID) {
 		return nil, nil, fmt.Errorf("invalid stanza %q or archive id %q", stanza, archiveID)
 	}
-	out, err := p.B.X.Exec(ctx, "docker", p.B.pgbackrest("--repo="+strconv.Itoa(repo),
-		"--output=json", "--recurse", "repo-ls", "archive/"+stanza+"/"+archiveID)...)
-	if err != nil {
-		return nil, nil, err
+	key := strconv.Itoa(repo) + "/" + stanza + "/" + archiveID
+	p.B.mu.Lock()
+	c := p.B.remoteWAL[key]
+	if c == nil {
+		if p.B.remoteWAL == nil {
+			p.B.remoteWAL = map[string]*remoteWAL{}
+		}
+		c = &remoteWAL{}
+		p.B.remoteWAL[key] = c
 	}
-	return parseRepoLs([]byte(strings.TrimSpace(out)))
+	p.B.mu.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.list(time.Now(), func(dir string) (map[string]repoLsEntry, error) {
+		args := []string{"--repo=" + strconv.Itoa(repo), "--output=json"}
+		at := "archive/" + stanza + "/" + archiveID
+		switch dir {
+		case "":
+		case "*":
+			args = append(args, "--recurse")
+		default:
+			at += "/" + dir
+		}
+		out, err := p.B.X.Exec(ctx, "docker", p.B.pgbackrest(append(args, "repo-ls", at)...)...)
+		if err != nil {
+			return nil, err
+		}
+		return parseRepoLs(out)
+	})
 }
 
-func parseRepoLs(raw []byte) ([]walSeg, []historyFile, error) {
-	var ents map[string]repoLsEntry
-	if err := json.Unmarshal(raw, &ents); err != nil {
-		return nil, nil, fmt.Errorf("pgbackrest repo-ls: %w", err)
+// list returns the segments and history files. ask lists one directory, the
+// top for "", or everything below it for "*".
+func (c *remoteWAL) list(now time.Time, ask func(dir string) (map[string]repoLsEntry, error)) ([]walSeg, []historyFile, error) {
+	var top map[string]repoLsEntry
+	var open []string
+	if c.dirs != nil && now.Sub(c.full) < remoteWALAgain {
+		var err error
+		if top, err = ask(""); err != nil {
+			return nil, nil, err
+		}
+		for name, e := range top {
+			if e.Type != "file" && walDirRE.MatchString(name) && !c.dirs[name].closed {
+				open = append(open, name)
+			}
+		}
+	}
+	if top == nil || len(open) > remoteWALAsks {
+		var err error
+		if top, err = ask("*"); err != nil {
+			return nil, nil, err
+		}
+		c.dirs, c.full = map[string]remoteWALDir{}, now
+		for dir, segs := range remoteSegs(top, "") {
+			c.dirs[dir] = remoteWALDir{segs: segs}
+		}
+	} else {
+		for name := range c.dirs {
+			if _, ok := top[name]; !ok {
+				delete(c.dirs, name) // expired
+			}
+		}
+		for _, name := range open {
+			l, err := ask(name)
+			if err != nil {
+				return nil, nil, err
+			}
+			c.dirs[name] = remoteWALDir{segs: remoteSegs(l, name)[name]}
+		}
+	}
+	newest := map[string]string{} // timeline -> its last directory
+	for name := range c.dirs {
+		newest[name[:8]] = max(newest[name[:8]], name)
 	}
 	var segs []walSeg
-	var timelines []historyFile
-	for name, e := range ents {
-		if e.Type != "file" {
-			continue
+	for name, d := range c.dirs {
+		if !d.closed && name != newest[name[:8]] && len(d.segs) > 0 {
+			last := slices.MaxFunc(d.segs, func(a, b walSeg) int { return a.mtime.Compare(b.mtime) })
+			d.closed = now.Sub(last.mtime) > remoteWALOpen
+			c.dirs[name] = d
 		}
-		base := path.Base(name)
-		if !strings.Contains(name, "/") {
-			if strings.HasSuffix(base, ".history") {
-				timelines = append(timelines, historyFile{strings.TrimSuffix(base, ".history"), time.Unix(e.Time, 0).UTC()})
-			}
+		segs = append(segs, d.segs...)
+	}
+	sort.Slice(segs, func(i, j int) bool { return segs[i].index < segs[j].index })
+	var timelines []historyFile
+	for name, e := range top {
+		if tl, ok := strings.CutSuffix(name, ".history"); ok && e.Type == "file" && !strings.Contains(name, "/") {
+			timelines = append(timelines, historyFile{tl, time.Unix(e.Time, 0).UTC()})
+		}
+	}
+	return segs, timelines, nil
+}
+
+var walDirRE = regexp.MustCompile(`^[0-9A-F]{16}$`)
+
+func parseRepoLs(raw string) (map[string]repoLsEntry, error) {
+	var ents map[string]repoLsEntry
+	if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &ents); err != nil {
+		return nil, fmt.Errorf("pgbackrest repo-ls: %w", err)
+	}
+	return ents, nil
+}
+
+// remoteSegs sorts the segments by their directory. in is the directory that
+// was listed, "" for a list of everything.
+func remoteSegs(ents map[string]repoLsEntry, in string) map[string][]walSeg {
+	out := map[string][]walSeg{}
+	for name, e := range ents {
+		if in != "" {
+			name = in + "/" + name
+		}
+		dir, base, ok := strings.Cut(name, "/")
+		if e.Type != "file" || !ok || !walDirRE.MatchString(dir) {
 			continue
 		}
 		m := walFileRE.FindStringSubmatch(base)
 		if m == nil {
 			continue
 		}
-		tl, idx, ok := parseSegName(m[1] + m[2] + m[3])
-		if !ok {
-			continue
+		if tl, idx, ok := parseSegName(m[1] + m[2] + m[3]); ok {
+			out[dir] = append(out[dir], walSeg{tl: tl, index: idx, mtime: time.Unix(e.Time, 0).UTC(), size: e.Size})
 		}
-		segs = append(segs, walSeg{tl: tl, index: idx, mtime: time.Unix(e.Time, 0).UTC(), size: e.Size})
 	}
-	sort.Slice(segs, func(i, j int) bool { return segs[i].index < segs[j].index })
-	return segs, timelines, nil
+	return out
 }

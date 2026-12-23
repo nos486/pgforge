@@ -27,6 +27,8 @@ type Store struct {
 	db  *sql.DB
 	aes cipher.AEAD
 	sig ed25519.PrivateKey
+
+	auditSeen auditChecked
 }
 
 const schema = `
@@ -194,7 +196,9 @@ func openWithKeys(dir string, key, sig []byte) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	dsn := "file:" + filepath.Join(dir, dbName) + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_txlock=immediate"
+	// FULL: what was stored before a step, such as a new password, must still
+	// be there after a power cut.
+	dsn := "file:" + filepath.Join(dir, dbName) + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(FULL)&_txlock=immediate"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err

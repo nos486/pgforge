@@ -79,6 +79,7 @@ type ConvertFacts struct {
 	Tablespace  string          `json:"tablespace"`
 	Inherits    bool            `json:"inherits"`
 	Functions   []string        `json:"functions"`
+	Sync        bool            `json:"sync"`      // commits wait for a synchronous replica
 	Structure   string          `json:"structure"` // fingerprint of columns, keys, indexes
 	Hyper       *ConvertHyper   `json:"hyper"`
 	State       *ConvertState   `json:"state"`
@@ -162,6 +163,8 @@ type ConvertState struct {
 	// Orphan: the table itself was dropped and only the copy is left.
 	Orphan bool     `json:"orphan"`
 	Built  []string `json:"built"` // indexes of the copy
+	// Pace is the size of the next batch. Nil in a list of an older version.
+	Pace json.RawMessage `json:"pace"`
 }
 
 // ConvertPlan is the preview of a conversion.
@@ -270,6 +273,7 @@ SELECT json_build_object('oid', c.oid::bigint, 'kind', c.relkind, 'persistence',
  'tablespace', coalesce((SELECT t.spcname FROM pg_tablespace t WHERE t.oid = c.reltablespace), ''),
  'inherits', EXISTS (SELECT 1 FROM pg_inherits h WHERE h.inhrelid = c.oid) OR (` + hyper + `) IS NULL AND EXISTS (SELECT 1 FROM pg_inherits h WHERE h.inhparent = c.oid),
  'functions', (SELECT coalesce(json_agg(DISTINCT p.objid::regprocedure::text), '[]') FROM pg_depend p WHERE p.classid = 'pg_proc'::regclass AND p.refclassid = 'pg_class'::regclass AND p.refobjid = c.oid),
+ 'sync', current_setting('synchronous_standby_names') <> '',
  'structure', ` + convertStructure + `,
  'hyper', ` + hyper + `,
  'state', ` + state + `)
@@ -465,7 +469,9 @@ func EvaluateConvert(r ConvertRequest, f *ConvertFacts) ConvertPlan {
 		add("info", "Afterwards an UPDATE that moves a row to the time range of another chunk is refused. Applications that change %s of old rows must delete and insert instead.", col)
 	}
 	p.Ranges = f.timeIndexed(col)
-	if !p.Ranges {
+	if !p.Ranges && f.Sync && f.Bytes > convertWhole {
+		block("%s has no index, so all rows would be copied in one transaction. On this cluster every commit of every application would wait until the synchronous replica has them. Create an index on %s first.", col, col)
+	} else if !p.Ranges {
 		add("warning", "%s has no index, so the rows are copied in one long transaction that cannot be continued after a failure. For a large table create an index on %s first.", col, col)
 	}
 	keyed := slices.ContainsFunc(f.Indexes, func(i ConvertIndex) bool { return i.Unique && i.Simple })
@@ -694,6 +700,7 @@ func doBlock(body string) string { return "DO " + quoteLiteral(body) + ";\n" }
 const convertJobs = `CREATE SCHEMA IF NOT EXISTS pgforge_convert;
 CREATE TABLE IF NOT EXISTS pgforge_convert.jobs (src oid PRIMARY KEY, dst oid NOT NULL, to_plain boolean NOT NULL, time_column text NOT NULL, "interval" text NOT NULL, extend_keys boolean NOT NULL,
   phase text NOT NULL, copied_to text, rows bigint NOT NULL DEFAULT 0, started timestamptz NOT NULL DEFAULT now(), structure text NOT NULL, grants text NOT NULL, paused int[] NOT NULL DEFAULT '{}');
+ALTER TABLE pgforge_convert.jobs ADD COLUMN IF NOT EXISTS pace jsonb NOT NULL DEFAULT '{}';
 `
 
 // ConvertSQL builds the script of a step.
@@ -742,7 +749,7 @@ func ConvertSQL(r ConvertRequest, f *ConvertFacts) (string, error) {
 			}
 		}
 		if n.ownIndex() {
-			add("pgforge_new_"+n.id+"_time", "CREATE INDEX pgforge_new_"+n.id+"_time ON "+n.dst+" ("+n.time+" DESC);\n")
+			add("pgforge_new_"+n.id+"_time", n.timeIndex())
 		}
 		// One index a step: the job looks at the WAL queue between them.
 		q, left := "", 0
@@ -754,8 +761,10 @@ func ConvertSQL(r ConvertRequest, f *ConvertFacts) (string, error) {
 		}
 		return q + "SELECT " + strconv.Itoa(left) + ";\n", nil
 	case "apply":
-		a, ret, d, b := n.applyFunc(" LIMIT 20000")
-		return "BEGIN;\n" + n.asOwner(a, ret, d, b, "SELECT STEP();") + "COMMIT;\nSELECT coalesce(max(pgforge_id) - min(pgforge_id) + 1, 0) FROM " + n.log + ";\n", nil
+		most := strconv.Itoa(convertApplyMax)
+		a, ret, d, b := n.applyFunc(" LIMIT " + most)
+		return "\\set pgf_total 0\n" + convertBatched("BEGIN;\n"+n.asOwner(a, ret, d, b, "SELECT x AS pgf_done, x >= "+most+" AS pgf_more FROM STEP() x \\gset")+"COMMIT;\nSELECT :pgf_total + :pgf_done AS pgf_total \\gset\n") +
+			"SELECT :pgf_total;\nSELECT coalesce(max(pgforge_id) - min(pgforge_id) + 1, 0) FROM " + n.log + ";\n", nil
 	}
 	return n.swap(true), nil
 }
@@ -763,6 +772,10 @@ func ConvertSQL(r ConvertRequest, f *ConvertFacts) (string, error) {
 // ownIndex tells whether the hypertable gets an index on its time column that
 // the plain table did not have.
 func (n convertNames) ownIndex() bool { return !n.req.ToPlain && !n.f.timeIndexed(n.req.TimeColumn) }
+
+func (n convertNames) timeIndex() string {
+	return "CREATE INDEX pgforge_new_" + n.id + "_time ON " + n.dst + " (" + n.time + " DESC);\n"
+}
 
 func (n convertNames) index(i ConvertIndex) string {
 	name := quoteIdent("pgforge_new_" + strconv.FormatInt(i.OID, 10))
@@ -840,9 +853,14 @@ func convertStart(r ConvertRequest, f *ConvertFacts) (string, error) {
 		q += "SELECT " + f.Extension + ".create_hypertable(" + quoteLiteral(n.dst) + "::regclass, " + f.Extension + ".by_range(" + quoteLiteral(r.TimeColumn) + ", " + iv + "), create_default_indexes => false) \\g /dev/null\n"
 	}
 	for _, i := range f.Indexes {
-		if i.Unique {
+		// Building an index later writes all of it at once, and nothing can slow
+		// that down for a synchronous replica. There it grows with the copy.
+		if i.Unique || f.Sync {
 			q += n.index(i)
 		}
+	}
+	if f.Sync && n.ownIndex() {
+		q += n.timeIndex()
 	}
 	q += n.grants()
 	paused := "'{}'::int[]"
@@ -876,12 +894,80 @@ func convertStart(r ConvertRequest, f *ConvertFacts) (string, error) {
 	return q, nil
 }
 
+// A commit of any application waits until the synchronous replica has all WAL
+// written before it. So the copy goes in small transactions and lets the
+// replica catch up after each one.
+const (
+	convertBatchWAL = 8 << 20 // the size batches are steered to
+	convertSyncLag  = 4 << 20 // of WAL the replica lacks when the next one starts
+	convertStepTime = 20      // seconds after which a step starts no new one
+	convertApplyMax = 2000    // logged changes in one transaction
+)
+
+// convertBatches is how many transactions one step has at most.
+var convertBatches = 60
+
+// convertWhole is how large a table may be that is copied in one transaction
+// on a cluster with a synchronous replica.
+const convertWhole = 256 << 20
+
+// convertPause waits for the synchronous replica, and sets pgf_ok to whether
+// it caught up. A step goes on with a later call when it did not.
+var convertPause = doBlock(`DECLARE t timestamptz := clock_timestamp(); n int8; BEGIN
+  LOOP
+    n := `+syncLagSQL+`;
+    EXIT WHEN n <= `+strconv.Itoa(convertSyncLag)+` OR clock_timestamp() > t + interval '10 s';
+    PERFORM pg_sleep(0.05);
+  END LOOP;
+  PERFORM set_config('pgforge.caught_up', (n <= `+strconv.Itoa(convertSyncLag)+`)::text, false);
+END`) + "SELECT current_setting('pgforge.caught_up')::boolean AS pgf_ok \\gset\n"
+
+// convertBatched repeats a transaction in one script. The transaction sets
+// pgf_more to whether there is more to do.
+func convertBatched(batch string) string {
+	q := "SET synchronous_commit = local;\nSELECT extract(epoch FROM clock_timestamp()) AS pgf_start \\gset\n" + convertPause + batch
+	again := "SELECT :'pgf_more'::boolean AND :'pgf_ok'::boolean AND extract(epoch FROM clock_timestamp()) < :pgf_start + " + strconv.Itoa(convertStepTime) + " AS pgf_go \\gset\n"
+	for i := 1; i < convertBatches; i++ {
+		q += "\\if :pgf_more\n" + convertPause + again + "\\else\n\\set pgf_go f\n\\endif\n\\if :pgf_go\n" + batch + "\\else\n\\set pgf_more f\n\\endif\n"
+	}
+	return q
+}
+
+// firstBatch is how many rows the first batch copies: the later ones follow
+// the WAL that the one before wrote.
+func (n convertNames) firstBatch() int64 {
+	size := n.f.Bytes
+	if n.f.Hyper != nil {
+		size = max(size, n.f.Hyper.RawBytes)
+	}
+	if n.f.Rows == 0 || size == 0 {
+		return 500
+	}
+	return min(5000, max(50, convertBatchWAL/max(1, size/n.f.Rows)))
+}
+
 func convertCopy(n convertNames) string {
 	t, typ := n.time, n.timeType
-	// pgforge_lo and pgforge_hi are NULL at the open ends.
+	size := strconv.Itoa(convertBatchWAL)
+	// pgforge_lo and pgforge_hi are NULL at the open ends. A batch ends after
+	// so many rows, but rows of one time always stay together. The length of
+	// time it looks at follows the batch before, so that a compressed chunk is
+	// not unpacked as a whole for each of its batches.
 	body := `  IF pgforge_step <> '' THEN
-    SELECT min(` + t + `) INTO pgforge_first FROM ` + n.src + ` WHERE pgforge_lo IS NULL OR ` + t + ` >= pgforge_lo::` + typ + `;
-    pgforge_hi := (pgforge_first + pgforge_step::interval)::` + typ + `;
+    pgforge_rows := coalesce((pgforge_pace->>'rows')::bigint, ` + strconv.FormatInt(n.firstBatch(), 10) + `);
+    IF pgforge_lo IS NOT NULL AND pgforge_pace ? 'span' THEN
+      SELECT min(` + t + `) INTO pgforge_first FROM ` + n.src + ` WHERE ` + t + ` >= pgforge_lo::` + typ + ` AND ` + t + ` < (pgforge_lo::` + typ + ` + (pgforge_pace->>'span')::interval)::` + typ + `;
+    END IF;
+    IF pgforge_first IS NULL THEN -- a gap, or the start
+      SELECT min(` + t + `) INTO pgforge_first FROM ` + n.src + ` WHERE pgforge_lo IS NULL OR ` + t + ` >= pgforge_lo::` + typ + `;
+    END IF;
+    pgforge_hi := (pgforge_first + least(pgforge_step::interval, coalesce((pgforge_pace->>'span')::interval, pgforge_step::interval)))::` + typ + `;
+    IF pgforge_hi <= pgforge_first THEN pgforge_hi := (pgforge_first + interval '1 day')::` + typ + `; END IF;
+    SELECT ` + t + ` INTO pgforge_cut FROM ` + n.src + ` WHERE ` + t + ` >= pgforge_first AND ` + t + ` < pgforge_hi ORDER BY ` + t + ` OFFSET pgforge_rows LIMIT 1;
+    IF pgforge_cut = pgforge_first THEN
+      SELECT min(` + t + `) INTO pgforge_cut FROM ` + n.src + ` WHERE ` + t + ` > pgforge_first AND ` + t + ` < pgforge_hi;
+    END IF;
+    pgforge_hi := coalesce(pgforge_cut, pgforge_hi);
   ELSIF EXISTS (SELECT 1 FROM ` + n.src + ` WHERE ` + t + ` IS NULL) THEN
     RAISE EXCEPTION 'some rows have no time in ` + strings.ReplaceAll(strings.ReplaceAll(n.req.TimeColumn, "'", "''"), "%", "%%") + `';
   END IF;
@@ -896,15 +982,25 @@ func convertCopy(n convertNames) string {
   ELSIF pgforge_hi IS NULL THEN ` + ins(" WHERE s."+t+" >= pgforge_lo::"+typ) + `
   ELSE ` + ins(" WHERE s."+t+" >= pgforge_lo::"+typ+" AND s."+t+" < pgforge_hi") + ` END IF;
   GET DIAGNOSTICS pgforge_n = ROW_COUNT;
-  pgforge_upto := pgforge_hi::text;`
-	null := ""
-	if c := n.f.column(n.req.TimeColumn); c != nil && !c.NotNull && n.f.State.CopiedTo == "" {
-		null = doBlock("BEGIN IF EXISTS (SELECT 1 FROM " + n.src + " WHERE " + t + " IS NULL) THEN RAISE EXCEPTION 'some rows have no time in the time column'; END IF; END")
+  pgforge_upto := pgforge_hi::text;
+  pgforge_next := coalesce(pgforge_pace, '{}');
+  IF pgforge_step <> '' AND pgforge_n > 0 AND pgforge_hi IS NOT NULL THEN
+    pgforge_rows := least(200000, greatest(50, least(pgforge_rows * 4, greatest(pgforge_rows / 4, (` + size + ` * pgforge_n::numeric / greatest(pg_wal_lsn_diff(pg_current_wal_insert_lsn(), pgforge_wal), 1))::bigint))));
+    pgforge_next := jsonb_build_object('rows', pgforge_rows, 'span', least(pgforge_step::interval, greatest(interval '1 ms',
+      (pgforge_hi::timestamp - pgforge_first::timestamp) * least(8, greatest(0.25, 1.5 * pgforge_rows / pgforge_n))::float8)));
+  END IF;`
+	pre := ""
+	if n.f.State.Pace == nil { // started before batches had a size
+		pre = "ALTER TABLE pgforge_convert.jobs ADD COLUMN IF NOT EXISTS pace jsonb NOT NULL DEFAULT '{}';\n"
 	}
-	return null + "BEGIN ISOLATION LEVEL REPEATABLE READ;\n" + n.asOwner("pgforge_lo text, pgforge_step text, OUT pgforge_upto text, OUT pgforge_n bigint", "record", "pgforge_first "+typ+"; pgforge_hi "+typ+";", body,
-		`WITH s AS MATERIALIZED (SELECT x.* FROM pgforge_convert.jobs j, LATERAL STEP(j.copied_to, j."interval") x WHERE j.src = `+n.id+`)
-UPDATE pgforge_convert.jobs j SET copied_to = s.pgforge_upto, rows = j.rows + s.pgforge_n, phase = CASE WHEN s.pgforge_upto IS NULL THEN 'index' ELSE 'copy' END FROM s WHERE j.src = `+n.id+`
-RETURNING json_build_object('copied_to', coalesce(j.copied_to, ''), 'rows', j.rows, 'phase', j.phase);`) + "COMMIT;\n"
+	if c := n.f.column(n.req.TimeColumn); c != nil && !c.NotNull && n.f.State.CopiedTo == "" {
+		pre += doBlock("BEGIN IF EXISTS (SELECT 1 FROM " + n.src + " WHERE " + t + " IS NULL) THEN RAISE EXCEPTION 'some rows have no time in the time column'; END IF; END")
+	}
+	return pre + convertBatched("BEGIN ISOLATION LEVEL REPEATABLE READ;\n"+n.asOwner("pgforge_lo text, pgforge_step text, pgforge_pace jsonb, OUT pgforge_upto text, OUT pgforge_n bigint, OUT pgforge_next jsonb", "record",
+		"pgforge_first "+typ+"; pgforge_hi "+typ+"; pgforge_cut "+typ+"; pgforge_rows bigint; pgforge_wal pg_lsn := pg_current_wal_insert_lsn();", body,
+		`WITH s AS MATERIALIZED (SELECT x.* FROM pgforge_convert.jobs j, LATERAL STEP(j.copied_to, j."interval", j.pace) x WHERE j.src = `+n.id+`)
+UPDATE pgforge_convert.jobs j SET copied_to = s.pgforge_upto, rows = j.rows + s.pgforge_n, pace = s.pgforge_next, phase = CASE WHEN s.pgforge_upto IS NULL THEN 'index' ELSE 'copy' END FROM s WHERE j.src = `+n.id+`
+RETURNING json_build_object('copied_to', coalesce(j.copied_to, ''), 'rows', j.rows, 'phase', j.phase) AS pgf_out, j.phase = 'copy' AS pgf_more \gset`)+"COMMIT;\n") + "\\echo :pgf_out\n"
 }
 
 func (n convertNames) dropCapture() string {
@@ -947,7 +1043,9 @@ func (n convertNames) swapLocks() string {
 // keys the exchange added. It blocks no reads or writes.
 func convertValidate(r ConvertRequest, f *ConvertFacts) string {
 	rel, _ := relName(r.Schema, r.Table)
-	q := "SET ROLE " + quoteIdent(f.Owner) + ";\n"
+	// The first read of new rows marks their pages, which can write the whole
+	// table to the WAL once more. This VACUUM does it at a gentle pace.
+	q := gentleVacuum + "VACUUM " + rel + ";\nSET ROLE " + quoteIdent(f.Owner) + ";\n"
 	for _, k := range f.ForeignKeys {
 		if !k.Valid {
 			q += "ALTER TABLE " + rel + " VALIDATE CONSTRAINT " + quoteIdent(k.Name) + ";\n"
@@ -988,7 +1086,7 @@ func (n convertNames) swap(real bool) string {
 	for _, i := range f.Indexes {
 		id := strconv.FormatInt(i.OID, 10)
 		q += rename(i, n.src, i.Name, "pgforge_old_"+id)
-		if real || i.Unique { // the others are built after the copy
+		if real || i.Unique || f.Sync { // the others are built after the copy
 			q += rename(i, n.dst, "pgforge_new_"+id, i.Name)
 		}
 	}

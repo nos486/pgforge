@@ -119,7 +119,7 @@ func (s *Server) rotateSecret(w http.ResponseWriter, r *http.Request) {
 	var list []orchestrator.ManagedSecret
 	if name := r.PathValue("secret"); name == "all" {
 		for _, m := range orchestrator.ManagedSecrets {
-			if m.Manual == "" && used[m.Name] {
+			if m.Manual == "" && used[m.Name] && !(c.IsStandbyCluster() && slices.Contains(spec.DRSharedSecrets, m.Name)) {
 				list = append(list, m)
 			}
 		}
@@ -131,6 +131,9 @@ func (s *Server) rotateSecret(w http.ResponseWriter, r *http.Request) {
 			return
 		case m.Manual != "":
 			writeErr(w, http.StatusUnprocessableEntity, fmt.Errorf("%s is not rotated automatically: %s", m.Name, m.Manual))
+			return
+		case c.IsStandbyCluster() && slices.Contains(spec.DRSharedSecrets, m.Name):
+			writeErr(w, http.StatusUnprocessableEntity, fmt.Errorf("%s is a DR site and has this password from its primary site: rotate it on %s, and it comes here by itself", c.Name, c.DR.StandbyOf.Cluster))
 			return
 		case !used[m.Name]:
 			writeErr(w, http.StatusUnprocessableEntity, fmt.Errorf("cluster %s does not use %s", c.Name, m.Name))
@@ -223,6 +226,10 @@ func (s *Server) finishRotations(ctx context.Context, c *spec.Cluster, conn *orc
 	if err != nil || len(list) == 0 {
 		return err
 	}
+	return s.finishThese(ctx, c, conn, secrets, list, emit)
+}
+
+func (s *Server) finishThese(ctx context.Context, c *spec.Cluster, conn *orchestrator.Conn, secrets map[string]string, list []orchestrator.ManagedSecret, emit func(orchestrator.Event)) error {
 	for _, m := range list {
 		if err := s.rotateOne(ctx, c, conn, m, "pgforge", "finish the unfinished rotation", emit); err != nil {
 			// A rotation that went back to the old password is finished as well.
@@ -250,11 +257,25 @@ func (s *Server) settle(ctx context.Context, ro *orchestrator.Rollout, conn *orc
 
 func (s *Server) finishRotationOf(ctx context.Context, name string) error {
 	list, _, err := s.pendingRotations(ctx, name)
-	if err != nil || len(list) == 0 || s.Connect == nil || s.jobs.busy(name) {
+	if err != nil || s.Connect == nil || s.jobs.busy(name) {
 		return err
 	}
+	from, behind, err := s.behindPrimary(ctx, name)
+	if err != nil {
+		return err
+	}
+	pending := len(list) > 0
+	for _, m := range behind {
+		if !slices.Contains(list, m) {
+			list = append(list, m)
+		}
+	}
+	if len(list) == 0 {
+		return nil
+	}
 	x, err := s.rotationRetry(ctx, name)
-	if err != nil || x.Held || x.Tries >= rotationTries || s.now().Before(x.Next) {
+	// The way to the primary site may be cut for days.
+	if err != nil || x.Held || pending && x.Tries >= rotationTries || s.now().Before(x.Next) {
 		return err
 	}
 	c, _, version, err := s.storedCluster(ctx, name)
@@ -265,8 +286,17 @@ func (s *Server) finishRotationOf(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.launchJob(ctx, "pgforge", "rotate", name, version, "finish the unfinished change of "+list[0].Name, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
-		err := s.finishRotations(ctx, c, conn, secrets, emit)
+	why := "finish the unfinished change of " + list[0].Name
+	if !pending {
+		why = "take over the password change of " + from
+	}
+	_, err = s.launchJob(ctx, "pgforge", "rotate", name, version, why, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+		err := s.finishThese(ctx, c, conn, secrets, list, emit)
+		if left, lerr := s.stillBehind(ctx, name, list); err == nil && !pending {
+			if err = lerr; left {
+				err = errors.New("the change has not arrived yet; PGForge tries again")
+			}
+		}
 		if err != nil {
 			x.Tries++
 			x.Next = s.now().Add(min(time.Hour, time.Minute<<min(x.Tries, 6))).UTC()
@@ -333,7 +363,11 @@ func (s *Server) rotateOne(ctx context.Context, c *spec.Cluster, conn *orchestra
 	} else if _, _, version, err = s.storedCluster(ctx, c.Name); err != nil {
 		return err
 	}
-	old, next, resumed, err := s.Store.BeginRotation(ctx, c.Name, m.Name, who)
+	want, replicated, err := s.fromPrimary(ctx, c, m)
+	if err != nil {
+		return err
+	}
+	old, next, resumed, err := s.Store.BeginRotationTo(ctx, c.Name, m.Name, who, want)
 	if err != nil {
 		return err
 	}
@@ -347,6 +381,7 @@ func (s *Server) rotateOne(ctx context.Context, c *spec.Cluster, conn *orchestra
 	x := &orchestrator.SecretRotation{
 		Cluster: c, Nodes: conn.Nodes, Probe: conn.Probe, HTTP: conn.HTTP, Secrets: secrets,
 		Secret: m, Old: old, New: next, Patroni: patroniFor(conn), Options: s.ApplyOptions, OnEvent: emit,
+		Replicated: replicated,
 	}
 	res := x.Run(ctx)
 	target := c.Name + "/" + m.Name

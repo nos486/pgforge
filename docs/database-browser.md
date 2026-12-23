@@ -63,6 +63,14 @@ only to people who may see all data of the cluster.
   job then says what it waits for. It goes on waiting while the queue shrinks,
   and ends after 15 minutes without progress. Replicas marked `weak_network`
   are not waited for, also when they do not answer.
+- With synchronous replication a commit of any application waits until the
+  replica has all WAL written before it. A conversion therefore writes about
+  8 MB at a time and lets the replica catch up. The commit of another
+  application waited at most about 4 seconds in a test over 20 Mbit/s. Two
+  things cannot be split: compressing or decompressing one chunk, and building
+  one index on an existing table. Do these at a quiet time if the link to the
+  synchronous replica is slow.
+- VACUUM from the menu runs at the pace of autovacuum.
 - Indexes of plain tables are built with `CONCURRENTLY`. On a hypertable they
   are built chunk by chunk; a unique index there blocks writes meanwhile.
 - A new chunk interval applies to new chunks only.
@@ -80,11 +88,13 @@ way back. Both work the same:
 
 1. A new table is created, and a trigger logs every change to the old one. The
    final exchange is rehearsed now, so problems show before the copy.
-2. The rows are copied one time range after another. Before each range the
+2. The rows are copied in small parts, in the order of time. Every few parts the
    free space of every server is checked, and the job waits while too much WAL
    is queued (see Large tables). It does not wait for a replica marked
    `weak_network`; see [Replicas on a weak network](weak-network.md).
-3. Indexes are built one at a time and the logged changes are repeated.
+3. Indexes are built one at a time and the logged changes are repeated. On a
+   cluster with synchronous replication the indexes grow with the copy instead,
+   which makes the copy slower.
 4. The table is locked, the last changes are applied, and the two tables
    exchange their names. Owner, permissions, views, triggers, foreign keys,
    comments and sequences move along. The old copy loses its foreign keys and
@@ -108,6 +118,8 @@ Good to know:
 
 - The second copy needs the space of the whole table, uncompressed, on every
   database server, and the same amount of WAL goes to the backup archive.
+- With synchronous replication a table over 256 MB needs an index on its time
+  column before it can be converted.
 - Every unique key must contain the time column. The form can add it. A key on
   `(id)` then becomes `(id, time)`: `ON CONFLICT (id)` stops working.
 - A hypertable refuses an UPDATE that moves a row into another chunk.

@@ -500,6 +500,7 @@ func (s *Server) drPromote(w http.ResponseWriter, r *http.Request) {
 		if err := s.endSwitch(ctx, name); err != nil {
 			return fail("store", err)
 		}
+		s.ownPasswords(ctx, dsc, m.Name, ev)
 		if err := s.reconfigure(ctx, dsc, ev); err != nil {
 			return "", err
 		}
@@ -867,6 +868,18 @@ func (s *Server) switchChecks(ctx context.Context, d, p *siteCtx, maxLag int64) 
 	for _, f := range drFindings(asStandbySite(p.c, asPrimarySite(d.c, p.c)), asPrimarySite(d.c, p.c)) {
 		if f.Severity == spec.Blocker {
 			probs = append(probs, f.Message)
+		}
+	}
+	if _, l, err := s.behindPrimary(ctx, d.c.Name); err != nil {
+		probs = append(probs, "passwords: "+err.Error())
+	} else if len(l) > 0 {
+		probs = append(probs, "the new password "+l[0].Name+" of "+p.c.Name+" is not on "+d.c.Name+" yet; PGForge brings it there by itself, wait for its job")
+	}
+	for _, n := range []string{d.c.Name, p.c.Name} {
+		if l, _, err := s.pendingRotations(ctx, n); err != nil {
+			probs = append(probs, "passwords: "+err.Error())
+		} else if len(l) > 0 {
+			probs = append(probs, "the change of password "+l[0].Name+" on "+n+" has not ended")
 		}
 	}
 	lag, err := s.measureLag(ctx, d, p)

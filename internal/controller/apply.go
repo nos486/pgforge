@@ -109,7 +109,7 @@ func (s *Server) rolloutJobWith(ctx context.Context, c *spec.Cluster, name strin
 		return nil, err
 	}
 
-	ro := &orchestrator.Rollout{Cluster: c, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets, Options: opt, HTTP: conn.HTTP, Certs: conn.Certs, Only: only}
+	ro := &orchestrator.Rollout{Cluster: c, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets, Options: opt, HTTP: conn.HTTP, Certs: conn.Certs, Only: only, Unattended: len(only) > 0}
 	ro.Patroni = patroniOf(conn, secrets)
 	// The version that runs decides PgBouncer restarts and is what a failed
 	// HAProxy reload returns to (plan §8b.7).

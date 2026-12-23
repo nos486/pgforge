@@ -55,7 +55,11 @@ When the DR site is stored, the controller:
   (`max_connections`, `max_worker_processes`, `max_wal_senders`, `max_prepared_transactions`,
   `max_locks_per_transaction`). The DR site keeps its own desired state; **Sync parameters**
   raises the required ones (or copies all), **Sync secrets** copies the shared secrets again
-  (after a password rotation on the primary site). Apply the DR site afterwards.
+  (needed after a change of the primary site's archive keys). Apply the DR site afterwards.
+- A password that is rotated on the primary site comes to the DR site by itself: PGForge waits until the
+  DR site's roles have it through replication and then changes the files there, one server at a time. The
+  shared passwords cannot be rotated on the DR site. A promotion sets the service roles to the passwords
+  in the DR site's files, so a rotation that had not arrived does no harm.
 
 The DR site's `patroni.yml` gets a `standby_cluster` block (`host`, `port`,
 `primary_slot_name`, `create_replica_methods`, `restore_command`). With an archive, an extra

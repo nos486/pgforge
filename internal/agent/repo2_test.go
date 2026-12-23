@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -247,16 +249,71 @@ func TestParseRepoLs(t *testing.T) {
 	"0000000100000000/000000010000000000000001-0123456789abcdef0123456789abcdef01234567.zst":{"type":"file","size":10,"time":1766300100},
 	"0000000100000000/000000010000000000000002-0123456789abcdef0123456789abcdef01234567.zst":{"type":"file","size":10,"time":1766300200},
 	"0000000100000000/000000010000000000000002.00000028.backup":{"type":"file","size":1,"time":1766300200}}`
-	segs, tls, err := parseRepoLs([]byte(raw))
+	segs, tls, err := (&remoteWAL{}).list(time.Now(), func(string) (map[string]repoLsEntry, error) { return parseRepoLs(raw) })
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(segs) != 2 || segs[0].index != 1 || segs[1].index != 2 || segs[1].mtime.Unix() != 1766300200 || len(tls) != 1 || tls[0].tl != "00000002" || tls[0].mtime.Unix() != 1766300000 {
 		t.Fatalf("%+v %v", segs, tls)
 	}
-	if _, _, err := parseRepoLs([]byte("not json")); err == nil {
+	if _, err := parseRepoLs("not json"); err == nil {
 		t.Fatal("bad JSON accepted")
 	}
+}
+
+func TestRemoteWALAsksForNewDirectoriesOnly(t *testing.T) {
+	now := time.Unix(1766300000, 0)
+	repo := map[string]map[string]repoLsEntry{}
+	put := func(dir string, seg int, at time.Time) {
+		if repo[dir] == nil {
+			repo[dir] = map[string]repoLsEntry{}
+		}
+		repo[dir][fmt.Sprintf("%s%08X-0123456789abcdef0123456789abcdef01234567.zst", dir, seg)] = repoLsEntry{Type: "file", Size: 10, Time: at.Unix()}
+	}
+	var asked []string
+	ask := func(dir string) (map[string]repoLsEntry, error) {
+		asked = append(asked, dir)
+		if dir != "" && dir != "*" {
+			return repo[dir], nil
+		}
+		out := map[string]repoLsEntry{"00000002.history": {Type: "file", Time: now.Unix()}}
+		for d, files := range repo {
+			out[d] = repoLsEntry{Type: "path"}
+			for n, e := range files {
+				if dir == "*" {
+					out[d+"/"+n] = e
+				}
+			}
+		}
+		return out, nil
+	}
+	old, before, last := "0000000100000001", "0000000100000002", "0000000100000003"
+	put(old, 1, now.Add(-5*time.Hour))
+	put(before, 1, now.Add(-10*time.Minute))
+	put(last, 1, now)
+	c := &remoteWAL{}
+	check := func(at time.Time, segs int, want ...string) {
+		t.Helper()
+		asked = nil
+		l, tls, err := c.list(at, ask)
+		slices.Sort(asked)
+		if err != nil || len(l) != segs || len(tls) != 1 || !slices.Equal(asked, want) {
+			t.Fatalf("%d segments, asked %v, want %v; %v", len(l), asked, want, err)
+		}
+	}
+	check(now, 3, "*")
+	put(before, 2, now) // out of order
+	put(last, 2, now)
+	check(now.Add(time.Minute), 5, "", before, last)
+	put("0000000100000004", 0, now.Add(2*time.Hour))
+	check(now.Add(2*time.Hour), 6, "", before, last, "0000000100000004")
+	delete(repo, old) // expired
+	check(now.Add(150*time.Minute), 5, "", "0000000100000004")
+	check(now.Add(25*time.Hour), 5, "*")
+	for i := range 20 { // the agent was off for long
+		put(fmt.Sprintf("00000001000001%02X", i), 1, now)
+	}
+	check(now.Add(26*time.Hour), 25, "", "*")
 }
 
 func TestPITRCheckRepo2(t *testing.T) {

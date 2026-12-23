@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -68,6 +69,9 @@ var imageRefRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._/-]*(:[0-9]+)?(/[a-z0-9._
 // Ops are the typed operations the controller can request.
 type Ops struct {
 	X Executor
+	// Root is prepended to the data directories; "" on a node.
+	Root string
+	Log  *slog.Logger
 	// NftTable is the only nftables table PGForge manages (never flush ruleset, §6.4).
 	NftTable string
 	// RulesPath is where the rendered ruleset lives.

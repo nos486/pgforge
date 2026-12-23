@@ -61,7 +61,9 @@ newest archive is older than a day at start, one is written a minute later.
 Each archive is then copied through the agents to the repository host and one
 more node (a DB node) of every cluster, into
 `/app/pgforge-agent/data/controller/backups/` (the agent keeps 7 and refuses
-copies while its disk guard is engaged). Every run is audited
+copies while its disk guard is engaged). When the controller's own disk is full,
+the copies on the other servers are still made, and the run counts as failed.
+Every run is audited
 (`controller.backup`, with the number of copies). `POST
 /api/v1/controller/backups` runs one now.
 

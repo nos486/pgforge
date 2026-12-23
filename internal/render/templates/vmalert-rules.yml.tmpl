@@ -670,6 +670,11 @@ groups:
         for: 3m
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "A role change between {{ $c }} and its DR site stopped in between: maybe neither site takes writes", runbook: "11.24", runbook_url: "{{ $rb }}/DrRoleChangeUnfinished" }
+      - alert: ServerLeftBehind
+        expr: time() - pgforge_config_left_behind_since_timestamp_seconds{cluster="{{ $c }}"} > 86400 and pgforge_config_left_behind_since_timestamp_seconds{cluster="{{ $c }}"} > 0
+        for: 5m
+        labels: { severity: warning, cluster: "{{ $c }}" }
+        annotations: { summary: "A server of {{ $c }} has run an older version of the settings for {{ "{{ $value | humanizeDuration }}" }}", runbook: "8b.8", runbook_url: "{{ $rb }}/ServerLeftBehind" }
       - alert: MigrationStalled
         expr: max by (source) (pgforge_migration_stalled{cluster="{{ $c }}"}) > 0
         for: 1h

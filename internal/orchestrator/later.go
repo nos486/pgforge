@@ -27,6 +27,9 @@ const (
 	WaitEtcd  = "etcd"  // another etcd member is off, and restarting this one could cost the majority
 
 	WaitBackup = "backup" // a backup runs, and its changed settings are checked after it
+
+	WaitDown    = "down"    // PostgreSQL does not run there, and did not before either
+	WaitPrimary = "primary" // it became the primary, and needs a new container
 )
 
 // Left is a server that a change did not finish.
@@ -185,6 +188,10 @@ func Later(left map[string]Left) string {
 			out = append(out, n+" (checks the backup settings after the running backup)")
 		case WaitEtcd:
 			out = append(out, n+" (waits until every etcd member is back)")
+		case WaitDown:
+			out = append(out, n+" (PostgreSQL does not run there)")
+		case WaitPrimary:
+			out = append(out, n+" (is the primary now and needs a new container: press Apply)")
 		default:
 			out = append(out, n+" (does not answer)")
 		}

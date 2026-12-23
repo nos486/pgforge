@@ -206,7 +206,7 @@ func TableOpSQL(op TableOp, t tableInfo) (sql string, asOwner bool, err error) {
 		if !isTable {
 			return fail("only tables can be vacuumed")
 		}
-		return "VACUUM (ANALYZE) " + rel + ";", true, nil
+		return gentleVacuum + "VACUUM (ANALYZE) " + rel + ";", true, nil
 	case "drop_old":
 		if t.Kind != "r" || !strings.HasPrefix(t.Comment, convertMark) {
 			return fail("%s is not the old copy of a converted table", op.Table)
@@ -358,6 +358,10 @@ func TableOpSQL(op TableOp, t tableInfo) (sql string, asOwner bool, err error) {
 	}
 	return fail("unknown operation %q", op.Op)
 }
+
+// gentleVacuum gives a VACUUM the pace of autovacuum. At full speed its WAL
+// holds up commits that wait for a synchronous replica.
+const gentleVacuum = "SET vacuum_cost_delay = '2ms';\nSET vacuum_cost_limit = 200;\n"
 
 func (o *Ops) tableInfo(ctx context.Context, op TableOp) (tableInfo, error) {
 	var t tableInfo

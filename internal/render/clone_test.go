@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -46,6 +47,8 @@ line=$(head -1 $T/plan)
 eval "$line"
 `)
 	write(filepath.Join(pgbin, "pg_basebackup"), head+`echo "pg_basebackup" >> $T/calls`+"\n")
+	write(filepath.Join(pgbin, "pg_isready"), head+"[ ! -f $T/no-source ]\n")
+	write(filepath.Join(bin, "du"), head+"cat $T/size 2>/dev/null || echo 4\n")
 	if prepare != "" {
 		if o, err := exec.Command("sh", "-c", head+prepare).CombinedOutput(); err != nil {
 			t.Fatalf("%v %s", err, o)
@@ -78,6 +81,7 @@ func TestCloneKeepsAPartialRestore(t *testing.T) {
 		cut     = `manifest; touch $D/big; lasts 7200; echo "ERROR: [039]: unexpected eof"; exit 39`
 		away    = `lasts 600; echo "WARN: repo1: [HostConnectError] timeout"; echo "ERROR: [075]: no backup set found to restore"; exit 75`
 		down    = `lasts 3000; echo "ERROR: [049]: unable to connect"; exit 49`
+		gone    = `lasts 50000; echo "ERROR: [049]: unable to connect"; exit 49`
 		none    = `echo "WARN: repo1: [FileMissingError] unable to load info file"; echo "ERROR: [075]: no backup set found to restore"; exit 75`
 		full    = `manifest; lasts 7200; echo "ERROR: [064]: unable to write: [28] No space left on device"; exit 64`
 		done    = `rm -f $D/backup.manifest; touch $D/PG_VERSION; exit 0`
@@ -129,11 +133,33 @@ func TestCloneKeepsAPartialRestore(t *testing.T) {
 	if calls, _, code, _ := cloneRun(t, append(plan, done), "", keep...); code != 0 || count(calls, restore) != 31 || strings.Contains(calls, "keep-trying") {
 		t.Errorf("weak link: exit %d after %d runs", code, count(calls, restore))
 	}
+	// The repository is gone for good, and a server could give a base backup.
+	if calls, out, code, _ := cloneRun(t, []string{down}, "", keep...); code != 49 || !strings.Contains(out, "24 hours") {
+		t.Errorf("weak link, no repository: exit %d after %d runs", code, count(calls, restore))
+	}
+	if _, out, code, _ := cloneRun(t, []string{cut, gone}, "", keep...); code != 49 || !strings.Contains(out, "7 days") {
+		t.Errorf("weak link, no repository any more: exit %d\n%s", code, out)
+	}
+	// Giving up removes what is here, so not while no server answers.
+	plan = []string{cut}
+	for range 20 {
+		plan = append(plan, gone)
+	}
+	for _, a := range [][]string{args, keep} {
+		if calls, out, code, _ := cloneRun(t, append(slices.Clone(plan), "rm $T/no-source; "+gone), "touch $T/no-source", a...); code != 49 || count(calls, restore) != 22 {
+			t.Errorf("no source: exit %d after %d runs\n%s", code, count(calls, restore), out)
+		}
+	}
 	// Without a backup nothing waits.
 	for _, a := range [][]string{args, keep} {
 		if calls, out, code, _ := cloneRun(t, []string{none}, "", a...); code != 75 || count(calls, restore) != 1 || !strings.Contains(out, "no backup to restore") {
 			t.Errorf("no backup: exit %d\n%s\n%s", code, calls, out)
 		}
+	}
+	// Errors days apart, with much copied in between, do not add up.
+	bad := `echo $(($(cat $T/size 2>/dev/null || echo 0) + 50000000)) > $T/size; manifest; lasts 7200; echo "ERROR: [026]: checksum"; exit 26`
+	if calls, _, code, _ := cloneRun(t, []string{bad, bad, bad, bad, done}, "", args...); code != 0 || count(calls, restore) != 5 {
+		t.Errorf("rare errors: exit %d\n%s", code, calls)
 	}
 	// A damaged backup is tried three times.
 	if calls, _, code, _ := cloneRun(t, []string{`manifest; lasts 900; echo "ERROR: [026]: checksum"; exit 26`}, "", args...); code != 26 || count(calls, restore) != 3 {

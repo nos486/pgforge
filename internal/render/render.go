@@ -221,6 +221,20 @@ func (d data) NodeSets() []string {
 }
 
 // PgBouncer returns this server's pooler settings (its own limits included).
+// CloneSources are the servers that could give this one a base backup.
+func (d data) CloneSources() []string {
+	var out []string
+	if so := d.C.DR.StandbyOf; so != nil && so.Host != "" {
+		out = append(out, hostPort(so.Host, so.Port))
+	}
+	for _, s := range d.C.With(spec.RoleDB) {
+		if s.Name != d.S.Name {
+			out = append(out, hostPort(s.IP, d.C.Network.Ports.Postgres))
+		}
+	}
+	return out
+}
+
 func (d data) PgBouncer() spec.PgBouncerSettings { return d.C.PgBouncerFor(d.S) }
 
 // EntryPoolPort is the port of the shared address' pooler.

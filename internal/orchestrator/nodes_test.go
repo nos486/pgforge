@@ -397,6 +397,26 @@ func TestRemoveDeadNode(t *testing.T) {
 	}
 }
 
+func TestRemoveTheLastReplicaThatWorks(t *testing.T) {
+	extra := spec.Server{Name: "pg-node4", IP: "10.10.0.14", Roles: []spec.Role{spec.RoleDB}}
+	w, before := upWorld(t, extra)
+	x := newSite()
+	x.states["pg-node2"], x.states["pg-node3"] = "start failed", "creating replica"
+	remove := func(name string) Report {
+		m := newMembership(t, w, before, without(before, name), newFakeEtcd(w))
+		m.Patroni = sitePatroni{memberPatroni{worldPatroni{w}}, x}
+		return m.Run(context.Background())
+	}
+	w.log = nil
+	if rep := remove("pg-node4"); !strings.Contains(rep.Error, "only one server would hold the data: PostgreSQL does not run on pg-node2, pg-node3") || w.index("down pg-node4 postgres") >= 0 {
+		t.Fatalf("%q %v", rep.Error, w.log)
+	}
+	delete(x.states, "pg-node3")
+	if rep := remove("pg-node4"); rep.Error != "" {
+		t.Fatal(rep.Error)
+	}
+}
+
 func TestReplaceFailedNode(t *testing.T) {
 	w, before := upWorld(t)
 	e := newFakeEtcd(w)

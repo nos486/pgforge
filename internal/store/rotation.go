@@ -72,6 +72,12 @@ func (s *Store) open(cluster, name, purpose string, nonce, ct []byte) (string, e
 // secret. If an earlier rotation of the secret is still pending, its values
 // are returned so the rotation resumes instead of starting over.
 func (s *Store) BeginRotation(ctx context.Context, cluster, name, actor string) (old, next string, resumed bool, err error) {
+	return s.BeginRotationTo(ctx, cluster, name, actor, "")
+}
+
+// BeginRotationTo is BeginRotation with a value that is given, such as the
+// one a DR site takes over from its primary site.
+func (s *Store) BeginRotationTo(ctx context.Context, cluster, name, actor, want string) (old, next string, resumed bool, err error) {
 	var st string
 	var on, ov, nn, nv []byte
 	err = s.db.QueryRowContext(ctx, `SELECT state, old_nonce, old_value, new_nonce, new_value FROM secret_rotations WHERE cluster=? AND name=?`,
@@ -84,7 +90,15 @@ func (s *Store) BeginRotation(ctx context.Context, cluster, name, actor string) 
 		if next, err = s.open(cluster, name, "new", nn, nv); err != nil {
 			return "", "", false, err
 		}
-		return old, next, true, nil
+		if want == "" || want == next {
+			return old, next, true, nil
+		}
+		// The value changed again; the old one is still the one to go back to.
+		if nn, nv, err = s.seal(cluster, name, "new", want); err != nil {
+			return "", "", false, err
+		}
+		_, err = s.db.ExecContext(ctx, `UPDATE secret_rotations SET new_nonce=?, new_value=? WHERE cluster=? AND name=?`, nn, nv, cluster, name)
+		return old, want, true, err
 	case err != nil && !errors.Is(err, sql.ErrNoRows):
 		return "", "", false, err
 	}
@@ -100,7 +114,9 @@ func (s *Store) BeginRotation(ctx context.Context, cluster, name, actor string) 
 	if _, err := io.ReadFull(rand.Reader, b); err != nil {
 		return "", "", false, err
 	}
-	next = hex.EncodeToString(b)
+	if next = want; next == "" {
+		next = hex.EncodeToString(b)
+	}
 	on, ov, err = s.seal(cluster, name, "old", old)
 	if err != nil {
 		return "", "", false, err

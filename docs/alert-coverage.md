@@ -20,6 +20,7 @@ under [runbooks](runbooks/README.md).
 | A certificate expires | agent | CertExpiresSoon |
 | The controller or its monitoring is gone | two servers of each cluster | ControllerUnreachable, sent by those servers |
 | Alerts are not delivered | Alertmanager metrics | AlertDeliveryFailing (panel only, if no other channel works) |
+| A server runs older settings than the others | controller | ServerLeftBehind, ConfigApplyFailed |
 | The controller has no fresh backup | controller | ControllerBackupStale |
 
 ## What a new cluster sends

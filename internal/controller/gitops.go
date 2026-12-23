@@ -281,8 +281,11 @@ type GitOpsStatus struct {
 	CheckedAt *time.Time     `json:"checked_at,omitempty"`
 	Error     string         `json:"error,omitempty"`
 	// Stored lists "cluster vN" stored from Commit.
-	Stored []string    `json:"stored,omitempty"`
-	Plan   *GitOpsPlan `json:"plan,omitempty"`
+	Stored []string `json:"stored,omitempty"`
+	// Kept are clusters that differ from their file because they were changed
+	// here, while the file is as it was: nothing overwrites them.
+	Kept []string    `json:"kept,omitempty"`
+	Plan *GitOpsPlan `json:"plan,omitempty"`
 }
 
 type gitopsState struct {
@@ -290,6 +293,80 @@ type gitopsState struct {
 	poll     sync.Mutex // one check at a time
 	status   GitOpsStatus
 	lastSeen string // the commit already audited (and stored)
+}
+
+// gitopsStored is what store mode took from the repository. It outlives a
+// restart: the same file must not be stored again over a change made since.
+type gitopsStored struct {
+	Commit string            `json:"commit"`
+	Files  map[string]string `json:"files"` // cluster -> hash of its file
+}
+
+const gitopsStoredKey = "gitops/stored"
+
+func (s *Server) gitopsStored(ctx context.Context, commit *gitops.Commit, plan *GitOpsPlan) (*gitopsStored, error) {
+	out := &gitopsStored{Files: map[string]string{}}
+	v, err := s.Store.Setting(ctx, gitopsStoredKey)
+	if err != nil {
+		return nil, err
+	}
+	if v != "" {
+		return out, json.Unmarshal([]byte(v), out)
+	}
+	// Older versions kept nothing. What they stored from this commit is in the
+	// history of the cluster.
+	for _, cp := range plan.Clusters {
+		l, err := s.Store.History(ctx, cp.Cluster)
+		if err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(l, func(v store.Version) bool {
+			return v.Author == "gitops" && strings.HasPrefix(v.Reason, gitopsReason(commit))
+		}) {
+			out.Files[cp.Cluster] = render.Hash([]byte(cp.Spec))
+		}
+	}
+	return out, nil
+}
+
+func (s *Server) keepGitopsStored(ctx context.Context, x *gitopsStored) error {
+	b, err := json.Marshal(x)
+	if err != nil {
+		return err
+	}
+	return s.Store.SetState(ctx, gitopsStoredKey, string(b))
+}
+
+func gitopsReason(c *gitops.Commit) string { return fmt.Sprintf("gitops %s: ", c.Short()) }
+
+// storeGitOps stores the files of a clean commit that changed since the last one.
+func (s *Server) storeGitOps(ctx context.Context, commit *gitops.Commit, plan *GitOpsPlan, st *GitOpsStatus) error {
+	seen, err := s.gitopsStored(ctx, commit, plan)
+	if err != nil {
+		return err
+	}
+	for _, cp := range plan.Clusters {
+		hash := render.Hash([]byte(cp.Spec))
+		if cp.Pending() {
+			if cp.Status != GitOpsNew && seen.Files[cp.Cluster] == hash {
+				st.Kept = append(st.Kept, cp.Cluster)
+				continue
+			}
+			v, err := s.storeGitOpsVersion(ctx, cp, gitopsReason(commit)+commit.Subject)
+			if err != nil {
+				return fmt.Errorf("store %s: %w", cp.Cluster, err)
+			}
+			st.Stored = append(st.Stored, fmt.Sprintf("%s v%d", cp.Cluster, v))
+		}
+		if seen.Files[cp.Cluster] != hash {
+			seen.Files[cp.Cluster] = hash
+			if err := s.keepGitopsStored(ctx, seen); err != nil {
+				return err
+			}
+		}
+	}
+	seen.Commit = commit.SHA
+	return s.keepGitopsStored(ctx, seen)
 }
 
 func (g *gitopsState) get() GitOpsStatus {
@@ -347,7 +424,7 @@ func (s *Server) CheckGitOps(ctx context.Context) (GitOpsStatus, error) {
 		st.Error = err.Error()
 		g.mu.Lock()
 		// Keep the last good plan visible next to the error.
-		st.Plan, st.Commit, st.Stored = g.status.Plan, g.status.Commit, g.status.Stored
+		st.Plan, st.Commit, st.Stored, st.Kept = g.status.Plan, g.status.Commit, g.status.Stored, g.status.Kept
 		g.status = st
 		g.mu.Unlock()
 		return st, err
@@ -372,22 +449,13 @@ func (s *Server) CheckGitOps(ctx context.Context) (GitOpsStatus, error) {
 	if fresh {
 		_ = s.Store.Audit(ctx, "gitops", "gitops.plan", s.GitOps.Repo,
 			fmt.Sprintf("commit %s %q: %d pending, blocked=%v", commit.Short(), commit.Subject, plan.Pending, plan.Blocked))
-		if s.GitOps.Store && plan.Pending > 0 {
+		if s.GitOps.Store {
 			if plan.Blocked {
-				st.Error = "the commit has blocked or invalid cluster files; nothing was stored"
-			} else {
-				reason := fmt.Sprintf("gitops %s: %s", commit.Short(), commit.Subject)
-				for _, cp := range plan.Clusters {
-					if !cp.Pending() {
-						continue
-					}
-					v, err := s.storeGitOpsVersion(ctx, cp, reason)
-					if err != nil {
-						st.Error = fmt.Sprintf("store %s: %v", cp.Cluster, err)
-						break
-					}
-					st.Stored = append(st.Stored, fmt.Sprintf("%s v%d", cp.Cluster, v))
+				if plan.Pending > 0 {
+					st.Error = "the commit has blocked or invalid cluster files; nothing was stored"
 				}
+			} else if err := s.storeGitOps(ctx, &commit, &plan, &st); err != nil {
+				st.Error = err.Error()
 			}
 		}
 	}
@@ -395,7 +463,7 @@ func (s *Server) CheckGitOps(ctx context.Context) (GitOpsStatus, error) {
 	if fresh && st.Error == "" {
 		g.lastSeen = commit.SHA
 	} else if !fresh {
-		st.Stored = g.status.Stored
+		st.Stored, st.Kept = g.status.Stored, g.status.Kept
 	}
 	g.status = st
 	g.mu.Unlock()
@@ -441,6 +509,7 @@ func (s *Server) getGitOps(w http.ResponseWriter, r *http.Request) {
 		if st.Error != "" { // it may name other clusters
 			st.Error = "the last check failed; ask an administrator of all clusters"
 		}
+		st.Kept = slices.DeleteFunc(slices.Clone(st.Kept), func(name string) bool { return !sees(r, name) })
 		st.Stored = slices.DeleteFunc(slices.Clone(st.Stored), func(v string) bool { // "cluster vN"
 			name, _, _ := strings.Cut(v, " ")
 			return !sees(r, name)

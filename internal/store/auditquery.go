@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -24,23 +25,54 @@ const overlapWindow = 64
 //
 // Older versions read that hash and added the entry in two steps, so two
 // entries of the same moment could follow the same one. Both are whole, and
-// what they follow is there: that is an overlap, and not a broken chain.
+// what they follow is there: that is an overlap, and not a broken chain. It
+// is one only before the entry strictAudit, which this version writes once:
+// otherwise somebody who can write the file could add entries later.
 type AuditChain struct {
 	Overlaps int64
 	recent   []string
+	strict   bool
 }
 
-// NewAuditChain starts after the entry with the given hash ("" for the first).
-func NewAuditChain(prev string) *AuditChain { return &AuditChain{recent: []string{prev}} }
+// NewAuditChain starts before the first entry.
+func NewAuditChain() *AuditChain { return &AuditChain{recent: []string{""}} }
+
+const strictAudit = "audit.strict"
+
+// AuditChainAfter starts after an entry with this id and hash.
+func (s *Store) AuditChainAfter(ctx context.Context, id int64, hash string) (*AuditChain, error) {
+	strict, err := s.auditStrict(ctx, id)
+	return &AuditChain{recent: []string{hash}, strict: strict}, err
+}
+
+func (s *Store) auditStrict(ctx context.Context, upTo int64) (bool, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM audit WHERE action=? AND id<=?)`, strictAudit, upTo).Scan(&n)
+	return n == 1, err
+}
+
+// StrictAudit ends the time in which entries could overlap. The controller
+// calls it at every start; the entry is written once.
+func (s *Store) StrictAudit(ctx context.Context) error {
+	head, _, err := s.AuditHead(ctx)
+	if err != nil {
+		return err
+	}
+	if strict, err := s.auditStrict(ctx, head); err != nil || strict {
+		return err
+	}
+	return s.Audit(ctx, "pgforge", strictAudit, "audit log", "from here on every entry follows the one before it")
+}
 
 // Next takes the next entry and reports whether it is as it was written and
 // follows the entry before it.
 func (c *AuditChain) Next(e AuditEntry) bool {
 	ok := e.Valid(c.recent[len(c.recent)-1])
-	if !ok && slices.Contains(c.recent, e.PrevHash) && e.Valid(e.PrevHash) {
+	if !ok && !c.strict && slices.Contains(c.recent, e.PrevHash) && e.Valid(e.PrevHash) {
 		c.Overlaps++
 		ok = true
 	}
+	c.strict = c.strict || e.Action == strictAudit
 	if c.recent = append(c.recent, e.Hash); len(c.recent) > overlapWindow {
 		c.recent = c.recent[1:]
 	}
@@ -228,13 +260,41 @@ type AuditVerification struct {
 // VerifyAuditChain recomputes the whole chain and reports how many entries were checked and the head, so a viewer can compare
 // the head hash with the one shipped to the SIEM.
 func (s *Store) VerifyAuditChain(ctx context.Context) (AuditVerification, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,ts,actor,action,target,detail,prev_hash,hash FROM audit ORDER BY id`)
+	return s.verifyAuditFrom(ctx, AuditVerification{OK: true}, NewAuditChain())
+}
+
+// auditChecked is the last check of the chain (AuditStatus).
+type auditChecked struct {
+	mu    sync.Mutex
+	full  time.Time // when the whole chain was read
+	v     AuditVerification
+	chain *AuditChain
+}
+
+// AuditStatus is VerifyAuditChain for a page that is opened often: the whole
+// chain is read again every 15 minutes, and only the new entries in between.
+func (s *Store) AuditStatus(ctx context.Context) (AuditVerification, error) {
+	c := &s.auditSeen
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.chain == nil || !c.v.OK || time.Since(c.full) > 15*time.Minute {
+		c.v, c.chain, c.full = AuditVerification{OK: true}, NewAuditChain(), time.Now()
+	}
+	v, err := s.verifyAuditFrom(ctx, c.v, c.chain)
+	if err != nil {
+		c.chain = nil
+		return v, err
+	}
+	c.v = v
+	return v, nil
+}
+
+func (s *Store) verifyAuditFrom(ctx context.Context, v AuditVerification, chain *AuditChain) (AuditVerification, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id,ts,actor,action,target,detail,prev_hash,hash FROM audit WHERE id>? ORDER BY id`, v.HeadID)
 	if err != nil {
 		return AuditVerification{}, err
 	}
 	defer rows.Close()
-	v := AuditVerification{OK: true}
-	chain := NewAuditChain("")
 	for rows.Next() {
 		var e AuditEntry
 		if err := rows.Scan(&e.ID, &e.TS, &e.Actor, &e.Action, &e.Target, &e.Detail, &e.PrevHash, &e.Hash); err != nil {

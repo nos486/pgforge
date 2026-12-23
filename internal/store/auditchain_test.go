@@ -74,3 +74,55 @@ func TestAuditOverlapOfAnOlderVersion(t *testing.T) {
 		t.Fatalf("a removed entry was not found: %d %v", id, err)
 	}
 }
+
+func TestNoOverlapAfterTheStrictEntry(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	put := func(prev string) string {
+		ts := now()
+		h := auditHash(prev, ts, "a", "x", "t", "d")
+		if _, err := s.db.ExecContext(ctx, `INSERT INTO audit(ts,actor,action,target,detail,prev_hash,hash) VALUES(?,?,?,?,?,?,?)`, ts, "a", "x", "t", "d", prev, h); err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	one := put("")
+	put(one)
+	put(one) // an older version
+	for range 2 {
+		if err := s.StrictAudit(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if v, err := s.AuditStatus(ctx); err != nil || !v.OK || v.Overlaps != 1 || v.Checked != 4 {
+		t.Fatalf("%+v %v", v, err)
+	}
+	id, hash, err := s.AuditHead(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Audit(ctx, "a", "x", "t", "d"); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := s.AuditStatus(ctx); err != nil || !v.OK || v.Checked != 5 { // only the new one is read
+		t.Fatalf("%+v %v", v, err)
+	}
+	put(hash) // somebody adds an entry to the file
+	for _, check := range []func(context.Context) (AuditVerification, error){s.AuditStatus, s.VerifyAuditChain} {
+		if v, err := check(ctx); err != nil || v.OK || v.BrokenAt != 6 {
+			t.Fatalf("%+v %v", v, err)
+		}
+	}
+	c, err := s.AuditChainAfter(ctx, id, hash) // the export goes on after the strict entry
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := s.AuditAfter(ctx, id, 10)
+	if err != nil || len(l) != 2 || !c.Next(l[0]) || c.Next(l[1]) {
+		t.Fatalf("%+v %v", l, err)
+	}
+}

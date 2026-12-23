@@ -565,6 +565,8 @@ func afterInterruption(kind string, held bool) string {
 		return "PGForge goes on with it by itself where that is safe; its page shows how far it is"
 	case stoppable[kind]:
 		return "The Overview page offers to finish the change or to take it back"
+	case kind == "node-prepare":
+		return "Nothing of the cluster changed; check the machine again on the Servers page and run it again"
 	case kind == "backup", strings.HasPrefix(kind, "logical-"), strings.HasPrefix(kind, "table."):
 		return "The server finishes what it was doing; look at the page of backups or tables"
 	}

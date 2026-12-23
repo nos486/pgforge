@@ -119,8 +119,9 @@ A copy from a running server (`pg_basebackup`) is the other way, and it cannot g
 again from nothing. PGForge uses it when the repository has no backup. A server **without** the
 weak-network mark also gets one when nothing arrived from the repository for 15 minutes, or for 24
 hours when a part of the database is here already, or when the restore failed three times for
-another reason. A server **with** the mark and a DR site keep trying: if the repository is gone for
-good, take the mark off and apply, then rebuild the replica.
+another reason without 10 GB of new files in between. A server **with** the mark and a DR site wait
+24 hours, or 7 days when a part is here already. A part that is here stays as long as no server
+answers that could give the copy instead.
 
 **Reinit** on a server that is being copied does not start again; it follows that copy. After a
 restart of the server in the middle of a copy, press **Reinit**: the restore checks what is there and
@@ -133,12 +134,17 @@ goes on.
 - **a server that does not answer.** It keeps what it has and gets the rest later.
 - **a replica that copies the database.** Its settings are written; when its container has to be
   replaced, that waits until the copy is done, because a new container would end the copy.
-- **a replica that did not run before the change either.** The job says so.
+- **a replica that did not run before the change either.** It loads its new settings when it runs again.
 
 The **Overview** page names these servers. PGForge looks every 30 seconds and finishes each one by
 itself when it is back or its copy is done, without touching the others. When an etcd member is
 off, the other members keep their old settings until it is back: restarting one more could cost the
-majority.
+majority. A server that became the primary in the meantime and needs a new container waits for an
+**Apply**, because that moves the primary. Until a server is finished it also keeps its old access
+rules; the alert `ServerLeftBehind` comes after a day.
+
+A server is not removed when only one of the others would hold the data then, because PostgreSQL
+does not run on the rest.
 
 **A link that is cut while a container is replaced** does not leave it stopped: the agent finishes
 what it started without the controller. When PGForge asks again, it waits for that and goes on.

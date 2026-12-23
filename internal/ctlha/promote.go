@@ -67,17 +67,19 @@ type PromoteOptions struct {
 
 // PromoteResult reports a promotion.
 type PromoteResult struct {
-	Epoch          int64                    `json:"epoch"`
-	Demoted        bool                     `json:"demoted"`
-	DemoteError    string                   `json:"demote_error,omitempty"`
-	FinalSync      bool                     `json:"final_sync"`
-	FinalSyncError string                   `json:"final_sync_error,omitempty"`
-	Archive        string                   `json:"archive"`
-	ArchiveCreated string                   `json:"archive_created"`
-	LossWindow     string                   `json:"loss_window"`
-	MovedAside     string                   `json:"moved_aside,omitempty"`
-	Restore        *ctlbackup.RestoreResult `json:"restore,omitempty"`
-	DryRun         bool                     `json:"dry_run,omitempty"`
+	Epoch          int64  `json:"epoch"`
+	Demoted        bool   `json:"demoted"`
+	DemoteError    string `json:"demote_error,omitempty"`
+	FinalSync      bool   `json:"final_sync"`
+	FinalSyncError string `json:"final_sync_error,omitempty"`
+	Archive        string `json:"archive"`
+	ArchiveCreated string `json:"archive_created"`
+	LossWindow     string `json:"loss_window"`
+	MovedAside     string `json:"moved_aside,omitempty"`
+	// Unusable are newer archives of this standby that do not restore.
+	Unusable []string                 `json:"unusable,omitempty"`
+	Restore  *ctlbackup.RestoreResult `json:"restore,omitempty"`
+	DryRun   bool                     `json:"dry_run,omitempty"`
 }
 
 // ErrWorking means that the old controller runs an operation, which a takeover
@@ -162,10 +164,15 @@ func (s *Standby) Promote(ctx context.Context, o PromoteOptions) (*PromoteResult
 		return nil, errors.New("this standby holds no verified archive yet; nothing to promote")
 	}
 	staging := filepath.Join(s.DataDir, "pre-promote-staging")
-	proven, c, err := s.stage(ctx, staging, []string{names[len(names)-1]}, ctlbackup.RestoreOptions{})
+	newest := slices.Clone(names)
+	slices.Reverse(newest)
+	proven, c, err := s.stage(ctx, staging, newest, ctlbackup.RestoreOptions{})
 	_ = os.RemoveAll(staging)
 	if err != nil {
-		return nil, fmt.Errorf("the newest archive does not restore, so nothing was changed: %w", err)
+		return nil, fmt.Errorf("no archive here restores, so nothing was changed: %w", err)
+	}
+	if proven.Name != newest[0] {
+		res.Unusable = newest[:slices.Index(newest, proven.Name)]
 	}
 
 	if !o.SkipDemote && !o.DryRun {

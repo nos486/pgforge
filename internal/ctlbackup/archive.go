@@ -15,6 +15,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -28,6 +29,10 @@ const Format = 1
 // MaxFileSize skips larger files in the state directory (bundles, images).
 const MaxFileSize = 64 << 20
 
+// maxEntry is the largest entry of an archive that is read back: the database
+// is archived at any size.
+const maxEntry = 8 << 30
+
 // dbFile is the SQLite database inside the state directory.
 const dbFile = "pgforge.db"
 
@@ -38,7 +43,11 @@ var skipTop = map[string]bool{
 	dbFile: true, dbFile + "-wal": true, dbFile + "-shm": true, dbFile + "-journal": true,
 	"bundles": true, "backups": true, "controller-backups": true, "tmp": true,
 	store.CopiesDir: true, restoreDir: true,
+	"replica": true, // archives of another controller (ctlha)
 }
+
+// skipPrefix are state directories that a restore or a promotion set aside.
+var skipPrefix = []string{asidePrefix, "pre-standby-", "pre-promote-"}
 
 // Options says what to archive.
 type Options struct {
@@ -105,19 +114,11 @@ func Create(ctx context.Context, o Options) ([]byte, *Manifest, error) {
 	m := &Manifest{Format: Format, CreatedAt: o.Now().UTC().Format(time.RFC3339), Version: o.Version}
 	m.Host, _ = os.Hostname()
 
-	tmp, err := os.MkdirTemp("", "pgforge-ctlbackup-")
+	db, auditID, auditHash, err := o.Store.SnapshotBytes(ctx)
 	if err != nil {
-		return nil, nil, err
-	}
-	defer os.RemoveAll(tmp)
-	snap := filepath.Join(tmp, dbFile)
-	if err := o.Store.Snapshot(ctx, snap); err != nil {
 		return nil, nil, fmt.Errorf("ctlbackup: snapshot: %w", err)
 	}
-	db, err := os.ReadFile(snap)
-	if err != nil {
-		return nil, nil, err
-	}
+	m.AuditID, m.AuditHash = auditID, auditHash
 	var entries []entry
 	add := func(p string, mode fs.FileMode, b []byte) {
 		s := sha256.Sum256(b)
@@ -149,9 +150,6 @@ func Create(ctx context.Context, o Options) ([]byte, *Manifest, error) {
 	}
 	for _, c := range clusters {
 		m.Clusters = append(m.Clusters, ClusterInfo{Name: c.Name, Version: c.Version})
-	}
-	if m.AuditID, m.AuditHash, err = store.SnapshotAuditHead(ctx, snap); err != nil {
-		return nil, nil, err
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
 	for _, e := range entries {
@@ -201,7 +199,7 @@ func collect(dir, prefix string, top bool, add func(string, fs.FileMode, []byte)
 			return nil
 		}
 		rel = filepath.ToSlash(rel)
-		if top && !strings.Contains(rel, "/") && (skipTop[rel] || strings.HasPrefix(rel, asidePrefix)) {
+		if top && !strings.Contains(rel, "/") && (skipTop[rel] || slices.ContainsFunc(skipPrefix, func(x string) bool { return strings.HasPrefix(rel, x) })) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -315,7 +313,10 @@ func Read(sealed []byte, k Key) (*Contents, error) {
 		if !safeName(h.Name) {
 			return nil, fmt.Errorf("ctlbackup: unsafe path %q", h.Name)
 		}
-		b, err := io.ReadAll(io.LimitReader(tr, MaxFileSize*4+1))
+		if h.Size > maxEntry {
+			return nil, fmt.Errorf("ctlbackup: %s is too large (%d bytes)", h.Name, h.Size)
+		}
+		b, err := io.ReadAll(tr)
 		if err != nil {
 			return nil, err
 		}
@@ -479,11 +480,16 @@ func Restore(ctx context.Context, sealed []byte, k Key, o RestoreOptions) (*Rest
 
 func writeFile(p string, b []byte, mode fs.FileMode) error {
 	tmp := p + ".restore-tmp"
-	if err := os.WriteFile(tmp, b, mode); err != nil {
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
+	if err != nil {
 		return err
 	}
-	if err := os.Chmod(tmp, mode); err != nil {
-		return err
+	_, err = f.Write(b)
+	if err = errors.Join(err, f.Chmod(mode), f.Sync(), f.Close()); err == nil {
+		err = os.Rename(tmp, p)
 	}
-	return os.Rename(tmp, p)
+	if err != nil {
+		_ = os.Remove(tmp) // half a file on a full disk helps nobody
+	}
+	return err
 }

@@ -286,7 +286,8 @@ func (b *Backup) archiveDue(repo int, now time.Time) bool {
 }
 
 func (b *Backup) checkArchive(repo int, two bool, stanza string, now time.Time) {
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	// The first list of a repository behind a poor link is long (remoteWAL).
+	ctx, cancel := context.WithTimeout(context.Background(), map[int]time.Duration{1: 4 * time.Minute, 2: 25 * time.Minute}[repo])
 	defer cancel()
 	p := &PITR{B: b}
 	list := p.listWAL
