@@ -3,8 +3,12 @@ package agent
 import (
 	"bufio"
 	"context"
+	"crypto/hmac"
+	"crypto/md5" //nolint:gosec // CRAM-MD5
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -209,4 +213,150 @@ func smtpServer(t *testing.T) *fakeSMTP {
 		}
 	}()
 	return f
+}
+
+// TestWatchLogin sends through a mail server that wants STARTTLS and a login,
+// and through a messenger bot.
+func TestWatchLogin(t *testing.T) {
+	root, _ := ca.New("test")
+	leaf, err := root.Issue(ca.Request{CommonName: "mail", DNSNames: []string{"mail"}, Usage: ca.Server})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair, err := tls.X509KeyPair(leaf.CertPEM, leaf.KeyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, render.WatchSMTPPasswordPath), "s3cret\n")
+	writeFile(t, filepath.Join(dir, render.WatchTelegramTokenPath), "12:abc")
+	w := &Watch{Root: dir, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	now := time.Now()
+
+	for _, mech := range []string{"PLAIN", "LOGIN", "CRAM-MD5"} {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := make(chan string, 1)
+		go func() {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			defer c.Close()
+			got <- secureSMTP(c, pair, mech)
+		}()
+		j := render.WatchJob{Cluster: "main", Node: "lb-a", SMTPSmarthost: l.Addr().String(), SMTPFrom: "pg@example.com", EmailTo: []string{"a@example.com"},
+			SMTPUsername: "pg", SMTPTLS: "skip-verify"}
+		if err := w.send(t.Context(), j, true, "gone", now, now); err != nil {
+			t.Fatalf("%s: %v", mech, err)
+		}
+		if m := <-got; !strings.Contains(m, "[FIRING] ControllerUnreachable (main)") || !strings.Contains(m, "login ok") {
+			t.Fatalf("%s: %s", mech, m)
+		}
+		l.Close()
+	}
+
+	// The certificate is checked unless the operator said otherwise.
+	l, _ := net.Listen("tcp", "127.0.0.1:0")
+	defer l.Close()
+	go func() {
+		if c, err := l.Accept(); err == nil {
+			defer c.Close()
+			_ = secureSMTP(c, pair, "PLAIN")
+		}
+	}()
+	err = w.send(t.Context(), render.WatchJob{SMTPSmarthost: l.Addr().String(), SMTPFrom: "pg@example.com", EmailTo: []string{"a@example.com"}, SMTPUsername: "pg", SMTPTLS: "verify"}, true, "gone", now, now)
+	if err == nil || !strings.Contains(err.Error(), "STARTTLS") {
+		t.Fatalf("unknown certificate: %v", err)
+	}
+
+	var body map[string]any
+	var path string
+	status := http.StatusOK
+	bot := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		rw.WriteHeader(status)
+	}))
+	j := render.WatchJob{Cluster: "main", Node: "lb-a", Runbooks: "https://ctl/runbooks", TelegramChat: -100, TelegramAPI: bot.URL + "/"}
+	if err := w.send(t.Context(), j, false, "back", now, now); err != nil {
+		t.Fatal(err)
+	}
+	if path != "/bot12:abc/sendMessage" || body["chat_id"] != float64(-100) || !strings.HasPrefix(body["text"].(string), "[RESOLVED] ControllerUnreachable (main)\nback") {
+		t.Fatalf("%s %v", path, body)
+	}
+	status = http.StatusForbidden
+	if err := w.send(t.Context(), j, true, "x", now, now); err == nil {
+		t.Fatal("a refusing bot counts as delivered")
+	}
+	bot.Close()
+	if err := w.send(t.Context(), j, true, "x", now, now); err == nil || strings.Contains(err.Error(), "abc") {
+		t.Fatalf("want an error without the token: %v", err)
+	}
+}
+
+// secureSMTP serves one mail: STARTTLS, login with mech, message.
+func secureSMTP(c net.Conn, pair tls.Certificate, mech string) string {
+	var all strings.Builder
+	r := bufio.NewReader(c)
+	say := func(s string) { _, _ = io.WriteString(c, s+"\r\n") }
+	line := func() string { s, _ := r.ReadString('\n'); return strings.TrimSpace(s) }
+	plain := func(s string) string { b, _ := base64.StdEncoding.DecodeString(s); return string(b) }
+	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+	secure := false
+	say("220 mail")
+	for {
+		l := line()
+		verb, arg, _ := strings.Cut(l, " ")
+		switch verb {
+		case "EHLO":
+			if secure {
+				say("250-mail\r\n250 AUTH " + mech)
+			} else {
+				say("250-mail\r\n250 STARTTLS")
+			}
+		case "STARTTLS":
+			say("220 go")
+			tc := tls.Server(c, &tls.Config{Certificates: []tls.Certificate{pair}})
+			if tc.Handshake() != nil {
+				return "no TLS"
+			}
+			c, r, secure = tc, bufio.NewReader(tc), true
+		case "AUTH":
+			ok := false
+			switch _, ir, _ := strings.Cut(arg, " "); mech {
+			case "PLAIN":
+				ok = plain(ir) == "\x00pg\x00s3cret"
+			case "LOGIN":
+				say("334 " + b64("Username:"))
+				user := plain(line())
+				say("334 " + b64("Password:"))
+				ok = user == "pg" && plain(line()) == "s3cret"
+			case "CRAM-MD5":
+				say("334 " + b64("<1@mail>"))
+				h := hmac.New(md5.New, []byte("s3cret"))
+				h.Write([]byte("<1@mail>"))
+				ok = plain(line()) == fmt.Sprintf("pg %x", h.Sum(nil))
+			}
+			if !ok || !secure {
+				say("535 no")
+				continue
+			}
+			all.WriteString("login ok\n")
+			say("235 ok")
+		case "DATA":
+			say("354 go")
+			for l := line(); l != "."; l = line() {
+				all.WriteString(l + "\n")
+			}
+			say("250 ok")
+		case "QUIT", "":
+			say("221 bye")
+			return all.String()
+		default:
+			say("250 ok")
+		}
+	}
 }

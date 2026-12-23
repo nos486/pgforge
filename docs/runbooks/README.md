@@ -36,8 +36,13 @@ docker exec etcd etcdctl --endpoints=https://127.0.0.1:2379 \
 # pgBackRest state of the stanza (on a database node)
 docker exec postgres pgbackrest --stanza=<stanza> info
 
-# Container logs
-docker logs --since 30m postgres
+# Logs of Patroni (elections, promotions, etcd) and of PostgreSQL. Both write to
+# files, so `docker logs postgres` shows only why the container did not start.
+tail -100 /app/postgres/logs/patroni/patroni.log
+tail -100 "$(ls -t /app/postgres/logs/postgresql/*.log | head -1)"
+
+# Logs of every other service
+docker logs --since 30m <container>
 ```
 
 ## Golden rules

@@ -2,7 +2,7 @@
 
 > A replication slot was invalidated and its consumer cannot continue from it.
 
-**Severity:** critical · **Fires when:** a slot's `wal_status` is `lost` · **Plan:** §11.8
+**Severity:** critical · **Fires when:** a slot's `wal_status` is `lost`; not for a replica behind a weak network when there is a backup repository, because it catches up from there · **Plan:** §11.8
 
 ## What it means
 

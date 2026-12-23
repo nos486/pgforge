@@ -616,6 +616,12 @@ func (o *op) restoreTablesLive(ctx context.Context, m *LogicalManifest, r Logica
 		}
 	}
 
+	if r.Mode == RestoreReplace {
+		if err := o.overwriteFits(ctx, r.Brake, tables, plan); err != nil {
+			return err
+		}
+	}
+
 	o.step("start a separate PostgreSQL for the definitions", 0)
 	if err := o.startScratch(ctx, m.Info, "definitions"); err != nil {
 		return err
@@ -635,7 +641,12 @@ func (o *op) restoreTablesLive(ctx context.Context, m *LogicalManifest, r Logica
 	for _, x := range ddl {
 		made[x.into.Schema] = true
 	}
+	release, err := o.brake(ctx, r.Brake)
+	if err != nil {
+		return err
+	}
 	rows, err := o.loadTables(ctx, m, dst, tables, ddl, nil, r.Workers)
+	release()
 	if err != nil {
 		// Only the new schemas were touched.
 		var sql strings.Builder

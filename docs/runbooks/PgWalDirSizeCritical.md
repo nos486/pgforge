@@ -14,7 +14,7 @@ PostgreSQL stops when the disk is full.
 
 ## Diagnose
 
-1. Panel, WAL section: what keeps the WAL.
+1. Panel **Activity and locks**, section WAL and disk: what keeps the WAL.
 
 ## Fix
 

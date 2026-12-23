@@ -17,6 +17,10 @@ const (
 	readinessTimeout = 45 * time.Second
 	// readinessFresh is how long an opened page reuses the last report.
 	readinessFresh = 5 * time.Minute
+	// readinessOld is when the overview no longer shows a report. The loop
+	// checks every 15 minutes, and a cluster with a long job every hour.
+	readinessOld  = 3 * time.Hour
+	readinessBusy = time.Hour
 )
 
 type readinessCache struct {
@@ -40,10 +44,10 @@ func (c *readinessCache) get(name string) (readiness.Report, bool) {
 }
 
 // readinessBrief is the last result for the overview, nil when there is none
-// or when it was made for an older version of the cluster.
+// or when it is old or was made for an older version of the cluster.
 func (s *Server) readinessBrief(name string, version int) *readiness.Brief {
 	r, ok := s.readiness.get(name)
-	if !ok || r.Version != version {
+	if !ok || r.Version != version || s.now().Sub(r.CheckedAt) > readinessOld {
 		return nil
 	}
 	return &r.Brief
@@ -135,8 +139,10 @@ func (s *Server) ReadinessLoop(ctx context.Context, first, every time.Duration) 
 			continue
 		}
 		for _, row := range l {
-			if s.jobs.busy(row.Name) {
-				continue // servers restart on purpose during a job
+			// Servers restart on purpose during a job, but a copy of
+			// terabytes takes days.
+			if last, ok := s.readiness.get(row.Name); s.jobs.busy(row.Name) && ok && s.now().Sub(last.CheckedAt) < readinessBusy {
+				continue
 			}
 			if _, err := s.checkReadiness(ctx, row.Name); err != nil {
 				s.Log.Warn("readiness check", "cluster", row.Name, "err", err)

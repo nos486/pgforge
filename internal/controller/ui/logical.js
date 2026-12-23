@@ -201,6 +201,7 @@ function lbRuns() {
     box.append(el("b", { backup: "Backing up ", test: "Testing the backup of ", restore: "Restoring " }[r.kind] + (r.level === "table" ? "tables of " : "") + r.database),
       el("span", " on " + s.server + ", " + (r.step || "starting") + (pct >= 0 ? ", " + bytes(r.done) + " of " + bytes(r.total) + " (" + pct + "%)" : "") + ". Started " + when(r.started) + ". ", "muted"),
       lbNeed(actionButton("Cancel", () => lbCancel(s.server)), "ops"));
+    if (r.waiting) box.appendChild(el("p", "Paused so that WAL does not pile up: " + r.waiting + ". It goes on by itself.", "muted"));
     if (pct >= 0) { const p = el("progress"); p.max = 100; p.value = pct; box.appendChild(p); }
     out.push(box);
   }
@@ -328,7 +329,7 @@ function lbOpenRestore(s, b) {
   g.append(nameLabel, name);
   const over = el("input"); over.type = "checkbox";
   const overBox = el("label");
-  overBox.append(over, " Also replace tables that views or foreign keys use. Their current rows are not kept.");
+  overBox.append(over, " Also replace tables that views or foreign keys use. Their current rows are not kept, and nobody can read or change these tables while their rows are replaced.");
   const overLabel = el("span");
   g.append(overLabel, overBox);
   const confirm = el("input"); confirm.placeholder = cluster.name; confirm.autocomplete = "off";

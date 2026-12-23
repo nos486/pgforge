@@ -14,7 +14,7 @@ Dashboards that read the aggregate show old data.
 
 ## Diagnose
 
-1. Panel, TimescaleDB page: the refresh job with its last error and duration.
+1. Panel **Storage and data lifetime**: the refresh job with its last error and duration.
 
 ## Fix
 

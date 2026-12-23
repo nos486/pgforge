@@ -14,7 +14,7 @@ Depending on the job: the disk fills, old data stays, or aggregates get stale.
 
 ## Diagnose
 
-1. Panel, TimescaleDB page: the job and its last error.
+1. Panel **Storage and data lifetime**: the job and its last error.
 
 ## Fix
 

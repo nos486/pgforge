@@ -166,8 +166,15 @@ func (w *Watch) send(ctx context.Context, j render.WatchJob, firing bool, msg st
 			ok = true
 		}
 	}
+	if j.TelegramChat != 0 {
+		if err := w.telegram(ctx, j, firing, msg); err != nil {
+			errs = append(errs, fmt.Errorf("messenger bot: %w", err))
+		} else {
+			ok = true
+		}
+	}
 	if len(j.EmailTo) > 0 {
-		if err := watchMail(ctx, j, firing, msg, since, now); err != nil {
+		if err := w.mail(ctx, j, firing, msg, since, now); err != nil {
 			errs = append(errs, fmt.Errorf("mail: %w", err))
 		} else {
 			ok = true
@@ -219,16 +226,61 @@ func watchWebhook(ctx context.Context, j render.WatchJob, firing bool, msg strin
 	return nil
 }
 
-// watchMail uses the relay as Alertmanager does: no login, and TLS only on
-// the submission port 465.
-func watchMail(ctx context.Context, j render.WatchJob, firing bool, msg string, since, now time.Time) error {
+// secret reads a credential that lies next to the job.
+func (w *Watch) secret(path string) (string, error) {
+	b, err := os.ReadFile(filepath.Join(w.Root, path))
+	return strings.TrimSpace(string(b)), err
+}
+
+// telegram sends plain text through the bot API, as Alertmanager does.
+func (w *Watch) telegram(ctx context.Context, j render.WatchJob, firing bool, msg string) error {
+	token, err := w.secret(render.WatchTelegramTokenPath)
+	if err != nil {
+		return err
+	}
+	api := strings.TrimSuffix(j.TelegramAPI, "/")
+	if api == "" {
+		api = "https://api.telegram.org"
+	}
+	text := fmt.Sprintf("[%s] %s (%s)\n%s\nSeen from: %s\nRunbook: %s/%s", watchState(firing), watchAlert, j.Cluster, msg, j.Node, j.Runbooks, watchAlert)
+	b, err := json.Marshal(map[string]any{"chat_id": j.TelegramChat, "text": text})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, api+"/bot"+token+"/sendMessage", bytes.NewReader(b))
+	if err != nil {
+		return errors.New("the address or the token of the bot is not usable") // the error repeats both
+	}
+	req.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return errors.Unwrap(err) // the outer error repeats the URL, which holds the token
+	}
+	defer res.Body.Close()
+	if res.StatusCode/100 != 2 {
+		return errors.New(res.Status)
+	}
+	return nil
+}
+
+func watchState(firing bool) string {
+	if firing {
+		return "FIRING"
+	}
+	return "RESOLVED"
+}
+
+// mail uses the relay with the login and TLS that Alertmanager uses.
+func (w *Watch) mail(ctx context.Context, j render.WatchJob, firing bool, msg string, since, now time.Time) error {
 	host, port, err := net.SplitHostPort(j.SMTPSmarthost)
 	if err != nil {
 		return err
 	}
+	tc := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12,
+		InsecureSkipVerify: j.SMTPTLS == "skip-verify"} //nolint:gosec // the operator's choice, as in alertmanager.yml
 	var conn net.Conn
 	if port == "465" {
-		conn, err = (&tls.Dialer{Config: &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}}).DialContext(ctx, "tcp", j.SMTPSmarthost)
+		conn, err = (&tls.Dialer{Config: tc}).DialContext(ctx, "tcp", j.SMTPSmarthost)
 	} else {
 		conn, err = (&net.Dialer{}).DialContext(ctx, "tcp", j.SMTPSmarthost)
 	}
@@ -244,6 +296,20 @@ func watchMail(ctx context.Context, j render.WatchJob, firing bool, msg string, 
 		return err
 	}
 	defer c.Close()
+	if port != "465" && (j.SMTPTLS == "verify" || j.SMTPTLS == "skip-verify") {
+		if err := c.StartTLS(tc); err != nil {
+			return fmt.Errorf("STARTTLS: %w", err)
+		}
+	}
+	if j.SMTPUsername != "" {
+		password, err := w.secret(render.WatchSMTPPasswordPath)
+		if err != nil {
+			return err
+		}
+		if err := smtpLogin(c, host, j.SMTPUsername, password); err != nil {
+			return fmt.Errorf("login: %w", err)
+		}
+	}
 	from, err := mail.ParseAddress(j.SMTPFrom)
 	if err != nil {
 		return err
@@ -260,20 +326,56 @@ func watchMail(ctx context.Context, j render.WatchJob, firing bool, msg string, 
 			return err
 		}
 	}
-	state := "FIRING"
-	if !firing {
-		state = "RESOLVED"
-	}
 	wc, err := c.Data()
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(wc, "From: %s\r\nTo: %s\r\nSubject: [%s] %s (%s)\r\nDate: %s\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n",
-		j.SMTPFrom, strings.Join(j.EmailTo, ", "), state, watchAlert, j.Cluster, now.Format(time.RFC1123Z))
+		j.SMTPFrom, strings.Join(j.EmailTo, ", "), watchState(firing), watchAlert, j.Cluster, now.Format(time.RFC1123Z))
 	fmt.Fprintf(wc, "%s\r\n\r\nSince: %s\r\nSeen from: %s\r\nRunbook: %s/%s (docs/runbooks in the source while the panel is down)\r\n",
 		msg, since.UTC().Format(time.RFC3339), j.Node, j.Runbooks, watchAlert)
 	if err := wc.Close(); err != nil {
 		return err
 	}
 	return c.Quit()
+}
+
+// smtpLogin uses the first mechanism that the server offers of those that
+// Alertmanager knows.
+func smtpLogin(c *smtp.Client, host, user, password string) error {
+	_, offered := c.Extension("AUTH")
+	for _, m := range strings.Fields(offered) {
+		switch m {
+		case "CRAM-MD5":
+			return c.Auth(smtp.CRAMMD5Auth(user, password))
+		case "PLAIN":
+			return c.Auth(smtp.PlainAuth("", user, password, host))
+		case "LOGIN":
+			return c.Auth(&loginAuth{user, password})
+		}
+	}
+	return fmt.Errorf("the mail server offers no usable login (%q)", offered)
+}
+
+// loginAuth is the old LOGIN mechanism, the only one of some mail servers.
+type loginAuth struct{ user, password string }
+
+func (a *loginAuth) Start(s *smtp.ServerInfo) (string, []byte, error) {
+	if !s.TLS {
+		return "", nil, errors.New("unencrypted connection")
+	}
+	return "LOGIN", nil, nil
+}
+
+func (a *loginAuth) Next(prompt []byte, more bool) ([]byte, error) {
+	if !more {
+		return nil, nil
+	}
+	switch p := strings.ToLower(string(prompt)); {
+	case strings.HasPrefix(p, "username"):
+		return []byte(a.user), nil
+	case strings.HasPrefix(p, "password"):
+		return []byte(a.password), nil
+	}
+	return nil, errors.New("unexpected prompt")
 }
