@@ -58,6 +58,13 @@ func (o *Ops) Position(ctx context.Context) (*Position, error) {
 	return &p, nil
 }
 
+// Checkpoint writes the changed pages out, so that the checkpoint at the
+// shutdown of a switchover has little left to do.
+func (o *Ops) Checkpoint(ctx context.Context) error {
+	_, err := o.psql(ctx, "postgres", "CHECKPOINT")
+	return err
+}
+
 // SetAsideData moves a stopped node's data directory to
 // pgdata.<suffix>-<time> and leaves an empty one, so Patroni rebuilds the
 // node (from the other site, on a DR failback). Nothing is deleted: an
@@ -126,6 +133,9 @@ func (s *Server) drRoutes(mux *http.ServeMux) {
 		out, err := s.Ops.Position(r.Context())
 		s.reply(w, r, "", out, err)
 	})
+	mux.HandleFunc("POST /v1/dr/checkpoint", func(w http.ResponseWriter, r *http.Request) {
+		s.reply(w, r, "checkpoint before a DR switchover", map[string]bool{"done": true}, s.Ops.Checkpoint(r.Context()))
+	})
 	mux.HandleFunc("POST /v1/dr/stop", func(w http.ResponseWriter, r *http.Request) {
 		if s.PITR.B == nil {
 			writeErr(w, http.StatusUnprocessableEntity, errors.New("this agent has no data directory"))
@@ -152,6 +162,12 @@ func (s *Server) drRoutes(mux *http.ServeMux) {
 func (c *Client) Position(ctx context.Context) (*Position, error) {
 	var out Position
 	return &out, c.do(ctx, http.MethodGet, "/v1/pg/position", nil, &out)
+}
+
+// Checkpoint runs one on the node and waits for it.
+func (c *Client) Checkpoint(ctx context.Context) error {
+	var out map[string]bool
+	return c.do(ctx, http.MethodPost, "/v1/dr/checkpoint", struct{}{}, &out)
 }
 
 // StopForRebuild stops PostgreSQL before SetAsideData, also after a crash.

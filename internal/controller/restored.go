@@ -101,6 +101,13 @@ func (s *Server) holdCluster(ctx context.Context, name, why string) (held []stri
 		note("stop of the replaced site", s.putSuperseded(ctx, name, x))
 	}
 
+	if x, err := s.siteChangeOf(ctx, name); err != nil {
+		errs = append(errs, err)
+	} else if x != nil && !x.Held {
+		x.Held = true
+		note("role change with the DR site", s.putSiteChange(ctx, x))
+	}
+
 	late, err := s.late(ctx, name)
 	if err != nil {
 		errs = append(errs, err)

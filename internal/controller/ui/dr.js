@@ -62,6 +62,13 @@ async function loadDR() {
       $("drStopOld").hidden = !old.running;
       if (!$("drNewPrimary").value) $("drNewPrimary").value = old.by;
     }
+    const open = st.unfinished;
+    $("drUnfinished").hidden = !open;
+    if (open) {
+      $("drUnfinishedText").textContent = "The role change from " + open.from + " to " + open.to + " (" + when(open.at) + ") stopped in between. Maybe neither site takes writes. " +
+        (open.held ? "This controller's record may be old, so PGForge does not end it by itself." : "PGForge ends it by itself: forward if " + open.to + " is already promoted, back if not.") +
+        (open.error ? " Last error: " + open.error : "");
+    }
     $("drSyncRow").hidden = !dr;
     $("drPromoteBox").hidden = !dr;
     $("drDrillRow").hidden = !dr;
@@ -170,6 +177,7 @@ $("drFailback").addEventListener("click", () => {
 
 const drOld = (action, ask) => run("POST", base("/dr/replaced"), ask, { action, confirm: cluster.name });
 $("drStopOld").addEventListener("click", () => drOld("stop", "Stop PostgreSQL on every database server of " + cluster.name + "? Its data stays."));
+$("drFinish").addEventListener("click", () => run("POST", base("/dr/finish"), "End the unfinished role change now?", { confirm: cluster.name }));
 $("drRelease").addEventListener("click", async () => {
   if (!window.confirm("Release " + cluster.name + "? PGForge no longer stops it, so two separate primaries may run. Their data does not come together again.")) return;
   try {
