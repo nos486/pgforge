@@ -370,6 +370,9 @@ func TestDRSite(t *testing.T) {
 	} else if j := waitJob(t, ts.URL, out["job"].(string)); j["error"] != nil {
 		t.Fatalf("failback job: %v", j)
 	}
+	if x, _ := s.supersededBy(ctx, "main"); x != nil {
+		t.Fatalf("still marked as replaced: %+v", x)
+	}
 	mainSpec, _, _ := s.loadDRSpec(ctx, "main")
 	if !mainSpec.IsStandbyCluster() || mainSpec.DR.StandbyOf.Host != "10.60.0.100" {
 		t.Fatalf("main not a DR site of dr: %+v", mainSpec.DR)
@@ -430,8 +433,65 @@ func TestPromoteWithoutPrimarySite(t *testing.T) {
 	if j := waitJob(t, ts.URL, out["job"].(string)); j["error"] != nil {
 		t.Fatalf("%v", j)
 	}
-	if c, _, _ := s.loadDRSpec(context.Background(), "dr"); c.IsStandbyCluster() {
+	ctx := context.Background()
+	if c, _, _ := s.loadDRSpec(ctx, "dr"); c.IsStandbyCluster() {
 		t.Error("still a DR site")
+	}
+
+	// It was only cut off, and comes back as a second primary.
+	running := func() bool {
+		x, err := s.supersededBy(ctx, "main")
+		if err != nil || x == nil || x.By != "dr" {
+			t.Fatalf("%+v %v", x, err)
+		}
+		return x.Running
+	}
+	old := w.sites["10.10."]
+	s.watchSuperseded(ctx)
+	if running() {
+		t.Error("a site that does not answer runs")
+	}
+	stuck <- struct{}{}
+	for s.jobs.busy("main") {
+		time.Sleep(time.Millisecond)
+	}
+	if _, err := s.launchJob(ctx, "t", "apply", "main", 1, "t", nil); err == nil || !strings.Contains(err.Error(), "replaced by its DR site dr") {
+		t.Errorf("an Apply can start a second primary: %v", err)
+	}
+	w.sites["10.30."].down, old.down, w.calls = true, false, nil
+	s.watchSuperseded(ctx)
+	if !running() || len(w.calls) != 0 {
+		t.Errorf("the only primary that answers was stopped: %v", w.calls)
+	}
+	var b strings.Builder
+	s.supersededMetrics(ctx, &b)
+	if !strings.Contains(b.String(), `pgforge_dr_replaced_site_running{cluster="main"} 1`) {
+		t.Error(b.String())
+	}
+	w.sites["10.30."].down = false
+	if _, err := s.holdCluster(ctx, "main", "t"); err != nil {
+		t.Fatal(err)
+	}
+	s.watchSuperseded(ctx)
+	if !running() || len(w.calls) != 0 {
+		t.Errorf("a restored controller stopped a site: %v", w.calls)
+	}
+	x, _ := s.supersededBy(ctx, "main")
+	x.Held = false
+	_ = s.putSuperseded(ctx, "main", x)
+	s.watchSuperseded(ctx)
+	for s.jobs.busy("main") {
+		time.Sleep(time.Millisecond)
+	}
+	assertOrder(t, w.calls, []string{"stop pg-node1", "stop pg-node3", "stop pg-node2"})
+	if running() {
+		t.Error("still running")
+	}
+	if resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/main/dr/replaced", []byte(`{"action":"release","confirm":"main"}`), map[string]string{"X-PGForge-Reason": "t"}); resp.StatusCode != 200 {
+		t.Fatal(out)
+	}
+	if x, _ := s.supersededBy(ctx, "main"); x != nil {
+		t.Error("not released")
 	}
 }
 

@@ -213,6 +213,7 @@ var restCmds = []restCmd{
 	{Use: "dr sync", Route: "POST /api/v1/clusters/{name}/dr/sync"},
 	{Use: "dr promote", Route: "POST /api/v1/clusters/{name}/dr/promote"},
 	{Use: "dr switchover", Route: "POST /api/v1/clusters/{name}/dr/switchover"},
+	{Use: "dr replaced", Route: "POST /api/v1/clusters/{name}/dr/replaced"},
 	{Use: "dr failback", Route: "POST /api/v1/clusters/{name}/dr/failback"},
 	{Use: "dr rebuild", Route: "POST /api/v1/clusters/{name}/dr/rebuild"},
 	{Use: "dr drills", Route: "GET /api/v1/clusters/{name}/dr/drills"},

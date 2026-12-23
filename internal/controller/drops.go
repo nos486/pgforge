@@ -129,6 +129,18 @@ func (s *Server) leaderRunning(ctx context.Context, sc *siteCtx) (patroni.Member
 	return m, ok && m.Up()
 }
 
+// sitePrimary tells whether a site answers and runs a primary.
+func (s *Server) sitePrimary(ctx context.Context, sc *siteCtx) (m patroni.Member, known, primary bool) {
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	cl, err := sc.ex.State(cctx)
+	if err != nil {
+		return m, false, false
+	}
+	m, ok := cl.Leader()
+	return m, true, ok && m.Role == "leader" && m.Healthy()
+}
+
 // reconfigure writes every database and repository server's files for the
 // site's current role and reloads Patroni: restore_command, replica methods
 // and the backup schedule change with the role.
@@ -365,11 +377,10 @@ func (s *Server) drPromote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	psc, perr := s.siteContext(ctx, pname, nil)
-	plead, alive := patroni.Member{}, false
+	plead, reachable, alivePrimary := patroni.Member{}, false, false
 	if perr == nil {
-		plead, alive = s.leaderRunning(ctx, psc)
+		plead, reachable, alivePrimary = s.sitePrimary(ctx, psc)
 	}
-	alivePrimary := alive && plead.Role == "leader"
 	if alivePrimary && !b.FencePrimary {
 		writeErr(w, http.StatusConflict, fmt.Errorf("%s still runs a primary (%s): promoting now would give two primaries. Fence it (fence_primary) or use a planned switchover", pname, plead.Name))
 		return
@@ -391,6 +402,9 @@ func (s *Server) drPromote(w http.ResponseWriter, r *http.Request) {
 	if b.FencePrimary && alivePrimary {
 		steps = append(steps, "stop PostgreSQL on every database server of "+pname+" (replicas first, then "+plead.Name+")")
 	}
+	if perr == nil && !alivePrimary {
+		steps = append(steps, "mark "+pname+" as replaced: when it answers and runs a primary, PGForge stops PostgreSQL there")
+	}
 	steps = append(steps, "remove standby_cluster from "+name+"'s DCS: its standby_leader is promoted",
 		"store "+name+" as a primary site with the permanent slot for "+pname,
 		"write "+name+"'s files, create its stanza and start a full backup")
@@ -400,7 +414,7 @@ func (s *Server) drPromote(w http.ResponseWriter, r *http.Request) {
 		steps = append(steps, after()...)
 	}
 	if r.URL.Query().Get("dry_run") == "1" {
-		writeJSON(w, http.StatusOK, map[string]any{"dry_run": true, "primary_reachable": alive, "primary_running": alivePrimary,
+		writeJSON(w, http.StatusOK, map[string]any{"dry_run": true, "primary_reachable": reachable, "primary_running": alivePrimary,
 			"lag": lag, "steps": steps, "checklist": promoteChecklist})
 		return
 	}
@@ -419,9 +433,20 @@ func (s *Server) drPromote(w http.ResponseWriter, r *http.Request) {
 			if pa, err := psc.agentOf(plead.Name); err == nil {
 				before, _ = pa.Position(ctx)
 			}
-			if err := s.fence(ctx, psc, plead.Name, ev); err != nil {
-				return fail("fence", err)
+			if stopped, err := s.fence(ctx, psc, plead.Name, ev); err != nil {
+				if !stopped {
+					return fail("fence", err)
+				}
+				ev("fence", "", orchestrator.Skipped, "the primary is stopped, but not every other server answered; if one of them takes over, it is stopped when it answers")
 			}
+		} else if !reachable {
+			ev("fence", "", orchestrator.Skipped, "%s does not answer, so nothing was stopped there. It may still take writes in its own network; it is stopped as soon as it answers", pname)
+		}
+		if err := s.putSuperseded(ctx, pname, &superseded{By: name, At: time.Now().UTC()}); err != nil {
+			return fail("mark", err)
+		}
+		if err := s.putSuperseded(ctx, name, nil); err != nil {
+			return fail("mark", err)
 		}
 		_, dag, err := s.siteLeader(ctx, dsc)
 		if err != nil {
@@ -493,31 +518,6 @@ func caughtUp(lsn string, p *agent.Position) bool {
 		got, ok2 = agent.LSN(p.ReplayLSN)
 	}
 	return ok1 && ok2 && got >= want
-}
-
-// fence stops PostgreSQL on every database server of a site, replicas
-// first so none of them takes over. docker stop keeps the container
-// stopped across reboots (restart: unless-stopped).
-func (s *Server) fence(ctx context.Context, sc *siteCtx, leader string, ev func(string, string, orchestrator.Status, string, ...any)) error {
-	var order []string
-	for _, sv := range sc.c.With(spec.RoleDB) {
-		if sv.Name != leader {
-			order = append(order, sv.Name)
-		}
-	}
-	order = append(order, leader)
-	for _, n := range order {
-		ag, err := sc.agentOf(n)
-		if err != nil {
-			return err
-		}
-		if err := ag.PITRStopPostgres(ctx); err != nil {
-			ev("fence", n, orchestrator.Failed, "%v", err)
-			return fmt.Errorf("%s: %w", n, err)
-		}
-		ev("fence", n, orchestrator.OK, "PostgreSQL stopped")
-	}
-	return nil
 }
 
 // ---- rebuild and failback ----------------------------------------------------
@@ -705,6 +705,9 @@ func (s *Server) drRebuild(w http.ResponseWriter, r *http.Request) {
 		}
 		leader, err := s.rebuildSite(ctx, sc, ev)
 		if err == nil {
+			if err := s.putSuperseded(ctx, sc.c.Name, nil); err != nil {
+				return leader, err
+			}
 			s.addDREvent(context.Background(), sc.c.Name, who, DREvent{Kind: "rebuild", At: time.Now().UTC().Format(time.RFC3339), Actor: who, Reason: reason, To: sc.c.DR.StandbyOf.Cluster})
 		}
 		return leader, err
@@ -742,7 +745,14 @@ func (s *Server) drFailback(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("%s is not a primary site with a DR slot (promote it first)", np.Name))
 		return
 	}
-	if m, ok := s.leaderRunning(ctx, osc); ok && m.Role == "leader" {
+	old, err := s.supersededBy(ctx, osc.c.Name)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	// The primary of a replaced site is stopped below, like that of a site
+	// that starts in the middle of a failback.
+	if m, ok := s.leaderRunning(ctx, osc); ok && m.Role == "leader" && (old == nil || old.By != np.Name) {
 		writeErr(w, http.StatusConflict, fmt.Errorf("%s still runs a primary (%s); for two healthy sites use a planned switchover", osc.c.Name, m.Name))
 		return
 	}
@@ -788,6 +798,9 @@ func (s *Server) drFailback(w http.ResponseWriter, r *http.Request) {
 		}
 		leader, err := s.rebuildSite(ctx, osc, ev)
 		if err != nil {
+			return "", err
+		}
+		if err := s.putSuperseded(ctx, osc.c.Name, nil); err != nil {
 			return "", err
 		}
 		e := DREvent{Kind: "failback", At: time.Now().UTC().Format(time.RFC3339), Actor: who, Reason: reason, From: osc.c.Name, To: np.Name}

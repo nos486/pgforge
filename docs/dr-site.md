@@ -81,6 +81,20 @@ All of them are under **DR site** in the panel and need `config.apply` and a sec
 The shared address and a database move do not follow a role change by themselves; the dry run and the
 job say what is left to do. See [Shared address](shared-address.md#with-a-dr-site).
 
+### When the old site comes back
+
+A site that does not answer is often only cut off, and still takes writes from applications in its own
+network. A promotion therefore marks the old site as replaced. When it answers and runs a primary, and
+the new site has one too, PGForge stops PostgreSQL there. Until then the alert
+[DrTwoPrimaries](runbooks/DrTwoPrimaries.md) fires. Apply and other operations on the old site are
+refused, because they could start it again. Then:
+
+- **Failback** makes it the DR site. It may run while the old primary still runs.
+- **Release this site** ends all this: both sites run on their own.
+
+What the old site wrote after the promotion is only in its own data. Look for it before Failback,
+which sets that data aside.
+
 ### Promote without the controller
 
 The panel needs a working controller. Keep it, or a [standby controller](controller-standby.md),

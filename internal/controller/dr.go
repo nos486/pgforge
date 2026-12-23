@@ -353,6 +353,8 @@ type DRStatus struct {
 	SlotInfo *agent.WALSlot `json:"slot_info,omitempty"`
 	DRSites  []string       `json:"dr_sites,omitempty"`
 	Events   []DREvent      `json:"events"`
+	// Replaced: a DR site took this site's place.
+	Replaced *superseded `json:"replaced,omitempty"`
 }
 
 // DRLag is the DR site's distance to the primary site: what a promotion
@@ -374,7 +376,7 @@ var promoteChecklist = []string{
 	"The primary site is dead, or fenced: its PostgreSQL is stopped and cannot start again by itself (primary_site_down / primary_site_fenced, or fence_primary to stop it now).",
 	"The last lag below is the real RPO: transactions the DR site has not received are lost (accept_rpo_bytes).",
 	"Clients will be redirected to the DR site's VIP (DNS, connection strings, firewalls) (clients_redirect_planned).",
-	"Nobody will start the old primary site's servers until Failback has turned it into a standby.",
+	"Nobody will start the old primary site's servers until Failback has turned it into a standby. If they come back with a primary, PGForge stops PostgreSQL there; writes they took after the promotion are not merged.",
 }
 
 // siteLeader returns the leader member of a site and its agent.
@@ -455,6 +457,7 @@ func (s *Server) getDR(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st := DRStatus{Cluster: c.Name, Role: "none", Events: s.drEvents(ctx, c.Name)}
+	st.Replaced, _ = s.supersededBy(ctx, c.Name)
 	if c.DR.SiteSlot {
 		st.Role, st.Slot = "primary-site", c.DR.SlotName
 		for _, d := range s.drSitesOf(ctx, c.Name) {
