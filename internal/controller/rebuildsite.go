@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -266,8 +267,9 @@ func (s *Server) partedClearly(ctx context.Context, sc *siteCtx, first string) e
 	a, _, _ := strings.Cut(old.History, "\n")
 	b, _, _ := strings.Cut(now.History, "\n")
 	if a == b && old.History != now.History {
-		return fmt.Errorf("both sites were promoted to timeline %s after they parted, and pg_rewind cannot tell the two apart. Switch over once inside %s (its page Nodes and components), which gives it a new timeline, and run Rebuild with the rewind then; or run Rebuild without the rewind",
-			strings.TrimLeft(strings.TrimSuffix(a, ".history"), "0"), name)
+		n, _ := strconv.ParseUint(strings.TrimSuffix(a, ".history"), 16, 32)
+		return fmt.Errorf("both sites were promoted to timeline %d after they parted, and pg_rewind cannot tell the two apart. Switch over once inside %s (its page Nodes and components), which gives it a new timeline, and run Rebuild with the rewind then; or run Rebuild without the rewind",
+			n, name)
 	}
 	return nil
 }
