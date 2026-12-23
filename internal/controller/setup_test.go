@@ -59,7 +59,7 @@ func TestProposeValid(t *testing.T) {
 		}
 		// A maintenance window, so certificates renew without anyone setting one.
 		if w := p.Spec.Maintenance.Windows; len(w) != 1 || w[0] != spec.DefaultMaintenanceWindow ||
-			!strings.Contains(strings.Join(p.Notes, " "), "Maintenance window") {
+			!strings.Contains(strings.Join(p.Notes, " "), "maintenance window") {
 			t.Errorf("n=%d: window %v", n, w)
 		}
 	}
@@ -456,5 +456,23 @@ func TestProposeApplicationNetworks(t *testing.T) {
 	}
 	if p, _ = Propose(SetupRequest{Name: "c1", Servers: setupServers(4), VIP: "10.10.0.100"}); !slices.Equal(p.Spec.Network.ClientNets, []string{"10.10.0.0/24"}) || !strings.Contains(strings.Join(p.Notes, " "), "gives no answer") {
 		t.Fatalf("default client networks %v, notes %v", p.Spec.Network.ClientNets, p.Notes)
+	}
+}
+
+// The setup takes the time zone the person works in; schedules and the
+// maintenance window are read in it (final review, D10).
+func TestProposeTimezone(t *testing.T) {
+	p, err := Propose(SetupRequest{Name: "c1", Servers: setupServers(4), VIP: "10.10.0.100", Timezone: "Asia/Tehran"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Spec.Timezone != "Asia/Tehran" || !strings.Contains(strings.Join(p.Notes, " "), "Times are in Asia/Tehran") {
+		t.Fatalf("time zone %q, notes %v", p.Spec.Timezone, p.Notes)
+	}
+	if p, _ = Propose(SetupRequest{Name: "c1", Servers: setupServers(4), VIP: "10.10.0.100"}); p.Spec.Timezone != "UTC" {
+		t.Fatalf("default time zone %q", p.Spec.Timezone)
+	}
+	if _, err = Propose(SetupRequest{Name: "c1", Servers: setupServers(4), VIP: "10.10.0.100", Timezone: "Mars/Olympus"}); err == nil || !strings.Contains(err.Error(), "Mars/Olympus") {
+		t.Fatalf("an unknown time zone: %v", err)
 	}
 }
