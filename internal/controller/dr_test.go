@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -38,6 +39,7 @@ type drSite struct {
 type drWorld struct {
 	mu    sync.Mutex
 	calls []string
+	late  bool               // new passwords have not reached the DR site
 	sites map[string]*drSite // by IP prefix: "10.10." main, "10.30." dr
 }
 
@@ -190,6 +192,18 @@ func (n drNode) WAL(context.Context) (*agent.WALReport, error) {
 	return &agent.WALReport{Slots: []agent.WALSlot{{Name: "dr_site", Type: "physical", Active: true, WALStatus: "reserved", RetainedBytes: &r}}}, nil
 }
 
+func (n drNode) SetServicePassword(_ context.Context, role, _ string) error {
+	n.w.log("alter " + n.name + " " + role)
+	return nil
+}
+func (n drNode) LoginCheck(context.Context, agent.LoginCheckRequest) error {
+	n.w.mu.Lock()
+	defer n.w.mu.Unlock()
+	if n.w.late && strings.HasPrefix(n.name, "dr-") {
+		return errors.New("password authentication failed")
+	}
+	return nil
+}
 func (n drNode) Checkpoint(context.Context) error {
 	n.w.log("checkpoint " + n.name)
 	return nil
@@ -265,6 +279,7 @@ func drServer(t *testing.T) (*Server, *drWorld, *httptest.Server) {
 	}
 	t.Cleanup(func() { dcsDeletePrefix = saved })
 	s := &Server{Store: st, Compat: cf, Token: "t0ken", Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)), BackupPoll: time.Millisecond,
+		ApplyOptions:  orchestrator.Options{PollInterval: time.Millisecond, EtcdTimeout: 50 * time.Millisecond},
 		ConfigOptions: pgconfig.Options{PollInterval: time.Millisecond, ConvergeTimeout: time.Second},
 		Connect: func(c *spec.Cluster) (*orchestrator.Conn, error) {
 			nodes := map[string]orchestrator.Node{}
@@ -378,7 +393,7 @@ func TestDRSite(t *testing.T) {
 	if dr.IsStandbyCluster() || !dr.DR.SiteSlot || dr.DR.SlotName != "dr_site" {
 		t.Fatalf("dr not stored as a primary site: %+v", dr.DR)
 	}
-	want := []string{"stop pg-node1", "stop pg-node3", "stop pg-node2", "promote dr", "backup stanza-create dr-repo", "backup check dr-repo", "backup full dr-repo"}
+	want := []string{"stop pg-node1", "stop pg-node3", "stop pg-node2", "promote dr", "alter dr-node1 replicator", "backup stanza-create dr-repo", "backup check dr-repo", "backup full dr-repo"}
 	assertOrder(t, w.calls, want)
 	if ev := s.drEvents(ctx, "main"); len(ev) != 1 || ev[0].Kind != "promote" || ev[0].RTO == "" {
 		t.Fatalf("events: %+v", ev)
@@ -513,6 +528,62 @@ func TestPromoteWithoutPrimarySite(t *testing.T) {
 	}
 	if x, _ := s.supersededBy(ctx, "main"); x != nil {
 		t.Error("not released")
+	}
+}
+
+// A password that changes on the primary site reaches the DR site's files
+// after it reached its roles, and no person has to do anything.
+func TestRotationReachesDRSite(t *testing.T) {
+	s, w, ts := drServer(t)
+	now := time.Now()
+	s.Clock = func() time.Time { return now }
+	ctx := context.Background()
+	reason := map[string]string{"X-PGForge-Reason": "quarterly"}
+	u := ts.URL + "/api/v1/clusters/"
+	same := func() bool {
+		ps, _ := s.Store.Secrets(ctx, "main")
+		ds, _ := s.Store.Secrets(ctx, "dr")
+		return ps["pg_replication"] == ds["pg_replication"]
+	}
+	late := func() {
+		t.Helper()
+		s.finishLate(ctx)
+		for i := 0; s.jobs.busy("dr"); i++ {
+			if i > 4000 {
+				t.Fatal("the job does not end")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	if resp, out := req(t, "POST", u+"dr/secrets/pg_replication/rotate", nil, reason); resp.StatusCode != 422 || !strings.Contains(stringify(out), "rotate it on main") {
+		t.Fatalf("rotate on the DR site: %d %v", resp.StatusCode, out)
+	}
+	_, out := req(t, "POST", u+"main/secrets/pg_replication/rotate", nil, reason)
+	if j := waitJob(t, ts.URL, out["job"].(string)); j["error"] != nil {
+		t.Fatalf("rotate: %v", j)
+	}
+	if same() {
+		t.Fatal("nothing to test")
+	}
+	w.sites["10.30."].lsn = w.sites["10.10."].lsn
+	if resp, out := req(t, "POST", u+"dr/dr/switchover", []byte(`{"confirm":"dr"}`), reason); resp.StatusCode != 409 || !strings.Contains(stringify(out), "pg_replication") {
+		t.Fatalf("switchover: %d %v", resp.StatusCode, out)
+	}
+	w.late, w.calls = true, nil
+	late()
+	if same() {
+		t.Fatal("the files changed before the role had the password")
+	}
+	w.late, now = false, now.Add(time.Hour)
+	late()
+	if !same() {
+		r, _ := s.Store.Rotations(ctx, "dr")
+		t.Fatalf("not taken over: %+v", r)
+	}
+	for _, c := range w.calls {
+		if strings.HasPrefix(c, "alter dr") {
+			t.Fatal("a standby cannot change a role: " + c)
+		}
 	}
 }
 
