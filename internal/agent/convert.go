@@ -913,14 +913,16 @@ const convertWhole = 256 << 20
 
 // convertPause waits for the synchronous replica, and sets pgf_ok to whether
 // it caught up. A step goes on with a later call when it did not.
-var convertPause = doBlock(`DECLARE t timestamptz := clock_timestamp(); n int8; BEGIN
+var convertPauseSQL = strings.TrimSuffix(doBlock(`DECLARE t timestamptz := clock_timestamp(); n int8; BEGIN
   LOOP
     n := `+syncLagSQL+`;
     EXIT WHEN n <= `+strconv.Itoa(convertSyncLag)+` OR clock_timestamp() > t + interval '10 s';
     PERFORM pg_sleep(0.05);
   END LOOP;
   PERFORM set_config('pgforge.caught_up', (n <= `+strconv.Itoa(convertSyncLag)+`)::text, false);
-END`) + "SELECT current_setting('pgforge.caught_up')::boolean AS pgf_ok \\gset\n"
+END`), ";\n")
+
+var convertPause = convertPauseSQL + ";\nSELECT current_setting('pgforge.caught_up')::boolean AS pgf_ok \\gset\n"
 
 // convertBatched repeats a transaction in one script. The transaction sets
 // pgf_more to whether there is more to do.
@@ -989,7 +991,10 @@ func convertCopy(n convertNames) string {
     pgforge_next := jsonb_build_object('rows', pgforge_rows, 'span', least(pgforge_step::interval, greatest(interval '1 ms',
       (pgforge_hi::timestamp - pgforge_first::timestamp) * least(8, greatest(0.25, 1.5 * pgforge_rows / pgforge_n))::float8)));
   END IF;`
-	pre := ""
+	pre, post := "", ""
+	if n.f.Sync && n.f.Hyper != nil { // the new table is one large one
+		post = gentleVacuum + markRows(n.dst) + ";\n"
+	}
 	if n.f.State.Pace == nil { // started before batches had a size
 		pre = "ALTER TABLE pgforge_convert.jobs ADD COLUMN IF NOT EXISTS pace jsonb NOT NULL DEFAULT '{}';\n"
 	}
@@ -1000,7 +1005,7 @@ func convertCopy(n convertNames) string {
 		"pgforge_first "+typ+"; pgforge_hi "+typ+"; pgforge_cut "+typ+"; pgforge_rows bigint; pgforge_wal pg_lsn := pg_current_wal_insert_lsn();", body,
 		`WITH s AS MATERIALIZED (SELECT x.* FROM pgforge_convert.jobs j, LATERAL STEP(j.copied_to, j."interval", j.pace) x WHERE j.src = `+n.id+`)
 UPDATE pgforge_convert.jobs j SET copied_to = s.pgforge_upto, rows = j.rows + s.pgforge_n, pace = s.pgforge_next, phase = CASE WHEN s.pgforge_upto IS NULL THEN 'index' ELSE 'copy' END FROM s WHERE j.src = `+n.id+`
-RETURNING json_build_object('copied_to', coalesce(j.copied_to, ''), 'rows', j.rows, 'phase', j.phase) AS pgf_out, j.phase = 'copy' AS pgf_more \gset`)+"COMMIT;\n") + "\\echo :pgf_out\n"
+RETURNING json_build_object('copied_to', coalesce(j.copied_to, ''), 'rows', j.rows, 'phase', j.phase) AS pgf_out, j.phase = 'copy' AS pgf_more \gset`)+"COMMIT;\n") + post + "\\echo :pgf_out\n"
 }
 
 func (n convertNames) dropCapture() string {

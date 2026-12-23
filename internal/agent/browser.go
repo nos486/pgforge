@@ -616,6 +616,8 @@ func (s *Server) browserRoutes(mux *http.ServeMux) {
 		out, err := StatFS(s.root() + "/app/postgres/data/pgdata")
 		s.reply(w, r, "", out, err)
 	})
+	handle(mux, "POST /v1/browser/op-wal", s, func(ctx context.Context, q TableOp) (any, error) { return s.Ops.TableOpWAL(ctx, q) })
+	handle(mux, "POST /v1/browser/sync-rate", s, func(ctx context.Context, _ struct{}) (any, error) { return s.Ops.SyncRate(ctx) })
 	mux.HandleFunc("GET /v1/browser/wal-queue", func(w http.ResponseWriter, r *http.Request) {
 		out, err := s.Ops.WALQueue(r.Context(), s.root())
 		s.reply(w, r, "", out, err)

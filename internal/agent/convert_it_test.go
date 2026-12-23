@@ -360,6 +360,44 @@ ALTER TABLE ev OWNER TO conv_owner; ALTER TABLE site OWNER TO conv_owner; ALTER 
 
 	// An application commits in another database while the synchronous replica
 	// has a link of 20 Mbit/s.
+	// unpack decompresses the only chunk of a table as its owner.
+	unpack := func(t *testing.T, table string) {
+		t.Helper()
+		f := strings.Split(sql("SELECT chunk_schema || ' ' || chunk_name FROM timescaledb_information.chunks WHERE hypertable_name = '"+table+"'"), " ")
+		op := TableOp{Database: "conv", Schema: "public", Table: table, Op: "decompress_chunk", ChunkIn: f[0], Chunk: f[1]}
+		if n, err := o.TableOpWAL(ctx, op); err != nil || n.Bytes < 1<<20 || n.Bytes > 4*convertBatchWAL {
+			t.Errorf("%s: one piece has %+v, %v", table, n, err)
+		}
+		run, err := o.StartTableOp(ctx, op)
+		for ; err == nil && run.Running; time.Sleep(20 * time.Millisecond) {
+			run, err = o.TableOpRun(run.ID)
+		}
+		if err != nil || run.Error != "" {
+			t.Errorf("%s: %v %+v", table, err, run)
+		}
+		if n := sql("SELECT count(*) FROM timescaledb_information.chunks WHERE hypertable_name = '" + table + "' AND is_compressed"); n != "0" {
+			t.Errorf("%s is still compressed", table)
+		}
+	}
+	t.Run("decompress in pieces", func(t *testing.T) {
+		for i, set := range []string{
+			`timescaledb.compress_segmentby = '"De %v''s",kind'`,
+			`timescaledb.compress_segmentby = 'kind'`,
+			`timescaledb.compress_orderby = 'n DESC NULLS LAST, at'`,
+			`timescaledb.compress_segmentby = ''`,
+		} {
+			name := fmt.Sprintf("shape%d", i)
+			sql(`CREATE TABLE ` + name + ` (at timestamptz NOT NULL, "De %v's" text, kind int, n numeric, body text); SELECT create_hypertable('` + name + `', 'at', chunk_time_interval => interval '100 years');
+INSERT INTO ` + name + ` SELECT now() - i * interval '1 second', CASE WHEN i % 7 > 0 THEN 'it''s %s ' || i % 7 END, nullif(i % 3, 0), nullif(i % 1000, 5) / 7.0, repeat(md5(i::text), 10) FROM generate_series(1, 80000) i;
+CREATE TABLE ` + name + `_was AS SELECT * FROM ` + name + `; ALTER TABLE ` + name + ` OWNER TO conv_owner; ALTER TABLE ` + name + ` SET (timescaledb.compress, ` + set + `); SELECT compress_chunk(c) FROM show_chunks('` + name + `') c;`)
+			unpack(t, name)
+			if n := sql(`SELECT (SELECT count(*) FROM ` + name + `) || ' ' || (SELECT count(*) FROM (SELECT * FROM ` + name + `_was EXCEPT ALL SELECT * FROM ` + name + `) x);`); n != "80000 0" {
+				t.Errorf("%s: rows, differences: %s", set, n)
+			}
+			// Autovacuum would write them again behind the slow replica below.
+			sql("DROP TABLE " + name + ", " + name + "_was;")
+		}
+	})
 	t.Run("slow synchronous replica", func(t *testing.T) {
 		convertBatches = many
 		defer func() { convertBatches = 1 }()
@@ -422,24 +460,30 @@ CREATE INDEX ON big (at); CREATE INDEX big_dev ON big (dev, at); ANALYZE big; AL
 		if q, err := o.WALQueue(ctx, "/"); err != nil || !q.Synchronous {
 			t.Errorf("WAL queue: %v %+v", err, q)
 		}
-		stop, worst := make(chan struct{}), make(chan time.Duration)
-		go func() {
-			var w time.Duration
-			for {
-				select {
-				case <-stop:
-					worst <- w
-					return
-				default:
+		// longest starts an application in another database, and returns how
+		// long its slowest commit took.
+		longest := func() func() time.Duration {
+			stop, worst := make(chan struct{}), make(chan time.Duration)
+			go func() {
+				var w time.Duration
+				for {
+					select {
+					case <-stop:
+						worst <- w
+						return
+					default:
+					}
+					at := time.Now()
+					if _, err := o.psqlInput(ctx, "postgres", "INSERT INTO public.app VALUES (1);"); err != nil {
+						t.Error(err)
+					}
+					w = max(w, time.Since(at))
+					time.Sleep(50 * time.Millisecond)
 				}
-				at := time.Now()
-				if _, err := o.psqlInput(ctx, "postgres", "INSERT INTO public.app VALUES (1);"); err != nil {
-					t.Error(err)
-				}
-				w = max(w, time.Since(at))
-				time.Sleep(50 * time.Millisecond)
-			}
-		}()
+			}()
+			return func() time.Duration { close(stop); return <-worst }
+		}
+		done := longest()
 		r := ConvertRequest{Database: "conv", Schema: "public", Table: "big", TimeColumn: "at", Interval: "7 days"}
 		began := time.Now()
 		must(r, "start")
@@ -461,14 +505,32 @@ CREATE INDEX ON big (at); CREATE INDEX big_dev ON big (dev, at); ANALYZE big; AL
 			}
 		}
 		must(r, "swap")
-		close(stop)
-		w := <-worst
+		w := done()
 		t.Logf("the longest commit of the application took %s, the conversion %s", w, time.Since(began))
 		if w > 12*time.Second {
 			t.Errorf("a commit in another database waited %s", w)
 		}
 		if n := sql("SELECT (SELECT count(*) FROM big) || ' ' || (SELECT count(*) FROM (SELECT * FROM big EXCEPT ALL SELECT * FROM big_old) x);"); n != "120000 0" {
 			t.Errorf("rows, differences: %s", n)
+		}
+
+		// Decompressing a chunk writes 90 MB, which take 36 s at once.
+		sql(`SET synchronous_commit = local; CREATE TABLE packed (at timestamptz NOT NULL, dev int, body text); SELECT create_hypertable('packed', 'at', chunk_time_interval => interval '100 years');
+INSERT INTO packed SELECT now() - i * interval '1 second', i % 100, repeat(md5(i::text), 20) FROM generate_series(1, 60000) i;
+ALTER TABLE packed OWNER TO conv_owner; ALTER TABLE packed SET (timescaledb.compress, timescaledb.compress_segmentby = 'dev'); SELECT compress_chunk(c) FROM show_chunks('packed') c;`)
+		admin("INSERT INTO public.app VALUES (0);")
+		if rate, err := o.SyncRate(ctx); err != nil || !rate.Synchronous || rate.BytesPerSecond < 1200000 || rate.BytesPerSecond > 3500000 {
+			t.Errorf("the link of 2.5 MB/s was measured as %+v, %v", rate, err)
+		}
+		admin("CHECKPOINT;")
+		began, done = time.Now(), longest()
+		unpack(t, "packed")
+		admin("CHECKPOINT;")
+		sql("VACUUM packed;")
+		w = done()
+		t.Logf("the longest commit of the application took %s, decompressing %s", w, time.Since(began))
+		if w > 12*time.Second {
+			t.Errorf("a commit in another database waited %s", w)
 		}
 	})
 

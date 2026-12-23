@@ -103,6 +103,9 @@ type TableOp struct {
 	Method     string             `json:"method,omitempty"`
 	Unique     bool               `json:"unique,omitempty"`
 	Confirm    string             `json:"confirm,omitempty"` // drop_old: the table's name
+	// SlowOK starts an index build that commits of applications wait for,
+	// because the link to the synchronous replica is slow.
+	SlowOK bool `json:"slow_ok,omitempty"`
 }
 
 // TableOpRun is the state of a started operation.
@@ -434,6 +437,16 @@ func (o *Ops) StartTableOp(ctx context.Context, op TableOp) (*TableOpRun, error)
 		wait = "0"
 	}
 	script := "SET lock_timeout = '" + wait + "';\nSET search_path = pg_catalog;\nSET application_name = 'pgforge-browser';\n"
+	switch op.Op {
+	case "compress_chunk", "create_index", "reindex":
+		script += awaitSync
+	case "decompress_chunk":
+		if l, err := o.chunkLayout(ctx, op); err != nil {
+			return nil, err
+		} else if l != nil {
+			script += l.decompressScript(op, t.Owner)
+		}
+	}
 	if asOwner {
 		script += "SET ROLE " + quoteIdent(t.Owner) + ";\n"
 	}
