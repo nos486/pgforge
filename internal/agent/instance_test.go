@@ -102,6 +102,16 @@ func TestBackupInstances(t *testing.T) {
 	if _, err := os.Stat(s.Backup.path(logicalStatePath)); err == nil {
 		t.Error("the schedule ran for the first repository")
 	}
+	// The second tick also makes up for backups of the day before; they write
+	// their state when they end.
+	waitIdle(t, s.Backup)
+	waitIdle(t, a.backup)
+	for i := 0; i < 500; i++ {
+		if st := a.logical.Status(time.Now()); st.Run == nil || st.Run.Status != PITRRunning {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // A cluster sees the container of its own repository only.

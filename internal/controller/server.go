@@ -226,6 +226,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/clusters/{name}/replication", s.getReplication)
 	api.HandleFunc("PUT /api/v1/clusters/{name}/replication", s.putReplication)
 	api.HandleFunc("GET /api/v1/clusters/{name}/diskguard", s.getDiskGuard)
+	api.HandleFunc("DELETE /api/v1/clusters/{name}/wal/reserve", s.freeWALReserve)
 	api.HandleFunc("GET /api/v1/clusters/{name}/metrics", s.getMetrics)
 	api.HandleFunc("GET /api/v1/clusters/{name}/prometheus/{path...}", s.getPrometheus)
 	api.HandleFunc("GET /api/v1/clusters/{name}/alerts", s.getClusterAlerts)
@@ -479,6 +480,8 @@ func (s *Server) getCluster(w http.ResponseWriter, r *http.Request) {
 		out["pg_major"] = c.PGMajor
 		out["servers"] = c.Servers
 		out["spec_json"] = c
+		head, tail := c.ManagedHBA()
+		out["managed_hba"] = map[string][]string{"head": head, "tail": tail}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

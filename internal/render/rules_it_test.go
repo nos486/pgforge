@@ -210,6 +210,8 @@ func healthySeries() series {
 	s[`pgforge_registry_disk_used_ratio{cluster="main"}`] = flat(0.3)
 	s[`pgforge_controller_standby_last_sync_timestamp_seconds{standby="ctl2"}`] = ago(60)
 	s[`pgforge_controller_standby_registry_errors{standby="ctl2"}`] = flat(0)
+	s[`pgforge_controller_backup_timestamp_seconds{job="pgforge-controller"}`] = ago(3600)
+	s[`pgforge_controller_backup_ok{job="pgforge-controller"}`] = flat(1)
 	s[`pgforge_controller_role{role="active"}`] = flat(1)
 	s[`alertmanager_notifications_failed_total{integration="webhook",job="alertmanager"}`] = flat(4)
 	s[`vmalert_alerting_rules_errors_total{job="vmalert",alertname="x"}`] = flat(4)
@@ -276,6 +278,7 @@ func TestRulesIT(t *testing.T) {
 
 	cases := map[string]series{
 		"PatroniNoLeader":            set(flat(0), n("patroni_primary", "pg-node1", "")),
+		"PatroniTwoPrimaries":        set(flat(0), n("pgforge_pg_in_recovery", "pg-node2", "")),
 		"PatroniMemberDown":          set(flat(0), n("up", "pg-node2", `job="patroni"`)),
 		"PatroniMembersDown":         set(flat(0), n("up", "pg-node2", `job="patroni"`), n("patroni_postgres_running", "pg-node3", "")),
 		"PatroniDcsUnreachable":      set(ago(60), n("patroni_dcs_last_seen", "pg-node1", "")),
@@ -409,6 +412,7 @@ func TestRulesIT(t *testing.T) {
 		"RegistryDiskFilling":    set(flat(0.8), `pgforge_registry_disk_used_ratio{cluster="main"}`),
 		"RegistryDiskFull":       set(flat(0.95), `pgforge_registry_disk_used_ratio{cluster="main"}`),
 		"ControllerStandbyStale": set(ago(3600), `pgforge_controller_standby_last_sync_timestamp_seconds{standby="ctl2"}`),
+		"ControllerBackupStale":  set(ago(3*86400), `pgforge_controller_backup_timestamp_seconds{job="pgforge-controller"}`),
 		"ControllerFenced":       set(flat(1), `pgforge_controller_role{role="fenced"}`),
 		"ControllerDown":         set(flat(0), `up{job="pgforge-controller"}`),
 		"AlertDeliveryFailing":   set(perMin(1), `alertmanager_notifications_failed_total{integration="webhook",job="alertmanager"}`),
@@ -449,7 +453,9 @@ func TestRulesIT(t *testing.T) {
 		{"weak replica far behind", weakExprs, set(flat(5000), n("pg_replication_lag_seconds", "pg-node3", ""), replica("pg-node3")), 2, []string{"WeakReplicaBehind"}},
 		{"PostgreSQL down behind a weak link", weakExprs, set(flat(0), n("pg_up", "pg-node3", "")), 2, []string{"PgDown"}},
 		{"late backup is running", exprs, plus(oldBackup, running, step(0, 1)), 4, nil},
-		{"backup hangs", exprs, plus(oldBackup, running, flat(1)), 4, []string{"BackupAnyTooOld"}},
+		{"backup runs for days", exprs, plus(set(ago(80*3600), slices.Collect(maps.Keys(cases["BackupAnyTooOld"]))...), running, flat(1)), 4, []string{"BackupAnyTooOld"}},
+		{"first backup is running", exprs, series{n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="full"`): nil, running: step(0, 1)}, 4, nil},
+		{"no full backup", exprs, series{n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="full"`): nil}, 2, []string{"BackupFullTooOld"}},
 		{"backup fills the disk", exprs, plus(cases["NodeDiskWillFill"], running, flat(1)), 2, nil},
 		{"restore never tested", exprs, series{n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="restore-test"`): nil}, 15, []string{"RestoreTestStale"}},
 		{"new cluster, restore not tested yet", exprs, series{n("pgforge_backup_last_success_timestamp_seconds", "repo", `repo="1",kind="restore-test"`): nil}, 2, nil},

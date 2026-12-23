@@ -126,8 +126,8 @@ func TestMonitorIT(t *testing.T) {
 		time.Sleep(time.Second)
 	}
 	for _, q := range []string{
-		"CREATE TABLE t AS SELECT g FROM generate_series(1, 20000) g",
-		"ALTER TABLE t SET (autovacuum_enabled = off)", "DELETE FROM t",
+		"CREATE TABLE public.t AS SELECT g FROM generate_series(1, 20000) g",
+		"ALTER TABLE public.t SET (autovacuum_enabled = off)", "DELETE FROM public.t",
 		"SELECT pg_create_physical_replication_slot('dr_site', true)", "SELECT pg_switch_wal()",
 	} {
 		if _, err := o.psql(ctx, "postgres", q); err != nil {
@@ -177,12 +177,12 @@ func TestMonitorIT(t *testing.T) {
 	}
 	if ts {
 		for _, q := range []string{
-			"CREATE EXTENSION IF NOT EXISTS timescaledb",
-			"CREATE TABLE h (at timestamptz NOT NULL, v int)", "SELECT create_hypertable('h', 'at')",
-			"INSERT INTO h SELECT now() - g * interval '1 day', g FROM generate_series(0, 60) g",
-			"ALTER TABLE h SET (timescaledb.compress)", "SELECT add_compression_policy('h', interval '7 days')",
-			"CREATE TABLE h2 (at timestamptz NOT NULL, v int)", "SELECT create_hypertable('h2', 'at')",
-			"SELECT alter_job(add_retention_policy('h2', interval '7 days'), scheduled => false)",
+			"CREATE EXTENSION IF NOT EXISTS timescaledb SCHEMA public",
+			"CREATE TABLE public.h (at timestamptz NOT NULL, v int)", "SELECT public.create_hypertable('public.h', 'at')",
+			"INSERT INTO public.h SELECT now() - g * interval '1 day', g FROM generate_series(0, 60) g",
+			"ALTER TABLE public.h SET (timescaledb.compress)", "SELECT public.add_compression_policy('public.h', interval '7 days')",
+			"CREATE TABLE public.h2 (at timestamptz NOT NULL, v int)", "SELECT public.create_hypertable('public.h2', 'at')",
+			"SELECT public.alter_job(public.add_retention_policy('public.h2', interval '7 days'), scheduled => false)",
 		} {
 			if _, err := o.psql(ctx, "postgres", q); err != nil {
 				t.Fatal(err)

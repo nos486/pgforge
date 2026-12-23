@@ -60,7 +60,10 @@ type ClusterAlerts struct {
 	Critical int `json:"critical"`
 	// Broken counts the rules that are not evaluated: what they watch is
 	// unknown, not healthy.
-	Broken int    `json:"broken,omitempty"`
+	Broken int `json:"broken,omitempty"`
+	// Unsent: nobody is told, because the cluster has no receiver. A new
+	// cluster starts that way.
+	Unsent bool   `json:"unsent,omitempty"`
 	Error  string `json:"error,omitempty"`
 }
 
@@ -167,11 +170,12 @@ func (s *Server) jobsOf(name string) (running, last *JobBrief) {
 
 // liveAlerts counts the firing alerts of a cluster.
 func (s *Server) liveAlerts(ctx context.Context, c *spec.Cluster) *ClusterAlerts {
+	unsent := !c.Monitoring.HasReceiver()
 	a, err := s.countAlerts(ctx, c.Name)
 	if err != nil {
-		return &ClusterAlerts{Error: err.Error()}
+		return &ClusterAlerts{Error: err.Error(), Unsent: unsent}
 	}
-	return &ClusterAlerts{Firing: a.Firing, Critical: a.Critical, Broken: a.Broken}
+	return &ClusterAlerts{Firing: a.Firing, Critical: a.Critical, Broken: a.Broken, Unsent: unsent}
 }
 
 // liveHealth reads Patroni through the cluster's agents.

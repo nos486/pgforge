@@ -108,3 +108,50 @@ func TestParseHistory(t *testing.T) {
 		t.Fatalf("%+v %v", h, err)
 	}
 }
+
+// A second repository that was added later has only the newest history file.
+func TestTimelinesWithoutOldHistory(t *testing.T) {
+	at := func(h int) time.Time { return t0.Add(time.Duration(h) * time.Hour) }
+	hist := "1\t0/5000000\tno recovery target specified\n\n2\t0/7000000\tbefore 2026-12-20 03:00:00+00\n\n3\t0/9000000\tno recovery target specified\n"
+	l, err := readTimelines("18-1", nil, []historyFile{{tl: "00000004", mtime: at(30)}}, func(string, string) (string, error) { return hist, nil })
+	if err != nil || len(l) != 4 {
+		t.Fatalf("%v %+v", err, l)
+	}
+	if !l[2].Restore || l[1].Restore || l[2].Parent != 2 || !l[3].Current || l[2].Started != nil {
+		t.Fatalf("%+v", l)
+	}
+	if got := timelineAt(l, at(20)); got.ID != 4 { // 3 went on as 4 with a failover
+		t.Fatalf("timeline %d", got.ID)
+	}
+	if got := timelineAt(l, at(40)); got.ID != 4 {
+		t.Fatalf("timeline %d", got.ID)
+	}
+	if !l[3].holdsBackup("000000030000000000000008", "0/8000100") {
+		t.Fatal("a backup of the older timeline is not usable")
+	}
+}
+
+func TestUndoUntil(t *testing.T) {
+	at := t0
+	if u := undoUntil([]PITRTimeline{{ID: 1}, {ID: 2, Started: &at}}); !u.IsZero() {
+		t.Fatal("a failover holds nothing")
+	}
+	if u := undoUntil([]PITRTimeline{{ID: 1}, {ID: 2, Started: &at, Restore: true}}); !u.Equal(t0.Add(keepAfterRestore)) {
+		t.Fatal(u)
+	}
+}
+
+// After a cut the waiting WAL arrives together, so its time is not known.
+func TestLateHole(t *testing.T) {
+	seg := func(i uint64, at time.Duration) walSeg { return walSeg{tl: "00000001", index: i, mtime: t0.Add(at)} }
+	late := []walSeg{seg(10, 2*time.Hour), seg(11, 2*time.Hour+time.Second), seg(15, 2*time.Hour+2*time.Second)}
+	if got := lateHole(late, t0.Add(time.Hour)); got != segName("", 12) {
+		t.Fatalf("%q", got)
+	}
+	if got := lateHole(late, t0.Add(2*time.Hour-time.Minute)); got != "" {
+		t.Fatalf("in time: %q", got)
+	}
+	if got := lateHole([]walSeg{seg(10, 2*time.Hour), seg(11, 3*time.Hour), seg(15, 3*time.Hour)}, t0.Add(time.Hour)); got != "" {
+		t.Fatalf("the hole is from later: %q", got)
+	}
+}

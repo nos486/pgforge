@@ -2,7 +2,7 @@
 
 > No successful full backup for longer than the schedule allows.
 
-**Severity:** critical · **Fires when:** the newest successful full backup on a repository (`repo` label) is older than the longest pause in the full backup schedule plus a day (at least 8 days), or none exists, for 1h; not while a backup runs, unless it runs for over 3 days; not on a DR standby site · **Plan:** §11.17
+**Severity:** critical · **Fires when:** the newest successful full backup on a repository (`repo` label) is older than the longest pause in the full backup schedule plus a day (at least 8 days), or none exists, for 1h (half as long again while a backup runs, and a first one gets 3 days, because a full backup of terabytes takes long); not on a DR standby site · **Plan:** §11.17
 
 ## What it means
 

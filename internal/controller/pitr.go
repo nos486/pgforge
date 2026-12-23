@@ -51,10 +51,12 @@ type PITRRequest struct {
 	Reason  string           `json:"reason"`
 	Created time.Time        `json:"created"`
 	Expires time.Time        `json:"expires"`
+	// NoUndo goes on when the state before the restore can not be saved.
+	NoUndo bool `json:"no_undo,omitempty"`
 }
 
 // pitrRequestTTL is how long an in-place request waits for approval.
-const pitrRequestTTL = time.Hour
+const pitrRequestTTL = 24 * time.Hour
 
 type pitrRequests struct {
 	mu   sync.Mutex
@@ -170,7 +172,7 @@ func (s *Server) pitrStatus(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, code, err)
 		return
 	}
-	out := map[string]any{"repository": pc.repo.Name, "requests": s.pitr.list(pc.c.Name, s.now()), "four_eyes": true}
+	out := map[string]any{"repository": pc.repo.Name, "requests": s.pitr.list(pc.c.Name, s.now()), "four_eyes": s.fourEyesActive(r.Context(), pc.c.Name)}
 	if side, err := pc.repoAg.PITRSideStatus(r.Context()); err == nil {
 		out["side"] = side
 	} else {
@@ -178,6 +180,13 @@ func (s *Server) pitrStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	if run, err := s.inPlaceState(r.Context(), pc.c.Name); err == nil && run != nil {
 		out["in_place"] = run
+		if ag, ok := pc.conn.Nodes[run.Node].(pitrAgent); ok && run.Phase == inPlaceRestore && run.Error == "" {
+			ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+			defer cancel()
+			if st, err := ag.PITRRestoreStatus(ctx); err == nil && st != nil {
+				out["in_place_progress"] = st.Progress
+			}
+		}
 	}
 	if points, err := s.restorePoints(r.Context(), pc.c.Name); err == nil {
 		out["restore_points"] = points
@@ -395,9 +404,11 @@ type pitrInPlaceBody struct {
 	Node string `json:"node"`
 	// Confirm must repeat the cluster name.
 	Confirm string `json:"confirm"`
+	NoUndo  bool   `json:"no_undo,omitempty"`
 }
 
-// pitrInPlaceRequest records an in-place restore; a different person approves it.
+// pitrInPlaceRequest records an in-place restore. A different person approves it,
+// where there is one.
 func (s *Server) pitrInPlaceRequest(w http.ResponseWriter, r *http.Request) {
 	reason, ok := requireReason(w, r)
 	if !ok {
@@ -441,7 +452,7 @@ func (s *Server) pitrInPlaceRequest(w http.ResponseWriter, r *http.Request) {
 	body.Target.Timeline = chk.Target.Timeline
 	now := s.now().UTC()
 	req := &PITRRequest{ID: newID(), Cluster: pc.c.Name, Node: body.Node, Target: body.Target, Set: chk.Backup.Label,
-		Actor: actor(r), Reason: reason, Created: now, Expires: now.Add(pitrRequestTTL)}
+		Actor: actor(r), Reason: reason, Created: now, Expires: now.Add(pitrRequestTTL), NoUndo: body.NoUndo}
 	s.pitr.add(req)
 	_ = s.Store.Audit(r.Context(), req.Actor, "pitr-inplace.request", pc.c.Name,
 		fmt.Sprintf("request %s: %s on %s from backup %s: %s", req.ID, body.Target.String(), body.Node, req.Set, reason))
@@ -477,10 +488,19 @@ func (s *Server) pitrInPlaceCancel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"cancelled": true})
 }
 
-// pitrInPlaceApprove is the second person's go: it starts the job.
+// pitrInPlaceApprove is the go: it starts the job. It takes a second person, as
+// for every other four-eyes operation, unless nobody else can approve. Then
+// the same one repeats the cluster's name, as a second and separate step.
 func (s *Server) pitrInPlaceApprove(w http.ResponseWriter, r *http.Request) {
 	reason, ok := requireReason(w, r)
 	if !ok {
+		return
+	}
+	var body struct {
+		Confirm string `json:"confirm"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	pc, code, err := s.pitrContext(r)
@@ -494,9 +514,15 @@ func (s *Server) pitrInPlaceApprove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	who := actor(r)
-	if who == req.Actor {
+	alone := who == req.Actor && !s.fourEyesActive(r.Context(), pc.c.Name)
+	if who == req.Actor && !alone {
 		s.pitr.put(req)
 		writeErr(w, http.StatusForbidden, fmt.Errorf("%s requested this restore; another person must approve it", who))
+		return
+	}
+	if alone && body.Confirm != pc.c.Name {
+		s.pitr.put(req)
+		writeErr(w, http.StatusBadRequest, errors.New("no other user can approve this restore, so confirm it yourself: type the cluster name"))
 		return
 	}
 	if s.jobs.busy(pc.c.Name) {
@@ -504,7 +530,11 @@ func (s *Server) pitrInPlaceApprove(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, errors.New("another operation is already running on this cluster"))
 		return
 	}
-	_ = s.Store.Audit(r.Context(), who, "pitr-inplace.approve", pc.c.Name, "request "+req.ID+" by "+req.Actor+": "+reason)
+	note := ""
+	if alone {
+		note = " (no second person: fewer than two users can approve)"
+	}
+	_ = s.Store.Audit(r.Context(), who, "pitr-inplace.approve", pc.c.Name, "request "+req.ID+" by "+req.Actor+note+": "+reason)
 	why := fmt.Sprintf("%s (requested by %s, approved by %s: %s)", req.Reason, req.Actor, who, reason)
 	run := &inPlaceRun{PITRRequest: *req, Why: why, By: who}
 	s.startJob(w, r, "pitr-inplace", pc.c.Name, pc.version, why, s.inPlaceJob(pc, run))
@@ -515,6 +545,7 @@ var (
 	pitrStartTimeout   = 30 * time.Minute
 	pitrRejoinTimeout  = 48 * time.Hour // terabytes
 	pitrHistoryTimeout = 2 * time.Minute
+	pitrUndoTimeout    = 20 * time.Minute // the WAL that waits is archived first
 )
 
 func otherNodes(dbs []spec.Server, except string) string {

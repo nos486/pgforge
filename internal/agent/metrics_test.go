@@ -44,8 +44,22 @@ func TestMetrics(t *testing.T) {
 			t.Errorf("missing %s in\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, `last_success_timestamp_seconds{kind="diff"}`) {
+	if strings.Contains(out, `last_success_timestamp_seconds{kind="diff"`) {
 		t.Error("failed run reported as success")
+	}
+	// A failed run does not make the success before it unknown, also not for
+	// an agent that starts again.
+	x.fail = map[string]error{"docker exec pgbackrest pgbackrest --stanza=pgf-main --type=full": os.ErrNotExist}
+	if _, err := b.Start(context.Background(), BackupRequest{Kind: KindFull, Wait: true}, "schedule"); err != nil {
+		t.Fatal(err)
+	}
+	b.loaded, b.state = false, BackupState{}
+	sb.Reset()
+	s.WriteMetrics(&sb, root, time.Now())
+	for _, want := range []string{`pgforge_backup_last_run_ok{kind="full",repo="1"} 0`, `pgforge_backup_last_success_timestamp_seconds{kind="full",repo="1"} 1`} {
+		if !strings.Contains(sb.String(), want) {
+			t.Errorf("after a failed run: missing %s in\n%s", want, sb.String())
+		}
 	}
 }
 

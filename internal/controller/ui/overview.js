@@ -126,6 +126,7 @@ function attention(clusters, live) {
     else if (h.status === "degraded") add(1, "h-degraded", "degraded", o.name, h.running + " of " + h.expected + " members running" + (h.leader ? ", leader " + h.leader : ""));
     else if (h.status === "unknown" && (live || h.error)) add(1, "h-unknown", "unknown", o.name, h.error || "the cluster does not answer");
     if (o.alerts && o.alerts.firing) add(o.alerts.critical ? 0 : 2, o.alerts.critical ? "sev-critical" : "sev-warning", o.alerts.firing + " firing", o.name, o.alerts.critical ? o.alerts.critical + " critical alert(s)" : "alerts are firing");
+    if (o.alerts && o.alerts.unsent) add(2, "sev-warning", "alerts", o.name, "alerts are not sent to anybody; choose a receiver under Monitoring, Alert settings");
     if (o.applied_version && o.applied_version < o.version) add(3, "pending", "not applied", o.name, "version v" + o.version + " is stored, the nodes run v" + o.applied_version);
     if (o.drift && o.drift.items) add(3, "differs", "drift", o.name, o.drift.items + " item(s) differ from the desired state");
     if (o.conversions) add(3, "pending", "converting", o.name, o.conversions + (o.conversions === 1 ? " table conversion is" : " table conversions are") + " not finished; see Database browser");

@@ -21,6 +21,11 @@ groups:
         for: 30m
         labels: { severity: warning }
         annotations: { summary: "Standby controller {{ "{{ $labels.standby }}" }} has not pulled the controller state for 20 minutes, or cannot mirror the registry", runbook: "11.15", runbook_url: "{{ $rb }}/ControllerStandbyStale" }
+      - alert: ControllerBackupStale
+        expr: time() - pgforge_controller_backup_timestamp_seconds > 172800 or pgforge_controller_backup_ok == 0
+        for: 1h
+        labels: { severity: warning }
+        annotations: { summary: "The controller has no backup from the last two days, or its last backup failed or reached no other server", runbook: "11.15", runbook_url: "{{ $rb }}/ControllerBackupStale" }
       - alert: ControllerFenced
         expr: max(pgforge_controller_role{role="fenced"}) == 1
         for: 5m
