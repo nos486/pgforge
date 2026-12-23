@@ -422,9 +422,11 @@ func failingStarts(message string) func(node string, n int) *agent.StartLog {
 
 func quickStartWatch(t *testing.T) {
 	t.Helper()
-	every, fails, limit := startLookEvery, startFailsFor, upgradeStartLimit
-	startLookEvery, startFailsFor, upgradeStartLimit = 5*time.Millisecond, 20*time.Millisecond, 20*time.Second
-	t.Cleanup(func() { startLookEvery, startFailsFor, upgradeStartLimit = every, fails, limit })
+	every, fails, limit := orchestrator.StartLookEvery, orchestrator.StartFailsFor, upgradeStartLimit
+	orchestrator.StartLookEvery, orchestrator.StartFailsFor, upgradeStartLimit = 5*time.Millisecond, 20*time.Millisecond, 20*time.Second
+	t.Cleanup(func() {
+		orchestrator.StartLookEvery, orchestrator.StartFailsFor, upgradeStartLimit = every, fails, limit
+	})
 }
 
 func TestUpgradeShowsWhyPostgresDoesNotStart(t *testing.T) {
@@ -467,19 +469,19 @@ func TestStartWatchWaitsForASlowStart(t *testing.T) {
 		return failingStarts("FATAL: x")("", min(n, 2)), nil
 	})
 	var shown []string
-	w := watchStart(context.Background(), log, "pg-node1", startFailsFor, func(_, _ string, _ orchestrator.Status, f string, a ...any) {
+	w := orchestrator.WatchStart(context.Background(), log, "pg-node1", orchestrator.StartFailsFor, func(_, _ string, _ orchestrator.Status, f string, a ...any) {
 		shown = append(shown, fmt.Sprintf(f, a...))
 	})
 	for range 20 {
-		time.Sleep(startLookEvery)
-		if err := w.look(context.Background()); err != nil {
+		time.Sleep(orchestrator.StartLookEvery)
+		if err := w.Look(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if len(shown) != 1 || !strings.Contains(w.said(), "FATAL: x") {
-		t.Fatalf("%v, %s", shown, w.said())
+	if len(shown) != 1 || !strings.Contains(w.Said(), "FATAL: x") {
+		t.Fatalf("%v, %s", shown, w.Said())
 	}
-	if watchStart(context.Background(), okNode{}, "x", time.Second, nil).look(context.Background()) != nil {
+	if orchestrator.WatchStart(context.Background(), okNode{}, "x", time.Second, nil).Look(context.Background()) != nil {
 		t.Fatal("an older agent stops the wait")
 	}
 }

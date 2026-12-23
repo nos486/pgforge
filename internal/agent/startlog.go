@@ -11,13 +11,20 @@ import (
 	"strings"
 )
 
-const pgLogDirHost = "/app/postgres/logs/postgresql"
+const (
+	pgLogDirHost   = "/app/postgres/logs/postgresql"
+	patroniLogHost = "/app/postgres/logs/patroni/patroni.log"
+)
+
+var patroniMismatch = regexp.MustCompile(`(?m)^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d+) CRITICAL: (system ID mismatch.*)$`)
 
 // StartFailure is one start of PostgreSQL that failed. At is its time and
 // process as the log has them, so it names the failure.
 type StartFailure struct {
 	At      string `json:"at"`
 	Message string `json:"message"`
+	// Final: Patroni refuses the data, so it fails the same way every time.
+	Final bool `json:"final,omitempty"`
 }
 
 // StartLog is what the logs of a database server say about its starts.
@@ -100,7 +107,7 @@ func (u *Upgrade) StartLog(ctx context.Context) (*StartLog, error) {
 		mod  int64
 	}
 	var files []file
-	dir := filepath.Join(u.B.Root, pgLogDirHost)
+	dir := u.B.path(pgLogDirHost)
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
 		if i, err := e.Info(); err == nil && i.Mode().IsRegular() && strings.HasSuffix(e.Name(), ".log") {
@@ -110,6 +117,10 @@ func (u *Upgrade) StartLog(ctx context.Context) (*StartLog, error) {
 	sort.Slice(files, func(i, j int) bool { return files[i].mod < files[j].mod })
 	for _, f := range files[max(0, len(files)-2):] {
 		out.Failures = append(out.Failures, startFailures(fileEnd(f.path, 1<<20), false)...)
+	}
+	refused := patroniMismatch.FindAllStringSubmatch(fileEnd(u.B.path(patroniLogHost), 1<<20), -1)
+	for _, m := range refused[max(0, len(refused)-20):] {
+		out.Failures = append(out.Failures, StartFailure{At: m[1], Message: m[2], Final: true})
 	}
 	log, err := u.B.X.Exec(ctx, "sh", "-c", `docker logs --tail "$1" postgres 2>&1`, "sh", "3000")
 	if err != nil {

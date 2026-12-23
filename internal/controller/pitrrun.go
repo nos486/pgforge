@@ -489,7 +489,7 @@ func (x *inPlaceJob) start(ctx context.Context) error {
 		}
 	}
 	x.ev("start", node, orchestrator.Started, "Patroni takes the leader key")
-	w := watchStart(ctx, x.pc.conn.Nodes[node], node, startFailsFor, x.ev)
+	w := orchestrator.WatchStart(ctx, x.pc.conn.Nodes[node], node, orchestrator.StartFailsFor, x.ev)
 	if err := x.pc.conn.Nodes[node].ComposeUp(ctx, "postgres", false); err != nil {
 		return x.fail("start", node, err, x.stopped()+"; "+node+" holds the restored data")
 	}

@@ -80,6 +80,10 @@ The state line names the step, and the message says what the servers do now.
   a minute, before it stops anything, and says whether you may leave it out. PGForge then waits some
   20 seconds after the other servers have stopped, to be sure that no primary runs there. If its Patroni
   answers or it holds the leader key, the rollback stops: turn the server off or start its agent.
+- **Replace** of a server that was left out moves its old data to `/app/postgres/data/pgdata.pg<major>`
+  first, because it belongs to another database cluster by now. PGForge never deletes that copy: it may
+  hold rows that exist nowhere else. Without room for a new copy next to it, or when PostgreSQL runs
+  there, the replacement stops before it changes anything.
 - **Finalize has started:** there is no way back any more, also when it stopped with an error. Continue.
 - **The kept replica is behind:** look at the replication, or choose another kept replica. With `none`
   the upgrade goes without a way back; then only a restore of the backup leads back.

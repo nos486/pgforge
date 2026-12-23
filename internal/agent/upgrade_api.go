@@ -38,6 +38,24 @@ func (s *Server) upgradeRoutes(mux *http.ServeMux) {
 		out, err := u.StartLog(r.Context())
 		s.reply(w, r, "", out, err)
 	})
+	mux.HandleFunc("GET /v1/postgres/data", func(w http.ResponseWriter, r *http.Request) {
+		out, err := u.identity()
+		if err == nil {
+			out.Bytes, err = treeSize(u.B.path(pgDataHost))
+		}
+		s.reply(w, r, "", out, err)
+	})
+	mux.HandleFunc("POST /v1/postgres/other-data", func(w http.ResponseWriter, r *http.Request) {
+		var req OtherDataRequest
+		if err := decode(r, &req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		out, err := u.OtherData(r.Context(), req, func(ctx context.Context) error {
+			return s.Ops.ComposeDown(ctx, ComposeDownRequest{Project: "postgres"})
+		})
+		busy(w, r, "data of another cluster looked for", out, err)
+	})
 	mux.HandleFunc("POST /v1/upgrade/position", func(w http.ResponseWriter, r *http.Request) {
 		var req UpgradeRequest
 		if err := decode(r, &req); err != nil {

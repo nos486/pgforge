@@ -551,14 +551,21 @@ func (u *Upgrade) emptyData() error {
 	return nil
 }
 
-// treeSize is what the files below dir use on the disk.
+// treeSize is what the files below dir use on the disk. A database that runs
+// removes files meanwhile.
 func treeSize(dir string) (int64, error) {
 	var n int64
-	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) && path != dir {
+			return nil
+		}
 		if err != nil || d.IsDir() {
 			return err
 		}
 		fi, err := d.Info()
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err == nil {
 			n += fi.Size()
 		}
