@@ -27,6 +27,24 @@ type rotWorld struct {
 	certs     map[string][]agent.CertInfo
 	stopped   string // DB member Patroni reports as stopped
 	backup    string // kind of the backup the repository reports running
+	off       map[string]bool
+	offAfter  string // this server goes off when it should get its files
+}
+
+func (rw *rotWorld) down(name string) error {
+	rw.mu.Lock()
+	defer rw.mu.Unlock()
+	if rw.off[name] {
+		return errors.New("no route to host")
+	}
+	return nil
+}
+
+func (n rotNode) Facts(ctx context.Context) (agent.Facts, error) {
+	if err := n.rw.down(n.name); err != nil {
+		return agent.Facts{}, err
+	}
+	return n.fakeNode.Facts(ctx)
 }
 
 // rotNode adds the rotation methods to fakeNode.
@@ -68,6 +86,14 @@ func (n rotNode) Certs(context.Context) ([]agent.CertInfo, error) {
 
 // Apply records certificate serials so Certs can report them.
 func (n rotNode) Apply(ctx context.Context, req agent.ApplyRequest) ([]agent.FileResult, error) {
+	if n.rw.offAfter == n.name {
+		n.rw.mu.Lock()
+		n.rw.off = map[string]bool{n.name: true}
+		n.rw.mu.Unlock()
+	}
+	if err := n.rw.down(n.name); err != nil {
+		return nil, err
+	}
 	for _, f := range req.Files {
 		if serial, err := ca.Serial(f.Content); err == nil {
 			n.rw.mu.Lock()
@@ -214,6 +240,56 @@ func TestRotateRollsBackWhenTheCheckFails(t *testing.T) {
 	}
 	if n != 2 {
 		t.Fatalf("PgBouncer on %s reloaded %d times, want 2: %v", db, n, rw.log)
+	}
+}
+
+// A replica that is off does not keep a password from changing; it gets the
+// new one later. The Patroni password is the exception.
+func TestRotateWithoutAServerThatIsOff(t *testing.T) {
+	replica := func(rw *rotWorld) string {
+		for _, s := range rw.c.With(spec.RoleDB) {
+			if s.Name != rw.primary {
+				return s.Name
+			}
+		}
+		return ""
+	}
+	for name, set := range map[string]func(rw *rotWorld, r string){
+		"from the start": func(rw *rotWorld, r string) { rw.off = map[string]bool{r: true} },
+		"in the middle":  func(rw *rotWorld, r string) { rw.offAfter = r },
+	} {
+		t.Run(name, func(t *testing.T) {
+			rw, nodes := newRotWorld(t)
+			r := replica(rw)
+			rw.stopped = r
+			set(rw, r)
+			res := newRotation(t, rw, nodes, "pg_replication").Run(context.Background())
+			if res.Err != nil || len(res.Left) != 1 || res.Left[r].Wait != WaitAgent || len(rw.passwords) != 1 {
+				t.Fatalf("%+v %v", res, rw.log)
+			}
+			if rw.index("login "+rw.primary+" replicator n3w") < 0 || rw.index("login "+r+" replicator n3w") >= 0 {
+				t.Fatal(rw.log)
+			}
+		})
+	}
+
+	// Going back leaves it out too, so the rotation does not stay unfinished.
+	rw, nodes := newRotWorld(t)
+	r := replica(rw)
+	rw.off, rw.loginFail = map[string]bool{r: true}, true
+	if res := newRotation(t, rw, nodes, "pg_monitor").Run(context.Background()); !res.RolledBack || len(res.Left) != 1 {
+		t.Fatalf("%+v", res)
+	}
+
+	rw, nodes = newRotWorld(t)
+	rw.off = map[string]bool{replica(rw): true}
+	if res := newRotation(t, rw, nodes, "patroni_rest").Run(context.Background()); !res.RolledBack || res.Err == nil || len(rw.log) != 0 {
+		t.Fatalf("%+v %v", res, rw.log)
+	}
+	rw, nodes = newRotWorld(t)
+	rw.off = map[string]bool{rw.primary: true}
+	if res := newRotation(t, rw, nodes, "pg_monitor").Run(context.Background()); !res.RolledBack || res.Err == nil || len(rw.passwords) != 0 {
+		t.Fatalf("%+v %v", res, rw.log)
 	}
 }
 

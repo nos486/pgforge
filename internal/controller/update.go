@@ -533,6 +533,9 @@ func (s *Server) startUpdate(w http.ResponseWriter, r *http.Request) {
 				return "", fmt.Errorf("nothing was changed: %w", err)
 			}
 		}
+		if err := s.settle(ctx, u.Rollout, conn, emit); err != nil {
+			return "", err
+		}
 		noteStored(ctx, name, p.Version, version)
 		rep := u.Run(ctx)
 		if rep.Error != "" {

@@ -17,6 +17,7 @@ func TestMigrationWALPause(t *testing.T) {
 		{"before a replica is lost", migrationWAL{Archive: gb, Behind: 26 * gb, Slot: "pg_node3", Limit: 50 * gb}, "pg_node3"},
 		{"a small limit", migrationWAL{Behind: 6 * gb, Slot: "a", Limit: 10 * gb}, "behind"},
 		{"no limit", migrationWAL{Behind: 33 * gb, Slot: "a", Limit: -1}, "behind"},
+		{"commits wait", migrationWAL{Sync: gb, Limit: 50 * gb}, "synchronous"},
 		{"no limit, close", migrationWAL{Behind: 20 * gb, Limit: -1}, ""},
 	} {
 		if got := c.w.why(20 * gb); (got == "") != (c.want == "") || !strings.Contains(got, c.want) {

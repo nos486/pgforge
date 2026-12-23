@@ -228,6 +228,7 @@ func (s *Standby) Promote(ctx context.Context, o PromoteOptions) (*PromoteResult
 	r.Epoch = res.Epoch
 	r.PromotedAt = time.Now().UTC().Format(time.RFC3339)
 	r.PromotedFrom = s.Role.Primary
+	r.Hold = "took over from another controller"
 	r.Primary, r.CACert, r.RegistrySource, r.RegistryTarget = "", "", "", ""
 	r.Unrecorded = &Promotion{Actor: o.Actor, Detail: fmt.Sprintf("epoch %d, standby %s, archive created %s, old controller %s demoted=%t final_archive=%t: %s",
 		res.Epoch, s.Role.Name, c.CreatedAt, s.Role.Primary, res.Demoted, res.FinalSync, o.Reason)}

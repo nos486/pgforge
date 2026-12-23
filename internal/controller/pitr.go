@@ -660,7 +660,7 @@ func repoLabel(repo int) string {
 var dcsDeletePrefix = func(ctx context.Context, conn *orchestrator.Conn, c *spec.Cluster, prefix string) error {
 	end := []byte(prefix)
 	end[len(end)-1]++ // "/pgforge/pgf-x/" -> "/pgforge/pgf-x0": the whole prefix
-	if err := etcdCall(ctx, conn, c, "deleterange", map[string]string{
+	if _, err := etcdCall(ctx, conn, c, "deleterange", map[string]string{
 		"key":       base64.StdEncoding.EncodeToString([]byte(prefix)),
 		"range_end": base64.StdEncoding.EncodeToString(end),
 	}); err != nil {
@@ -677,13 +677,36 @@ var dcsPutConfig = func(ctx context.Context, conn *orchestrator.Conn, c *spec.Cl
 	if err != nil {
 		return err
 	}
-	if err := etcdCall(ctx, conn, c, "put", map[string]string{
+	if _, err := etcdCall(ctx, conn, c, "put", map[string]string{
 		"key":   base64.StdEncoding.EncodeToString([]byte("/pgforge/" + c.Scope() + "/config")),
 		"value": base64.StdEncoding.EncodeToString(cfg),
 	}); err != nil {
 		return fmt.Errorf("could not store the Patroni configuration in etcd: %w", err)
 	}
 	return nil
+}
+
+// dcsLeader is the member that holds the leader key, "" when none does. A
+// variable for tests.
+var dcsLeader = func(ctx context.Context, conn *orchestrator.Conn, c *spec.Cluster) (string, error) {
+	b, err := etcdCall(ctx, conn, c, "range", map[string]string{
+		"key": base64.StdEncoding.EncodeToString([]byte("/pgforge/" + c.Scope() + "/leader")),
+	})
+	if err != nil {
+		return "", fmt.Errorf("could not read the leader from etcd: %w", err)
+	}
+	var out struct {
+		KVs []struct {
+			Value []byte `json:"value"`
+		} `json:"kvs"`
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		return "", fmt.Errorf("could not read the leader from etcd: %w", err)
+	}
+	if len(out.KVs) == 0 {
+		return "", nil
+	}
+	return string(out.KVs[0].Value), nil
 }
 
 // dcsReset removes the cluster's state from etcd and leaves only the
@@ -696,9 +719,9 @@ func dcsReset(ctx context.Context, conn *orchestrator.Conn, next *spec.Cluster) 
 }
 
 // etcdCall posts to the etcd v3 JSON gateway of the first member that answers.
-func etcdCall(ctx context.Context, conn *orchestrator.Conn, c *spec.Cluster, op string, req map[string]string) error {
+func etcdCall(ctx context.Context, conn *orchestrator.Conn, c *spec.Cluster, op string, req map[string]string) ([]byte, error) {
 	if conn.HTTP == nil {
-		return errors.New("no etcd client")
+		return nil, errors.New("no etcd client")
 	}
 	body, _ := json.Marshal(req)
 	var errs []string
@@ -706,7 +729,7 @@ func etcdCall(ctx context.Context, conn *orchestrator.Conn, c *spec.Cluster, op 
 		url := fmt.Sprintf("https://%s:%d/v3/kv/%s", e.IP, c.Network.Ports.EtcdClient, op)
 		rq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		rq.Header.Set("Content-Type", "application/json")
 		resp, err := conn.HTTP.Do(rq)
@@ -720,9 +743,9 @@ func etcdCall(ctx context.Context, conn *orchestrator.Conn, c *spec.Cluster, op 
 			errs = append(errs, fmt.Sprintf("%s: HTTP %d: %s", e.Name, resp.StatusCode, strings.TrimSpace(string(b))))
 			continue
 		}
-		return nil
+		return b, nil
 	}
-	return errors.New(strings.Join(errs, "; "))
+	return nil, errors.New(strings.Join(errs, "; "))
 }
 
 type restorePointBody struct {

@@ -660,6 +660,11 @@ groups:
         expr: pgforge_config_last_apply_ok{cluster="{{ $c }}"} == 0
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "The last configuration rollout of {{ $c }} failed", runbook: "8b.8", runbook_url: "{{ $rb }}/ConfigApplyFailed" }
+      - alert: MigrationStalled
+        expr: max by (source) (pgforge_migration_stalled{cluster="{{ $c }}"}) > 0
+        for: 1h
+        labels: { severity: warning, cluster: "{{ $c }}" }
+        annotations: { summary: "The migration from {{ "{{ $labels.source }}" }} into {{ $c }} has not got on for an hour", runbook: "11.6", runbook_url: "{{ $rb }}/MigrationStalled" }
 
   - name: {{ $c }}-client
     interval: 15s

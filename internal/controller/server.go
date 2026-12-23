@@ -106,14 +106,17 @@ type Server struct {
 	renew    renewState
 	registry registryState
 	drift    driftCache
-	probes   probeCache
-	pitr     pitrRequests
-	points   sync.Mutex // the list of restore points
-	vault    vaultState
-	images   imageCopies
-	drills   drillRuns
-	gitops   gitopsState
-	browser  browserState
+	// migrationTrouble says per cluster/source why a wanted copy does not get
+	// on. MigrationLoop writes it.
+	migrationTrouble sync.Map
+	probes           probeCache
+	pitr             pitrRequests
+	points           sync.Mutex // the list of restore points
+	vault            vaultState
+	images           imageCopies
+	drills           drillRuns
+	gitops           gitopsState
+	browser          browserState
 
 	readiness readinessCache
 
@@ -231,6 +234,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/clusters/{name}/replication", s.getReplication)
 	api.HandleFunc("PUT /api/v1/clusters/{name}/replication", s.putReplication)
 	api.HandleFunc("GET /api/v1/clusters/{name}/diskguard", s.getDiskGuard)
+	api.HandleFunc("POST /api/v1/clusters/{name}/newer-version", s.takeNewerCopy)
 	api.HandleFunc("DELETE /api/v1/clusters/{name}/wal/reserve", s.freeWALReserve)
 	api.HandleFunc("GET /api/v1/clusters/{name}/metrics", s.getMetrics)
 	api.HandleFunc("GET /api/v1/clusters/{name}/prometheus/{path...}", s.getPrometheus)

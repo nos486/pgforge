@@ -68,6 +68,8 @@ type dbMove struct {
 	// Stopped: the copy waits for the user, who stopped it or must read Error.
 	Stopped bool   `json:"stopped,omitempty"`
 	Error   string `json:"error,omitempty"`
+	// Held: only a person goes on with it (HoldOperations).
+	Held bool `json:"held,omitempty"`
 	// Roles were created on the target by this move.
 	Roles []string `json:"roles,omitempty"`
 	// Job is the running or last job.
@@ -494,7 +496,7 @@ func (s *Server) launchMove(ctx context.Context, home string, m *dbMove, kind, w
 	started := make(chan string, 1)
 	id, err := s.launchJobOn(ctx, r.clusters(), who, "move."+kind, home, h.version, m.Database+": "+reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		r.emit = emit
-		m.Job, m.Error = <-started, "" // an interrupted job is one without an error
+		m.Job, m.Error, m.Held = <-started, "", false // an interrupted job is one without an error
 		err := s.putMove(ctx, home, m.Database, m)
 		if err == nil {
 			err = fn(ctx, r)
@@ -1317,7 +1319,7 @@ func (s *Server) resumeMoves(ctx context.Context) {
 		}
 		for db, m := range all {
 			switch {
-			case m.Phase == moveDone || s.jobs.busy(row.Name):
+			case m.Phase == moveDone || m.Held || s.jobs.busy(row.Name):
 			case m.Phase == moveCopy:
 				if err := s.resumeMoveCopy(ctx, row.Name, m); err != nil {
 					s.Log.Warn("the copy of a move was not continued", "cluster", row.Name, "database", db, "err", err)
@@ -1621,7 +1623,7 @@ func (s *Server) postMoveAction(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, http.StatusConflict, err)
 				return
 			}
-			m.Stopped, m.Error = false, ""
+			m.Stopped, m.Error, m.Held = false, "", false
 			if err := s.putMove(r.Context(), c.Name, m.Database, m); err != nil {
 				writeErr(w, http.StatusInternalServerError, err)
 				return
@@ -1647,6 +1649,17 @@ func (s *Server) postMoveAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.moveJob(w, r, c.Name, m, "abandon", reason, func(ctx context.Context, run *moveRun) error { return run.abandon(ctx) }, nil)
+	case "forget":
+		if !m.Held {
+			writeErr(w, http.StatusConflict, errors.New("only a move that this controller found unfinished in its backup can be forgotten: cancel it, or finish it"))
+			return
+		}
+		if err := s.putMove(r.Context(), c.Name, m.Database, nil); err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		_ = s.Store.Audit(r.Context(), actor(r), "move.forget", c.Name, m.Database+" in phase "+m.Phase+": "+reason)
+		writeJSON(w, http.StatusOK, map[string]any{"forgotten": m.Database})
 	case "drop_old":
 		if m.Phase != moveDone {
 			wrong()
@@ -1658,6 +1671,6 @@ func (s *Server) postMoveAction(w http.ResponseWriter, r *http.Request) {
 		}
 		s.moveJob(w, r, c.Name, m, "drop-old", reason, func(ctx context.Context, run *moveRun) error { return run.dropOld(ctx) }, nil)
 	default:
-		writeErr(w, http.StatusBadRequest, errors.New("action must be switch, stop, continue, cancel, abandon or drop_old"))
+		writeErr(w, http.StatusBadRequest, errors.New("action must be switch, stop, continue, cancel, abandon, forget or drop_old"))
 	}
 }
