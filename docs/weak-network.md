@@ -158,8 +158,15 @@ does not join twice. Apply also works for a version whose list of servers was ed
 says first which servers it adds, removes or rebuilds.
 
 A change of passwords goes on without such a server too. Until PGForge finishes it, the server
-cannot log in with the new password, so it does not stream; it catches up afterwards. Only the
-password of the Patroni REST API needs every database server.
+cannot log in with the new password, so it does not stream; it catches up afterwards. A replica that
+answers but whose PostgreSQL is stopped gets its files at once and reads them when it starts. Only the
+password of the Patroni REST API needs every database server: when one never comes back, remove or
+replace it, and that job finishes the change of the password on the way.
+
+**When PGForge asks to apply a version first**, the version that counts as applied is older than what
+the servers can be running, for example after an image update that stopped in the middle. PGForge then
+writes nothing by itself, because the older version has the images (or the PostgreSQL major, or the role
+of the DR site) from before. The message names the version; press Apply, or Resume for an image update.
 
 The primary must answer, and so must every server of a cluster that does not run yet; otherwise
 nothing is changed. Adding a server is done when it is part of the cluster, after 10 minutes at

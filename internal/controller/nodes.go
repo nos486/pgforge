@@ -246,7 +246,7 @@ func (s *Server) membership(w http.ResponseWriter, r *http.Request, kind string,
 	// carry admin networks that were saved and never rolled out.
 	ro.Options.BeforeFirewallConfirm = s.operatorConfirmFor(r.Context(), name, after, operatorAddr(r))
 	s.startJobStoring(w, r, kind, name, reason, store, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
-		if err := s.settle(ctx, ro, conn, 0, emit); err != nil {
+		if err := s.settle(ctx, ro, conn, jobAhead{leaving: x.leaving()}, emit); err != nil {
 			return "", fmt.Errorf("%w (no server was changed; the new version is stored, and Apply makes the change)", err)
 		}
 		noteStored(ctx, name, row.Version, version)

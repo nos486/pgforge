@@ -210,15 +210,8 @@ func (s *Server) finishLateOf(ctx context.Context, name string) error {
 		version = max(version, l.Version)
 	default: // that one, or a job in between such as a changed parameter
 	}
-	v, err := s.Store.GetVersion(ctx, name, version)
+	c, err := s.appliedSpec(ctx, name, version)
 	if err != nil {
-		return err
-	}
-	c, _, err := parseSpec(strings.NewReader(v.Spec))
-	if err != nil {
-		return err
-	}
-	if err := s.sameMajor(ctx, c, version); err != nil {
 		return s.retryLate(ctx, name, err)
 	}
 	conn, secrets, err := s.connect(ctx, c)

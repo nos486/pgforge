@@ -42,6 +42,11 @@ type updWorld struct {
 	log      []string
 	restored []string
 	noPull   string // images with this in their name cannot be pulled
+	noUp     string // node/project that does not start
+	off      string // a server whose agent does not answer
+	late     bool   // a backup starts while the images are pulled
+	backups  int    // how often a server still says that the backup runs
+	server   *Server
 }
 
 func (w *updWorld) record(s string) {
@@ -96,9 +101,29 @@ func (n updNode) Apply(_ context.Context, r agent.ApplyRequest) ([]agent.FileRes
 	return out, nil
 }
 
+func (n updNode) Facts(ctx context.Context) (agent.Facts, error) {
+	n.w.mu.Lock()
+	defer n.w.mu.Unlock()
+	if n.w.off == n.name {
+		return agent.Facts{}, errors.New("no route to host")
+	}
+	f, err := n.objNode.Facts(ctx)
+	if n.w.backups > 0 && n.name == "pg-node1" {
+		n.w.backups--
+		f.Work = []agent.Work{{What: "full backup of pgf-main", Since: time.Now().UTC()}}
+	}
+	return f, err
+}
+
+func (updNode) SetServicePassword(context.Context, string, string) error  { return nil }
+func (updNode) LoginCheck(context.Context, agent.LoginCheckRequest) error { return nil }
+
 func (n updNode) Pull(_ context.Context, images []string) error {
 	n.w.mu.Lock()
 	defer n.w.mu.Unlock()
+	if n.w.late {
+		n.w.late, n.w.backups = false, 3
+	}
 	if n.w.noPull != "" && strings.Contains(strings.Join(images, " "), n.w.noPull) {
 		return errors.New("no route to registry")
 	}
@@ -107,6 +132,10 @@ func (n updNode) Pull(_ context.Context, images []string) error {
 
 func (n updNode) ComposeUp(_ context.Context, project string, _ bool) error {
 	n.w.mu.Lock()
+	if n.w.noUp == n.name+"/"+project {
+		n.w.mu.Unlock()
+		return errors.New("no space left on device")
+	}
 	n.w.running[n.name+"/"+project] = composeImageRefs([]byte(n.w.disk[n.name+"/app/"+project+"/docker-compose.yml"]))
 	n.w.mu.Unlock()
 	n.w.record("up " + n.name + " " + project)
@@ -244,6 +273,7 @@ func updateServer(t *testing.T, pub ed25519.PublicKey) (*httptest.Server, *store
 			}
 			return &orchestrator.Conn{Nodes: nodes, Probe: updProbe{w}, Patroni: w}, nil
 		}}
+	w.server = s
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	serverBundles[ts.URL] = s.Bundles.Dir
@@ -403,6 +433,88 @@ func TestBundleUploadVerifyPushAndUpdate(t *testing.T) {
 	}
 	if resp, _ := req(t, "DELETE", ts.URL+"/api/v1/bundles/"+id, nil, reason); resp.StatusCode != 200 {
 		t.Fatalf("delete: %d", resp.StatusCode)
+	}
+}
+
+// An update that stopped in the middle and was resumed: its version counts as
+// applied, so a server that is finished later keeps the new images.
+func TestResumedUpdateCountsAsApplied(t *testing.T) {
+	pub, priv, _ := bundle.GenerateKey()
+	ts, st, w, _ := updateServer(t, pub)
+	s, ctx := w.server, t.Context()
+	reason := map[string]string{"X-PGForge-Reason": "18.9 security release"}
+	u := ts.URL + "/api/v1/clusters/main"
+	run := func(path, body string) string {
+		t.Helper()
+		resp, out := req(t, "POST", u+path, []byte(body), reason)
+		if resp.StatusCode != 202 {
+			t.Fatalf("%s: %d %v", path, resp.StatusCode, out)
+		}
+		e, _ := waitJob(t, ts.URL, out["job"].(string))["error"].(string)
+		return e
+	}
+	versions := func(stored, applied int) {
+		t.Helper()
+		row, _ := st.GetCluster(ctx, "main")
+		if v, _ := s.appliedVersion(ctx, "main"); row.Version != stored || v != applied {
+			t.Fatalf("version %d is stored and %d applied", row.Version, v)
+		}
+	}
+	at := time.Now().Add(-time.Hour)
+	if err := st.AddApply(ctx, store.Apply{Job: "j0", Cluster: "main", Version: 1, Kind: "apply", Started: at, Finished: at, OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	id := upload(t, ts.URL, makeBundle(t, priv, "18.9", "debian:13.1"))
+	req(t, "POST", ts.URL+"/api/v1/bundles/"+id+"/verify", nil, reason)
+	waitBundle(t, ts.URL, id, BundleVerified)
+	req(t, "POST", ts.URL+"/api/v1/bundles/"+id+"/push", nil, reason)
+	waitBundle(t, ts.URL, id, BundlePushed)
+
+	// The update waits for a backup that started during the pull. Then one
+	// server fails.
+	w.late, w.noUp = true, "pg-node3/postgres"
+	if e := run("/update", `{"bundle":"`+id+`"}`); !strings.Contains(e, "no space left") {
+		t.Fatal(e)
+	}
+	versions(2, 1)
+	// Nothing writes the files of version 1 now.
+	if resp, out := req(t, "POST", u+"/secrets/pg_monitor/rotate", nil, reason); resp.StatusCode != 409 || !strings.Contains(fmt.Sprint(out["error"]), "finish the image update with Resume, or apply version 2 first") {
+		t.Fatal(resp.StatusCode, out)
+	}
+	w.mu.Lock()
+	w.noUp = ""
+	w.mu.Unlock()
+	if e := run("/update", `{"resume":true}`); e != "" {
+		t.Fatal(e)
+	}
+	versions(2, 2)
+
+	// A password changes while pg-node3 is off, and it comes back.
+	w.mu.Lock()
+	w.off = "pg-node3"
+	w.mu.Unlock()
+	if e := run("/secrets/pg_monitor/rotate", ""); e != "" {
+		t.Fatal(e)
+	}
+	w.mu.Lock()
+	w.off = ""
+	w.mu.Unlock()
+	if l, _ := s.late(ctx, "main"); l == nil || l.Servers["pg-node3"].Wait != orchestrator.WaitAgent {
+		t.Fatalf("%+v", l)
+	}
+	s.finishLate(ctx)
+	for deadline := time.Now().Add(20 * time.Second); s.jobs.busy("main"); time.Sleep(2 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the job does not end")
+		}
+	}
+	if l, _ := s.late(ctx, "main"); l != nil {
+		t.Fatalf("%+v", l)
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if refs := strings.Join(w.running["pg-node3/postgres"], " "); !strings.Contains(refs, "18.9") {
+		t.Fatalf("pg-node3 runs %s", refs)
 	}
 }
 
