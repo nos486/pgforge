@@ -110,3 +110,36 @@ func TestMembershipRules(t *testing.T) {
 		t.Fatalf("remove lb: %d", resp.StatusCode)
 	}
 }
+
+// A replacement stopped before it began (version 2), and the next one (version
+// 3) carries everything of version 1.
+func TestSecondTryKeepsTheAppliedVersion(t *testing.T) {
+	_, st := nodesServer(t)
+	ctx := t.Context()
+	s := &Server{Store: st}
+	row, err := st.GetCluster(ctx, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err := st.AddApply(ctx, store.Apply{Job: "j", Cluster: "main", Version: row.Version, Kind: "apply", Started: now, Finished: now, OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := st.PutCluster(ctx, "main", row.Spec, row.Version, "t", "replace a server")
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, _, err := parseSpec(strings.NewReader(row.Spec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	after.ApplyDefaults()
+	after.Servers[0].EtcdJoin = true
+	if v := s.sameButServers(ctx, "main", stored, after); v != row.Version {
+		t.Fatalf("only servers differ: %d", v)
+	}
+	after.Timezone = "Asia/Tokyo"
+	if v := s.sameButServers(ctx, "main", stored, after); v != stored {
+		t.Fatalf("a saved setting counts as applied: %d", v)
+	}
+}

@@ -253,13 +253,41 @@ func (s *Server) membership(w http.ResponseWriter, r *http.Request, kind string,
 		if err := s.settle(ctx, ro, conn, jobAhead{leaving: x.leaving()}, emit); err != nil {
 			return "", fmt.Errorf("%w (no server was changed; the new version is stored, and Apply makes the change)", err)
 		}
-		noteStored(ctx, name, row.Version, version)
+		noteStored(ctx, name, s.sameButServers(ctx, name, row.Version, after), version)
 		rep, err := s.changeServers(ctx, x, ro, conn, name, version, opts, emit)
 		if err != nil {
 			return rep.Primary, err
 		}
 		return rep.Primary, errors.Join(s.serversIn(ctx, name, version), s.keepLate(ctx, after, version, row.Version, rep.Left, false))
 	})
+}
+
+// sameButServers returns the applied version when it differs from after in the
+// servers only, and stored otherwise. A change of servers that did not start
+// has left a version that nothing runs; the change that ends it brings all of
+// the applied version along, and that one must not stay the applied one.
+func (s *Server) sameButServers(ctx context.Context, name string, stored int, after *spec.Cluster) int {
+	v, err := s.appliedVersion(ctx, name)
+	if err != nil || v == 0 || v == stored {
+		return stored
+	}
+	ver, err := s.Store.GetVersion(ctx, name, v)
+	if err != nil {
+		return stored
+	}
+	runs, _, err := parseSpec(strings.NewReader(ver.Spec))
+	if err != nil {
+		return stored
+	}
+	runs.ApplyDefaults()
+	a, b := *runs, *after
+	a.Servers, b.Servers = nil, nil
+	x, xerr := yaml.Marshal(&a)
+	y, yerr := yaml.Marshal(&b)
+	if xerr != nil || yerr != nil || string(x) != string(y) {
+		return stored
+	}
+	return v
 }
 
 func etcdClient(conn *orchestrator.Conn) orchestrator.EtcdAPI {
