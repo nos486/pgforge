@@ -357,3 +357,8 @@ input.short { width: 7rem; }
 /* How to connect: one line of text to copy per purpose. */
 #connTable code { font-family: var(--mono); font-size: .85rem; overflow-wrap: anywhere; user-select: all; }
 #connTable td:first-child { white-space: nowrap; }
+
+/* Apply version: what the rollout changes, before it starts. */
+dialog.wide { width: min(860px, 94vw); max-height: 88vh; overflow-y: auto; }
+dialog.wide table { margin-bottom: .8rem; }
+#applyFiles td:nth-child(2) { overflow-wrap: anywhere; }
