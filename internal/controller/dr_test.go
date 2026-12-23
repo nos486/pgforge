@@ -177,7 +177,7 @@ func (n drNode) Position(context.Context) (*agent.Position, error) {
 	if st.role == "leader" {
 		return &agent.Position{Now: time.Now(), CurrentLSN: lsn}, nil
 	}
-	return &agent.Position{Now: time.Now(), InRecovery: true, ReceiveLSN: lsn, ReplayLSN: lsn, WALReceiver: "streaming"}, nil
+	return &agent.Position{Now: time.Now(), InRecovery: true, Timeline: 1, ReceiveLSN: lsn, ReplayLSN: lsn, WALReceiver: "streaming"}, nil
 }
 func (n drNode) DRSpace(context.Context) (*agent.DRSpace, error) {
 	return &agent.DRSpace{DataBytes: 4 << 40, FreeBytes: n.w.free, History: cmp.Or(n.w.site(n.name).history, "00000002.history\n1\t0/5000000")}, nil
@@ -573,6 +573,7 @@ func TestPromoteWithoutPrimarySite(t *testing.T) {
 // its Patroni finds the standby configuration before it starts.
 func TestFailbackRewindAndSpace(t *testing.T) {
 	s, w, ts := drServer(t)
+	w.sites["10.10."].history = "00000001.history" // it never came back
 	reason := map[string]string{"X-PGForge-Reason": "dr test"}
 	u := ts.URL + "/api/v1/clusters/main/dr/failback"
 	ctx := context.Background()

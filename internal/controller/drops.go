@@ -502,7 +502,13 @@ func (s *Server) drPromote(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return fail("mark", err)
 		}
-		if err := s.putSuperseded(ctx, pname, &superseded{By: name, At: time.Now().UTC()}); err != nil {
+		mark := &superseded{By: name, At: time.Now().UTC()}
+		if x, err := s.supersededBy(ctx, pname); err != nil {
+			return fail("mark", err)
+		} else if x != nil && x.By == name { // an earlier try may have promoted it
+			mark.Timeline, mark.CameBack = x.Timeline, x.CameBack
+		}
+		if err := s.putSuperseded(ctx, pname, mark); err != nil {
 			return fail("mark", err)
 		}
 		// notPromoted takes the mark back when the DR site certainly kept its
@@ -537,6 +543,12 @@ func (s *Server) drPromote(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 			time.Sleep(s.pitrPoll())
+		}
+		if err == nil && after.InRecovery && after.Timeline > 0 {
+			mark.Timeline = after.Timeline
+			if err := s.putSuperseded(ctx, pname, mark); err != nil {
+				return notPromoted("mark", err)
+			}
 		}
 		switch {
 		case err != nil:
@@ -814,7 +826,10 @@ func (s *Server) drFailback(w http.ResponseWriter, r *http.Request) {
 	if !again {
 		next = asStandbySite(osc.c, np)
 	}
-	follows := up && m.Role == "standby_leader" && s.follows(ctx, osc, next) || again && s.copied(ctx, osc)
+	// A site that ran a primary of its own and was made a standby by hand may
+	// stream over rows that the other site never had.
+	own := old != nil && (old.CameBack || old.Stopped != nil)
+	follows := !again && !own && up && m.Role == "standby_leader" && s.follows(ctx, osc, next) || again && s.copied(ctx, osc)
 	copying := again && !follows && s.copying(ctx, osc)
 	if !follows {
 		if err := s.sourceRuns(ctx, np.Name); err != nil {
@@ -852,6 +867,14 @@ func (s *Server) drFailback(w http.ResponseWriter, r *http.Request) {
 	s.startJob(w, r, "dr-failback", osc.c.Name, osc.version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		ev := evFunc(emit)
 		withEmit(osc, emit)
+		if old == nil && !follows {
+			// It was a primary site until now. Until it follows it must not
+			// start as one, and a rewind has to know where it comes from.
+			if err := s.putSuperseded(ctx, osc.c.Name, &superseded{By: np.Name, At: time.Now().UTC()}); err != nil {
+				ev("mark", "", orchestrator.Failed, "%v", err)
+				return "", err
+			}
+		}
 		if !again {
 			if err := s.storeSpec(ctx, osc, next, who, "DR failback: follow "+np.Name+": "+reason); err != nil {
 				ev("store", "", orchestrator.Failed, "%v", err)

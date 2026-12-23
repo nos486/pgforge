@@ -29,6 +29,12 @@ type superseded struct {
 	Running bool `json:"running"`
 	// Alone: and the site that took over answers and has none.
 	Alone bool `json:"alone,omitempty"`
+	// CameBack: it ran a primary after it was replaced, so it may have rows and
+	// a timeline of its own.
+	CameBack bool `json:"came_back,omitempty"`
+	// Timeline is the one the other site was on before its promotion, the last
+	// that both can have in common. 0 is unknown.
+	Timeline int `json:"timeline,omitempty"`
 	// Stopped is when PGForge stopped it last.
 	Stopped *time.Time `json:"stopped,omitempty"`
 	// Held: this controller's record may be old, so a person decides
@@ -148,7 +154,7 @@ func (s *Server) stopIfBack(ctx context.Context, name string, x *superseded) err
 		}
 	}
 	if alone := primary && byKnown && !byPrimary; primary != x.Running || alone != x.Alone {
-		x.Running, x.Alone = primary, alone
+		x.Running, x.Alone, x.CameBack = primary, alone, x.CameBack || primary
 		if err := s.putSuperseded(ctx, name, x); err != nil {
 			return err
 		}

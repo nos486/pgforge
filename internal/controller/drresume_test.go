@@ -324,3 +324,37 @@ func TestSwitchoverStoppedAfterTheRolesWereStored(t *testing.T) {
 		}
 	}
 }
+
+// An old primary site that came back and was made a standby by hand streams, but
+// it may have rows of its own under that.
+func TestFailbackOfASiteThatCameBackCopies(t *testing.T) {
+	ctx := context.Background()
+	c := newDRCalls(t)
+	if code, e := c.post("dr/dr/promote", promoteBody); code != 202 || e != "" {
+		t.Fatal(code, e)
+	}
+	if x, _ := c.s.supersededBy(ctx, "main"); x == nil || x.Timeline != 1 || x.CameBack {
+		t.Fatalf("%+v", x)
+	}
+	c.set(func() { c.w.sites["10.10."].down = false })
+	c.s.watchSuperseded(ctx)
+	for i := 0; c.s.jobs.busy("main") && i < 1000; i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if x, _ := c.s.supersededBy(ctx, "main"); x == nil || !x.CameBack {
+		t.Fatalf("%+v", x)
+	}
+	c.set(func() {
+		c.w.sites["10.10."].role, c.w.sites["10.10."].down, c.w.calls = "standby_leader", false, nil
+	})
+	const back = `{"confirm":"main","primary":"dr","rewind":true,"discard_old_data":true}`
+	if code, e := c.post("main/dr/failback", back); code != 202 || !strings.Contains(e, "from the same position") {
+		t.Fatal(code, e)
+	}
+	if code, e := c.post("main/dr/failback", strings.Replace(back, "true", "false", 1)); code != 202 || e != "" {
+		t.Fatal(code, e)
+	}
+	if got := c.calls(); !strings.Contains(got, "discard pg-node1") {
+		t.Error(got)
+	}
+}
