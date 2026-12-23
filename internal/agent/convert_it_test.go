@@ -3,6 +3,10 @@ package agent
 import (
 	"context"
 	"fmt"
+	"io"
+	"net"
+	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +17,9 @@ import (
 // writer changes them, and compares every row afterwards.
 func TestBrowserITConvert(t *testing.T) {
 	o, _ := startBrowserIT(t)
+	many := convertBatches
+	convertBatches = 1 // so the tests can act between two batches
+	t.Cleanup(func() { convertBatches = many })
 	ctx := context.Background()
 	sql := func(q string) string {
 		t.Helper()
@@ -348,6 +355,117 @@ ALTER TABLE ev OWNER TO conv_owner; ALTER TABLE site OWNER TO conv_owner; ALTER 
 		}
 		if _, err := o.psqlInput(ctx, "postgres", "DROP DATABASE trap;"); err != nil {
 			t.Fatal(err)
+		}
+	})
+
+	// An application commits in another database while the synchronous replica
+	// has a link of 20 Mbit/s.
+	t.Run("slow synchronous replica", func(t *testing.T) {
+		convertBatches = many
+		defer func() { convertBatches = 1 }()
+		in := func(args ...string) *exec.Cmd {
+			return exec.Command("docker", append([]string{"exec", "-u", "postgres", browserIT}, args...)...)
+		}
+		if out, err := in("sh", "-c", `echo 'host replication postgres 127.0.0.1/32 trust' >> "$PGDATA/pg_hba.conf"`).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		go func() {
+			for {
+				c, err := l.Accept()
+				if err != nil {
+					return
+				}
+				up, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(browserITPort))
+				if err != nil {
+					c.Close()
+					continue
+				}
+				go func() { _, _ = io.Copy(up, c); up.Close() }()
+				go func() {
+					defer c.Close()
+					for b := make([]byte, 25000); ; {
+						n, err := up.Read(b)
+						time.Sleep(time.Duration(n) * 400 * time.Nanosecond)
+						if _, werr := c.Write(b[:n]); err != nil || werr != nil {
+							return
+						}
+					}
+				}()
+			}
+		}()
+		sql(`CREATE TABLE big (at timestamptz NOT NULL, dev int, body text); INSERT INTO big SELECT now() - i * interval '1 second', i % 100, repeat(md5(i::text), 20) FROM generate_series(1, 120000) i;
+CREATE INDEX ON big (at); CREATE INDEX big_dev ON big (dev, at); ANALYZE big; ALTER TABLE big OWNER TO conv_owner;`)
+		admin := func(q string) {
+			t.Helper()
+			if _, err := o.psqlInput(ctx, "postgres", q); err != nil {
+				t.Fatal(err)
+			}
+		}
+		admin("SELECT pg_reload_conf(); CREATE TABLE public.app (n int);")
+		port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+		if out, err := in("mkdir", "-p", "/tmp/wal").CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+		slow := in("pg_receivewal", "-D", "/tmp/wal", "--synchronous", "-d", "host=127.0.0.1 port="+port+" user=postgres application_name=slow sslmode=disable")
+		if err := slow.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = slow.Process.Kill() }()
+		admin("ALTER SYSTEM SET synchronous_standby_names = 'slow'; SELECT pg_reload_conf();")
+		defer admin("SET synchronous_commit = local; ALTER SYSTEM RESET synchronous_standby_names; SELECT pg_reload_conf();")
+		admin("INSERT INTO public.app VALUES (0);") // it has caught up
+		stop, worst := make(chan struct{}), make(chan time.Duration)
+		go func() {
+			var w time.Duration
+			for {
+				select {
+				case <-stop:
+					worst <- w
+					return
+				default:
+				}
+				at := time.Now()
+				if _, err := o.psqlInput(ctx, "postgres", "INSERT INTO public.app VALUES (1);"); err != nil {
+					t.Error(err)
+				}
+				w = max(w, time.Since(at))
+				time.Sleep(50 * time.Millisecond)
+			}
+		}()
+		r := ConvertRequest{Database: "conv", Schema: "public", Table: "big", TimeColumn: "at", Interval: "7 days"}
+		began := time.Now()
+		must(r, "start")
+		for phase := `"copy"`; strings.Contains(phase, `"copy"`); {
+			phase = must(r, "copy")
+			t.Log(time.Since(began).Round(time.Second), phase)
+		}
+		if out := must(r, "index"); out != "0" {
+			t.Errorf("indexes were left for later: %s", out)
+		}
+		for i := range 20 { // each waits for the replica
+			sql(fmt.Sprintf("UPDATE big SET dev = dev + 1 WHERE at > now() - interval '%d minutes' AND at < now() - interval '%d minutes';", i*15+15, i*15))
+		}
+		for {
+			out := must(r, "apply")
+			t.Log("applied", strings.Fields(out))
+			if strings.HasPrefix(out, "0") {
+				break
+			}
+		}
+		must(r, "swap")
+		close(stop)
+		w := <-worst
+		t.Logf("the longest commit of the application took %s, the conversion %s", w, time.Since(began))
+		if w > 12*time.Second {
+			t.Errorf("a commit in another database waited %s", w)
+		}
+		if n := sql("SELECT (SELECT count(*) FROM big) || ' ' || (SELECT count(*) FROM (SELECT * FROM big EXCEPT ALL SELECT * FROM big_old) x);"); n != "120000 0" {
+			t.Errorf("rows, differences: %s", n)
 		}
 	})
 

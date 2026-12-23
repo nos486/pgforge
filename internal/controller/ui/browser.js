@@ -364,7 +364,7 @@ function brIndexes() {
     const acts = el("span");
     if (brCan("config.apply")) {
       acts.append(brButton("Rename", () => brOp(t, "rename_index", { title: "Rename index " + i.name, fields: [{ key: "new_name", label: "New name", value: i.name, required: true }], args: { index: i.name }, submit: "Rename" })));
-      if (!t.hypertable && t.kind !== "p") acts.append(brButton("Rebuild", () => brOp(t, "reindex", { title: "Rebuild index " + i.name, help: "Builds a fresh copy next to the old one, without blocking reads or writes. It needs free space for a second copy (" + bytes(i.size_bytes) + ").", args: { index: i.name }, submit: "Rebuild" })));
+      if (!t.hypertable && t.kind !== "p") acts.append(brButton("Rebuild", () => brOp(t, "reindex", { title: "Rebuild index " + i.name, help: "Builds a fresh copy next to the old one, without blocking reads or writes. It needs free space for a second copy (" + bytes(i.size_bytes) + "). Over a slow link to the synchronous replica, commits of applications can wait while it is sent there.", args: { index: i.name }, submit: "Rebuild" })));
       if (!i.constraint) acts.append(brButton("Drop", () => brOp(t, "drop_index", { title: "Drop index " + i.name, warn: "Queries that use this index become slower. It was used " + brNum(i.scans || 0) + " times on this server since the statistics were reset; replicas count their own use.", args: { index: i.name }, submit: "Drop index" })));
     }
     return [n, el("code", i.definition), t.hypertable ? "per chunk" : bytes(i.size_bytes), brNum(i.scans || 0) + " times", acts];
@@ -704,7 +704,7 @@ function brNewIndex(t) {
     title: "New index on " + brName(t),
     help: t.hypertable ? "Built chunk by chunk: writes to one chunk wait while its part is built. A unique index must contain " + t.hypertable.time_column + " and blocks writes to the whole table while it is built." :
       t.kind === "p" ? "This table is partitioned: writes to it wait until the index is built on every partition. For a large table, create the index on each partition with CREATE INDEX CONCURRENTLY first." :
-      "Built without blocking reads or writes. On a large table it takes long and needs free disk space.",
+      "Built without blocking reads or writes. On a large table it takes long and needs free disk space. Over a slow link to the synchronous replica, commits of applications can wait while the index is sent there.",
     fields: [{ key: "c1", label: "Column", type: "select", options: cols }, { key: "d1", label: "Newest or largest first", type: "check" }, { key: "c2", label: "Then", type: "select", options: none }, { key: "d2", label: "Newest or largest first", type: "check", show: (v) => v.c2 }, { key: "c3", label: "Then", type: "select", options: none, show: (v) => v.c2 },
       { key: "method", label: "Type", type: "select", options: [["btree", "btree (default)"], ["brin", "brin (very small, for time-ordered data)"], ["gin", "gin (json, arrays, text search)"], ["gist", "gist (ranges, geometry)"], ["hash", "hash (only =)"]] },
       { key: "unique", label: "Unique", type: "check", hint: "Refuses two rows with the same values.", show: (v) => v.method === "btree" }, { key: "new_name", label: "Name", placeholder: "chosen for you" }],
