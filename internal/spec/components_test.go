@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -27,6 +28,10 @@ func TestComponentRules(t *testing.T) {
 		{"pg_hba", func(c *Cluster) { c.ExtraHBA = []string{"hostssl all all 0.0.0.0/0 scram-sha-256"} }},
 		{"pg_hba", func(c *Cluster) { c.ExtraHBA = []string{"hostssl replication all 10.0.0.0/8 scram-sha-256"} }},
 		{"pg_hba", func(c *Cluster) { c.ExtraHBA = []string{"hostssl all all 10.0.0.0/8"} }},
+		{"pg_hba", func(c *Cluster) { c.ExtraHBA = []string{"hostssl all all 10.0.0.0/8 cert map=people"} }},
+		{"pg_hba", func(c *Cluster) { c.ExtraHBA = []string{`hostssl all all 10.0.0.0/8 cert "map=pgforge"`} }},
+		{"pg_hba", func(c *Cluster) { c.ExtraIdent = []string{"pgforge app replicator"} }},
+		{"pg_hba", func(c *Cluster) { c.ExtraIdent = []string{"people jane"} }},
 	}
 	for i, tc := range cases {
 		c := load(t)
@@ -56,6 +61,30 @@ func TestHBAWarnings(t *testing.T) {
 	}
 	if n != 3 { // shadowed, md5, no TLS
 		t.Fatalf("want 3 pg_hba warnings, got %d: %v", n, fs)
+	}
+}
+
+// Patroni overwrites pg_ident.conf, so the operator's maps must be in the
+// spec. PGForge's own map lets only the system user postgres in, which is the
+// superuser on the socket anyway, and no rule before or after it widens that.
+func TestIdentMap(t *testing.T) {
+	c := load(t)
+	c.ExtraHBA = []string{"hostssl all all 10.20.0.0/16 cert map=people"}
+	c.ExtraIdent = []string{"people\t\"CN=Jane Doe\" jane"}
+	if fs := c.Validate(); has(fs, "pg_hba", Blocker) || has(fs, "text", Blocker) {
+		t.Fatalf("no blocker expected: %v", fs)
+	}
+	if got, want := c.IdentMap(), []string{"pgforge postgres replicator", `people "CN=Jane Doe" jane`}; !slices.Equal(got, want) {
+		t.Fatalf("got %q", got)
+	}
+	for _, r := range c.HBARules() {
+		if r.identMap() == "pgforge" && (r.Type != "local" || r.Database != "replication" || r.User != "replicator") {
+			t.Fatalf("%+v", r)
+		}
+	}
+	r, ok := MatchHBA(c.HBARules(), HBAConnection{Database: "replication", User: "replicator"})
+	if !ok || r.identMap() != "pgforge" {
+		t.Fatalf("%v %+v", ok, r)
 	}
 }
 

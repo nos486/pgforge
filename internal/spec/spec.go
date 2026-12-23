@@ -313,6 +313,8 @@ type Cluster struct {
 	Etcd             EtcdSettings      `yaml:"etcd" json:"etcd"`
 	Parameters       map[string]string `yaml:"parameters,omitempty" json:"parameters,omitempty"`
 	ExtraHBA         []string          `yaml:"extra_hba,omitempty" json:"extra_hba,omitempty"`
+	// ExtraIdent are pg_ident.conf lines for the rules of extra_hba with map=.
+	ExtraIdent []string `yaml:"extra_ident,omitempty" json:"extra_ident,omitempty"`
 	// DBRoleSettings are per-database and per-role settings (plan §8b.5),
 	// applied with ALTER DATABASE/ROLE ... SET on the primary.
 	DBRoleSettings []DBRoleSetting `yaml:"db_role_settings,omitempty" json:"db_role_settings,omitempty"`

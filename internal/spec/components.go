@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -175,7 +176,31 @@ func (a HBARule) covers(b HBARule) bool {
 	return typeOK && listOK(a.Database, b.Database) && listOK(a.User, b.User) && addrOK
 }
 
+// identMap is the user name map that the rule asks for with map=, or "".
+func (a HBARule) identMap() string {
+	name := ""
+	for _, f := range strings.Fields(a.Text) {
+		if v, ok := strings.CutPrefix(strings.ReplaceAll(f, `"`, ""), "map="); ok {
+			name = v
+		}
+	}
+	return name
+}
+
 func (c *Cluster) validateHBA(add func(Severity, string, string, ...any)) {
+	var maps []string // that extra_ident has
+	for i, l := range c.ExtraIdent {
+		f := strings.Fields(l)
+		if len(f) < 3 || strings.HasPrefix(f[0], "#") {
+			add(Blocker, "pg_hba", "extra_ident line %d %q: write the map, the name outside PostgreSQL and the role", i+1, l)
+			continue
+		}
+		name := strings.ReplaceAll(f[0], `"`, "")
+		if name == ownMap {
+			add(Blocker, "pg_hba", "extra_ident line %d: the map %s is PGForge's own; use another name", i+1, ownMap)
+		}
+		maps = append(maps, name)
+	}
 	var parsed []HBARule
 	for i, l := range c.ExtraHBA {
 		r, err := ParseHBA(l)
@@ -197,6 +222,9 @@ func (c *Cluster) validateHBA(add func(Severity, string, string, ...any)) {
 		}
 		if r.Database == "replication" || r.User == "replicator" || r.User == "rewind_user" || r.User == "postgres" || r.User == "pgbouncer_auth" {
 			add(Blocker, "pg_hba", "extra_hba line %d touches a rule PGForge manages (replication, rewind, superuser, PgBouncer)", i+1)
+		}
+		if m := r.identMap(); m != "" && (m == ownMap || !slices.Contains(maps, m)) {
+			add(Blocker, "pg_hba", "extra_hba line %d uses the user name map %q, which extra_ident does not have. PGForge writes pg_ident.conf: copy the lines of that map from the servers to extra_ident in the cluster's YAML first, or its users cannot log in after the apply", i+1, m)
 		}
 		for _, prev := range parsed {
 			if prev.covers(r) {
@@ -225,19 +253,29 @@ func (c *Cluster) OutsideServers() []Server {
 	return out
 }
 
-// IdentMap are the lines of pg_ident.conf. Patroni, which runs as the system
-// user postgres, reads its own timeline as replicator before it takes the
-// lead. With a password that fails on data from before a password change (a
-// major upgrade rolled back, a restore), and then nobody ever leads and the
-// password can never be set.
-var IdentMap = []string{"pgforge postgres replicator"}
+// ownMap is the user name map of PGForge's own rule in pg_hba.
+const ownMap = "pgforge"
+
+// IdentMap are the lines of pg_ident.conf, which Patroni overwrites: PGForge's
+// own and the operator's. Patroni, which runs as the system user postgres,
+// reads its own timeline as replicator before it takes the lead. With a
+// password that fails on data from before a password change (a major upgrade
+// rolled back, a restore), and then nobody ever leads and the password can
+// never be set. The map gives nobody more than the peer rule for postgres.
+func (c *Cluster) IdentMap() []string {
+	out := []string{ownMap + " postgres replicator"}
+	for _, l := range c.ExtraIdent {
+		out = append(out, strings.ReplaceAll(l, "\t", " "))
+	}
+	return out
+}
 
 // ManagedHBA are PGForge's own pg_hba lines, before and after the operator's.
 func (c *Cluster) ManagedHBA() (head, tail []string) {
 	head = []string{
 		"local   all             postgres                          peer",
 		"local   all             all                               scram-sha-256",
-		"local   replication     replicator                        peer map=pgforge", // Patroni on its own server
+		"local   replication     replicator                        peer map=" + ownMap, // Patroni on its own server
 		fmt.Sprintf("hostssl replication     replicator   %-20s scram-sha-256", c.Network.ClusterCIDR),
 		fmt.Sprintf("hostssl all             rewind_user  %-20s scram-sha-256", c.Network.ClusterCIDR),
 		"hostssl all             all          127.0.0.1/32         scram-sha-256",
