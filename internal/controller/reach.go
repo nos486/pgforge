@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -129,6 +130,35 @@ func (s *Server) operatorConfirm(ip string) func(context.Context, spec.Server) e
 		}
 		return s.waitOperator(ctx, ip, within)
 	}
+}
+
+// confirmedSpec is the version the servers run, the one whose firewall the
+// operator is known to get through; nil when nothing was rolled out.
+func (s *Server) confirmedSpec(ctx context.Context, name string) *spec.Cluster {
+	applied, err := s.appliedVersion(ctx, name)
+	if err != nil || applied <= 0 {
+		return nil
+	}
+	v, err := s.Store.GetVersion(ctx, name, applied)
+	if err != nil {
+		return nil
+	}
+	c, _, err := parseSpec(strings.NewReader(v.Spec))
+	if err != nil {
+		return nil
+	}
+	return c
+}
+
+// operatorConfirmFor is operatorConfirm for a rollout of c: the check costs
+// the person an open page, so it is left out only when c has the admin
+// networks of the version the servers run. A version that was stored and
+// never rolled out proves nothing about them.
+func (s *Server) operatorConfirmFor(ctx context.Context, name string, c *spec.Cluster, ip string) func(context.Context, spec.Server) error {
+	if run := s.confirmedSpec(ctx, name); run != nil && sameNets(run.Network.AdminNets, c.Network.AdminNets) {
+		return nil
+	}
+	return s.operatorConfirm(ip)
 }
 
 // sameNets reports whether two lists name the same networks.

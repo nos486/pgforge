@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgforge/internal/store"
 )
 
 // operatorAt makes every request look like it came from one address, as the
@@ -160,5 +162,72 @@ func TestSaveRefusesTakingYourOwnWayIn(t *testing.T) {
 func TestSameNets(t *testing.T) {
 	if !sameNets([]string{"b", "a"}, []string{"a", "b", "a"}) || sameNets([]string{"a"}, []string{"a", "b"}) || !sameNets(nil, []string{}) {
 		t.Fatal("sameNets")
+	}
+}
+
+// The browser check is left out only when the admin networks are the ones of
+// the version the servers run. A version that was stored and never rolled
+// out, such as a first setup that is run again or a saved change, proves
+// nothing (regression review, SF3).
+func TestOperatorCheckGoesByTheAppliedVersion(t *testing.T) {
+	ts, s := newServerWith(t)
+	s.OperatorCheck = true
+	ctx := context.Background()
+	body, err := os.ReadFile("../../examples/standard.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(text []byte, base string) {
+		t.Helper()
+		if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", text, map[string]string{"If-Match": base, "X-PGForge-Reason": "test"}); resp.StatusCode != 200 {
+			t.Fatalf("put: %d %v", resp.StatusCode, out)
+		}
+	}
+	put(body, "0")
+	c, _, _, _ := s.storedCluster(ctx, "main")
+	if s.confirmedSpec(ctx, "main") != nil {
+		t.Fatal("a version that was never rolled out counts as running")
+	}
+	if s.operatorConfirmFor(ctx, "main", c, "192.0.2.10") == nil {
+		t.Fatal("no browser check on a first rollout")
+	}
+	if err := s.Store.AddApply(ctx, store.Apply{Job: "j1", Cluster: "main", Version: 1, Kind: "apply", Started: time.Now(), Finished: time.Now(), OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	if s.operatorConfirmFor(ctx, "main", c, "192.0.2.10") != nil {
+		t.Fatal("a browser check although the admin networks are the ones that run")
+	}
+	// Version 2 is saved with other admin networks and not rolled out;
+	// version 3 has the networks of version 2. Only version 1 runs.
+	other := bytes.Replace(body, []byte("admin_nets: [10.20.0.0/24]"), []byte("admin_nets: [10.20.0.0/24, 198.51.100.0/24]"), 1)
+	if bytes.Equal(other, body) {
+		t.Fatal("the example has no admin_nets list to change")
+	}
+	put(other, "1")
+	put(append(other, '\n'), "2")
+	c, _, _, _ = s.storedCluster(ctx, "main")
+	if s.operatorConfirmFor(ctx, "main", c, "192.0.2.10") == nil {
+		t.Fatal("saved, never rolled out admin networks would be loaded without the browser check")
+	}
+}
+
+func TestWithGuest(t *testing.T) {
+	run := func() *spec.Cluster {
+		return &spec.Cluster{Servers: []spec.Server{{Name: "pg1", IP: "10.10.0.11"}, {Name: "pg2", IP: "10.10.0.12"}}}
+	}
+	if withGuest(nil, spec.Server{Name: "pg3", IP: "10.10.0.13"}) != nil {
+		t.Error("nothing runs yet: no ruleset to open")
+	}
+	if withGuest(run(), spec.Server{Name: "pg2", IP: "10.10.0.12"}) != nil {
+		t.Error("a rebuild on the same address changes no ruleset")
+	}
+	// A rebuild on a new address keeps the old address until the change.
+	g := withGuest(run(), spec.Server{Name: "pg2", IP: "10.10.0.99"})
+	var ips []string
+	for _, sv := range g.Servers {
+		ips = append(ips, sv.IP)
+	}
+	if !slices.Equal(ips, []string{"10.10.0.11", "10.10.0.12", "10.10.0.99"}) {
+		t.Errorf("servers let in: %v", ips)
 	}
 }
