@@ -65,6 +65,8 @@ func TestRestoreGoesOnWithReplay(t *testing.T) {
 	}
 	other := req
 	other.Set = "20261221-010000F"
+	// The permanent server of a cluster with a repository server is no restore.
+	x.out["docker ps --filter volume=/app/postgres/data/pgdata"] = "pgbackrest-server\n"
 	for _, c := range []struct {
 		req  PITRRestoreRequest
 		copy bool
@@ -82,7 +84,7 @@ func TestRestoreGoesOnWithReplay(t *testing.T) {
 	}
 	// Something else still works on the data.
 	failed()
-	x.out["docker ps --filter volume=/app/postgres/data/pgdata"] = "quirky_name\n"
+	x.out["docker ps --filter volume=/app/postgres/data/pgdata"] = "pgbackrest-server\nquirky_name\n"
 	if _, err := p.StartRestore(context.Background(), req); err == nil || !strings.Contains(err.Error(), "quirky_name") {
 		t.Fatalf("%v", err)
 	}

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -164,13 +165,15 @@ func (p *PITR) progress(run *PITRRun, files, recovery string) string {
 	return ""
 }
 
-// dataUsers are the running containers that have the data directory mounted.
+// dataUsers are the running containers that have the data directory mounted,
+// apart from the permanent pgBackRest server: it only answers the repository
+// server and changes nothing by itself.
 func (p *PITR) dataUsers(ctx context.Context) ([]string, error) {
 	out, err := p.B.X.Exec(ctx, "docker", "ps", "--filter", "volume="+pgDataHost, "--format", "{{.Names}}")
 	if err != nil {
 		return nil, err
 	}
-	return strings.Fields(out), nil
+	return slices.DeleteFunc(strings.Fields(out), func(name string) bool { return name == "pgbackrest-server" }), nil
 }
 
 // freeData makes sure that nothing uses the data directory and removes the
