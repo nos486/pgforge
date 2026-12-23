@@ -245,6 +245,25 @@ function loadUpdates() {
   if (!cluster) return;
   loadServices();
   loadExtensions();
+  loadRollbackVersions();
+}
+
+// loadRollbackVersions fills the list of earlier versions an image rollback
+// can go to, so nobody has to remember a version number.
+async function loadRollbackVersions() {
+  const sel = $("updRollback");
+  const name = cluster.name;
+  let h = [];
+  try { h = await api("GET", base("/history")); } catch (e) { h = []; }
+  if (!cluster || cluster.name !== name) return;
+  const opts = [el("option", "Earlier version…")];
+  opts[0].value = "";
+  for (const v of (h || []).filter((x) => x.version < cluster.version).sort((x, y) => y.version - x.version)) {
+    const o = el("option", "v" + v.version + (v.created_at ? ", " + new Date(v.created_at).toLocaleDateString() : "") + (v.reason ? ", " + v.reason.slice(0, 60) : ""));
+    o.value = String(v.version);
+    opts.push(o);
+  }
+  sel.replaceChildren(...opts);
 }
 
 function initUpdates() {
@@ -264,7 +283,7 @@ function initUpdates() {
   $("updResume").addEventListener("click", () => planUpdate("resume=1", { resume: true }, "Resume the last image update of " + cluster.name));
   $("updRollbackPlan").addEventListener("click", () => {
     const v = parseInt($("updRollback").value, 10);
-    if (!(v > 0)) { updMsg("Enter the version whose images to roll back to.", "err"); return; }
+    if (!(v > 0)) { updMsg("Choose the version whose images to roll back to.", "err"); return; }
     planUpdate("to_version=" + v, { to_version: v }, "Roll " + cluster.name + " back to the images of version " + v);
   });
   $("updExtRun").addEventListener("click", async () => {
