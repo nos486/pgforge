@@ -132,6 +132,12 @@ func TestHAProxyFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := string(find(files, "/app/haproxy/config/haproxy.cfg").Content)
+	// The VIP leaves a load balancer that has no way to the primary while the other has one.
+	for _, want := range []string{"    server lb-b 10.10.0.22:7000\n", "if { nbsrv(pg_rw) eq 0 } { nbsrv(other_lb) gt 0 }", "if { path /primary-seen } { nbsrv(pg_rw) gt 0 }"} {
+		if !strings.Contains(cfg, want) {
+			t.Errorf("haproxy.cfg has no %q", want)
+		}
+	}
 	for _, want := range []string{"use_backend pg_ro_primary if { nbsrv(pg_ro_replicas) eq 0 }", "listen pg_rw_direct", "bind 10.50.0.100:5434", "server pg-node3 10.10.0.13:6432"} {
 		if !strings.Contains(cfg, want) {
 			t.Errorf("haproxy.cfg missing %q", want)

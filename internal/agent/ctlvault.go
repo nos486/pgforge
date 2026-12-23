@@ -53,7 +53,7 @@ type VaultFile struct {
 
 var (
 	ctlBackupName = regexp.MustCompile(`^pgforge-controller-[0-9]{8}T[0-9]{6}Z\.pgfbak$`)
-	clusterName   = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
+	clusterName   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`) // what a spec accepts
 )
 
 func (v *ControllerVault) dir(sub string) string {

@@ -140,7 +140,7 @@ func firewallServices(d data) []fwService {
 			add("tcp", e.Port, net.VIP, net.ClientNets, ctrl)
 			add("tcp", spec.EntryPoolPort, "", ips(d.LB))
 		}
-		add("tcp", p.HAStats, "", ctrl)
+		add("tcp", p.HAStats, "", ctrl, ips(d.LB)) // they ask each other whether they reach the primary
 		add("vrrp", 0, "", ips(d.LB))
 	}
 	if d.S.Has(spec.RoleDB) {

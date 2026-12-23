@@ -33,6 +33,13 @@ var Managed = map[string]bool{
 	"data_checksums": true, "allow_alter_system": true, "unix_socket_directories": true,
 	"log_directory": true, "primary_conninfo": true, "primary_slot_name": true,
 	"synchronous_standby_names": true, "timescaledb.telemetry_level": true,
+	// These run a program as the postgres user, or take the place of archive_command.
+	"archive_library": true, "archive_cleanup_command": true, "recovery_end_command": true,
+	"ssl_passphrase_command": true, "ssl_passphrase_command_supports_reload": true,
+	// A replica with a recovery target stops there. Restores set them for themselves.
+	"recovery_target": true, "recovery_target_action": true, "recovery_target_inclusive": true,
+	"recovery_target_lsn": true, "recovery_target_name": true, "recovery_target_time": true,
+	"recovery_target_timeline": true, "recovery_target_xid": true,
 }
 
 // baseParameters are the non-memory defaults of plan §9.1.

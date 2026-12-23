@@ -265,3 +265,25 @@ func TestUnsettled(t *testing.T) {
 		}
 	}
 }
+
+// A PostgreSQL with much memory needs longer than the two minutes of its compose
+// file to stop; it writes its pages out before that, while it still works.
+func TestComposeUpLetsPostgresStop(t *testing.T) {
+	x := &fakeExec{out: map[string]string{"sh -c exec docker": " DRY-RUN MODE -  Container postgres  Recreate\n"}}
+	o := newOps(t, x)
+	if _, err := o.ComposeUp(context.Background(), ComposeRequest{Project: "postgres"}); err != nil {
+		t.Fatal(err)
+	}
+	l := strings.Join(x.lines(), "\n")
+	i, j := strings.Index(l, "CHECKPOINT"), strings.Index(l, "up -d --remove-orphans --timeout 600")
+	if i < 0 || j < i {
+		t.Fatalf("got %s", l)
+	}
+	x.calls, x.out = nil, map[string]string{"sh -c exec docker": " DRY-RUN MODE -  Container postgres  Running\n"}
+	if _, err := o.ComposeUp(context.Background(), ComposeRequest{Project: "postgres"}); err != nil {
+		t.Fatal(err)
+	}
+	if l := strings.Join(x.lines(), "\n"); strings.Contains(l, "CHECKPOINT") {
+		t.Fatalf("a checkpoint although nothing is replaced: %s", l)
+	}
+}

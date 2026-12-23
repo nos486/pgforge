@@ -675,6 +675,22 @@ func Blocked(fs []Finding) bool {
 	return false
 }
 
+// lbsApart returns two load balancers whose addresses are not in one network of
+// this size.
+func lbsApart(lb []Server, bits int) (a, b Server, apart bool) {
+	for _, s := range lb[min(1, len(lb)):] {
+		x, err1 := netip.ParseAddr(lb[0].IP)
+		y, err2 := netip.ParseAddr(s.IP)
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		if n, err := x.Prefix(bits); err == nil && !n.Contains(y) {
+			return lb[0], s, true
+		}
+	}
+	return a, b, false
+}
+
 // Validate applies the hard rules of plan §3.1 plus structural checks.
 func (c *Cluster) Validate() []Finding {
 	var fs []Finding
@@ -686,14 +702,15 @@ func (c *Cluster) Validate() []Finding {
 	im := c.Images
 	for _, ref := range []string{im.Postgres, im.Etcd, im.HAProxy, im.Keepalived, im.PgBouncer, im.Agent,
 		im.NodeExporter, im.PostgresExporter, im.PgBouncerExporter, im.Loki, im.Alloy, im.MinIO} {
-		if strings.HasPrefix(ref, "unverified/") || strings.Contains(ref, "/unverified/") {
+		if strings.Contains("/"+im.Registry+"/"+ref, "/unverified/") {
 			add(Blocker, "images.unverified", "%s is an unsigned upload; an admin must trust it in the registry first", ref)
 		}
 	}
 
-	if c.Name == "" || strings.ContainsAny(c.Name, " /:") {
-		add(Blocker, "name", "cluster name is required and must not contain spaces, '/' or ':'")
+	if c.Name == "" {
+		add(Blocker, "name", "cluster name is required")
 	}
+	c.checkTexts(add)
 	switch c.Profile {
 	case ProfileLab, ProfileMinimalWitness, ProfileMinimalHA, ProfileStandard, ProfileProduction:
 	default:
@@ -790,6 +807,10 @@ func (c *Cluster) Validate() []Finding {
 			add(Blocker, "network.vip", "invalid VIP %q", c.Network.VIP)
 		} else if ips[vip.String()] {
 			add(Blocker, "network.vip", "VIP %s equals a server address", vip)
+		}
+		if a, b, apart := lbsApart(lb, c.Network.VIPPrefix); apart {
+			add(Warning, "network.vip", "load balancers %q (%s) and %q (%s) are not in one /%d network: the VIP %s can move between them only when both are in the same local network, not from one datacenter to another",
+				a.Name, a.IP, b.Name, b.IP, c.Network.VIPPrefix, c.Network.VIP)
 		}
 		for _, s := range lb {
 			if s.Interface == "" {

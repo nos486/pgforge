@@ -12,7 +12,9 @@ node (network, firewall, TLS between HAProxy and Patroni).
 
 ## Impact
 
-Every write and every new connection to the RW port fails.
+Every write and every new connection to the RW port fails, when no load balancer reaches a
+primary. When only this one does not, the VIP moves to the other within about 20 seconds
+(they ask each other on port 7000) and clients go on there.
 
 ## Diagnose
 

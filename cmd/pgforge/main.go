@@ -361,8 +361,9 @@ func cmdServe(args []string) error {
 	if err != nil {
 		return err
 	}
-	cert, key, err := serverCert(*dataDir, *tlsCert, *tlsKey, append(names, split(os.Getenv("PGFORGE_PANEL_HOSTS"))...))
-	if err != nil {
+	panelHosts := append(names, split(os.Getenv("PGFORGE_PANEL_HOSTS"))...)
+	panelCert := &ownCert{log: log, name: "panel", files: func() (string, string, error) { return serverCert(*dataDir, *tlsCert, *tlsKey, panelHosts) }}
+	if err := panelCert.renew(); err != nil {
 		return err
 	}
 	root, err := ca.Load(filepath.Join(*dataDir, "ca"))
@@ -371,6 +372,7 @@ func cmdServe(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	go panelCert.keep(ctx)
 	var running atomic.Pointer[controller.Server]
 	build := func(st *store.Store) (http.Handler, error) {
 		srv := &controller.Server{Store: st, Compat: cf, Catalogs: cats, Token: token, Version: version.Version, Log: log, CA: root,
@@ -397,7 +399,7 @@ func cmdServe(args []string) error {
 		}
 		srv.RegistryDataDir = cbf.registry // also the disk usage metric
 		srv.Packages = *packages
-		gw, err := rg.server(*dataDir, *registryURL, srv, log)
+		gw, err := rg.server(ctx, *dataDir, *registryURL, srv, log)
 		if err != nil {
 			return nil, err
 		}
@@ -489,7 +491,7 @@ func cmdServe(args []string) error {
 	default:
 		return err
 	}
-	hs := &http.Server{Addr: *listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, ConnContext: controller.ConnContext}
+	hs := &http.Server{Addr: *listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, ConnContext: controller.ConnContext, TLSConfig: panelCert.tls()}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -497,7 +499,7 @@ func cmdServe(args []string) error {
 		_ = hs.Shutdown(sctx)
 	}()
 	log.Info("pgforge controller listening", "addr", *listen, "version", version.Version, "catalogs", len(cats))
-	if err := hs.ListenAndServeTLS(cert, key); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err := hs.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	if srv := running.Load(); srv != nil { // docker gives the process 10 seconds
@@ -544,39 +546,6 @@ func serverCert(dir, cert, key string, hosts []string) (string, string, error) {
 		}
 	}
 	return issuedCert(dir, "panel", req)
-}
-
-// issuedCert keeps dir/ca/NAME.crt and NAME.key issued from the internal CA
-// (created on first start) and renews them 30 days before they expire or
-// when a requested address is missing.
-func issuedCert(dir, name string, req ca.Request) (string, string, error) {
-	caDir := filepath.Join(dir, "ca")
-	root, err := ca.Load(caDir)
-	if err != nil {
-		if root, err = ca.New("PGForge Internal CA"); err != nil {
-			return "", "", err
-		}
-		if err := root.Save(caDir); err != nil {
-			return "", "", err
-		}
-	}
-	cert, key := filepath.Join(caDir, name+".crt"), filepath.Join(caDir, name+".key")
-	if b, err := os.ReadFile(cert); err == nil {
-		if soon, _, _ := ca.ExpiresWithin(b, 30*24*time.Hour); !soon && covers(b, req) {
-			return cert, key, nil
-		}
-	}
-	if req.Validity == 0 {
-		req.Validity = ca.LeafValidity // not shortened by the lab setting
-	}
-	leaf, err := root.Issue(req)
-	if err != nil {
-		return "", "", err
-	}
-	if err := os.WriteFile(cert, leaf.CertPEM, 0o644); err != nil {
-		return "", "", err
-	}
-	return cert, key, os.WriteFile(key, leaf.KeyPEM, 0o600)
 }
 
 // covers reports whether the certificate is valid for every address of req.
