@@ -916,17 +916,23 @@ func (p *PITR) StartSide(req PITRSideRequest) (*PITRRun, error) {
 		req.Target.Repo = 1
 	}
 	if st := p.SideStatus(); st == nil || st.Status != PITRReady { // begin refuses the others
-		if req.Port, err = sidePort(req.Port); err != nil {
+		if req.Port, err = sidePort(req.Port, p.B.own(pitrContainer)); err != nil {
 			return nil, err
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		if err := p.B.roomForCopy(ctx, j.Stanza, req.Target.Repo, req.Set, 1); err != nil {
+			if st == nil || st.Status != PITRRunning {
+				freeSidePort(p.B.own(pitrContainer))
+			}
 			return nil, err
 		}
 	}
 	run := &PITRRun{Kind: "side", Target: req.Target, Set: req.Set, Status: PITRRunning, Step: restoreFiles, Started: time.Now().UTC(), Port: req.Port, Container: p.B.own(pitrContainer)}
 	if err := p.begin(&p.side, run, func() { p.sideReq = &req }); err != nil {
+		if !errors.Is(err, ErrPITRBusy) { // the running one keeps its port
+			freeSidePort(p.B.own(pitrContainer))
+		}
 		return nil, err
 	}
 	started := copyRun(run) // before the goroutine can change run
@@ -936,8 +942,11 @@ func (p *PITR) StartSide(req PITRSideRequest) (*PITRRun, error) {
 
 func (p *PITR) goSide(run *PITRRun, req PITRSideRequest, resume bool) {
 	step := run.Step
+	keepSidePort(req.Port, p.B.own(pitrContainer))
 	go func() {
 		defer working("restore into a side instance")()
+		// PostgreSQL has the port itself by then.
+		defer freeSidePort(p.B.own(pitrContainer))
 		ctx, cancel := context.WithCancelCause(context.Background())
 		defer cancel(nil)
 		go p.B.watchRestoreDisk(ctx, cancel)
@@ -956,17 +965,51 @@ func (p *PITR) goSide(run *PITRRun, req PITRSideRequest, resume bool) {
 	}()
 }
 
+// sidePorts holds the port of every side restore that runs, by its container.
+// PostgreSQL listens there only after the files are back, which takes hours
+// for a large database, and another cluster of this server can start one
+// meanwhile.
+var (
+	sidePortsMu sync.Mutex
+	sidePorts   = map[string]int{}
+)
+
+func keepSidePort(port int, owner string) {
+	sidePortsMu.Lock()
+	defer sidePortsMu.Unlock()
+	sidePorts[owner] = port
+}
+
+func freeSidePort(owner string) {
+	sidePortsMu.Lock()
+	defer sidePortsMu.Unlock()
+	delete(sidePorts, owner)
+}
+
 // sidePort is the port asked for, or the first free one: other clusters can
-// have their side instances on the same server.
-func sidePort(want int) (int, error) {
+// have their side instances on the same server. owner keeps it.
+func sidePort(want int, owner string) (int, error) {
+	sidePortsMu.Lock()
+	defer sidePortsMu.Unlock()
+	if port := sidePorts[owner]; port != 0 {
+		return port, nil // its own restore runs; begin refuses a second one
+	}
+	taken := map[int]bool{}
+	for _, port := range sidePorts {
+		taken[port] = true
+	}
 	from, to := want, want
 	if want == 0 {
 		from, to = defaultPITRPort, defaultPITRPort+100
 	}
 	for port := from; port <= to; port++ {
+		if taken[port] {
+			continue
+		}
 		l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 		if err == nil {
 			_ = l.Close()
+			sidePorts[owner] = port
 			return port, nil
 		}
 	}

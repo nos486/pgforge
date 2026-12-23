@@ -254,9 +254,13 @@ func chrony(c *spec.Cluster, s spec.Server) string {
 	var b strings.Builder
 	b.WriteString("# Rendered by PGForge (plan §5.2): the controller is the time source; nodes peer\n# with each other and stay in sync (orphan mode) if the controller is down.\n")
 	ctrl := c.With(spec.RoleController)
+	allow := "allow " + c.Network.ClusterCIDR + "\n"
+	for _, x := range c.OutsideServers() {
+		allow += "allow " + x.IP + "\n"
+	}
 	if s.Has(spec.RoleController) {
 		b.WriteString("local stratum 8\n")
-		fmt.Fprintf(&b, "allow %s\n", c.Network.ClusterCIDR)
+		b.WriteString(allow)
 	} else {
 		for _, x := range ctrl {
 			fmt.Fprintf(&b, "server %s iburst prefer\n", x.IP)
@@ -266,7 +270,7 @@ func chrony(c *spec.Cluster, s spec.Server) string {
 				fmt.Fprintf(&b, "peer %s\n", x.IP)
 			}
 		}
-		fmt.Fprintf(&b, "allow %s\n", c.Network.ClusterCIDR)
+		b.WriteString(allow)
 		b.WriteString("local stratum 10 orphan\n")
 	}
 	b.WriteString("makestep 1 3\nrtcsync\ndriftfile /var/lib/chrony/drift\nlogdir /var/log/chrony\n")

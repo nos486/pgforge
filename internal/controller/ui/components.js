@@ -124,19 +124,10 @@ function hbaRow(r, editable) {
   return tr;
 }
 
-function managedHBA() {
-  const cidr = (compSpec.network && compSpec.network.cluster_cidr) || "";
-  return {
-    head: ["local all postgres peer", "local all all scram-sha-256", "hostssl replication replicator " + cidr + " scram-sha-256",
-      "hostssl all rewind_user " + cidr + " scram-sha-256", "hostssl all all 127.0.0.1/32 scram-sha-256"].map(parseHBALine),
-    tail: [parseHBALine("hostssl all all " + cidr + " scram-sha-256")],
-  };
-}
-
 function renderHBA(extra) {
-  const m = managedHBA();
+  const m = cluster.managed_hba || { head: [], tail: [] };
   const tb = $("hbaRules").querySelector("tbody");
-  tb.replaceChildren(...m.head.map((r) => hbaRow(r, false)), ...extra.map((l) => hbaRow(parseHBALine(l), true)), ...m.tail.map((r) => hbaRow(r, false)));
+  tb.replaceChildren(...m.head.map((l) => hbaRow(parseHBALine(l), false)), ...extra.map((l) => hbaRow(parseHBALine(l), true)), ...m.tail.map((l) => hbaRow(parseHBALine(l), false)));
   numberHBA();
 }
 

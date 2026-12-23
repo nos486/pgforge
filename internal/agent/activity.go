@@ -349,9 +349,13 @@ func (s *Server) activityRoutes(mux *http.ServeMux) {
 		out, err := s.Ops.WAL(r.Context(), s.root(), StatFS)
 		if err == nil {
 			out.AddReplicas(s.Slots.Report())
+			if s.Guard != nil {
+				out.Reserve = s.Guard.State().Reserve
+			}
 		}
 		s.reply(w, r, "", out, err)
 	})
+	s.walReserveRoutes(mux)
 	mux.HandleFunc("GET /v1/diskguard", func(w http.ResponseWriter, r *http.Request) {
 		if s.Guard == nil {
 			writeErr(w, http.StatusNotFound, errors.New("the disk guard is not running on this node"))

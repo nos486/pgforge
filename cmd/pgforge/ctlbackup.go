@@ -102,6 +102,7 @@ func cmdBackupController(args []string) error {
 		recip := fs.String("recipient", "", "public recovery key (default: DATA/recovery.pub)")
 		passFile := fs.String("passphrase-file", "", "encrypt with a passphrase from this file instead of the recovery key")
 		out := fs.String("o", "", "output file (default: pgforge-controller-<time>.pgfbak)")
+		unseal := fs.String("unseal-passphrase-file", "", "file with the passphrase of a sealed master key")
 		fs.Parse(args)
 		defer keepOwner(*data)()
 		if _, err := os.Stat(filepath.Join(*data, "pgforge.db")); err != nil {
@@ -125,7 +126,7 @@ func cmdBackupController(args []string) error {
 			}
 			key.Recovery = k.Public()
 		}
-		st, err := store.Open(*data)
+		st, err := openStoreHere(*data, *unseal)
 		if err != nil {
 			return err
 		}

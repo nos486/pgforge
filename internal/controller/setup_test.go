@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -274,4 +275,28 @@ func newServerWith(t *testing.T) (*httptest.Server, *Server) {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	return ts, s
+}
+
+func TestProposeWithAServerInAnotherNetwork(t *testing.T) {
+	far := SetupServer{IP: "172.20.5.9", Name: "far", RAMMB: 65536, CPUs: 8, Interface: "eth0", CIDR: "172.20.5.0/24"}
+	p, err := Propose(SetupRequest{Name: "main", Servers: append(setupServers(5), far), VIP: "10.10.0.100"})
+	if err != nil || len(p.Needs) != 0 || p.Spec.Network.ClusterCIDR != "10.10.0.0/24" {
+		t.Fatalf("%v %+v", err, p.Needs)
+	}
+	if l := p.Spec.OutsideServers(); len(l) != 1 || l[0].Name != "far" {
+		t.Fatalf("%+v", l)
+	}
+	for _, f := range p.Spec.Validate() {
+		if f.Severity == spec.Blocker {
+			t.Errorf("%s: %s", f.Rule, f.Message)
+		}
+	}
+	if !strings.Contains(strings.Join(p.Notes, " "), "weak network") {
+		t.Fatal(p.Notes)
+	}
+	// The smallest servers get the load balancers, which share one address.
+	far.RAMMB = 2048
+	if p, err = Propose(SetupRequest{Name: "main", Servers: append(setupServers(5), far), VIP: "10.10.0.100"}); err != nil || !slices.Contains(p.Needs, "cluster_cidr") {
+		t.Fatalf("%v %+v", err, p.Needs)
+	}
 }

@@ -826,12 +826,16 @@ func (c *Cluster) Validate() []Finding {
 		p, err := netip.ParsePrefix(c.Network.ClusterCIDR)
 		if err != nil {
 			add(Blocker, "network.cluster_cidr", "invalid cluster CIDR %q", c.Network.ClusterCIDR)
-		} else {
-			for _, s := range c.Servers {
-				if a, err := netip.ParseAddr(s.IP); err == nil && !p.Contains(a) {
-					add(Warning, "network.cluster_cidr", "server %q (%s) is outside cluster CIDR %s", s.Name, s.IP, p)
-				}
-			}
+		} else if p.Bits() == 0 {
+			add(Blocker, "network.cluster_cidr", "%s opens the databases to everyone; give the network of the servers", p)
+		}
+		out := c.OutsideServers()
+		if len(out) > 0 && len(out) == len(c.Servers) {
+			add(Warning, "network.cluster_cidr", "no server is in the cluster network %s; is it the right one?", c.Network.ClusterCIDR)
+			out = nil
+		}
+		for _, s := range out {
+			add(Info, "network.cluster_cidr", "server %q (%s) is outside the cluster network %s; it gets access rules of its own", s.Name, s.IP, c.Network.ClusterCIDR)
 		}
 	} else {
 		add(Blocker, "network.cluster_cidr", "cluster_cidr is required (used for pg_hba and firewall)")

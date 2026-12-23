@@ -68,6 +68,18 @@ turns archiving into a no-op. Without this, every archive attempt would fail and
 would keep all WAL forever, whatever the WAL limit says. There are no backups and no
 point-in-time recovery, and a replica that passes the limit must be rebuilt.
 
+## A server in another network
+
+Give the server its own address and leave the cluster network as it is. PGForge then adds access
+rules for that one address, in `pg_hba.conf`, in the time service and for a DR site, and the panel
+says which servers stand outside. Do not widen the cluster network until it covers both sites:
+everything in it may then reach the databases.
+
+- The servers must reach each other directly, without address translation: PostgreSQL sees the
+  address that the packet comes from, and the rules name the server's own one.
+- The shared address belongs to one network. Load balancers in two networks cannot take it over
+  from each other.
+
 ## The weak-network mark
 
 `weak_network: true` on a server changes six things:
