@@ -2,23 +2,32 @@ package controller
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgforge/internal/store"
 )
 
 // SameController lists the stored clusters that share c's controller server
 // (render.SameController): that host has one firewall, one Alertmanager and
-// one Loki for all of them.
-func (s *Server) SameController(c *spec.Cluster) []*spec.Cluster {
+// one Loki for all of them. Without the whole list those would be written
+// without a cluster that needs them, so one that cannot be read is an error.
+func (s *Server) SameController(c *spec.Cluster) ([]*spec.Cluster, error) {
 	ctrl := c.With(spec.RoleController)
 	if len(ctrl) == 0 {
-		return nil
+		return nil, nil
 	}
 	ctx := context.Background()
 	rows, err := s.Store.ListClusters(ctx)
 	if err != nil {
-		s.Log.Error("list the clusters of this controller", "err", err)
+		return nil, fmt.Errorf("list the clusters of this controller: %w", err)
+	}
+	// The caller may not see the other cluster: the log has its name.
+	unread := func(name string, err error) error {
+		s.Log.Error("read a cluster of this controller", "cluster", name, "err", err)
+		return errors.New("the settings of another cluster on this controller cannot be read, and the controller server serves both; the log of the controller says which")
 	}
 	var out []*spec.Cluster
 	for _, row := range rows {
@@ -26,18 +35,19 @@ func (s *Server) SameController(c *spec.Cluster) []*spec.Cluster {
 			continue
 		}
 		full, err := s.Store.GetCluster(ctx, row.Name)
+		if errors.Is(err, store.ErrNotFound) {
+			continue // deleted a moment ago
+		}
 		if err != nil {
-			s.Log.Error("read a cluster of this controller", "cluster", row.Name, "err", err)
-			continue
+			return nil, unread(row.Name, err)
 		}
 		o, _, err := parseSpec(strings.NewReader(full.Spec))
 		if err != nil {
-			s.Log.Error("read a cluster of this controller", "cluster", row.Name, "err", err)
-			continue
+			return nil, unread(row.Name, err)
 		}
 		if oc := o.With(spec.RoleController); len(oc) > 0 && oc[0].IP == ctrl[0].IP {
 			out = append(out, o)
 		}
 	}
-	return out
+	return out, nil
 }

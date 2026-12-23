@@ -23,7 +23,7 @@ var featureDocs = map[string]routeDoc{
 	"POST /api/v1/clusters/{name}/moves": {Tag: "clusters", Summary: "Start a move: opens the clusters for it (applies them) and starts the copy; the application is not affected",
 		Body: "`{database, to, workers?}`", Reason: true},
 	"POST /api/v1/clusters/{name}/moves/{database}": {Tag: "clusters", Summary: "Act on a move: switch the application over, stop or continue the copy, cancel, abandon a move that lost a cluster, or drop the old copy after it",
-		Body: "`{action: switch|stop|continue|cancel|abandon|drop_old, max_pause_seconds?, wait_seconds?, accept_problems?, accept_schema?, confirm?}`; drop_old needs the database's name in `confirm`", Reason: true},
+		Body: "`{action: switch|stop|continue|cancel|abandon|forget|drop_old, max_pause_seconds?, wait_seconds?, accept_problems?, accept_schema?, confirm?, without_backup?}`; `forget` drops only the record: of a move held after a restore of the controller, or of a finished one whose old cluster is lost. drop_old needs the database's name in `confirm` and a backup of the new cluster from after the move, unless `without_backup` is true", Reason: true},
 	"GET /api/v1/templates/{tname}/sync": {Tag: "templates", Summary: "Which clusters follow a shared template and how far each one differs from it"},
 	"PUT /api/v1/templates/{tname}/shared": {Tag: "templates", Summary: "Mark a template shared (clusters may follow it) or private",
 		Body: "`{shared: true|false}`", Reason: true},

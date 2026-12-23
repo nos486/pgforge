@@ -90,8 +90,13 @@ func migrationOptions(timeout time.Duration) string {
 const migrationQueryScript = `IFS= read -r PGPASSWORD; export PGPASSWORD; exec psql -X -q -A -t -w -v ON_ERROR_STOP=1 -d "$1" -f -`
 
 func (o *Ops) sourceSQL(ctx context.Context, m MigrationSource, q string) (string, error) {
+	return o.sourceSQLWith(ctx, m, "", q)
+}
+
+// sourceSQLWith is sourceSQL with more settings for the session.
+func (o *Ops) sourceSQLWith(ctx context.Context, m MigrationSource, settings, q string) (string, error) {
 	out, err := o.X.ExecInput(ctx, []byte(m.Password+"\n"+q+"\n"), "docker", "exec", "-i", "-u", "postgres",
-		"-e", "PGOPTIONS="+migrationOptions(5*time.Minute), "postgres", "bash", "-c", migrationQueryScript, "pgforge", m.conninfo())
+		"-e", "PGOPTIONS="+migrationOptions(5*time.Minute)+settings, "postgres", "bash", "-c", migrationQueryScript, "pgforge", m.conninfo())
 	return out, sourceErr(err)
 }
 
@@ -224,7 +229,7 @@ const migrationHypertablesSQL = `SELECT coalesce(json_agg(json_build_object(
  'chunk_interval', coalesce(d.time_interval::text, d.integer_interval::text, ''), 'dimensions', h.num_dimensions, 'chunks', h.num_chunks,
  'compressed_chunks', z.chunks, 'disk_bytes', s.total,
  'copy_bytes', greatest(s.heap - z.after_heap + z.before_heap, 0), 'index_bytes', greatest(s.index - z.after_index + z.before_index, 0),
- 'newest_chunk_bytes', coalesce((SELECT cs.total_bytes FROM timescaledb_information.chunks c JOIN chunks_detailed_size(t.rel) cs
+ 'newest_chunk_bytes', coalesce((SELECT cs.total_bytes FROM timescaledb_information.chunks c JOIN {ts}.chunks_detailed_size(t.rel) cs
      ON cs.chunk_schema = c.chunk_schema AND cs.chunk_name = c.chunk_name
    WHERE c.hypertable_schema = h.hypertable_schema AND c.hypertable_name = h.hypertable_name
    ORDER BY c.range_start DESC NULLS LAST, c.range_start_integer DESC NULLS LAST LIMIT 1), 0),
@@ -238,12 +243,12 @@ FROM timescaledb_information.hypertables h
 CROSS JOIN LATERAL (SELECT format('%I.%I', h.hypertable_schema, h.hypertable_name)::regclass AS rel) t
 JOIN timescaledb_information.dimensions d ON d.hypertable_schema = h.hypertable_schema AND d.hypertable_name = h.hypertable_name AND d.dimension_number = 1
 CROSS JOIN LATERAL (SELECT coalesce(sum(x.total_bytes), 0)::bigint AS total, coalesce(sum(x.table_bytes + coalesce(x.toast_bytes, 0)), 0)::bigint AS heap,
-  coalesce(sum(x.index_bytes), 0)::bigint AS index FROM hypertable_detailed_size(t.rel) x) s
+  coalesce(sum(x.index_bytes), 0)::bigint AS index FROM {ts}.hypertable_detailed_size(t.rel) x) s
 CROSS JOIN LATERAL (SELECT coalesce(sum(x.number_compressed_chunks), 0)::bigint AS chunks,
   coalesce(sum(x.before_compression_table_bytes + x.before_compression_toast_bytes), 0)::bigint AS before_heap,
   coalesce(sum(x.after_compression_table_bytes + x.after_compression_toast_bytes), 0)::bigint AS after_heap,
   coalesce(sum(x.before_compression_index_bytes), 0)::bigint AS before_index, coalesce(sum(x.after_compression_index_bytes), 0)::bigint AS after_index
-  FROM hypertable_compression_stats(t.rel) x) z;`
+  FROM {ts}.hypertable_compression_stats(t.rel) x) z;`
 
 // MigrationInspect reads the source. It changes nothing.
 func (o *Ops) MigrationInspect(ctx context.Context, m MigrationSource) (*MigrationFacts, error) {
@@ -253,9 +258,14 @@ func (o *Ops) MigrationInspect(ctx context.Context, m MigrationSource) (*Migrati
 	return o.inspect(ctx, m)
 }
 
+// inspect may run as the superuser, in a database whose owner can put own
+// functions and a search_path in the way (superuser.go).
 func (o *Ops) inspect(ctx context.Context, m MigrationSource) (*MigrationFacts, error) {
+	ask := func(q string) (string, error) {
+		return o.sourceSQLWith(ctx, m, " -c search_path=pg_catalog", q)
+	}
 	read := func(q string, v any) error {
-		out, err := o.sourceSQL(ctx, m, q)
+		out, err := ask(q)
 		if err != nil {
 			return err
 		}
@@ -272,7 +282,15 @@ func (o *Ops) inspect(ctx context.Context, m MigrationSource) (*MigrationFacts, 
 	// The information views used here exist since TimescaleDB 2.0.
 	if f.Timescale != "" && !strings.HasPrefix(f.Timescale, "1.") && !strings.HasPrefix(f.Timescale, "0.") {
 		q += migrationNotHypertable
-		if err := read(migrationHypertablesSQL, &f.Hypertables); err != nil {
+		out, err := ask(timescaleSQL + ";")
+		var ts string
+		if err == nil {
+			ts, err = timescaleSchema(m.Database, out)
+		}
+		if err == nil {
+			err = read(strings.ReplaceAll(migrationHypertablesSQL, "{ts}", ts), &f.Hypertables)
+		}
+		if err != nil {
 			f.HypertablesErr = err.Error()
 		}
 	}

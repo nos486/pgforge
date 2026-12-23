@@ -929,8 +929,11 @@ func (s *Server) setupInstall(w http.ResponseWriter, r *http.Request) {
 // serves another cluster: its firewall knows only the servers of that one,
 // and the new ones pull their agent from its registry.
 func (s *Server) openShared(ctx context.Context, c *spec.Cluster, conn *orchestrator.Conn, emit func(orchestrator.Event)) error {
-	if render.SameController == nil || len(render.SameController(c)) == 0 {
+	if render.SameController == nil {
 		return nil
+	}
+	if others, err := render.SameController(c); err != nil || len(others) == 0 {
+		return err
 	}
 	return s.openController(ctx, c, conn, emit)
 }

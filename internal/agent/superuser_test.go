@@ -84,3 +84,42 @@ func TestTimescaleSchema(t *testing.T) {
 		}
 	}
 }
+
+// tsSource is a database with TimescaleDB in a schema of its own.
+type tsSource struct{ lines, queries []string }
+
+func (x *tsSource) Exec(ctx context.Context, name string, args ...string) (string, error) {
+	return x.ExecInput(ctx, nil, name, args...)
+}
+
+func (x *tsSource) ExecInput(_ context.Context, in []byte, name string, args ...string) (string, error) {
+	q := string(in)
+	x.lines, x.queries = append(x.lines, name+" "+strings.Join(args, " ")), append(x.queries, q)
+	switch {
+	case strings.Contains(q, "'version_num'"):
+		return `{"version":"18.1","timescaledb":"2.20.0"}`, nil
+	case strings.Contains(q, "FROM pg_extension e"):
+		return `{"schema":"ts_ext","foreign":null}`, nil
+	}
+	return "[]", nil
+}
+
+// A move reads the user's database as the superuser.
+func TestInspectNamesTimescale(t *testing.T) {
+	x := &tsSource{}
+	f, err := (&Ops{X: x}).inspect(context.Background(), MigrationSource{Host: "h", Port: 5432, Database: "app", User: "postgres", SSLMode: "disable"})
+	if err != nil || f.HypertablesErr != "" {
+		t.Fatal(f, err)
+	}
+	all := strings.Join(x.queries, "\n")
+	for _, fn := range []string{"chunks_detailed_size(", "hypertable_detailed_size(", "hypertable_compression_stats("} {
+		if !strings.Contains(all, "ts_ext."+fn) || strings.Contains(all, " "+fn) || strings.Contains(all, "{ts}") {
+			t.Errorf("%s is not named with its schema", fn)
+		}
+	}
+	for _, l := range x.lines {
+		if !strings.Contains(l, "-c search_path=pg_catalog") {
+			t.Errorf("no search_path: %s", l)
+		}
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -57,6 +58,32 @@ func cannotServe(home, t *spec.Cluster) string {
 		return "it has a shared address itself"
 	case len(t.Network.EntrySources) > 0 && !sharesAny(t.Network.EntrySources, home.EntryAddresses()):
 		return "the shared address of another cluster leads to it"
+	}
+	return ""
+}
+
+// cannotLead says why a route of database cannot lead to t as t is now. A
+// cluster that does not answer does not hold up the change.
+func (s *Server) cannotLead(ctx context.Context, database string, t *spec.Cluster) string {
+	if s.Connect == nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	_, n, _, err := s.primaryObjects(ctx, t)
+	if err != nil {
+		return ""
+	}
+	live, err := n.Objects(ctx)
+	if err != nil || live == nil {
+		return ""
+	}
+	i := slices.IndexFunc(live.Databases, func(d agent.PGDatabase) bool { return d.Name == database })
+	switch {
+	case i >= 0 && !live.Databases[i].AllowConn:
+		return "it refuses connections there, like the old copy of a database that moved away"
+	case i < 0 && !slices.ContainsFunc(t.Databases, func(d spec.Database) bool { return d.Name == database }):
+		return "it does not exist there; create it first"
 	}
 	return ""
 }
@@ -276,6 +303,12 @@ func (s *Server) putEntry(w http.ResponseWriter, r *http.Request) {
 			if why := cannotServe(c, t.c); why != "" {
 				writeErr(w, http.StatusUnprocessableEntity, fmt.Errorf("database %s cannot be sent to cluster %s: %s", x.Database, x.Cluster, why))
 				return
+			}
+			if !slices.ContainsFunc(c.Entry.Routes, func(o spec.EntryRoute) bool { return o.Database == x.Database && o.Cluster == x.Cluster }) {
+				if why := s.cannotLead(ctx, x.Database, t.c); why != "" {
+					writeErr(w, http.StatusUnprocessableEntity, fmt.Errorf("database %s cannot be sent to cluster %s: %s", x.Database, x.Cluster, why))
+					return
+				}
 			}
 			t.used = true
 			e.Routes = append(e.Routes, resolveRoute(x.Database, t.c))

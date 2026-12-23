@@ -70,7 +70,11 @@ func AlertRules(c *spec.Cluster) ([]AlertRule, error) {
 	if len(ctrl) == 0 {
 		return nil, nil
 	}
-	b, err := execute("vmalert-rules.yml.tmpl", newData(c, ctrl[0]))
+	d, err := newData(c, ctrl[0])
+	if err != nil {
+		return nil, err
+	}
+	b, err := execute("vmalert-rules.yml.tmpl", d)
 	if err != nil {
 		return nil, err
 	}

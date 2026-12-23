@@ -126,13 +126,17 @@ func (d data) ShmSize() string {
 // SameController returns the other clusters that name the same controller
 // server as c. The controller host has one firewall for all of them, so the
 // controller sets this at start; without it a cluster is rendered alone.
-var SameController func(c *spec.Cluster) []*spec.Cluster
+var SameController func(c *spec.Cluster) ([]*spec.Cluster, error)
 
 // addOthers opens the controller server for the clusters it also serves.
-func (d *data) addOthers() {
+func (d *data) addOthers() error {
 	d.Sharing = []*spec.Cluster{d.C}
 	if SameController == nil || !d.S.Has(spec.RoleController) {
-		return
+		return nil
+	}
+	others, err := SameController(d.C)
+	if err != nil {
+		return err
 	}
 	c := *d.C
 	merge := func(l *[]string, add []string) {
@@ -144,7 +148,7 @@ func (d *data) addOthers() {
 		}
 		*l = out
 	}
-	for _, o := range SameController(d.C) {
+	for _, o := range others {
 		d.Sharing = append(d.Sharing, o)
 		for _, s := range o.Servers {
 			if s.IP != d.S.IP {
@@ -153,7 +157,11 @@ func (d *data) addOthers() {
 			}
 			s.Roles = slices.DeleteFunc(slices.Clone(s.Roles), func(r spec.Role) bool { return r == spec.RoleController })
 			if len(s.Roles) > 0 {
-				d.Guests = append(d.Guests, newData(o, s))
+				g, err := newData(o, s)
+				if err != nil {
+					return err
+				}
+				d.Guests = append(d.Guests, g)
 			}
 		}
 		merge(&c.Network.AdminNets, o.Network.AdminNets)
@@ -164,6 +172,7 @@ func (d *data) addOthers() {
 	slices.SortFunc(d.Guests, func(a, b data) int { return strings.Compare(a.C.Name, b.C.Name) })
 	slices.SortFunc(d.Sharing, func(a, b *spec.Cluster) int { return strings.Compare(a.Name, b.Name) })
 	d.C = &c
+	return nil
 }
 
 // Controllers are the addresses of the controller and of its standbys.
@@ -311,7 +320,7 @@ func Cluster(c *spec.Cluster) (map[string][]File, error) {
 	return out, nil
 }
 
-func newData(c *spec.Cluster, s spec.Server) data {
+func newData(c *spec.Cluster, s spec.Server) (data, error) {
 	d := data{C: c, S: s, P: c.Network.Ports, DB: c.With(spec.RoleDB), Etcd: c.With(spec.RoleEtcd), LB: c.With(spec.RoleLB)}
 	if r := c.With(spec.RoleRepo); len(r) > 0 {
 		d.Repo = r[0]
@@ -322,8 +331,8 @@ func newData(c *spec.Cluster, s spec.Server) data {
 	if r := c.With(spec.RoleMinIO); len(r) > 0 {
 		d.MinIO = r[0]
 	}
-	d.addOthers()
-	return d
+	err := d.addOthers()
+	return d, err
 }
 
 // controllerRules holds the alerts of the controller itself. Cluster names
@@ -332,7 +341,10 @@ const controllerRules = "_controller.yml"
 
 // Server renders all files for one server according to its roles.
 func Server(c *spec.Cluster, s spec.Server) ([]File, error) {
-	d := newData(c, s)
+	d, err := newData(c, s)
+	if err != nil {
+		return nil, err
+	}
 	var files []File
 	add := func(path, tmplName string, mode fs.FileMode, uid int) error {
 		b, err := execute(tmplName, d)
