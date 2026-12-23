@@ -58,6 +58,22 @@ enter under "Networks you manage from" in the setup. The address your browser us
 the new rules on this server are confirmed only after your browser reached the panel through them;
 otherwise the server puts the old rules back by itself within a minute.
 
+An address that changes from day to day (a home or mobile line) is locked out again the next day when
+only that one address is allowed. Manage through a VPN or a jump host with a fixed address, or allow a
+network wide enough. The networks are changed later under Configuration, Networks.
+
+### Locked out
+
+If nobody can reach the panel or SSH any more, log in on the console of the server (or from a machine
+in the servers' own network) and take PGForge's rules away on that server:
+
+    sudo nft delete table inet pgforge
+
+On a server that uses firewalld instead: `sudo rm /etc/firewalld/policies/pgforge.xml && sudo firewall-cmd --reload`.
+
+The server is open to its network until the next Apply, which loads the rules again. So first open the
+panel, correct "People who manage" under Configuration, Networks, save, and then press Apply version.
+
 ## Update
 
 1. With internet: `git pull && KIT=docker make offline`, with the same `pgforge-signing.key`.

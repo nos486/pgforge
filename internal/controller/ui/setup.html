@@ -64,7 +64,12 @@
     <div class="grid" id="adminBox">
       <label for="suAdmin">Networks you manage from</label>
       <input id="suAdmin" placeholder="192.168.5.0/24, 10.8.0.0/24" autocomplete="off">
-      <span class="muted hint">After the install, the servers' firewall lets SSH and this panel in only from the servers' own network and from the networks listed here. Enter the network of your desk, VPN or jump host, with its size, like 192.168.5.0/24. <span id="suFrom"></span></span>
+      <span class="muted hint">After the install, the servers' firewall lets SSH and this panel in only from the servers' own network and from the networks listed here. Enter the network of your desk, VPN or jump host, with its size, like 192.168.5.0/24. If your address changes from day to day, as on a home or mobile line, a single address locks you out tomorrow: manage through a VPN or a jump host with a fixed address, or enter a network wide enough to hold every address you get. <span id="suFrom"></span></span>
+    </div>
+    <div class="grid" id="clientBox">
+      <label for="suClient">Networks of your applications</label>
+      <input id="suClient" placeholder="10.50.0.0/16, 10.60.4.0/24" autocomplete="off">
+      <span class="muted hint">Where the programs that use the database run. Only these networks and the servers' own network can connect to the database address; everything else gets no answer. Leave it empty if the applications run in the servers' network. It can be changed later under Configuration, Networks.</span>
     </div>
     <table id="layout"><thead><tr><th>Server</th><th>Address</th><th>Size</th><th>Runs</th><th>Setup installs</th></tr></thead><tbody></tbody></table>
     <h3>Why this layout</h3>

@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sync"
 	"time"
 
@@ -128,4 +129,12 @@ func (s *Server) operatorConfirm(ip string) func(context.Context, spec.Server) e
 		}
 		return s.waitOperator(ctx, ip, within)
 	}
+}
+
+// sameNets reports whether two lists name the same networks.
+func sameNets(a, b []string) bool {
+	x, y := slices.Clone(a), slices.Clone(b)
+	slices.Sort(x)
+	slices.Sort(y)
+	return slices.Equal(slices.Compact(x), slices.Compact(y))
 }
