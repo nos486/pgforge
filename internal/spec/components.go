@@ -225,12 +225,19 @@ func (c *Cluster) OutsideServers() []Server {
 	return out
 }
 
+// IdentMap are the lines of pg_ident.conf. Patroni, which runs as the system
+// user postgres, reads its own timeline as replicator before it takes the
+// lead. With a password that fails on data from before a password change (a
+// major upgrade rolled back, a restore), and then nobody ever leads and the
+// password can never be set.
+var IdentMap = []string{"pgforge postgres replicator"}
+
 // ManagedHBA are PGForge's own pg_hba lines, before and after the operator's.
 func (c *Cluster) ManagedHBA() (head, tail []string) {
 	head = []string{
 		"local   all             postgres                          peer",
 		"local   all             all                               scram-sha-256",
-		"local   replication     replicator                        scram-sha-256", // Patroni on its own server
+		"local   replication     replicator                        peer map=pgforge", // Patroni on its own server
 		fmt.Sprintf("hostssl replication     replicator   %-20s scram-sha-256", c.Network.ClusterCIDR),
 		fmt.Sprintf("hostssl all             rewind_user  %-20s scram-sha-256", c.Network.ClusterCIDR),
 		"hostssl all             all          127.0.0.1/32         scram-sha-256",

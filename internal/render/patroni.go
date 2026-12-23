@@ -78,6 +78,7 @@ func dcsSection(c *spec.Cluster, params map[string]string) omap {
 			{"use_slots", true},
 			{"parameters", sortedParams(params)},
 			{"pg_hba", c.HBA()},
+			{"pg_ident", spec.IdentMap},
 		}},
 	}
 	if slot := c.DRSlot(); slot != "" {
