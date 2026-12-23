@@ -307,10 +307,6 @@ func (s *Server) completeSwitch(ctx context.Context, d, p *siteCtx, who, reason 
 	if p.secrets, err = s.Store.Secrets(ctx, p.c.Name); err != nil {
 		return err
 	}
-	// From here on an Apply of each site repairs what is missing.
-	if err := s.endSwitch(ctx, d.c.Name); err != nil {
-		return err
-	}
 	s.followSite(ctx, d, ev)
 	s.followSite(ctx, p, ev)
 	derr := s.reconfigure(ctx, d, ev)
@@ -318,6 +314,14 @@ func (s *Server) completeSwitch(ctx context.Context, d, p *siteCtx, who, reason 
 	s.waitFollow(ctx, d, p, res, ev)
 	if backups {
 		s.startBackups(ctx, d, ev)
+	}
+	// The record stays until the last step was tried: a controller that starts
+	// again does the rest. What failed is repaired by an Apply of that site.
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err := s.endSwitch(ctx, d.c.Name); err != nil {
+		return err
 	}
 	if err := errors.Join(derr, perr); err != nil {
 		return fmt.Errorf("the roles have changed, but not every server has its new files; Apply that site: %w", err)
