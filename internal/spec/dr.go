@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/nos486/pgforge/internal/cron"
@@ -28,8 +29,17 @@ type DR struct {
 	// prepare the reverse direction (failback, planned switchover).
 	SiteNets []string `yaml:"site_nets,omitempty" json:"site_nets,omitempty"`
 
+	// ArchiveGaps are timelines on which another site was the primary one.
+	// This site's own archive has nothing of them, or WAL that it wrote after
+	// it had been replaced: no standby may replay that. PGForge writes them at
+	// a promotion.
+	ArchiveGaps []TimelineRange `yaml:"archive_gaps,omitempty" json:"archive_gaps,omitempty"`
+
 	// DR-site side.
 
+	// OwnTimeline is the last timeline on which this site was the primary one,
+	// 0 when that is not known or it never was. PGForge writes it.
+	OwnTimeline int `yaml:"own_timeline,omitempty" json:"own_timeline,omitempty"`
 	// StandbyOf makes this cluster a standby cluster of the primary site.
 	StandbyOf *StandbyOf `yaml:"standby_of,omitempty" json:"standby_of,omitempty"`
 	// DrillSchedule runs the non-disruptive readiness drill (cron, cluster
@@ -39,6 +49,21 @@ type DR struct {
 	// compared with (durations such as 15m; RPO also as bytes, e.g. 16MB).
 	RTOTarget string `yaml:"rto_target,omitempty" json:"rto_target,omitempty"`
 	RPOTarget string `yaml:"rpo_target,omitempty" json:"rpo_target,omitempty"`
+}
+
+// TimelineRange is a range of PostgreSQL timelines, both ends included.
+type TimelineRange struct {
+	From int `yaml:"from" json:"from"`
+	To   int `yaml:"to" json:"to"`
+}
+
+// EndGap is for a DR site that becomes the primary one. last is the timeline it
+// follows until then.
+func (d *DR) EndGap(last int) {
+	if last > d.OwnTimeline {
+		d.ArchiveGaps = append(slices.Clone(d.ArchiveGaps), TimelineRange{d.OwnTimeline + 1, last})
+	}
+	d.OwnTimeline = 0
 }
 
 // StandbyOf is Patroni's standby_cluster block, plus where it comes from.
@@ -71,6 +96,8 @@ type DRArchive struct {
 	URIStyle string `yaml:"uri_style" json:"uri_style"`
 	Path     string `yaml:"path" json:"path"`
 	Cipher   bool   `yaml:"cipher,omitempty" json:"cipher,omitempty"`
+	// Gaps is the primary site's dr.archive_gaps.
+	Gaps []TimelineRange `yaml:"gaps,omitempty" json:"gaps,omitempty"`
 }
 
 // DR sources.
@@ -176,6 +203,15 @@ func (c *Cluster) validateDR() []Finding {
 		}
 	}
 	so := d.StandbyOf
+	gaps := d.ArchiveGaps
+	if so != nil && so.Archive != nil {
+		gaps = append(slices.Clone(gaps), so.Archive.Gaps...)
+	}
+	for _, g := range gaps {
+		if g.From < 1 || g.To < g.From || g.To-g.From > 10000 {
+			add(Blocker, "invalid range of timelines %d to %d in archive_gaps", g.From, g.To)
+		}
+	}
 	if so == nil {
 		if d.DrillSchedule != "" && d.DrillSchedule != "off" {
 			add(Warning, "drill_schedule is only used on a DR site (standby_of)")

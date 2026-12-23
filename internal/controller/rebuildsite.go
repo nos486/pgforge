@@ -351,7 +351,70 @@ func (s *Server) endCopy(ctx context.Context, sc *siteCtx, how rebuildHow, stopp
 		ev(stage, m.Name, orchestrator.Failed, "%v", err)
 		return "", err
 	}
+	if err := s.waitCaughtUp(ctx, sc, ev); err != nil {
+		return "", err
+	}
 	return m.Name, s.cloneRest(ctx, sc, how, m.Name, stopped, ev)
+}
+
+// waitCaughtUp waits until the site has replayed what its primary site had
+// written when the copy ended, and streams from it. The role alone says nothing:
+// a standby with the wrong WAL, or without a source for it, has it too.
+func (s *Server) waitCaughtUp(ctx context.Context, sc *siteCtx, ev func(string, string, orchestrator.Status, string, ...any)) error {
+	name := sc.c.DR.StandbyOf.Cluster
+	fail := func(err error) error {
+		ev("catch-up", "", orchestrator.Failed, "%v", err)
+		return err
+	}
+	var target string
+	if err := s.retry(ctx, drStartLimit, func() error {
+		p, err := s.siteContext(ctx, name, nil)
+		if err != nil {
+			return err
+		}
+		_, ag, err := s.siteLeader(ctx, p)
+		if err != nil {
+			return err
+		}
+		pos, err := ag.Position(ctx)
+		if err == nil && pos.InRecovery {
+			err = fmt.Errorf("%s runs no primary", name)
+		}
+		if err == nil {
+			target = pos.CurrentLSN
+		}
+		return err
+	}); err != nil {
+		return fail(fmt.Errorf("the position of %s is not known, so it is not certain that %s follows it: %w", name, sc.c.Name, err))
+	}
+	want, ok := agent.LSN(target)
+	if !ok {
+		return fail(fmt.Errorf("%s gave no position", name))
+	}
+	ev("catch-up", "", orchestrator.Started, "%s has to reach %s", sc.c.Name, target)
+	streams := sc.c.DR.StandbyOf.Source != spec.DRSourceArchive
+	at, last, moved := uint64(0), "nothing", time.Now()
+	for {
+		if _, ag, err := s.siteLeader(ctx, sc); err == nil {
+			if pos, err := ag.Position(ctx); err == nil && pos.ReplayLSN != "" {
+				if n, ok := agent.LSN(pos.ReplayLSN); ok && n > at {
+					at, last, moved = n, pos.ReplayLSN, time.Now()
+				}
+				if at >= want && (!streams || pos.WALReceiver == "streaming") {
+					ev("catch-up", "", orchestrator.OK, "%s follows %s and has everything up to %s", sc.c.Name, name, target)
+					return nil
+				}
+			}
+		}
+		if time.Since(moved) > drCatchUpLimit {
+			return fail(fmt.Errorf("%s stands still at %s, and %s was at %s when the copy ended. If the link was down, it goes on by itself. If not, see the PostgreSQL log there: it may need WAL that %s no longer has, and then only Rebuild helps", sc.c.Name, last, name, target, name))
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(s.pitrPoll()):
+		}
+	}
 }
 
 // cloneRest starts the servers besides the standby_leader and waits for them.

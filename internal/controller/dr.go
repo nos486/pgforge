@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -120,7 +121,7 @@ func resolveStandbyOf(dr, primary *spec.Cluster) {
 	}
 	if r := primary.Backup.Repo2; r.Enabled() {
 		so.Archive = &spec.DRArchive{Stanza: primary.Backup.Stanza, Type: r.Type, Endpoint: primary.Repo2Endpoint(),
-			Bucket: r.Bucket, Region: r.Region, URIStyle: r.URIStyle, Path: r.Path, Cipher: primary.Backup.CipherRequired}
+			Bucket: r.Bucket, Region: r.Region, URIStyle: r.URIStyle, Path: r.Path, Cipher: primary.Backup.CipherRequired, Gaps: primary.DR.ArchiveGaps}
 	} else {
 		so.Archive = nil
 	}
@@ -305,8 +306,18 @@ func (s *Server) drSecretsDiffer(ctx context.Context, dr *spec.Cluster, primary 
 // role against plain edits, fills standby_of from the primary site and
 // copies the shared secrets. It returns extra findings and the new text.
 func (s *Server) prepareDRSpec(ctx context.Context, c *spec.Cluster, base int) ([]spec.Finding, string, int, error) {
+	kept := ""
 	if base > 0 {
 		if prev, _, err := s.loadDRSpec(ctx, c.Name); err == nil {
+			// PGForge's own record; a text from before a role change lacks it.
+			if !slices.Equal(prev.DR.ArchiveGaps, c.DR.ArchiveGaps) || prev.DR.OwnTimeline != c.DR.OwnTimeline {
+				c.DR.ArchiveGaps, c.DR.OwnTimeline = prev.DR.ArchiveGaps, prev.DR.OwnTimeline
+				b, err := yaml.Marshal(c)
+				if err != nil {
+					return nil, "", http.StatusInternalServerError, err
+				}
+				kept = string(b)
+			}
 			was, is := prev.DR.StandbyOf, c.DR.StandbyOf
 			switch {
 			case was != nil && is == nil:
@@ -319,11 +330,11 @@ func (s *Server) prepareDRSpec(ctx context.Context, c *spec.Cluster, base int) (
 		}
 	}
 	if !c.IsStandbyCluster() {
-		return nil, "", 0, nil
+		return nil, kept, 0, nil
 	}
 	primary, _, err := s.loadDRSpec(ctx, c.DR.StandbyOf.Cluster)
 	if err != nil {
-		return drFindings(c, nil), "", 0, nil
+		return drFindings(c, nil), kept, 0, nil
 	}
 	resolveStandbyOf(c, primary)
 	text, err := yaml.Marshal(c)

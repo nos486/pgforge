@@ -4,7 +4,7 @@
 # pg_wal on the WAL disk: without that, pg_basebackup and pgbackrest both make
 # pg_wal a plain directory on the data disk.
 #
-#   clone_replica.sh restore [--keep-trying] <pgbackrest options>
+#   clone_replica.sh restore [--keep-trying] <pgbackrest options> [options Patroni adds]
 #   clone_replica.sh basebackup --connstring=<source> [options Patroni adds]
 set -eu
 umask 077
@@ -57,6 +57,86 @@ empty() {
   rm -rf "$target"
 }
 
+# choose finds the backup to restore. The WAL after it has to lead to the data
+# that the source has now. An archive can hold two timelines with one number:
+# that of this database, and that of a site which went on alone after its DR site
+# had taken its place. So the backup has to begin on the timeline of the source
+# (STRICT, clusters with a DR site), or on one before it in the source's history,
+# and the archive has to have the same history for it.
+# It returns 0 with $pick, 49 when something does not answer, or 3 when the
+# archive is of no use.
+STRICT={{ if .StrictArchive }}1{{ end }}
+source= where= pick=
+query() {
+  PGCONNECT_TIMEOUT=15 timeout 60 /usr/lib/postgresql/$MAJOR/bin/psql "$source replication=true" -XAtq -c "$1" 2>>"$out"
+}
+history() { # without comments and reasons
+  sed -E 's/^[0-9A-F]{8}\.history\|//' | awk '$1 ~ /^[0-9]+$/ && NF > 1 { print $1, $2 }'
+}
+choose() {
+  pick= tl= now= best= best_repo= best_tl= start= repo=
+  : >"$out"
+  if [ -n "$source" ]; then
+    tl=$(query IDENTIFY_SYSTEM | cut -d'|' -f2)
+    [ -n "$tl" ] || { echo "the server to copy from does not answer" >>"$out"; return 49; }
+    if [ "$tl" -gt 1 ]; then
+      now=$(query "TIMELINE_HISTORY $tl" | history)
+      [ -n "$now" ] || { echo "the server to copy from does not answer" >>"$out"; return 49; }
+    fi
+  fi
+  info=$(timeout 300 pgbackrest $where --output=json info 2>>"$out") || return 49
+  # The fields of a backup come in this order; the archive ids before them.
+  for f in $(printf '%s\n' "$info" | grep -oE '"start":"[0-9A-F]{24}"|"repo-key":[0-9]+|"id":"[0-9.]+-[0-9]+"|"label":"[0-9]{8}-[0-9A-Z_-]+"' | tr -d '"'); do
+    v=${f#*:}
+    case "$f" in
+    start:*) start=$((0x$(printf %s "$v" | cut -c1-8))) ;;
+    repo-key:*) repo=$v ;;
+    id:*) eval "archive_$repo=$v" ;;
+    label:*)
+      [ -n "$start" ] || continue
+      if [ -n "$tl" ]; then
+        [ "$start" -le "$tl" ] || continue
+        [ -z "$STRICT" ] || [ "$start" -eq "$tl" ] || continue
+      fi
+      # The newest one of the first repository.
+      if [ -z "$best" ] || [ "$repo" -le "$best_repo" ]; then
+        best=$v best_repo=$repo best_tl=$start
+      fi
+      start=
+      ;;
+    esac
+  done
+  if [ -z "$best" ]; then
+    # 99: a repository did not answer.
+    ! printf %s "$info" | grep -q '"code":99' || { echo "a backup repository does not answer" >>"$out"; return 49; }
+    echo "the repository has no backup to restore that began on the present timeline${tl:+ ($tl)}" >>"$out"
+    return 3
+  fi
+  eval "dir=archive/${where##*--stanza=}/\$archive_$best_repo"
+  if [ -z "$tl" ]; then
+    # Nobody to ask: it must be the last timeline of the archive.
+    last=$(timeout 120 pgbackrest $where --repo=$best_repo --filter='^[0-9A-F]{8}\.history$' repo-ls "$dir" 2>>"$out") || return 49
+    last=$(printf '%s\n' "$last" | tail -n 1)
+    if [ -n "$last" ] && [ $((0x${last%.history})) -gt "$best_tl" ]; then
+      echo "the newest backup began before the last change of the primary" >>"$out"
+      return 3
+    fi
+  elif [ "$best_tl" -gt 1 ]; then
+    rc=0
+    old=$(timeout 120 pgbackrest $where --repo=$best_repo repo-get "$dir/$(printf %08X "$best_tl").history" 2>>"$out") || rc=$?
+    case $rc in
+    0) ;;
+    39 | 42 | 49 | 50 | 66 | 101) return 49 ;;
+    *) old=x ;;
+    esac
+    if [ "$(printf '%s\n' "$old" | history)" != "$(printf '%s\n' "$now" | awk -v t="$best_tl" '$1 < t')" ]; then
+      echo "the archive has another timeline $best_tl than the server to copy from" >>"$out"
+      return 3
+    fi
+  fi
+  pick="--set=$best --repo=$best_repo"
+}
+
 mode=$1
 shift
 rm -f "$NOTE.err"
@@ -79,15 +159,30 @@ restore)
   # A part of the database stays as long as no server answers that could give a
   # base backup: giving up removes it.
   forever= fresh= again= tries=0 bad=0 size=0 good=$since
-  if [ "$1" = --keep-trying ]; then
-    forever=1
+  n=$#
+  while [ $n -gt 0 ]; do
+    a=$1 n=$((n - 1))
     shift
-  fi
+    case "$a" in
+    --keep-trying) forever=1 ;;
+    --connstring=*) source=${a#--connstring=} ;;
+    --scope=* | --role=* | --datadir=* | --keep_data=* | --no_leader=*) ;;
+    *) set -- "$@" "$a" ;;
+    esac
+    case "$a" in --config=*) where="$a $where" ;; --stanza=*) where="$where $a" ;; esac
+  done
   [ -n "$(ls -A "$DATA" 2>/dev/null)" ] || fresh=1
   while :; do
     rc=0 start=$(date +%s)
-    run pgbackrest "$@" $again --link-map=pg_wal="$target" restore >"$out" 2>&1 || rc=$?
+    [ -n "$again" ] || choose || rc=$?
+    if [ $rc -eq 0 ]; then
+      run pgbackrest "$@" ${again:-$pick} --link-map=pg_wal="$target" restore >"$out" 2>&1 || rc=$?
+    fi
     cat "$out"
+    if [ $rc -eq 3 ]; then
+      echo "clone_replica.sh: no backup to restore can be used" >&2
+      exit 75
+    fi
     [ $rc -ne 0 ] || break
     # 75 is "no backup", also when no repository answered: then a warning
     # before it has another reason.
