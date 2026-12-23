@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"errors"
 	"flag"
 	"fmt"
@@ -34,6 +33,21 @@ func openStore(dir, passFile string) (*store.Store, error) {
 	return store.OpenWithPassphrase(dir, pass)
 }
 
+// openStoreHere is openStore for a command that a person runs: it asks for the
+// passphrase when nothing gives it.
+func openStoreHere(dir, passFile string) (*store.Store, error) {
+	st, err := openStore(dir, passFile)
+	if !errors.Is(err, store.ErrSealed) {
+		return st, err
+	}
+	fmt.Fprintf(os.Stderr, "The master key is sealed. Enter its passphrase (one line; or use -unseal-passphrase-file or $PGFORGE_UNSEAL_PASSPHRASE): ")
+	pass, err := readPassLine(os.Stdin)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", store.ErrSealed, err)
+	}
+	return store.OpenWithPassphrase(dir, pass)
+}
+
 func readPassFile(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -45,12 +59,20 @@ func readPassFile(path string) (string, error) {
 
 // readPassLine reads one line; a passphrase never comes from a flag, so it
 // stays out of the process list and the shell history.
+// It reads no further than that line: the next question reads the next one.
 func readPassLine(r io.Reader) (string, error) {
-	line, err := bufio.NewReader(r).ReadString('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
-		return "", err
+	var b []byte
+	for one := make([]byte, 1); ; {
+		n, err := r.Read(one)
+		if n > 0 && one[0] == '\n' || errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
+		b = append(b, one[:n]...)
 	}
-	line = strings.TrimRight(line, "\r\n")
+	line := strings.TrimRight(string(b), "\r")
 	if line == "" {
 		return "", errors.New("empty passphrase")
 	}

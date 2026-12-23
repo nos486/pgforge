@@ -141,6 +141,17 @@ controller still runs. After the restore on that address, follow the last part
 of [controller-standby.md](controller-standby.md) for a controller that is gone
 for good.
 
+## When every administrator is locked out
+
+On the controller's host, for example after a lost second factor or password:
+
+```sh
+docker exec -it pgforge pgforge admin user -data /app/pgforge/data -name NAME -reset-totp
+```
+
+While the master key is sealed, this command, `backup-controller` and `adopt` ask for its passphrase.
+They also read it from `-unseal-passphrase-file` or `$PGFORGE_UNSEAL_PASSPHRASE`.
+
 ## Adopt (no archive left)
 
 Every minute (`-state-sync-interval`) the controller copies the current

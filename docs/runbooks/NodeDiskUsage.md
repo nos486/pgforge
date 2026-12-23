@@ -59,5 +59,5 @@ For PGDATA: largest tables and indexes, temporary files, TimescaleDB chunks past
 
 ## Prevent
 
-- Separate mounts for WAL, data, logs; 15% of the volume group kept free; the 2 GB ballast file.
+- Separate mounts for WAL, data, logs; 15% of the volume group kept free; the WAL reserve file, which every database server makes for itself.
 - Retention and compression policies from day one; `temp_file_limit`.
