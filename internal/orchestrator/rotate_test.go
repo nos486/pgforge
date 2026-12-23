@@ -1,10 +1,13 @@
 package orchestrator
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"net"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -29,7 +32,35 @@ type rotWorld struct {
 	unhealthy string // DB member whose /health says that PostgreSQL is stopped
 	backup    string // kind of the backup the repository reports running
 	off       map[string]bool
-	offAfter  string // this server goes off when it should get its files
+	offAfter  string           // this server goes off when it should get its files
+	patroni   map[string]error // how the connection to a Patroni fails
+	health    map[string]int   // what its /health answers, else 200
+	idle      map[string]bool  // "server service" whose container does not run
+}
+
+func (rw *rotWorld) patroniOf(url string) (string, error) {
+	for _, s := range rw.c.Servers {
+		if strings.HasPrefix(url, "https://"+s.IP+":8008") {
+			return s.Name, rw.patroni[s.Name]
+		}
+	}
+	return "", nil
+}
+
+var errDocker = errors.New("docker exec: exit status 1: Error response from daemon: container 3f2a is not running")
+
+func (n rotNode) ReloadPgBouncer(ctx context.Context) error {
+	if n.rw.idle[n.name+" pgbouncer"] {
+		return errDocker
+	}
+	return n.fakeNode.ReloadPgBouncer(ctx)
+}
+
+func (n rotNode) ReloadHAProxy(ctx context.Context) error {
+	if n.rw.idle[n.name+" haproxy"] {
+		return errDocker
+	}
+	return n.fakeNode.ReloadHAProxy(ctx)
 }
 
 func (rw *rotWorld) down(name string) error {
@@ -72,6 +103,9 @@ func (n rotNode) SetServicePassword(_ context.Context, role, verifier string) er
 }
 
 func (n rotNode) LoginCheck(_ context.Context, req agent.LoginCheckRequest) error {
+	if n.rw.idle[n.name+" postgres"] {
+		return errDocker
+	}
 	n.w.record("login " + n.name + " " + req.User + " " + req.Password)
 	if n.rw.loginFail {
 		return errors.New("password authentication failed")
@@ -139,6 +173,9 @@ func (rotPatroni) Node(context.Context, string) (*patroni.Node, error) {
 func (p rotPatroni) Reload(_ context.Context, base string) error {
 	p.rw.mu.Lock()
 	defer p.rw.mu.Unlock()
+	if _, err := p.rw.patroniOf(base); err != nil {
+		return err
+	}
 	if p.rw.patroniPW != "" && p.pw != p.rw.patroniPW {
 		return errors.New("patroni: HTTP 401")
 	}
@@ -153,13 +190,15 @@ func (p rotPatroni) Reload(_ context.Context, base string) error {
 
 // Get adds Patroni /health to the world's prober.
 func (rw *rotWorld) Get(ctx context.Context, url string) (int, []byte, error) {
+	name, err := rw.patroniOf(url)
+	if err != nil {
+		return 0, nil, err
+	}
 	if strings.HasSuffix(url, ":8008/health") {
-		for _, s := range rw.c.Servers {
-			if s.Name == rw.unhealthy && strings.Contains(url, "//"+s.IP+":") {
-				return 503, []byte(`{"state":"stopped","role":"uninitialized"}`), nil
-			}
+		if name != "" && name == rw.unhealthy {
+			return 503, []byte(`{"state":"stopped","role":"uninitialized"}`), nil
 		}
-		return 200, nil, nil
+		return cmp.Or(rw.health[name], 200), nil, nil
 	}
 	return rw.world.Get(ctx, url)
 }
@@ -318,6 +357,78 @@ func TestRotateWithStoppedPostgreSQL(t *testing.T) {
 	}
 }
 
+// A replica whose agent answers, but whose PostgreSQL does not run, gets its
+// files and holds nothing up.
+func TestRotateWithAReplicaThatDoesNotRun(t *testing.T) {
+	refused := &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}
+	for name, x := range map[string]struct {
+		set    func(rw *rotWorld, r string)
+		secret string
+		left   bool
+	}{
+		"container stopped": {func(rw *rotWorld, r string) {
+			rw.stopped, rw.patroni, rw.idle = r, map[string]error{r: refused}, map[string]bool{r + " postgres": true}
+		}, "pg_replication", false},
+		"container stopped a moment ago": {func(rw *rotWorld, r string) { // Patroni still lists it as streaming
+			rw.patroni, rw.idle = map[string]error{r: refused}, map[string]bool{r + " postgres": true}
+		}, "pg_replication", false},
+		"container stopped, the Patroni password": {func(rw *rotWorld, r string) {
+			rw.stopped, rw.patroni = r, map[string]error{r: refused}
+		}, "patroni_rest", false},
+		"copies the database": {func(rw *rotWorld, r string) {
+			rw.stopped, rw.health = r, map[string]int{r: 503}
+		}, "pg_replication", false},
+		"copies the database, the Patroni password": {func(rw *rotWorld, r string) {
+			rw.stopped, rw.health = r, map[string]int{r: 503}
+		}, "patroni_rest", false},
+		"Patroni hangs": {func(rw *rotWorld, r string) {
+			rw.stopped, rw.patroni = r, map[string]error{r: context.DeadlineExceeded}
+		}, "pg_replication", true},
+		"every service stopped": {func(rw *rotWorld, r string) {
+			rw.stopped, rw.patroni = r, map[string]error{r: refused}
+			rw.idle = map[string]bool{r + " postgres": true, r + " pgbouncer": true}
+		}, "pg_monitor", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rw, nodes := newRotWorld(t)
+			var r string
+			for _, s := range rw.c.With(spec.RoleDB) {
+				if s.Name != rw.primary {
+					r = s.Name
+				}
+			}
+			x.set(rw, r)
+			res := newRotation(t, rw, nodes, x.secret).Run(t.Context())
+			if res.Err != nil || (len(res.Left) == 1) != x.left {
+				t.Fatalf("%+v\n%s", res, strings.Join(rw.log, "\n"))
+			}
+			if wrote := rw.index("files "+r) >= 0; wrote == x.left {
+				t.Fatalf("files written: %v\n%s", wrote, strings.Join(rw.log, "\n"))
+			}
+		})
+	}
+
+	// The primary is another matter.
+	rw, nodes := newRotWorld(t)
+	x := newRotation(t, rw, nodes, "pg_replication")
+	x.OnEvent = func(e Event) {
+		if e.Stage == "password replicator" && e.Status == OK {
+			rw.patroni = map[string]error{rw.primary: refused}
+		}
+	}
+	if res := x.Run(t.Context()); res.Err == nil {
+		t.Fatalf("%+v", res)
+	}
+
+	// HAProxy that is stopped reads its file when it starts too.
+	rw, nodes = newRotWorld(t)
+	lb := rw.c.With(spec.RoleLB)[0].Name
+	rw.idle = map[string]bool{lb + " haproxy": true}
+	if res := newRotation(t, rw, nodes, "haproxy_stats").Run(t.Context()); res.Err != nil {
+		t.Fatalf("%+v", res)
+	}
+}
+
 func TestRotatePatroniRESTUsesOldThenNewPassword(t *testing.T) {
 	rw, nodes := newRotWorld(t)
 	x := newRotation(t, rw, nodes, "patroni_rest")
@@ -426,6 +537,19 @@ func TestCertReissueOrderAndReloads(t *testing.T) {
 		if (rw.index("files "+s.Name) >= 0) != (s.Name == lb) {
 			t.Errorf("%s: targeted %v", s.Name, s.Name == lb)
 		}
+	}
+	// A replica that is stopped gets its files, and the others are done too.
+	var replica string
+	for _, s := range rw.c.With(spec.RoleDB) {
+		if s.Name != primary {
+			replica = s.Name
+		}
+	}
+	rw.world.log, x.Targets = nil, nil
+	rw.patroni = map[string]error{replica: &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}}
+	rw.idle = map[string]bool{replica + " pgbouncer": true}
+	if err := x.Run(context.Background()); err != nil || rw.index("files "+replica) < 0 || rw.index("patroni-reload "+primary) < 0 {
+		t.Fatalf("%v\n%s", err, strings.Join(rw.log, "\n"))
 	}
 	x.Targets = []string{"nope"}
 	if err := x.Run(context.Background()); err == nil {

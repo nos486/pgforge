@@ -128,6 +128,14 @@ func (s *Server) serverChangeTo(ctx context.Context, name string, after *spec.Cl
 	return x, nil
 }
 
+// leaving are the servers that the change removes or rebuilds.
+func (x *serverChange) leaving() []string {
+	if x == nil {
+		return nil
+	}
+	return slices.Concat(x.change.Remove, x.change.Replace)
+}
+
 // changeServers runs the change as part of a job. ro is the rollout of the
 // target version; its settings are used, and it does not run here. When the
 // change is only the first part of a job, the caller ends it (serversIn) with
