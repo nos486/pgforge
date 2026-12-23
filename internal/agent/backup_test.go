@@ -130,3 +130,21 @@ func TestPgbackrestErrorReason(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A repository with the backups of an earlier cluster of the same name says so.
+func TestForeignStanza(t *testing.T) {
+	for msg, want := range map[string]bool{
+		"exit status 28: [028]: backup and archive info files exist but do not match the database HINT: is this the correct stanza?":         true,
+		"exit status 95: [095]: unable to load info file '/r/archive/main/archive.info' or '/r/archive/main/archive.info.copy': CryptoError": true,
+		"exit status 50: [050]: unable to acquire lock": false,
+	} {
+		in := errors.New(msg)
+		err := foreignStanza("main", in)
+		if got := strings.Contains(err.Error(), "archive/main and backup/main"); got != want || !errors.Is(err, in) {
+			t.Errorf("%s: %v", msg, err)
+		}
+	}
+	if foreignStanza("main", nil) != nil {
+		t.Error("an error out of nothing")
+	}
+}

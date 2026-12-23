@@ -39,6 +39,15 @@ func always(summary string) fourEyesRule {
 // fourEyesRules lists the routes that may need a second approver. Other
 // features add their destructive routes here.
 var fourEyesRules = map[string]fourEyesRule{
+	"POST /api/v1/clusters/{name}/remove": func(_ *Server, r *http.Request, body []byte) (bool, string) {
+		var b removeBody
+		_ = json.Unmarshal(body, &b)
+		what := "remove from PGForge (servers and backups stay) the cluster " + r.PathValue("name")
+		if b.AcceptRunning {
+			what += ", also if it runs"
+		}
+		return true, what
+	},
 	"DELETE /api/v1/clusters/{name}/nodes/{node}": func(s *Server, r *http.Request, _ []byte) (bool, string) {
 		return true, "remove node " + r.PathValue("node") + " from " + r.PathValue("name")
 	},

@@ -38,6 +38,10 @@ type VaultSync struct {
 	// Newer is a later version that a server holds. It is not overwritten
 	// before a person decides.
 	Newer *NewerCopy `json:"newer,omitempty"`
+
+	// saved is when Version was saved: a cluster that was removed and
+	// installed again has the same version numbers.
+	saved string
 }
 
 // NewerCopy is a version of a cluster that was saved after the newest one of
@@ -121,7 +125,7 @@ func (s *Server) SyncDesiredState(ctx context.Context) {
 	}
 	for _, row := range l {
 		prev := s.vault.get(row.Name)
-		if prev != nil && prev.Version == row.Version && allOK(prev.Nodes) {
+		if prev != nil && prev.Version == row.Version && prev.saved == row.UpdatedAt && allOK(prev.Nodes) {
 			continue
 		}
 		full, err := s.Store.GetCluster(ctx, row.Name)
@@ -148,7 +152,7 @@ func (s *Server) SyncDesiredState(ctx context.Context) {
 			}
 		}
 		st := agent.ControllerState{Cluster: c.Name, Version: full.Version, UpdatedAt: full.UpdatedAt, Spec: full.Spec}
-		res := &VaultSync{Cluster: c.Name, Version: full.Version, Nodes: map[string]string{}}
+		res := &VaultSync{Cluster: c.Name, Version: full.Version, Nodes: map[string]string{}, saved: full.UpdatedAt}
 		var mu sync.Mutex
 		var wg sync.WaitGroup
 		for _, sv := range c.Servers {

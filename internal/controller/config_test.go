@@ -171,6 +171,7 @@ func TestJobThatOnlyWaits(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
+	storeNames(t, st, "main")
 	s := &Server{Store: st}
 	ctx := context.Background()
 	waits, end := make(chan bool), make(chan bool)

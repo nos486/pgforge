@@ -486,7 +486,7 @@ func (b *Backup) do(ctx context.Context, j *render.BackupJobSpec, kind string, r
 		if err != nil && strings.Contains(err.Error(), "unable to acquire lock") && b.stanzaExists(ctx, j.Stanza) {
 			return "stanza exists; WAL archiving is using it", nil
 		}
-		return out, err
+		return out, foreignStanza(j.Stanza, err)
 	case KindStanzaUpgrade:
 		return pgbr("stanza-upgrade")
 	case KindCheck:
@@ -503,6 +503,16 @@ func (b *Backup) do(ctx context.Context, j *render.BackupJobSpec, kind string, r
 		return b.repo2Init(ctx)
 	}
 	return "", fmt.Errorf("unknown operation %q", kind)
+}
+
+// foreignStanza explains the refusal of a repository that holds the backups of
+// an earlier cluster with the same name: they have another passphrase, or
+// belong to another database.
+func foreignStanza(stanza string, err error) error {
+	if err == nil || !strings.Contains(err.Error(), "do not match the database") && !strings.Contains(err.Error(), "unable to load info file") {
+		return err
+	}
+	return fmt.Errorf("%w. The repository probably holds the backups of an earlier cluster with this name. PGForge does not touch them: move the directories archive/%s and backup/%s of the repository away, or use another cluster name, then start again", err, stanza, stanza)
 }
 
 // stanzaExists reports whether info finds the stanza sound: ok, or ok

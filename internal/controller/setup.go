@@ -213,6 +213,9 @@ func (s *Server) probeOne(ctx context.Context, ip string, login SetupSSH) Probed
 	if out, err := rm.Run(ctx, "if [ -d /app/pgforge/data ]; then echo yes; fi", nil); err == nil {
 		p.Controller = strings.TrimSpace(out) == "yes"
 	}
+	if ch := s.leftover(ctx, rm.Remote, ip, p.Controller); ch != nil {
+		p.Problems = append(p.Problems, *ch)
+	}
 	p.OK = true
 	return p
 }
@@ -765,7 +768,7 @@ type installRequest struct {
 type errInstalled struct{ name string }
 
 func (e errInstalled) Error() string {
-	return fmt.Sprintf("a cluster named %q is installed and in use. A first setup would replace its description with a fresh one, without its users, databases and later changes. Choose another name for a new cluster, or open %s and use Nodes and components to add or replace a server", e.name, e.name)
+	return fmt.Sprintf("a cluster named %q is installed and in use. A first setup would replace its description with a fresh one, without its users, databases and later changes. Choose another name for a new cluster, or open %s and use Nodes and components to add or replace a server, or to remove a cluster that is retired from PGForge", e.name, e.name)
 }
 
 // tooSmall lists the servers below the size their roles need.

@@ -226,3 +226,6 @@ What adopt cannot bring back:
   the controller can reach the agents.
 
 After adopting, review the Drift page before any apply.
+
+A cluster that was [removed from PGForge](remove-cluster.md) on purpose does not need `adopt` on the
+same controller: **Take back** returns it with everything.
