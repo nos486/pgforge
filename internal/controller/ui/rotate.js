@@ -113,7 +113,7 @@ function renderRenew(a) {
       postponed: "postponed", failed: "failed", expired: "expired certificates found" }[a.last.state] || a.last.state;
     bits.push("Automatic renewal, last check " + when + ": " + what + (a.last.detail ? " (" + a.last.detail + ")" : "") + ".");
   } else {
-    bits.push("Automatic renewal checks every few hours; certificates past two thirds of their life are renewed in the maintenance window.");
+    bits.push("Automatic renewal checks every few hours; certificates past two thirds of their life are renewed in the maintenance window, or in their last two weeks at any hour.");
   }
   if (a.due && a.due.length) bits.push("Due now: " + a.due.join(", ") + ".");
   else if (a.next_due) bits.push("Next renewal from " + rotDate(a.next_due) + ".");

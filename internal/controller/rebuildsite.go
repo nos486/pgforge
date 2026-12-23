@@ -130,6 +130,22 @@ func (s *Server) follows(ctx context.Context, sc *siteCtx, next *spec.Cluster) b
 	return err == nil && pos.WALReceiver == "streaming"
 }
 
+// sourceRuns refuses to touch a site's data while the site it is to be copied
+// from runs no primary: this data may be the last copy.
+func (s *Server) sourceRuns(ctx context.Context, name string) error {
+	p, err := s.siteContext(ctx, name, nil)
+	if err != nil {
+		return err
+	}
+	switch _, known, primary := s.sitePrimary(ctx, p); {
+	case primary:
+		return nil
+	case !known:
+		return fmt.Errorf("no database server of %s answers this controller, and there is nothing to copy without it. If that site is lost, the data here may be the last copy", name)
+	}
+	return fmt.Errorf("%s runs no primary now, and there is nothing to copy without it. If that site is lost, the data here may be the last copy", name)
+}
+
 // rebuildSite makes a site a standby of its primary site again: PostgreSQL
 // stops everywhere, one server gets the primary site's data, and the others
 // are cloned after it.
@@ -163,6 +179,10 @@ func (s *Server) rebuildSite(ctx context.Context, sc *siteCtx, how rebuildHow, e
 				return fail("space", sv.Name, fmt.Errorf("PostgreSQL is stopped, its data is as it was: %w; run Rebuild then", why))
 			}
 		}
+	}
+	// The servers may have needed long to come back.
+	if err := s.retry(ctx, drStartLimit, func() error { return s.sourceRuns(ctx, sc.c.DR.StandbyOf.Cluster) }); err != nil {
+		return fail("source", "", fmt.Errorf("PostgreSQL is stopped, its data is as it was: %w; run Rebuild when it runs", err))
 	}
 	aside := func(sv spec.Server) error {
 		ag, err := sc.agentOf(sv.Name)

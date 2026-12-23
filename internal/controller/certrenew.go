@@ -17,8 +17,9 @@ import (
 
 // Automatic certificate renewal and rescue (plan §11.16). The renewal loop
 // checks every cluster; servers with a leaf certificate past two thirds of
-// its life are renewed one at a time, only inside a maintenance window and
-// only while the cluster is healthy.
+// its life are renewed one at a time, only while the cluster is healthy and
+// only inside a maintenance window. In the last two weeks before one expires
+// the hour does not matter anymore: expired certificates stop the cluster.
 // When certificates have expired anyway, POST .../certs/rescue replaces them
 // all at once over a connection that accepts expired, CA-signed certificates.
 
@@ -129,6 +130,24 @@ func maintenanceOpen(c *spec.Cluster, t time.Time) (open bool, next time.Time, e
 	return false, next, nil
 }
 
+// renewAnyway is how long before the expiry a renewal stops waiting for a
+// maintenance window.
+const renewAnyway = 14 * 24 * time.Hour
+
+// firstExpiry is when the first leaf certificate expires, and from when its
+// renewal waits for no window: two weeks before, or a twelfth of a short life.
+func firstExpiry(nodes []NodeCerts) (expires, last time.Time) {
+	for _, nc := range nodes {
+		for _, c := range nc.Certs {
+			if !c.IsCA && (expires.IsZero() || c.NotAfter.Before(expires)) {
+				expires = c.NotAfter
+				last = expires.Add(-min(renewAnyway, c.NotAfter.Sub(c.NotBefore)/12))
+			}
+		}
+	}
+	return expires, last
+}
+
 // renewPlan lists the servers with a leaf certificate due now, the earliest
 // future due date, and the problems found.
 func renewPlan(nodes []NodeCerts, now time.Time) (due []string, next *time.Time, expired, unreachable []string) {
@@ -189,7 +208,8 @@ func (s *Server) RenewCerts(ctx context.Context, name string) RenewStatus {
 		st.State, st.Detail = "failed", err.Error()
 		return st
 	}
-	due, next, expired, unreachable := renewPlan(s.collectCerts(ctx, c, conn), s.now())
+	nodes := s.collectCerts(ctx, c, conn)
+	due, next, expired, unreachable := renewPlan(nodes, s.now())
 	st.NextDue, st.Servers = next, due
 	if len(expired) > 0 || expiredAgent(unreachable) {
 		st.State = "expired"
@@ -207,15 +227,17 @@ func (s *Server) RenewCerts(ctx context.Context, name string) RenewStatus {
 		return st
 	}
 	// Renewal restarts short-lived services that clients notice (the entry
-	// PgBouncer, pgBackRest), so it only runs in a maintenance window.
+	// PgBouncer, pgBackRest), so it runs in a maintenance window.
 	open, nextWindow, err := maintenanceOpen(c, s.now())
+	expires, last := firstExpiry(nodes)
 	switch {
+	case !s.now().Before(last): // no time left to wait for one
 	case err != nil:
 		st.State, st.Detail = "failed", err.Error()
 		return st
 	case !open && nextWindow.IsZero():
 		st.State = "waiting"
-		st.Detail = "due, but the cluster has no maintenance window: add maintenance.windows to the spec, or re-issue the certificates from the panel"
+		st.Detail = "due, but the cluster has no maintenance window: set one, or re-issue the certificates from the panel. Without either, they are renewed at any hour from " + last.UTC().Format(time.DateOnly) + " on"
 		return st
 	case !open:
 		st.State = "waiting"
@@ -230,6 +252,9 @@ func (s *Server) RenewCerts(ctx context.Context, name string) RenewStatus {
 		return st
 	}
 	reason := "automatic renewal: certificates past two thirds of their life on " + strings.Join(due, ", ")
+	if !open {
+		reason += "; outside a maintenance window, because the first one expires on " + expires.UTC().Format(time.DateOnly)
+	}
 	id, err := s.launchJob(ctx, RenewActor, "certs", name, row.Version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		x.OnEvent = emit
 		err := x.Run(ctx)
