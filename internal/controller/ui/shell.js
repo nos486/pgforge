@@ -161,6 +161,15 @@ setInterval(() => {
 }, READ_AGAIN / 2);
 
 window.addEventListener("hashchange", showRoute);
+
+// On a narrow window the menu is folded under a button, so a page starts with
+// its own content; choosing a page folds it again.
+function menuOpen(on) {
+  document.querySelector(".side").classList.toggle("open", on);
+  $("menuBtn").setAttribute("aria-expanded", on ? "true" : "false");
+}
+$("menuBtn").addEventListener("click", () => menuOpen(!document.querySelector(".side").classList.contains("open")));
+window.addEventListener("hashchange", () => menuOpen(false));
 $("cluster").addEventListener("change", (e) => go("c:" + (route.scope === "c" ? route.page : "overview"), "", e.target.value));
 new MutationObserver(() => { if (!$("app").hidden) showRoute(); }).observe($("app"), { attributes: true, attributeFilter: ["hidden"] });
 $("loginWrap").hidden = !$("app").hidden;
