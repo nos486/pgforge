@@ -61,6 +61,11 @@
       <input id="suVIP" placeholder="10.10.0.100" autocomplete="off">
       <span class="muted hint">A free address in the servers' network. Applications connect to it, and it moves to a healthy load balancer by itself. Ask your network administrator for one that no machine uses.</span>
     </div>
+    <div class="grid" id="adminBox">
+      <label for="suAdmin">Networks you manage from</label>
+      <input id="suAdmin" placeholder="192.168.5.0/24, 10.8.0.0/24" autocomplete="off">
+      <span class="muted hint">After the install, the servers' firewall lets SSH and this panel in only from the servers' own network and from the networks listed here. Enter the network of your desk, VPN or jump host, with its size, like 192.168.5.0/24. <span id="suFrom"></span></span>
+    </div>
     <table id="layout"><thead><tr><th>Server</th><th>Address</th><th>Size</th><th>Runs</th><th>Setup installs</th></tr></thead><tbody></tbody></table>
     <h3>Why this layout</h3>
     <ul id="notes" class="findings"></ul>
