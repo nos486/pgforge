@@ -51,8 +51,8 @@ func TestBackupBothRepositories(t *testing.T) {
 		t.Fatal(err)
 	}
 	l := x.lines()
-	if len(l) != 2 || l[0] != "docker exec pgbackrest pgbackrest --stanza=pgf-main --repo=1 --type=full backup" ||
-		l[1] != "docker exec pgbackrest pgbackrest --stanza=pgf-main --repo=2 --type=full backup" {
+	if len(l) != 2 || l[0] != "docker exec pgbackrest pgbackrest --stanza=pgf-main --repo=1 --type=full --archive-timeout=900 backup" ||
+		l[1] != "docker exec pgbackrest pgbackrest --stanza=pgf-main --repo=2 --type=full --archive-timeout=900 backup" {
 		t.Fatalf("repo2 must run after repo1, even when repo1 failed: %v", l)
 	}
 	if run.OK {
@@ -68,7 +68,7 @@ func TestBackupBothRepositories(t *testing.T) {
 	if _, err := b.Start(ctx, BackupRequest{Kind: KindDiff, Repo: 2, Wait: true}, "controller"); err != nil {
 		t.Fatal(err)
 	}
-	if l := x.lines(); len(l) != 1 || !strings.Contains(l[0], "--repo=2 --type=diff backup") {
+	if l := x.lines(); len(l) != 1 || !strings.Contains(l[0], "--repo=2 --type=diff --archive-timeout=900 backup") {
 		t.Fatal(l)
 	}
 	// stanza-create and check cover every repository; the restore test reads repo1.
