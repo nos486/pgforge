@@ -178,11 +178,15 @@ func TestUpgradeRollback(t *testing.T) {
 		t.Fatalf("%v %v", j["error"], w.calls)
 	}
 	u.majors["pg-node1"] = 18
-	// The host of the upgraded primary is dead.
+	// The upgraded primary does not stop, then its host is dead.
 	u.failOn["stopping pg-node2"] = 100000
 	if j := upgStep(t, url, "/rollback", "", 202); j["error"] == nil || upgState(t, s).Step != stepStop {
 		t.Fatalf("%v", j["error"])
 	}
+	if j := upgStep(t, url, "/continue", `{"without":["pg-node2"]}`, 202); !strings.Contains(fmt.Sprint(j["error"]), "Patroni on pg-node2 runs") {
+		t.Fatalf("it may still be the primary: %v", j["error"])
+	}
+	u.off["pg-node2"] = true
 	upgStep(t, url, "/continue", `{"without":["pg-node1"]}`, 400)
 	w.calls = nil
 	j := upgStep(t, url, "/continue", `{"without":["pg-node2"]}`, 202)
@@ -483,3 +487,75 @@ func TestStartWatchWaitsForASlowStart(t *testing.T) {
 type startLogFunc func() (*agent.StartLog, error)
 
 func (f startLogFunc) PostgresStartLog(context.Context) (*agent.StartLog, error) { return f() }
+
+func TestUpgradeRollbackWithADeadServer(t *testing.T) {
+	w, u, s, url := upgradeServer(t)
+	rehearse(t, url, "19")
+	if j := upgStep(t, url, "", `{"to":19}`, 202); j["error"] != nil {
+		t.Fatal(j["error"])
+	}
+	leader := "pg-node2"
+	dcsLeader = func(context.Context, *orchestrator.Conn, *spec.Cluster) (string, error) {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return leader, nil
+	}
+	set := func(f func()) { w.mu.Lock(); defer w.mu.Unlock(); f() }
+	set(func() { u.off["pg-node2"], w.calls = true, nil })
+	try := func(path, body, want string) {
+		t.Helper()
+		j := upgStep(t, url, path, body, 202)
+		if e, _ := j["error"].(string); want == "" && e != "" || !strings.Contains(e, want) {
+			t.Fatalf("%q lacks %q", e, want)
+		}
+	}
+	const without = `{"without":["pg-node2"]}`
+
+	// It may still lead: nothing is stopped.
+	try("/rollback", "", "pg-node2: it does not answer")
+	try("/rollback", "", "holds the leader key")
+	set(func() { leader = ""; u.patroni["pg-node2"] = true })
+	try("/rollback", "", "Its Patroni runs")
+	set(func() { u.patroni["pg-node2"] = false })
+	try("/rollback", "", `write pg-node2 in "Go on without"`)
+	if st := upgState(t, s); slices.ContainsFunc(w.calls, func(c string) bool { return strings.HasPrefix(c, "stop") }) || st.Phase != upgradeDone {
+		t.Fatalf("%v %+v", w.calls, st)
+	}
+
+	// Left out, but it takes the key once the others are stopped.
+	set(func() { leader = "pg-node2" })
+	try("/rollback", without, "turn the server off")
+	if st := upgState(t, s); st.Phase != upgradeBack || st.Step != stepStop || slices.Contains(w.calls, "up pg-node1") {
+		t.Fatalf("%v %+v", w.calls, st)
+	}
+	set(func() { leader = "" })
+	try("/continue", without, "")
+	if st := upgState(t, s); st.Phase != upgradeWentBack || slices.Contains(w.calls, "stop pg-node2") {
+		t.Fatalf("%v %+v", w.calls, st)
+	}
+}
+
+// The server goes off between the check and the stop.
+func TestUpgradeRollbackLosesAServerOnTheWay(t *testing.T) {
+	w, u, s, url := upgradeServer(t)
+	rehearse(t, url, "19")
+	upgStep(t, url, "", `{"to":19}`, 202)
+	u.hook = func(call string) {
+		if call == "stopping pg-node1" {
+			w.mu.Lock()
+			u.off["pg-node2"] = true
+			w.mu.Unlock()
+		}
+	}
+	j := upgStep(t, url, "/rollback", "", 202)
+	if e, _ := j["error"].(string); !strings.Contains(e, `Write pg-node2 in "Go on without"`) || !slices.Contains(w.calls, "stop pg-node3") {
+		t.Fatalf("%v %v", j["error"], w.calls)
+	}
+	u.hook = nil
+	if j := upgStep(t, url, "/continue", `{"without":["pg-node2"]}`, 202); j["error"] != nil {
+		t.Fatal(j["error"])
+	}
+	if st := upgState(t, s); st.Phase != upgradeWentBack {
+		t.Fatalf("%+v", st)
+	}
+}
