@@ -37,7 +37,11 @@ async function loadDR() {
         (st.lag.replay_delay ? ", replay " + st.lag.replay_delay + " behind" : "") +
         (st.lag.from_archive ? "; replaying the archive only (no streaming)" : "; WAL receiver " + st.lag.wal_receiver);
       $("drRPO").value = st.lag.bytes;
-    } else if (st.lag_error) lag = "Lag unknown: " + st.lag_error;
+    } else if (st.lag_error) lag = "Lag unknown: " + st.lag_error + ".";
+    if (st.has && st.has.replay_timestamp) lag += " The last transaction here is from " + when(st.has.replay_timestamp) + (st.has.replay_lsn ? " (" + st.has.replay_lsn + ")" : "") + ".";
+    if (st.last_lag) lag += " The last lag measured was " + fmtBytes(st.last_lag.bytes) + ", " + when(st.last_lag.at) + ".";
+    $("drUnknownRow").hidden = !dr || !!st.lag;
+    if (st.lag) $("drUnknown").checked = false;
     if (st.slot_info) lag += (lag ? " " : "") + "Slot " + st.slot_info.slot_name + ": " + (st.slot_info.active ? "active" : "INACTIVE") +
       ", wal_status " + st.slot_info.wal_status + ", keeps " + fmtBytes(st.slot_info.retained_bytes) + ".";
     if (st.secrets_differ && st.secrets_differ.length) lag += " Secrets differ from the primary site: " + st.secrets_differ.join(", ") + " (Sync secrets).";
@@ -134,7 +138,7 @@ function promoteBody() {
   const rpo = $("drRPO").value === "" ? null : Number($("drRPO").value);
   return {
     confirm: $("drConfirm").value.trim(), primary_site_down: $("drDown").checked, primary_site_fenced: $("drFenced").checked,
-    fence_primary: $("drFence").checked, accept_rpo_bytes: rpo, clients_redirect_planned: $("drRedirect").checked,
+    fence_primary: $("drFence").checked, accept_rpo_bytes: rpo, accept_unknown_loss: $("drUnknown").checked, clients_redirect_planned: $("drRedirect").checked,
   };
 }
 

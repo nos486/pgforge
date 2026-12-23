@@ -183,6 +183,9 @@ func (s *Server) rebuildSite(ctx context.Context, sc *siteCtx, how rebuildHow, e
 			}
 		}
 	}
+	if p, err := s.siteContext(ctx, sc.c.DR.StandbyOf.Cluster, nil); err == nil {
+		s.repairSlot(ctx, p)
+	}
 	// etcd and the repository server may still be starting. A server that finds
 	// no configuration in etcd takes the one in its data, and that is a
 	// primary's: it would promote itself.

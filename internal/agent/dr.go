@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -65,6 +66,25 @@ func (o *Ops) Position(ctx context.Context) (*Position, error) {
 func (o *Ops) Checkpoint(ctx context.Context) error {
 	_, err := o.psql(ctx, "postgres", "CHECKPOINT")
 	return err
+}
+
+// DropLostSlot drops a physical slot that lost its WAL. Patroni leaves such a
+// slot as it is, and its standby cannot stream from it ever again; a slot that
+// is gone Patroni makes anew.
+func (o *Ops) DropLostSlot(ctx context.Context, name string) (bool, error) {
+	if !slotNameRE.MatchString(name) {
+		return false, fmt.Errorf("invalid slot name %q", name)
+	}
+	out, err := o.psql(ctx, "postgres", `SELECT pg_drop_replication_slot(slot_name)::text || 'dropped' FROM pg_replication_slots
+ WHERE slot_name = '`+name+`' AND slot_type = 'physical' AND wal_status = 'lost' AND NOT active`)
+	return strings.Contains(out, "dropped"), err
+}
+
+var slotNameRE = regexp.MustCompile(`^[a-z0-9_]{1,63}$`)
+
+// LostSlotRequest names the slot.
+type LostSlotRequest struct {
+	Slot string `json:"slot"`
 }
 
 // SetAsideData moves a stopped node's data directory to
@@ -265,6 +285,15 @@ func (s *Server) drRoutes(mux *http.ServeMux) {
 		}
 		s.reply(w, r, "deleted the old data "+req.Name, map[string]bool{"done": true}, s.PITR.DropCopy(req.Name))
 	})
+	mux.HandleFunc("POST /v1/dr/drop-lost-slot", func(w http.ResponseWriter, r *http.Request) {
+		var req LostSlotRequest
+		if err := decode(r, &req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		dropped, err := s.Ops.DropLostSlot(r.Context(), req.Slot)
+		s.reply(w, r, "", map[string]bool{"dropped": dropped}, err)
+	})
 	mux.HandleFunc("POST /v1/dr/checkpoint", func(w http.ResponseWriter, r *http.Request) {
 		s.reply(w, r, "checkpoint before a DR switchover", map[string]bool{"done": true}, s.Ops.Checkpoint(r.Context()))
 	})
@@ -316,6 +345,13 @@ func (c *Client) SetAsideData(ctx context.Context, suffix string, discard bool) 
 	var out map[string]string
 	err := c.do(ctx, http.MethodPost, "/v1/dr/set-aside", SetAsideRequest{Suffix: suffix, Discard: discard}, &out)
 	return out["result"], err
+}
+
+// DropLostSlot drops a slot that lost its WAL and tells whether it did.
+func (c *Client) DropLostSlot(ctx context.Context, name string) (bool, error) {
+	var out map[string]bool
+	err := c.do(ctx, http.MethodPost, "/v1/dr/drop-lost-slot", LostSlotRequest{Slot: name}, &out)
+	return out["dropped"], err
 }
 
 // DRSpace measures the node's data and the copies set aside.

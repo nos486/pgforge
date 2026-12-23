@@ -344,12 +344,16 @@ type DRStatus struct {
 	Members       []patroni.Member `json:"members,omitempty"`
 	Lag           *DRLag           `json:"lag,omitempty"`
 	LagError      string           `json:"lag_error,omitempty"`
-	Params        []ParamDiff      `json:"parameters,omitempty"`
-	SecretsDiffer []string         `json:"secrets_differ,omitempty"`
-	Findings      []spec.Finding   `json:"findings,omitempty"`
-	Checklist     []string         `json:"promote_checklist,omitempty"`
-	NextDrill     string           `json:"next_drill,omitempty"`
-	LastDrill     *DrillReport     `json:"last_drill,omitempty"`
+	// LastLag is the last one that was measured, and Has what the DR site has
+	// now: all there is to say while the primary site does not answer.
+	LastLag       *DRLag          `json:"last_lag,omitempty"`
+	Has           *agent.Position `json:"has,omitempty"`
+	Params        []ParamDiff     `json:"parameters,omitempty"`
+	SecretsDiffer []string        `json:"secrets_differ,omitempty"`
+	Findings      []spec.Finding  `json:"findings,omitempty"`
+	Checklist     []string        `json:"promote_checklist,omitempty"`
+	NextDrill     string          `json:"next_drill,omitempty"`
+	LastDrill     *DrillReport    `json:"last_drill,omitempty"`
 	// Primary site.
 	Slot     string         `json:"slot,omitempty"`
 	SlotInfo *agent.WALSlot `json:"slot_info,omitempty"`
@@ -518,6 +522,12 @@ func (s *Server) getDR(w http.ResponseWriter, r *http.Request) {
 					}
 				} else {
 					st.LagError = err.Error()
+				}
+				if st.Lag == nil {
+					st.LastLag = s.lastLag(ctx, c.Name)
+					if _, ag, err := s.siteLeader(ctx, dsc); err == nil {
+						st.Has, _ = ag.Position(ctx)
+					}
 				}
 			}
 		} else {

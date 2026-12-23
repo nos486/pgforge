@@ -161,7 +161,7 @@ async function loadPITRState() {
     $("pitrRequests").hidden = reqs.length === 0;
     $("pitrRequests").querySelector("tbody").replaceChildren(...reqs.map((r) => {
       const tr = el("tr");
-      for (const v of [r.id, describe(r.target) + " (backup " + r.set + ")", r.node, r.actor, r.reason, new Date(r.expires).toLocaleString()]) tr.appendChild(el("td", v));
+      for (const v of [r.id, describe(r.target) + " (backup " + r.set + ")" + (r.warning ? ". " + r.warning : ""), r.node, r.actor, r.reason, new Date(r.expires).toLocaleString()]) tr.appendChild(el("td", v));
       const td = el("td");
       const self = whoAmI() === r.actor;
       if (can("approve", cluster.name) && !self) td.appendChild(actionButton("Approve", () => approve(r)));
@@ -278,7 +278,7 @@ async function startPITR() {
       "? Every node stops, " + node + " is restored and becomes the primary, the others are rebuilt. Data written after the target is lost.")) return;
     const r = await api("POST", base("/pitr/in-place"), { target: pitrChecked, node, confirm: $("pitrConfirm").value.trim(), no_undo: $("pitrNoUndo").checked }, h);
     pitrStep(4);
-    pitrMsg("Request " + r.request.id + " is below. It starts when a second person approves it, or, if you are the only one who can, when you confirm it there.", "warn");
+    pitrMsg("Request " + r.request.id + " is below. It starts when a second person approves it, or, if you are the only one who can, when you confirm it there." + (r.request.warning ? " " + r.request.warning : ""), "warn");
     $("pitrNoUndo").checked = false;
     $("pitrConfirm").value = "";
     loadPITRState();

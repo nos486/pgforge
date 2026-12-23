@@ -190,7 +190,7 @@ func DiffVersions(prev, cur *spec.Cluster) ([]FileChange, map[string]any, error)
 		live, _ := json.Marshal(render.DCSSettings(prev))
 		var lm map[string]any
 		_ = json.Unmarshal(live, &lm)
-		dcs, _ = orchestrator.DCSPatch(lm, render.DCSSettings(cur))
+		dcs, _ = orchestrator.ClusterPatch(cur, lm)
 	}
 	return out, dcs, nil
 }

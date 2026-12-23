@@ -188,7 +188,7 @@ func (s *Server) siteSwitch(ctx context.Context, d, p *siteCtx, who, reason stri
 		if ctx.Err() != nil {
 			return nil, why // this controller stops; the next one ends it
 		}
-		return nil, s.undoSwitch(ctx, p, why, ev)
+		return nil, s.undoSwitch(ctx, d, p, why, ev)
 	}
 	t0 := time.Now()
 	if err := p.patch(ctx, map[string]any{"standby_cluster": render.StandbyClusterConfig(newP)}); err != nil {
@@ -266,7 +266,7 @@ func (s *Server) receiveAll(ctx context.Context, ag drAgent, lsn string) error {
 
 // undoSwitch makes p the primary site again and returns why, or what went
 // wrong. The role change stays written down until p is a primary.
-func (s *Server) undoSwitch(ctx context.Context, p *siteCtx, why error, ev func(string, string, orchestrator.Status, string, ...any)) error {
+func (s *Server) undoSwitch(ctx context.Context, d, p *siteCtx, why error, ev func(string, string, orchestrator.Status, string, ...any)) error {
 	ev("undo", "", orchestrator.Started, "%v: promoting %s again", why, p.c.Name)
 	err := p.patch(ctx, map[string]any{"standby_cluster": nil})
 	if err == nil {
@@ -278,6 +278,10 @@ func (s *Server) undoSwitch(ctx context.Context, p *siteCtx, why error, ev func(
 	if err != nil {
 		ev("undo", "", orchestrator.Failed, "%v: PGForge tries again", err)
 		return fmt.Errorf("%v; undo failed: %w", why, err)
+	}
+	// The slot for p would hold WAL on d that nobody reads.
+	if err := d.patch(ctx, map[string]any{"slots": map[string]any{asPrimarySite(d.c, p.c).DR.SlotName: nil}}); err != nil {
+		ev("undo", "", orchestrator.Skipped, "the slot on %s stays: %v. Its next Apply removes it", d.c.Name, err)
 	}
 	ev("undo", "", orchestrator.OK, "%s is the primary site again; nothing was lost", p.c.Name)
 	return why
@@ -357,7 +361,7 @@ func (s *Server) finishSwitch(ctx context.Context, x *siteChange, emit func(orch
 	}
 	if dStandby {
 		why := errors.New("the role change stopped before " + x.To + " was promoted")
-		if err := s.undoSwitch(ctx, p, why, ev); err != why {
+		if err := s.undoSwitch(ctx, d, p, why, ev); err != why {
 			return err
 		}
 		ev("next", "", orchestrator.OK, "start the switchover again when you want it")
@@ -387,8 +391,13 @@ func (s *Server) finishSwitch(ctx context.Context, x *siteChange, emit func(orch
 func (s *Server) SiteSwitchLoop(ctx context.Context, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
+	var lags time.Time
 	for {
 		s.endSwitches(ctx)
+		if time.Since(lags) >= time.Minute {
+			lags = time.Now()
+			s.noteLags(ctx)
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -410,6 +419,76 @@ func (s *Server) endSwitches(ctx context.Context) {
 		}
 		if err != nil {
 			s.Log.Warn("an unfinished DR role change", "cluster", row.Name, "err", err)
+		}
+	}
+}
+
+// repairSlot makes the DR site's slot on the primary site new when it lost its
+// WAL. The DR site streams again once the archive brought it far enough.
+func (s *Server) repairSlot(ctx context.Context, p *siteCtx) {
+	slot := p.c.DRSlot()
+	m, _, err := s.siteLeader(ctx, p)
+	if err != nil || slot == "" || m.Role != "leader" {
+		return
+	}
+	ag, ok := p.conn.Nodes[m.Name].(interface {
+		DropLostSlot(context.Context, string) (bool, error)
+	})
+	if !ok {
+		return
+	}
+	dropped, err := ag.DropLostSlot(ctx, slot)
+	if err != nil {
+		s.Log.Warn("a DR slot that lost its WAL", "cluster", p.c.Name, "err", err)
+	}
+	if dropped {
+		_ = s.Store.Audit(ctx, "controller", "dr.slot", p.c.Name, "slot "+slot+" had lost its WAL and was dropped on "+m.Name+"; Patroni makes it anew")
+	}
+}
+
+// lastLag is the last measured lag of a DR site, or nil.
+func (s *Server) lastLag(ctx context.Context, name string) *DRLag {
+	var l DRLag
+	v, err := s.Store.Setting(ctx, "dr-last-lag/"+name)
+	if err != nil || v == "" || json.Unmarshal([]byte(v), &l) != nil {
+		return nil
+	}
+	return &l
+}
+
+// noteLags keeps the lag of every DR site: after the primary site is lost
+// nobody can measure what a promotion loses.
+func (s *Server) noteLags(ctx context.Context) {
+	rows, err := s.Store.ListClusters(ctx)
+	if err != nil || s.Connect == nil {
+		return
+	}
+	for _, row := range rows {
+		c, _, err := s.loadDRSpec(ctx, row.Name)
+		if err != nil || !c.IsStandbyCluster() {
+			continue
+		}
+		cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		var l *DRLag
+		d, err := s.siteContext(cctx, c.Name, nil)
+		if err == nil {
+			var p *siteCtx
+			if p, err = s.siteContext(cctx, c.DR.StandbyOf.Cluster, nil); err == nil {
+				l, err = s.measureLag(cctx, d, p)
+				// Without the archive only a rebuild helps, and the alert
+				// about the slot has to stay until then.
+				if c.DRArchiveEnabled() {
+					s.repairSlot(cctx, p)
+				}
+			}
+		}
+		cancel()
+		if err != nil {
+			continue // the last one stays
+		}
+		b, _ := json.Marshal(l)
+		if err := s.Store.SetState(ctx, "dr-last-lag/"+c.Name, string(b)); err != nil {
+			s.Log.Warn("DR lag", "cluster", c.Name, "err", err)
 		}
 	}
 }

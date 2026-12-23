@@ -131,7 +131,7 @@ func (e *Executor) dcsDrift(ctx context.Context, want map[string]string) (out no
 		out.errs = []string{"DCS: " + err.Error()}
 		return out
 	}
-	patch, revert := orchestrator.DCSPatch(cfg, render.DCSSettings(e.Cluster))
+	patch, revert := orchestrator.ClusterPatch(e.Cluster, cfg)
 	for _, k := range sortedKeys(patch) {
 		if k == "postgresql" {
 			pp, rp := patch[k].(map[string]any), revert[k].(map[string]any)
@@ -302,8 +302,13 @@ func (e *Executor) RevertDrift(ctx context.Context, items []DriftItem) error {
 					settings["postgresql"] = pg
 				}
 				pg[sk] = want["postgresql"].(map[string]any)[sk]
-			} else {
-				settings[it.Key] = want[it.Key]
+			} else if w, ok := want[it.Key]; ok {
+				settings[it.Key] = w
+			} else { // something to take away, and only that
+				var w any
+				if err := json.Unmarshal([]byte(it.Desired), &w); err == nil {
+					settings[it.Key] = w
+				}
 			}
 		case DriftAutoConf:
 			autoNodes[it.Node] = true
