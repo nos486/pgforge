@@ -13,6 +13,9 @@ func (s *Server) pitrRoutes(mux *http.ServeMux) {
 		s.PITR = &PITR{B: s.Backup}
 	}
 	p := s.PITR
+	if p.B != nil {
+		p.Resume()
+	}
 	busy := func(w http.ResponseWriter, r *http.Request, msg string, v any, err error) {
 		if errors.Is(err, ErrPITRBusy) {
 			writeErr(w, http.StatusConflict, err)
