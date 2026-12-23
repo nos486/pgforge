@@ -188,7 +188,18 @@ func (s *Server) membership(w http.ResponseWriter, r *http.Request, kind string,
 		return
 	}
 	orchestrator.MarkEtcdJoin(after, ch)
-	plan := MembershipPlan{Change: ch, Steps: ch.Steps(before, after), Report: s.report(r.Context(), after)}
+	// What runs now can be another version, and a change before this one may
+	// not have finished.
+	x, err := s.serverChangeTo(r.Context(), name, after, replace...)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if x == nil {
+		x = &serverChange{state: serverState{In: row.Version}, now: before, versions: []*spec.Cluster{before}}
+	}
+	x.change = x.change.With(ch).Of(x.now)
+	plan := MembershipPlan{Change: x.change, Steps: x.change.Steps(x.now, after), Report: s.report(r.Context(), after)}
 	if plan.Report.Blocked {
 		writeJSON(w, http.StatusUnprocessableEntity, plan)
 		return
@@ -201,48 +212,41 @@ func (s *Server) membership(w http.ResponseWriter, r *http.Request, kind string,
 		writeErr(w, http.StatusServiceUnavailable, errors.New("agent connections are not configured"))
 		return
 	}
-	if s.jobs.busy(name) {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": errBusy{}.Error()})
-		return
-	}
 	conn, secrets, err := s.connect(r.Context(), after)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
-	}
-	// Leaving nodes and the old address of a replaced node.
-	if old, err := s.Connect(before); err == nil {
-		for n, node := range old.Nodes {
-			if _, ok := conn.Nodes[n]; !ok {
-				conn.Nodes[n] = node
-			}
-		}
 	}
 	text, err := yaml.Marshal(after)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	version, err := s.Store.PutCluster(r.Context(), name, string(text), row.Version, actor(r), reason)
-	if err != nil {
-		writeStoreErr(w, err)
+	who, version := actor(r), 0
+	store := func(ctx context.Context) (int, error) {
+		var err error
+		version, err = s.Store.PutCluster(ctx, name, string(text), row.Version, who, reason)
+		return version, err
+	}
+	if x.change.Empty() { // a server that was only saved, and never rolled out
+		s.startJobStoring(w, r, kind, name, reason, store, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+			run, err := s.rolloutJob(ctx, after, name, version)
+			if err != nil {
+				return "", err
+			}
+			return run(ctx, emit)
+		})
 		return
 	}
-	ro := &orchestrator.Rollout{Cluster: after, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets, Options: s.ApplyOptions, HTTP: conn.HTTP, Patroni: conn.Patroni, Certs: conn.Certs}
-	if ro.Patroni == nil && conn.HTTP != nil {
-		ro.Patroni = &patroni.Client{HTTP: conn.HTTP, Username: "patroni", Password: secrets["patroni_rest"]}
-	}
-	m := &orchestrator.Membership{Rollout: ro, Before: before, Replace: replace, Etcd: etcdClient(conn), Member: opts, Certs: conn.Certs}
-	s.startJob(w, r, kind, name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
-		const stored = " (the new version is stored; fix the cause and run the same change again, or apply the previous version)"
+	ro := &orchestrator.Rollout{Cluster: after, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets, Options: s.ApplyOptions, HTTP: conn.HTTP, Patroni: patroniOf(conn, secrets), Certs: conn.Certs}
+	s.startJobStoring(w, r, kind, name, reason, store, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		if err := s.settle(ctx, ro, conn, emit); err != nil {
-			return "", errors.New(err.Error() + stored)
+			return "", fmt.Errorf("%w (no server was changed; the new version is stored, and Apply makes the change)", err)
 		}
-		m.OnEvent = emit
 		noteStored(ctx, name, row.Version, version)
-		rep := m.Run(ctx)
-		if rep.Error != "" {
-			return rep.Primary, errors.New(rep.Error + stored)
+		rep, err := s.changeServers(ctx, x, ro, conn, name, version, opts, emit)
+		if err != nil {
+			return rep.Primary, err
 		}
 		return rep.Primary, s.keepLate(ctx, after, version, row.Version, rep.Left, false)
 	})

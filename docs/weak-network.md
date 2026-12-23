@@ -140,6 +140,13 @@ itself when it is back or its copy is done, without touching the others. When an
 off, the other members keep their old settings until it is back: restarting one more could cost the
 majority.
 
+**When a change of servers stops in the middle**, for example because a new server never caught
+up, the Overview page says so and offers two buttons: finish the change, or take it back. Both are
+an Apply, of the new version or of the one before, so a restart of the controller loses nothing.
+What is in place already stays as it is: a server that runs is not copied again, and an etcd member
+does not join twice. Apply also works for a version whose list of servers was edited by hand; it
+says first which servers it adds, removes or rebuilds.
+
 A change of passwords goes on without such a server too. Until PGForge finishes it, the server
 cannot log in with the new password, so it does not stream; it catches up afterwards. Only the
 password of the Patroni REST API needs every database server.

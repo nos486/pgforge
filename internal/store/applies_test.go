@@ -36,3 +36,45 @@ func TestLinkedVersionsCountAsApplied(t *testing.T) {
 		t.Fatalf("a=%d b=%d, want 6 and 3", applied["a"].Version, applied["b"].Version)
 	}
 }
+
+// Only a rollout makes a version the one that runs. A restart changes no
+// file, and going back to an older version forgets what was built on it.
+func TestAppliedVersion(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	at := time.Now().Add(-time.Hour)
+	add := func(kind string, version int) {
+		t.Helper()
+		at = at.Add(time.Minute)
+		if err := s.AddApply(ctx, Apply{Job: at.String(), Cluster: "main", Version: version, Kind: kind, Started: at, Finished: at.Add(time.Second), OK: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := func(version int, kind string) {
+		t.Helper()
+		applied, _, err := s.LatestApplies(ctx)
+		if a := applied["main"]; err != nil || a.Version != version || a.Kind != kind {
+			t.Fatalf("version %d by %s, want %d by %s (%v)", a.Version, a.Kind, version, kind, err)
+		}
+	}
+	add("apply", 3)
+	add("restart", 5) // 4 and 5 are saved and not rolled out
+	want(3, "restart")
+	add("config", 6) // on top of 5
+	if err := s.LinkApplied(ctx, "main", 5, 6); err != nil {
+		t.Fatal(err)
+	}
+	want(3, "config")
+	add("apply", 6)
+	add("config", 7)
+	if err := s.LinkApplied(ctx, "main", 6, 7); err != nil {
+		t.Fatal(err)
+	}
+	want(7, "config")
+	add("apply", 6)
+	want(6, "apply")
+}

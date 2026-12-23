@@ -319,12 +319,14 @@ func (s *Server) runChangeSet(w http.ResponseWriter, r *http.Request, kind, name
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	newVersion, err := s.Store.PutCluster(r.Context(), name, string(text), base, actor(r), reason)
-	if err != nil {
-		writeStoreErr(w, err)
-		return
-	}
-	s.startJob(w, r, kind, name, newVersion, reason, s.changeJob(old, cur, plan, conn, secrets, newVersion, actor(r), reason, restart, after))
+	who, newVersion := actor(r), 0
+	s.startJobStoring(w, r, kind, name, reason, func(ctx context.Context) (int, error) {
+		var err error
+		newVersion, err = s.Store.PutCluster(ctx, name, string(text), base, who, reason)
+		return newVersion, err
+	}, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+		return s.changeJob(old, cur, plan, conn, secrets, newVersion, who, reason, restart, after)(ctx, emit)
+	})
 }
 
 // changeJob applies a stored parameter change (see runChangeSet).
@@ -453,7 +455,7 @@ func (s *Server) clusterStatus(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"cluster": c.Name, "version": row.Version, "patroni": st, "copies": copies(ctx, st, conn.Nodes), "late": late.view(), "newer": s.newerVersion(c.Name), "rotation": s.rotationView(r.Context(), c.Name)})
+	writeJSON(w, http.StatusOK, map[string]any{"cluster": c.Name, "version": row.Version, "patroni": st, "copies": copies(ctx, st, conn.Nodes), "late": late.view(), "newer": s.newerVersion(c.Name), "rotation": s.rotationView(r.Context(), c.Name), "servers": s.serversView(r.Context(), c.Name)})
 }
 
 // copies asks the members whose database is being copied how far that is.

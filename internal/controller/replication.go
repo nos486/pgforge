@@ -420,12 +420,12 @@ func (s *Server) putReplication(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, fmt.Errorf("nothing was changed: %w", err))
 		return
 	}
-	version, err := s.Store.PutCluster(r.Context(), name, string(text), base, actor(r), reason)
-	if err != nil {
-		writeStoreErr(w, err)
-		return
-	}
-	s.startJob(w, r, "replication", name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+	who, version := actor(r), 0
+	s.startJobStoring(w, r, "replication", name, reason, func(ctx context.Context) (int, error) {
+		var err error
+		version, err = s.Store.PutCluster(ctx, name, string(text), base, who, reason)
+		return version, err
+	}, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		if err := s.finishRotations(ctx, old, conn, secrets, emit); err != nil {
 			return "", err
 		}

@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/nos486/pgforge/internal/orchestrator"
-	"github.com/nos486/pgforge/internal/patroni"
 	"github.com/nos486/pgforge/internal/spec"
 )
 
@@ -68,15 +67,17 @@ func newID() string {
 }
 
 // apply starts a rollout of a stored version (query version=N, default the
-// latest). One rollout per cluster at a time; a reason is required.
+// latest). One rollout per cluster at a time; a reason is required. With
+// dry_run=1 it answers what happens to the servers (ApplyPlan).
 func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
+	dry := r.URL.Query().Get("dry_run") == "1"
 	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
-	if reason == "" {
+	if reason == "" && !dry {
 		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
 		return
 	}
-	if s.Connect == nil {
+	if s.Connect == nil && !dry {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("agent connections are not configured"))
 		return
 	}
@@ -115,8 +116,18 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if rep := s.report(r.Context(), c); rep.Blocked {
+	rep := s.report(r.Context(), c)
+	if rep.Blocked && !dry {
 		writeJSON(w, http.StatusUnprocessableEntity, rep)
+		return
+	}
+	if dry {
+		p, err := s.applyPlan(r.Context(), c, name, version, rep)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, p)
 		return
 	}
 	// A rollout that changes who may manage the cluster is confirmed on the
@@ -150,10 +161,7 @@ func (s *Server) rolloutJobWith(ctx context.Context, c *spec.Cluster, name strin
 	}
 
 	ro := &orchestrator.Rollout{Cluster: c, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets, Options: opt, HTTP: conn.HTTP, Certs: conn.Certs, Only: only}
-	ro.Patroni = conn.Patroni
-	if ro.Patroni == nil && conn.HTTP != nil {
-		ro.Patroni = &patroni.Client{HTTP: conn.HTTP, Username: "patroni", Password: secrets["patroni_rest"]}
-	}
+	ro.Patroni = patroniOf(conn, secrets)
 	// The version that runs decides PgBouncer restarts and is what a failed
 	// HAProxy reload returns to (plan §8b.7).
 	from, err := s.appliedVersion(ctx, name)
@@ -187,6 +195,17 @@ func (s *Server) rolloutJobWith(ctx context.Context, c *spec.Cluster, name strin
 		if err := s.settle(ctx, ro, conn, emit); err != nil {
 			return "", err
 		}
+		if len(only) == 0 {
+			x, err := s.serverChangeTo(ctx, name, c)
+			if err != nil {
+				return "", err
+			}
+			if x != nil && !x.change.OnlyAdds() {
+				if rep, err := s.changeServers(ctx, x, ro, conn, name, version, orchestrator.MemberOptions{}, emit); err != nil {
+					return rep.Primary, err
+				}
+			}
+		}
 		if err := s.rememberUnfinished(ctx, ro); err != nil {
 			return "", err
 		}
@@ -198,7 +217,7 @@ func (s *Server) rolloutJobWith(ctx context.Context, c *spec.Cluster, name strin
 		if len(only) > 0 {
 			err = s.finishedLate(ctx, name, only, rep.Left)
 		} else {
-			err = s.keepLate(ctx, c, version, from, rep.Left, true)
+			err = errors.Join(s.serversIn(ctx, name, version), s.keepLate(ctx, c, version, from, rep.Left, true))
 		}
 		if err != nil {
 			return rep.Primary, err
@@ -238,14 +257,30 @@ func (s *Server) startJobIn(w http.ResponseWriter, r *http.Request, slot, kind, 
 
 // startJobOn is startJob for a job that works on more than one cluster.
 func (s *Server) startJobOn(w http.ResponseWriter, r *http.Request, slots []string, kind, name string, version int, reason string, run jobFunc) {
-	id, err := s.launchJobOn(r.Context(), slots, actor(r), kind, name, version, reason, run)
+	s.begin(w, r, jobStart{slots: slots, kind: kind, cluster: name, version: version, reason: reason, run: run})
+}
+
+// startJobStoring is startJob for a job that brings the cluster to a new
+// version. store saves that version once no other job runs: a version that
+// was saved for a job that cannot start looks done and is not.
+func (s *Server) startJobStoring(w http.ResponseWriter, r *http.Request, kind, name, reason string, store func(context.Context) (int, error), run jobFunc) {
+	s.begin(w, r, jobStart{slots: []string{name}, kind: kind, cluster: name, reason: reason, store: store, run: run})
+}
+
+func (s *Server) begin(w http.ResponseWriter, r *http.Request, j jobStart) {
+	j.who = actor(r)
+	job, err := s.launch(r.Context(), j)
 	var busy errBusy
-	if errors.As(err, &busy) {
+	switch {
+	case errors.As(err, &busy):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "job": busy.job})
 		return
+	case err != nil:
+		writeStoreErr(w, err)
+		return
 	}
-	w.Header().Set("Location", "/api/v1/jobs/"+id)
-	writeJSON(w, http.StatusAccepted, map[string]any{"job": id, "version": version})
+	w.Header().Set("Location", "/api/v1/jobs/"+job.ID)
+	writeJSON(w, http.StatusAccepted, map[string]any{"job": job.ID, "version": job.Version})
 }
 
 // jobIn returns the job running in a slot.
@@ -281,6 +316,24 @@ func onlyWaits(ctx context.Context) {
 // launchJobOn takes several slots: a job that works on more than one cluster
 // keeps every other operation of all of them waiting.
 func (s *Server) launchJobOn(ctx context.Context, slots []string, who, kind, name string, version int, reason string, run jobFunc) (string, error) {
+	job, err := s.launch(ctx, jobStart{slots: slots, who: who, kind: kind, cluster: name, version: version, reason: reason, run: run})
+	if err != nil {
+		return "", err
+	}
+	return job.ID, nil
+}
+
+type jobStart struct {
+	slots              []string
+	who, kind, cluster string
+	version            int
+	reason             string
+	store              func(context.Context) (version int, err error) // see startJobStoring
+	run                jobFunc
+}
+
+func (s *Server) launch(ctx context.Context, j jobStart) (*Job, error) {
+	slots, kind, name, version, reason, run := j.slots, j.kind, j.cluster, j.version, j.reason, j.run
 	s.jobs.mu.Lock()
 	if s.jobs.byID == nil {
 		s.jobs.byID, s.jobs.active = map[string]*Job{}, map[string]string{}
@@ -288,15 +341,36 @@ func (s *Server) launchJobOn(ctx context.Context, slots []string, who, kind, nam
 	for _, slot := range slots {
 		if id, busy := s.jobs.active[slot]; busy {
 			s.jobs.mu.Unlock()
-			return "", errBusy{id}
+			return nil, errBusy{id}
 		}
 	}
-	job := &Job{ID: newID(), Kind: kind, Cluster: name, Version: version, Actor: who, Reason: reason, Started: time.Now().UTC(), Running: true, Events: []orchestrator.Event{}}
+	job := &Job{ID: newID(), Kind: kind, Cluster: name, Version: version, Actor: j.who, Reason: reason, Started: time.Now().UTC(), Running: true, Events: []orchestrator.Event{}}
 	s.jobs.byID[job.ID] = job
 	for _, slot := range slots {
 		s.jobs.active[slot] = job.ID
 	}
 	s.jobs.mu.Unlock()
+	free := func() { // with s.jobs.mu held
+		for _, slot := range slots {
+			if s.jobs.active[slot] == job.ID {
+				delete(s.jobs.active, slot)
+			}
+		}
+	}
+	if j.store != nil {
+		var err error
+		version, err = j.store(ctx)
+		s.jobs.mu.Lock()
+		if err != nil {
+			free()
+			delete(s.jobs.byID, job.ID)
+			s.jobs.mu.Unlock()
+			return nil, err
+		}
+		job.Version = version
+		s.jobs.mu.Unlock()
+	}
+	started := *job
 
 	_ = s.Store.Audit(ctx, job.Actor, kind+".start", name, fmt.Sprintf("version %d, job %s: %s", version, job.ID, reason))
 	emit := func(e orchestrator.Event) {
@@ -307,18 +381,11 @@ func (s *Server) launchJobOn(ctx context.Context, slots []string, who, kind, nam
 		job.Events = append(job.Events, e)
 		s.jobs.mu.Unlock()
 	}
-	free := func() { // with s.jobs.mu held
-		for _, slot := range slots {
-			if s.jobs.active[slot] == job.ID {
-				delete(s.jobs.active, slot)
-			}
-		}
-	}
 	go func() {
 		var stored storedVersions
 		unmute := func() {}
 		if !quietJob(kind) {
-			unmute = sync.OnceFunc(s.jobSilence(name, kind, who))
+			unmute = sync.OnceFunc(s.jobSilence(name, kind, j.who))
 		}
 		onlyWaits := func() {
 			unmute()
@@ -352,7 +419,7 @@ func (s *Server) launchJobOn(ctx context.Context, slots []string, who, kind, nam
 			s.Log.Info("job finished", "kind", kind, "cluster", name, "job", job.ID, "result", result)
 		}
 	}()
-	return job.ID, nil
+	return &started, nil
 }
 
 func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {

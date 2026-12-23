@@ -137,6 +137,20 @@ func (s *Store) DecideApproval(ctx context.Context, id, status, by, note string)
 	return s.Audit(ctx, by, "approval."+status, id, note)
 }
 
+// ReopenApproval puts an approved request that could not start back to
+// pending, so that it can be approved again. result says why.
+func (s *Store) ReopenApproval(ctx context.Context, id, result string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE approvals SET status=?, approver='', note='', decided_at='', result=? WHERE id=? AND status=?`,
+		ApprovalPending, result, id, ApprovalApproved)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrConflict
+	}
+	return s.Audit(ctx, "pgforge", "approval.reopened", id, result)
+}
+
 // SetApprovalResult records what the approved request returned.
 func (s *Store) SetApprovalResult(ctx context.Context, id, result string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE approvals SET result=? WHERE id=?`, result, id)

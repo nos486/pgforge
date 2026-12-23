@@ -20,6 +20,9 @@ import (
 type memberNode struct{ hbaNode }
 
 func (n memberNode) ComposeDown(_ context.Context, project string, removeData bool) error {
+	if n.w.failUp[n.name+"/down/"+project] {
+		return errors.New("compose down failed")
+	}
 	n.w.mu.Lock()
 	if n.w.running[n.name] != nil {
 		n.w.running[n.name][project] = false
@@ -83,7 +86,15 @@ func newFakeEtcd(w *world) *fakeEtcd {
 func (e *fakeEtcd) Members(context.Context, string) ([]EtcdMember, error) {
 	e.w.mu.Lock()
 	defer e.w.mu.Unlock()
-	return append([]EtcdMember(nil), e.members...), nil
+	out := append([]EtcdMember(nil), e.members...)
+	for i := range out { // a member tells its name when it has started
+		for _, s := range e.w.c.Servers {
+			if out[i].Name == "" && e.w.running[s.Name]["etcd"] && out[i].PeerURLs[0] == "https://"+s.IP+":2380" {
+				out[i].Name = s.Name
+			}
+		}
+	}
+	return out, nil
 }
 
 func (e *fakeEtcd) AddLearner(_ context.Context, _, peer string) (EtcdMember, error) {

@@ -44,8 +44,18 @@ func (s *Store) AddApply(ctx context.Context, a Apply) error {
 	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO applies(job,cluster,version,kind,actor,reason,started,finished,ok,error,status) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
 		a.Job, a.Cluster, a.Version, a.Kind, a.Actor, a.Reason, a.Started.UnixMilli(), a.Finished.UnixMilli(), a.OK, a.Error, a.Status)
+	if err == nil && a.OK && !partial(a.Kind) {
+		// The cluster is back at this version; what later jobs made of it
+		// before does not count any more.
+		_, err = s.db.ExecContext(ctx, `DELETE FROM applied_links WHERE cluster=? AND from_version=?`, a.Cluster, a.Version)
+	}
 	return err
 }
+
+// partial says that a job of this kind does not bring the servers to its
+// version: a restart changes no file, and a parameter change writes only the
+// parameters (LinkApplied says what it did to a version that was applied).
+func partial(kind string) bool { return kind == "restart" || kind == "config" }
 
 const applyCols = `job,cluster,version,kind,actor,reason,started,finished,ok,error,status,report,detail,reported_at`
 
@@ -179,11 +189,21 @@ func (s *Store) LatestApplies(ctx context.Context) (applied, reported map[string
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, a := range l {
+	full, err := scanApplies(s.db.QueryContext(ctx, `SELECT `+applyCols+` FROM applies a WHERE ok=1 AND kind NOT IN ('restart','config') AND started=(SELECT MAX(started) FROM applies b WHERE b.cluster=a.cluster AND b.ok=1 AND b.kind NOT IN ('restart','config'))`))
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, a := range full {
 		applied[a.Cluster] = a
 	}
 	if err := s.followLinks(ctx, applied); err != nil {
 		return nil, nil, err
+	}
+	for _, a := range l { // the newest rollout of any kind, with the version that runs
+		if f, ok := applied[a.Cluster]; ok {
+			a.Version = f.Version
+		}
+		applied[a.Cluster] = a
 	}
 	l, err = scanApplies(s.db.QueryContext(ctx, `SELECT `+applyCols+` FROM applies a WHERE status=? AND started=(SELECT MAX(started) FROM applies b WHERE b.cluster=a.cluster AND b.status=?)`, ReportDone, ReportDone))
 	if err != nil {

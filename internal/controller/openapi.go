@@ -106,7 +106,7 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/v1/clusters/{name}/export": {Tag: "clusters", Summary: "The stored desired state as cluster.yaml (no secrets)", Text: "application/yaml",
 		Query: []string{"version: an older version"}},
 	"POST /api/v1/clusters/{name}/apply": {Tag: "rollout", Summary: "Roll a stored version out through the agents", Reason: true, Job: true,
-		Query: []string{"version: the version to roll out (default: current)"}},
+		Query: []string{"version: the version to roll out (default: current)", "dry_run: 1 answers what happens to the servers of the cluster (steps) and changes nothing"}},
 	"GET /api/v1/jobs/{id}": {Tag: "rollout", Summary: "Progress and result of a job", Out: Job{}},
 	"POST /api/v1/clusters/{name}/config/plan": {Tag: "config", Summary: "Plan a parameter change set: diff, apply mode, restart order, problems",
 		In: ChangeSet{}, Body: "a change set", Query: []string{"sandbox: 1 adds the sandbox check by PostgreSQL"}},
