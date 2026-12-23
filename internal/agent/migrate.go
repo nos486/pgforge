@@ -486,6 +486,18 @@ func (sh *trialShape) createSQL(i int) string {
 	return q + ");\n"
 }
 
+// setupSQL prepares the scratch database for the workers.
+func (sh *trialShape) setupSQL(workers int) string {
+	q := trialPath
+	if sh.Time != "" {
+		q += "CREATE EXTENSION IF NOT EXISTS timescaledb;\n"
+	}
+	for i := range workers {
+		q += sh.createSQL(i)
+	}
+	return q
+}
+
 // sampleSQL selects worker i's rows on the source.
 func (sh *trialShape) sampleSQL(schema, table string, i int) string {
 	q := "SELECT * FROM " + quoteIdent(schema) + "." + quoteIdent(table)
@@ -578,14 +590,7 @@ func (o *Ops) MigrationTrial(ctx context.Context, r MigrationTrialRequest) (res 
 		return nil, err
 	}
 	// Only the superuser can create something in this new database.
-	setup := trialPath
-	if res.Hypertable {
-		setup = "CREATE EXTENSION IF NOT EXISTS timescaledb;\n"
-	}
-	for i := range limits {
-		setup += sh.createSQL(i)
-	}
-	if _, err := o.psqlInput(ctx, migrationTrialDB, setup); err != nil {
+	if _, err := o.psqlInput(ctx, migrationTrialDB, sh.setupSQL(res.Workers)); err != nil {
 		return nil, fmt.Errorf("prepare the scratch database: %w", err)
 	}
 

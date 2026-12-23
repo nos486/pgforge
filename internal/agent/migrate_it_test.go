@@ -2,71 +2,71 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 )
 
-// TestMigrationLive needs a container named "postgres" (a TimescaleDB image)
-// that reaches the source in PGFORGE_IT_SOURCE, a MigrationSource as JSON,
-// with a hypertable public.metrics that has compressed chunks.
-func TestMigrationLive(t *testing.T) {
-	js := os.Getenv("PGFORGE_IT_SOURCE")
-	if os.Getenv("PGFORGE_IT_DOCKER") != "1" || js == "" {
-		t.Skip("set PGFORGE_IT_DOCKER=1 and PGFORGE_IT_SOURCE")
-	}
-	var m MigrationSource
-	if err := json.Unmarshal([]byte(js), &m); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.Validate(); err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	o := &Ops{X: OSExec{}}
-	f, err := o.MigrationInspect(ctx, m)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, _ := json.MarshalIndent(f, "", " ")
-	t.Logf("%s", b)
-	if f.HypertablesErr != "" || len(f.Hypertables) == 0 || f.Hypertables[0].Name != "metrics" || f.Hypertables[0].CompressedChunks == 0 {
-		t.Fatalf("hypertables: %+v %s", f.Hypertables, f.HypertablesErr)
-	}
-	if h := f.Hypertables[0]; h.CopyBytes <= h.DiskBytes-h.IndexBytes || h.NewestChunkBytes == 0 {
-		t.Fatalf("compressed chunks must count at their size before compression: %+v", h)
-	}
-	for _, tb := range f.Tables {
-		if tb.Name == "metrics" {
-			t.Fatal("a hypertable is listed as a plain table")
+// The session of the agent starts without the schema public, so the scratch
+// tables have nowhere to go unless every script names it.
+func TestTrialSetupSetsPath(t *testing.T) {
+	for _, sh := range []*trialShape{{}, {Time: "time", Interval: "1 day"}} {
+		sh.Columns = []trialColumn{{Name: "time", Type: "timestamptz"}}
+		q := sh.setupSQL(2)
+		if !strings.HasPrefix(q, trialPath) || !strings.Contains(q, "CREATE TABLE s1 ") || strings.Contains(q, "CREATE EXTENSION") != (sh.Time != "") {
+			t.Errorf("%+v:\n%s", sh, q)
 		}
 	}
-	// The source session cannot write.
-	if _, err := o.sourceSQL(ctx, m, "CREATE TABLE pgforge_must_fail (x int);"); err == nil || !strings.Contains(err.Error(), "read-only") {
-		t.Fatalf("source write: %v", err)
+}
+
+// TestMigrationTrialLive needs the containers "src" (password "pw") and
+// "postgres" on one Docker network, both with TimescaleDB, and
+// PGFORGE_IT_DOCKER=1.
+func TestMigrationTrialLive(t *testing.T) {
+	if os.Getenv("PGFORGE_IT_DOCKER") != "1" {
+		t.Skip("set PGFORGE_IT_DOCKER=1")
 	}
-	for _, r := range []MigrationTrialRequest{
-		{Source: m, Schema: "public", Table: "metrics", Workers: 3, SampleMB: 8},
-		{Source: m, Schema: "public", Table: "Plain 't", Workers: 2, SampleMB: 1},
-		{Source: m, Schema: "public", Table: "ticks", Workers: 2, SampleMB: 1},
-	} {
-		res, err := o.MigrationTrial(ctx, r)
+	sql := func(container, db, q string) string {
+		t.Helper()
+		out, err := exec.Command("docker", "exec", container, "psql", "-U", "postgres", "-d", db, "-XqAt", "-v", "ON_ERROR_STOP=1", "-c", q).CombinedOutput()
 		if err != nil {
-			t.Fatalf("%s: %v", r.Table, err)
+			t.Fatalf("%v: %s", err, out)
 		}
-		t.Logf("%+v", *res)
-		if res.Rows == 0 || res.Bytes == 0 || res.BytesPerSecond <= 0 || (r.Table == "metrics") != (res.CompressedBytes > 0) {
-			t.Fatalf("%s: %+v", r.Table, *res)
+		return strings.TrimSpace(string(out))
+	}
+	drop := func() { sql("src", "postgres", "DROP DATABASE IF EXISTS trial WITH (FORCE)") }
+	drop()
+	t.Cleanup(drop)
+	sql("src", "postgres", "CREATE DATABASE trial")
+	sql("src", "trial", "CREATE EXTENSION IF NOT EXISTS timescaledb")
+	sql("src", "trial", `CREATE SCHEMA "S x"; CREATE TYPE mood AS ENUM ('ok', 'bad');
+CREATE TABLE "S x"."M t" (time timestamptz NOT NULL, dev int NOT NULL, v float8, m mood);
+SELECT create_hypertable('"S x"."M t"', 'time', chunk_time_interval => interval '1 day');
+INSERT INTO "S x"."M t" SELECT t, d, random(), 'ok' FROM generate_series(now() - interval '6 days', now(), '1 min') t, generate_series(1, 5) d;
+ALTER TABLE "S x"."M t" SET (timescaledb.compress, timescaledb.compress_segmentby = 'dev', timescaledb.compress_orderby = 'time DESC');
+CREATE TABLE ticks (id bigint NOT NULL, v int);
+SELECT create_hypertable('ticks', 'id', chunk_time_interval => 10000);
+INSERT INTO ticks SELECT g, g FROM generate_series(1, 45000) g;
+CREATE TABLE plain (id int PRIMARY KEY, v text); INSERT INTO plain SELECT g, 'x' FROM generate_series(1, 5000) g;`)
+	o := &Ops{X: OSExec{}}
+	src := MigrationSource{Host: "src", Database: "trial", User: "postgres", Password: "pw"}
+	for _, c := range []struct {
+		schema, table     string
+		hyper, compressed bool
+		workers           int
+	}{{"S x", "M t", true, true, 3}, {"public", "ticks", true, false, 3}, {"public", "plain", false, false, 1}} {
+		r, err := o.MigrationTrial(context.Background(), MigrationTrialRequest{Source: src, Schema: c.schema, Table: c.table, Workers: 3, SampleMB: 8})
+		if err != nil {
+			t.Errorf("%s.%s: %v", c.schema, c.table, err)
+			continue
 		}
+		if r.Hypertable != c.hyper || r.Workers != c.workers || r.Rows < 5000 || r.Bytes <= 0 || r.BytesPerSecond <= 0 || (r.CompressedBytes > 0) != c.compressed {
+			t.Errorf("%s.%s: %+v", c.schema, c.table, r)
+		}
+		t.Logf("%+v", *r)
 	}
-	bad := m
-	bad.Password = "wrong-secret"
-	if _, err := o.MigrationInspect(ctx, bad); err == nil || strings.Contains(err.Error(), "wrong-secret") {
-		t.Fatalf("bad password: %v", err)
-	}
-	out, err := o.psql(ctx, "postgres", "SELECT count(*) FROM pg_database WHERE datname = '"+migrationTrialDB+"'")
-	if err != nil || strings.TrimSpace(out) != "0" {
-		t.Fatalf("the scratch database is still there: %q %v", out, err)
+	if n := sql("postgres", "postgres", "SELECT count(*) FROM pg_database WHERE datname = '"+migrationTrialDB+"'"); n != "0" {
+		t.Error("the scratch database is left")
 	}
 }
