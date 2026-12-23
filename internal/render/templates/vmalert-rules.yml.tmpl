@@ -507,10 +507,10 @@ groups:
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "No successful full backup of {{ $c }} in 8 days on repo{{ "{{ $labels.repo }}" }}", runbook: "11.17", runbook_url: "{{ $rb }}/BackupFullTooOld" }
       - alert: BackupAnyTooOld
-        expr: (time() - max by (repo) (pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind=~"full|diff|incr"}) > 26 * 3600) {{ $primarySite }}
+        expr: (time() - max by (repo) (pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind=~"full|diff|incr"}) > 26 * 3600 unless on () max(pgforge_backup_running{cluster="{{ $c }}"}) == 1 or time() - max by (repo) (pgforge_backup_last_success_timestamp_seconds{cluster="{{ $c }}",kind=~"full|diff|incr"}) > 72 * 3600) {{ $primarySite }}
         for: 30m
         labels: { severity: critical, cluster: "{{ $c }}" }
-        annotations: { summary: "No successful backup of {{ $c }} in 26 hours on repo{{ "{{ $labels.repo }}" }}", runbook: "11.17", runbook_url: "{{ $rb }}/BackupAnyTooOld" }
+        annotations: { summary: "No successful backup of {{ $c }} in 26 hours (72 while one runs) on repo{{ "{{ $labels.repo }}" }}", runbook: "11.17", runbook_url: "{{ $rb }}/BackupAnyTooOld" }
       - alert: BackupFailed
         expr: (pgforge_backup_last_run_ok{cluster="{{ $c }}",kind=~"full|diff|incr"} == 0) {{ $primarySite }}
         labels: { severity: warning, cluster: "{{ $c }}" }

@@ -70,6 +70,8 @@ RUN set -eux; \
       pgbackrest \
       python3 python3-venv python3-dev gcc libpq-dev \
       tini socat jq less procps iproute2 locales; \
+    # backup-standby=prefer, and a lock of its own for each repository.
+    dpkg --compare-versions "$(dpkg-query -W -f='${Version}' pgbackrest)" ge 2.54; \
     # Patroni in a pinned venv (plan §7.1).
     python3 -m venv /opt/patroni; \
     /opt/patroni/bin/pip install --no-cache-dir "patroni[etcd3,psycopg3]==${PATRONI_VERSION}" "psycopg[binary]"; \

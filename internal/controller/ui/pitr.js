@@ -130,7 +130,8 @@ async function loadPITR() {
     drawTimelines(chk.timelines || []);
     $("pitrWindow").textContent = chk.earliest && chk.latest ?
       "Restorable from " + new Date(chk.earliest).toLocaleString() + " to " + new Date(chk.latest).toLocaleString() +
-      " (" + chk.backups.length + " backup set(s), WAL " + (chk.wal.first || "?") + " to " + (chk.wal.last || "?") + ")." :
+      " (" + chk.backups.length + " backup set(s), WAL " + (chk.wal.first || "?") + " to " + (chk.wal.last || "?") + ")." +
+      (chk.undo_until ? " Everything from before the last in-place restore is kept until " + new Date(chk.undo_until).toLocaleDateString() + "." : "") :
       "Nothing to restore yet: " + chk.problems.join("; ");
     $("pitrWindow").className = chk.ok ? "muted" : "warn";
     if (!$("pitrTime").value && chk.latest) $("pitrTime").value = localValue(new Date(chk.latest).getTime() - 3600e3);
@@ -157,10 +158,11 @@ async function loadPITRState() {
     $("pitrRequests").hidden = reqs.length === 0;
     $("pitrRequests").querySelector("tbody").replaceChildren(...reqs.map((r) => {
       const tr = el("tr");
-      for (const v of [r.id, describe(r.target) + " (backup " + r.set + ")", r.node, r.actor, r.reason, new Date(r.expires).toLocaleTimeString()]) tr.appendChild(el("td", v));
+      for (const v of [r.id, describe(r.target) + " (backup " + r.set + ")", r.node, r.actor, r.reason, new Date(r.expires).toLocaleString()]) tr.appendChild(el("td", v));
       const td = el("td");
       const self = whoAmI() === r.actor;
       if (can("approve", cluster.name) && !self) td.appendChild(actionButton("Approve", () => approve(r)));
+      else if (can("approve", cluster.name) && !st.four_eyes) td.appendChild(actionButton("Confirm", () => approve(r, true)));
       else td.appendChild(el("span", self ? "needs another approver" : "needs the approve permission", "muted"));
       const cancel = td.appendChild(actionButton("Cancel", async () => {
         try {
@@ -172,7 +174,7 @@ async function loadPITRState() {
       tr.appendChild(td);
       return tr;
     }));
-    if (st.in_place) showInPlace(side, st.in_place);
+    if (st.in_place) showInPlace(side, st.in_place, st.in_place_progress);
     const s = st.side;
     if (s && s.status !== "dropped") {
       const cls = s.status === "failed" ? "err" : (s.status === "ready" ? "ok" : "muted");
@@ -271,9 +273,10 @@ async function startPITR() {
     const node = $("pitrNode").value;
     if (!window.confirm("IN-PLACE restore of the whole cluster " + cluster.name + " to " + describe(pitrChecked) +
       "? Every node stops, " + node + " is restored and becomes the primary, the others are rebuilt. Data written after the target is lost.")) return;
-    const r = await api("POST", base("/pitr/in-place"), { target: pitrChecked, node, confirm: $("pitrConfirm").value.trim() }, h);
+    const r = await api("POST", base("/pitr/in-place"), { target: pitrChecked, node, confirm: $("pitrConfirm").value.trim(), no_undo: $("pitrNoUndo").checked }, h);
     pitrStep(4);
-    pitrMsg("Request " + r.request.id + " waits for a second person to approve it (until " + new Date(r.request.expires).toLocaleTimeString() + ").", "warn");
+    pitrMsg("Request " + r.request.id + " is below. It starts when a second person approves it, or, if you are the only one who can, when you confirm it there.", "warn");
+    $("pitrNoUndo").checked = false;
     $("pitrConfirm").value = "";
     loadPITRState();
   } catch (e) {
@@ -287,9 +290,9 @@ const IN_PLACE = {
 };
 
 // An in-place restore that is not finished: running, or stopped with an error.
-function showInPlace(box, r) {
+function showInPlace(box, r, progress) {
   const what = "In-place restore to " + describe(r.target) + " on " + r.node + ", " + (IN_PLACE[r.phase] || r.phase);
-  box.appendChild(el("p", r.error ? what + " failed: " + r.error : what + "; progress is under Job", r.error ? "err" : "muted"));
+  box.appendChild(el("p", r.error ? what + " failed: " + r.error : what + (progress ? " (" + progress + ")" : "") + "; the steps are under Job", r.error ? "err" : "muted"));
   if (!r.error) return;
   const row = box.appendChild(el("p"));
   const act = (label, title, text, method, path) => {
@@ -312,12 +315,18 @@ function showInPlace(box, r) {
     "Forget this restore? The servers stay as they are now, and it can not be continued after this.", "DELETE", "");
 }
 
-async function approve(r) {
+async function approve(r, alone) {
   try {
     const h = pitrHeaders();
-    if (whoAmI() === r.actor) throw new Error(r.actor + " requested this restore; another person must approve it.");
-    if (!window.confirm("Approve the IN-PLACE restore of " + cluster.name + " to " + describe(r.target) + " on " + r.node + ", requested by " + r.actor + "?")) return;
-    const res = await api("POST", base("/pitr/in-place/" + encodeURIComponent(r.id) + "/approve"), undefined, h);
+    if (whoAmI() === r.actor && !alone) throw new Error(r.actor + " requested this restore; another person must approve it.");
+    let body;
+    if (alone) {
+      const name = window.prompt("Nobody else can approve this, so confirm it yourself. The IN-PLACE restore of " + cluster.name + " to " + describe(r.target) + " on " + r.node +
+        " stops every server, and data written after that moment is lost." + (r.no_undo ? " THERE IS NO WAY BACK." : "") + " Type the cluster name to start it:");
+      if (name === null) return;
+      body = { confirm: name.trim() };
+    } else if (!window.confirm("Approve the IN-PLACE restore of " + cluster.name + " to " + describe(r.target) + " on " + r.node + ", requested by " + r.actor + (r.no_undo ? ", WITHOUT A WAY BACK" : "") + "?")) return;
+    const res = await api("POST", base("/pitr/in-place/" + encodeURIComponent(r.id) + "/approve"), body, h);
     pitrMsg("Approved; the restore runs. Progress is under Job.", "ok");
     followJob(res.job);
     loadPITRState();

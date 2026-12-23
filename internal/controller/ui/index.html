@@ -1171,8 +1171,8 @@
         <input id="rpName" placeholder="restore point name, e.g. before_upgrade" size="30">
         <button id="rpCreate" title="pg_create_restore_point on the primary, then a WAL switch so it reaches the repository">Create restore point</button>
       </div>
-      <p class="help">Bring the data back to a moment in the past, for example just before a mistake. Restoring to a side copy is safe and leaves the cluster untouched; restoring in place replaces the live data and needs a second approver.</p>
-      <p class="muted">Restore to a time, a named restore point, an LSN or the end of the archived WAL. A side instance on the repository host leaves production untouched; an in-place restore rewinds the whole cluster and needs a second person to approve it.</p>
+      <p class="help">Bring the data back to a moment in the past, for example just before a mistake. Restoring to a side copy is safe and leaves the cluster untouched; restoring in place replaces the live data and needs a second approval.</p>
+      <p class="muted">Restore to a time, a named restore point, an LSN or the end of the archived WAL. A side instance on the repository host leaves production untouched; an in-place restore rewinds the whole cluster and needs a second person to approve it. Where only one user can approve, that user confirms it a second time.</p>
       <ol class="steps" id="pitrSteps"><li data-step="1" class="on">1. Target</li><li data-step="2">2. Pre-check</li><li data-step="3">3. Where</li><li data-step="4">4. Run</li></ol>
       <div id="pitrTimeline" class="pitr-tl" title="Restorable window: click to pick a time"></div>
       <p id="pitrWindow" class="muted"></p>
@@ -1199,6 +1199,7 @@
           <label><input type="radio" name="pitrMode" value="in-place"> In place: the whole cluster goes back (destructive)</label>
           <label>restore on <select id="pitrNode"></select></label>
           <label>type the cluster name <input id="pitrConfirm" size="12" autocomplete="off"></label>
+          <label title="Before anything stops, the newest changes are saved to the backup repository, so that this restore can be undone. Tick this only when that is not possible any more, for example because the primary is lost."><input type="checkbox" id="pitrNoUndo"> go on without a way back</label>
         </div>
         <div class="row">
           <label id="pitrActorBox" hidden title="Only with the bootstrap token: signed-in users act as themselves">Your name (four eyes) <input id="pitrActor" size="14" autocomplete="off"></label>
