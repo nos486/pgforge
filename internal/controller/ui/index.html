@@ -199,7 +199,11 @@
           </div>
           <table id="saRoutes"><thead><tr><th>Database</th><th>Goes to cluster</th><th></th></tr></thead><tbody></tbody></table>
           <datalist id="saDbs"></datalist>
-          <p class="help">Databases that are not listed go to the cluster that has the shared address. The network rules of that cluster apply to all of them.</p>
+          <p class="help">Databases that are not listed go to the cluster that has the shared address. The network rules of that cluster apply to all of them. After a DR role change every route follows to the other site by itself.</p>
+          <div id="saSiteBox" hidden>
+            <label><input id="saSite" type="checkbox"> <span id="saSiteText"></span></label>
+            <p class="help">Then either address works at any time, and the applications keep working when one site is lost. Give them both as hosts, the primary site first.</p>
+          </div>
           <div class="row">
             <button id="saAdd" type="button">Add a database</button>
             <span class="spacer"></span>
@@ -1350,7 +1354,7 @@
       <table id="drillReports"><thead><tr><th>Started</th><th>Scenario</th><th>By</th><th>Primary</th><th>RTO</th><th>RPO</th><th>Result</th><th></th></tr></thead><tbody></tbody></table>
     </section>
 
-    <section data-detail data-page="c:hadr" data-tab="DR site" id="drBox">
+    <section data-page="c:hadr" data-tab="DR site" id="drBox">
       <div class="row"><h2>DR site</h2> <span id="drState" class="muted"></span></div>
       <p class="help">A second copy of the cluster in another location that follows this one. It takes over when the whole primary site is lost.</p>
         <p class="muted">A DR site is a separate cluster with its own etcd that follows this one as a Patroni standby cluster (dr.standby_of), streaming from the primary site's VIP through the permanent slot dr_site and, with repo2, replaying its WAL archive. Promotion is always manual: two sites cannot tell a dead site from a cut link.</p>
@@ -1380,7 +1384,7 @@
           <label><input type="checkbox" id="drFenced"> The primary site is fenced (PostgreSQL stopped and cannot restart)</label><br>
           <label><input type="checkbox" id="drFence"> Fence it: stop PostgreSQL on every server of the primary site now, or as soon as it answers</label><br>
           <label>Accepted data loss (bytes) <input id="drRPO" type="number" min="0" size="14"></label><br>
-          <label id="drUnknownRow" hidden><input type="checkbox" id="drUnknown"> The primary site does not answer, so the loss cannot be known: I accept it</label>
+          <div id="drUnknownRow" hidden><label><input type="checkbox" id="drUnknown"> The primary site does not answer, so the loss cannot be known: I accept it</label></div>
           <label><input type="checkbox" id="drRedirect"> Clients will be redirected to this site's VIP</label><br>
           <label>Type the cluster name <input id="drConfirm" size="12"></label>
           <div class="row">

@@ -81,13 +81,24 @@ What to know:
 
 - A planned switchover, a failback and a switchover drill are refused while a database moves from or
   to that cluster. Finish or cancel the move first.
-- After a DR operation the shared address does not follow by itself. If a route leads to the cluster
-  that is now the standby site, choose the new primary site for those databases, save, and apply the
-  clusters in the order the page shows. After a drill nothing needs a change.
-- If the home cluster becomes the standby site, its shared address stays on. Routes to other clusters
-  work as before; send its own databases to the new primary site. If the home site is lost, turn the
-  shared address off there (that only needs the controller), turn it on at the new primary site, and
-  point the applications at the new address.
+- After a DR role change (switchover, promotion, failback, drill) the shared address follows by
+  itself. The home's own databases and those behind a route go to the site that takes the writes, in
+  the same job or within about 15 seconds. The names in the routes stay as they are. Waiting queries
+  go on there if that is within the longest wait.
+- For that the other site must let the shared address in. Saving the shared address stores it for the
+  DR site of the home and of every cluster with a route; apply those sites too, in the order the page
+  shows. A DR site that you add later needs the same: save again and apply. The page and the
+  validation name a site that is not ready.
+- **Also at the other DR site** runs the shared address on the load balancers of both sites, with the
+  same routes. Either address works at any time, so the applications name both, the primary site
+  first, for example
+  `host=10.50.0.100,10.60.0.100 port=5435 dbname=app connect_timeout=5`. When the home site is lost,
+  nothing has to change after the promotion but the order. Change routes at the site that is the
+  primary; the other one copies them.
+- Without that, a lost home site takes the shared address with it: turn it on at the new primary site
+  and point the applications there.
+- A load balancer that does not answer during the role change gets the new addresses when it is back.
+- During a move, use the address of the primary site: only that one makes the queries wait.
 - A promotion is never refused because of a move. When a move lost one of its clusters, **Abandon the
   move** undoes what PGForge can reach, opens the old database again if the switch had closed it, and
   lists the rest in the job. No database is dropped.

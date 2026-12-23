@@ -16,7 +16,7 @@ var featureDocs = map[string]routeDoc{
 		Query: []string{"range: 1h, 24h (default), 7d or 30d"}},
 	"GET /api/v1/clusters/{name}/entry": {Tag: "clusters", Summary: "The shared address on this cluster: its routes, the clusters it can lead to, and which saved changes wait for Apply"},
 	"PUT /api/v1/clusters/{name}/entry": {Tag: "clusters", Summary: "Store the shared address and its routes, here and in the clusters it leads to; Apply those in the returned order",
-		Body: "`{enabled, port, max_client_conn, query_wait_timeout, routes: [{database, cluster}]}`", Reason: true},
+		Body: "`{enabled, port, max_client_conn, query_wait_timeout, routes: [{database, cluster}], at_dr_site?}`; `at_dr_site` turns it on at the cluster's other DR sites too, with the same routes (left out: as it is)", Reason: true},
 	"GET /api/v1/clusters/{name}/moves": {Tag: "clusters", Summary: "Databases that move between clusters behind this cluster's shared address, with the live progress of the copy"},
 	"POST /api/v1/clusters/{name}/moves/check": {Tag: "clusters", Summary: "Check a move without changing anything: blockers, users to create, tables that make the pause long",
 		Body: "`{database, to}`"},

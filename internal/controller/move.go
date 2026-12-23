@@ -297,7 +297,11 @@ func (s *Server) checkMove(ctx context.Context, home, database, to string) (*mov
 		}
 	}
 	if to != home {
-		if why := cannotServe(h.c, dst.c); why != "" {
+		sx, err := s.sites(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if why := sx.cannotServe(h.c, dst.c); why != "" {
 			return nil, fmt.Errorf("cluster %s cannot take the database: %s", to, why)
 		}
 	}
@@ -578,11 +582,15 @@ func (r *moveRun) prepare(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	sx, err := s.sites(ctx)
+	if err != nil {
+		return err
+	}
 	route := entryRouteOf(h, m.Database)
 	why := "database " + m.Database + " moves here"
 	if err := r.rollout(ctx, m.To, why+": "+r.reason, true, func(c *spec.Cluster) {
 		if c.Name != r.home {
-			c.Network.EntrySources = h.EntryAddresses()
+			c.Network.EntrySources = sx.entryFrom(h)
 		}
 		// The pool settings move along, whatever the defaults here are.
 		if !slices.ContainsFunc(c.PgBouncer.Databases, func(d spec.PgBouncerDB) bool { return d.Name == m.Database }) {
