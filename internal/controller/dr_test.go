@@ -29,6 +29,7 @@ import (
 
 // drSite is one site of the fake two-site world.
 type drSite struct {
+	off      string // a server that Patroni does not have
 	nodes    []string
 	leader   string
 	role     string // leader | standby_leader
@@ -75,6 +76,9 @@ func (w *drWorld) Cluster(_ context.Context, base string) (*patroni.Cluster, err
 	}
 	cl := &patroni.Cluster{}
 	for _, n := range st.nodes {
+		if n == st.off {
+			continue
+		}
 		m := patroni.Member{Name: n, Role: "replica", State: "streaming"}
 		if n == st.leader {
 			m.Role, m.State = st.role, "running"
@@ -148,6 +152,9 @@ func (n drNode) ComposeUp(_ context.Context, project string, _ bool) error {
 	st := n.w.site(n.name)
 	if project == "postgres" && st.leader == "" {
 		st.leader, st.role, st.down = n.name, "standby_leader", false
+	}
+	if st.off == n.name {
+		st.off = ""
 	}
 	n.w.calls = append(n.w.calls, "up "+n.name)
 	return nil

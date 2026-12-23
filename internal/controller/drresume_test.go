@@ -184,6 +184,21 @@ func TestFailbackGoesOn(t *testing.T) {
 			t.Error(got)
 		}
 	})
+	t.Run("another server still has its old data", func(t *testing.T) {
+		// The first failback was a rewind, which leaves that to the end.
+		c := broken(t)
+		c.set(func() {
+			st := c.w.sites["10.10."]
+			st.leader, st.role, st.down, st.off = "pg-node1", "standby_leader", false, "pg-node3"
+			c.w.calls = nil
+		})
+		if code, e := c.post("main/dr/failback", back); code != 202 || e != "" {
+			t.Fatal(code, e)
+		}
+		if got := c.calls(); !strings.HasPrefix(got, "stop pg-node3, set-aside pg-node3, up pg-node3") || strings.Contains(got, "pg-node1") {
+			t.Error(got)
+		}
+	})
 	t.Run("a replica fails", func(t *testing.T) {
 		c := broken(t)
 		c.hook = func(step, node string) error {
