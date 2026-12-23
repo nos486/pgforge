@@ -162,6 +162,7 @@ func TestPITRSide(t *testing.T) {
 	raw, _ := json.Marshal(pitrInfo())
 	const infoCmd = "docker exec pgbackrest pgbackrest --stanza=pgf-main --output=json info"
 	x := &fakeExec{out: map[string]string{
+		"docker inspect -f {{.State.Running}} {{.State.ExitCode}}": "false 0\n",
 		infoCmd: string(raw),
 		"docker exec pgforge-pitr /usr/lib/postgresql/18/bin/psql -h /restore -p 5499 -U postgres -d postgres -X -A -t -c SELECT pg_is_in_recovery()": "f\n",
 		"docker exec pgforge-pitr /usr/lib/postgresql/18/bin/psql -h /restore -p 5499 -U postgres -d postgres -X -A -t -c SELECT count(*)":            "3 databases, 80 MB\n",
@@ -225,7 +226,7 @@ func TestPITRSide(t *testing.T) {
 	// Recovery stops (restore point not found): failed, cleaned up.
 	x2 := &fakeExec{
 		fail: map[string]error{"docker exec pgforge-pitr": errors.New("no connection")},
-		out:  map[string]string{infoCmd: string(raw), "docker inspect -f {{.State.Running}} pgforge-pitr": "false\n"},
+		out:  map[string]string{"docker inspect -f {{.State.Running}} {{.State.ExitCode}}": "false 0\n", infoCmd: string(raw), "docker inspect -f {{.State.Running}} pgforge-pitr": "false\n"},
 	}
 	p2 := &PITR{B: newBackup(t, x2)}
 	p2.B.Statfs = p.B.Statfs
@@ -252,6 +253,7 @@ func waitRun(t *testing.T, f func() *PITRRun) *PITRRun {
 
 func TestPITRInPlace(t *testing.T) {
 	x := &fakeExec{out: map[string]string{
+		"docker inspect -f {{.State.Running}} {{.State.ExitCode}}":                                                                                "false 0\n",
 		"docker exec pgforge-pitr-recover /usr/lib/postgresql/18/bin/psql -h /tmp -U postgres -d postgres -X -A -t -c SELECT pg_is_in_recovery()": "f\n",
 		"docker exec pgforge-pitr-recover /usr/lib/postgresql/18/bin/psql -h /tmp -U postgres -d postgres -X -A -t -c SELECT timeline_id":         "3\n",
 	}}
@@ -263,14 +265,16 @@ func TestPITRInPlace(t *testing.T) {
 	if _, err := p.StartRestore(context.Background(), bad); err == nil {
 		t.Fatal("bad image accepted")
 	}
-	// A postmaster.pid means PostgreSQL did not shut down cleanly.
+	// It does not start while PostgreSQL runs. A postmaster.pid without a
+	// running container is left over from a crash.
 	pid := filepath.Join(p.B.Root, pgDataHost, "postmaster.pid")
 	_ = os.MkdirAll(filepath.Dir(pid), 0o755)
 	_ = os.WriteFile(pid, []byte("1"), 0o600)
-	if _, err := p.StartRestore(context.Background(), req); err == nil || !strings.Contains(err.Error(), "postmaster.pid") {
+	x.out["docker inspect -f {{.State.Running}} postgres"] = "true\n"
+	if _, err := p.StartRestore(context.Background(), req); err == nil || !strings.Contains(err.Error(), "still running") {
 		t.Fatalf("%v", err)
 	}
-	_ = os.Remove(pid)
+	delete(x.out, "docker inspect -f {{.State.Running}} postgres")
 
 	if _, err := p.StartRestore(context.Background(), req); err != nil {
 		t.Fatal(err)
@@ -282,10 +286,10 @@ func TestPITRInPlace(t *testing.T) {
 	all := strings.Join(x.lines(), "\n")
 	for _, want := range []string{
 		"-v /app/postgres/data/pgdata:/var/lib/postgresql/data/pgdata -v /app/postgres/data/wal:/var/lib/postgresql/wal",
-		"pgbackrest --stanza=pgf-main --delta --link-map=pg_wal=/var/lib/postgresql/wal/pg18 --log-level-console=info --set=20261220-010000F --type=lsn --target=1/5000000 --target-action=promote restore",
+		"pgbackrest --stanza=pgf-main --delta --link-map=pg_wal=/var/lib/postgresql/wal/pg18 --log-level-console=detail --set=20261220-010000F --type=lsn --target=1/5000000 --target-action=promote restore",
 		"run -d --name pgforge-pitr-recover --network host",
 		"-c listen_addresses= -c unix_socket_directories=/tmp",
-		"docker stop -t 300 pgforge-pitr-recover",
+		"docker stop -t 1800 pgforge-pitr-recover",
 		"docker rm -f pgforge-pitr-recover",
 	} {
 		if !strings.Contains(all, want) {
@@ -300,7 +304,7 @@ func TestPITRInPlace(t *testing.T) {
 	if err := p.StopPostgres(context.Background()); err == nil {
 		t.Fatal("running container reported stopped")
 	}
-	if !strings.Contains(strings.Join(x.lines(), "\n"), "docker compose --project-directory /app/postgres -f /app/postgres/docker-compose.yml stop -t 300 postgres") {
+	if !strings.Contains(strings.Join(x.lines(), "\n"), "docker compose --project-directory /app/postgres -f /app/postgres/docker-compose.yml stop -t 1800 postgres") {
 		t.Fatal("compose stop not run")
 	}
 }
