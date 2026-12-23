@@ -1,10 +1,16 @@
 package controller
 
 import (
+	"bytes"
+	"net/http"
+	"slices"
+
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nos486/pgforge/internal/ca"
+	"github.com/nos486/pgforge/internal/orchestrator"
 	"io"
 	"log/slog"
 	"net/http/httptest"
@@ -274,4 +280,67 @@ func newServerWith(t *testing.T) (*httptest.Server, *Server) {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	return ts, s
+}
+
+// The firewall of a new cluster lets SSH and the panel in only from the admin
+// networks, so the address the setup is driven from has to be one of them.
+func TestProposeKeepsTheOperatorIn(t *testing.T) {
+	servers := func() []SetupServer { return setupServers(4) }
+	for _, tc := range []struct {
+		name  string
+		from  string
+		admin []string
+		want  []string
+	}{
+		{"inside the servers' network", "10.10.0.1", nil, []string{"10.10.0.0/24"}},
+		{"outside: the one address is added", "192.0.2.10", nil, []string{"10.10.0.0/24", "192.0.2.10/32"}},
+		{"outside, own network entered", "192.0.2.10", []string{"192.0.2.0/24"}, []string{"10.10.0.0/24", "192.0.2.0/24"}},
+		{"another network entered still keeps the address", "192.0.2.10", []string{"198.51.100.0/24"}, []string{"10.10.0.0/24", "198.51.100.0/24", "192.0.2.10/32"}},
+		{"unknown address", "", nil, []string{"10.10.0.0/24"}},
+	} {
+		p, err := Propose(SetupRequest{Name: "c1", Servers: servers(), VIP: "10.10.0.100", From: tc.from, AdminNets: tc.admin})
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got := p.Spec.Network.AdminNets; !slices.Equal(got, tc.want) {
+			t.Errorf("%s: admin networks %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// An install from an address outside the admin networks is refused before
+// anything is stored: its firewall would shut the sender out.
+func TestInstallRefusesLockout(t *testing.T) {
+	ts, s := newServerWith(t)
+	s.Connect = func(*spec.Cluster) (*orchestrator.Conn, error) { return nil, errors.New("not reached") }
+	root, err := ca.New("test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.CA = root
+	servers := setupServers(4)
+	p, err := Propose(SetupRequest{Name: "c1", Servers: servers, VIP: "10.10.0.100"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := yaml.Marshal(p.Spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := map[string]string{}
+	for _, sv := range servers {
+		keys[sv.IP] = "SHA256:x"
+	}
+	body, _ := json.Marshal(installRequest{YAML: string(text), SSH: SetupSSH{User: "root", Password: "x"}, HostKeys: keys})
+	req := httptest.NewRequest("POST", "/api/v1/setup/install", bytes.NewReader(body))
+	req.RemoteAddr = "192.0.2.10:40000"
+	req.Header.Set("Authorization", "Bearer t0ken")
+	rec := httptest.NewRecorder()
+	ts.Config.Handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "192.0.2.10") {
+		t.Fatalf("install from outside the admin networks: %d %s", rec.Code, rec.Body)
+	}
+	if _, err := s.Store.GetCluster(context.Background(), "c1"); err == nil {
+		t.Fatal("the refused cluster was stored")
+	}
 }
