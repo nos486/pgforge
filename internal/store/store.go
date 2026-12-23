@@ -27,6 +27,8 @@ type Store struct {
 	db  *sql.DB
 	aes cipher.AEAD
 	sig ed25519.PrivateKey
+
+	auditSeen auditChecked
 }
 
 const schema = `

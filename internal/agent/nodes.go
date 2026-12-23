@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"path/filepath"
 )
 
 // ComposeDownRequest stops a compose project when a node leaves the cluster
@@ -23,7 +24,8 @@ var dataDirs = map[string]string{
 }
 
 // ComposeDown runs "docker compose down" for an allow-listed project and,
-// when asked, empties its data directory (the directory itself stays).
+// when asked, empties its data directory (the directory itself stays, and the
+// files go in the background).
 func (o *Ops) ComposeDown(ctx context.Context, r ComposeDownRequest) error {
 	if !ManagedProject(r.Project) {
 		return fmt.Errorf("project %q is not managed by PGForge", r.Project)
@@ -43,7 +45,7 @@ func (o *Ops) ComposeDown(ctx context.Context, r ComposeDownRequest) error {
 		return err
 	}
 	if r.RemoveData {
-		if _, err := o.X.Exec(ctx, "find", dir, "-xdev", "-mindepth", "1", "-delete"); err != nil {
+		if err := emptyDir(filepath.Join(o.Root, dir), o.Log); err != nil {
 			return err
 		}
 	}

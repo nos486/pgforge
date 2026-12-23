@@ -203,6 +203,9 @@ func cmdControllerPromote(args []string) error {
 	if res.FinalSyncError != "" {
 		fmt.Printf("final archive failed: %s\n", res.FinalSyncError)
 	}
+	if len(res.Unusable) > 0 {
+		fmt.Printf("these newer archives do not restore, so an older one is used: %s\n", strings.Join(res.Unusable, ", "))
+	}
 	fmt.Printf("archive: %s (created %s)\nlost changes: %s\n", res.Archive, res.ArchiveCreated, res.LossWindow)
 	if res.DryRun {
 		fmt.Printf("dry run: would become active with epoch %d\n", res.Epoch)

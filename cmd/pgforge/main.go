@@ -430,6 +430,9 @@ func cmdServe(args []string) error {
 				return nil, err
 			}
 		}
+		if err := st.StrictAudit(ctx); err != nil {
+			log.Error("audit log", "err", err)
+		}
 		if err := srv.CloseInterruptedJobs(ctx, role.Hold != ""); err != nil {
 			log.Error("could not close the jobs of the previous run", "err", err)
 		}

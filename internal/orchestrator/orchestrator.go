@@ -174,6 +174,8 @@ type Rollout struct {
 	// Only limits the rollout to these servers: it finishes an apply that
 	// left them out (Report.Left).
 	Only []string
+	// Unattended: nobody watches, so the primary does not move for it.
+	Unattended bool
 	// OnEvent, when set, receives every event as it happens.
 	OnEvent func(Event)
 	// Previous is the version before this one, if any: it decides whether a
@@ -695,9 +697,13 @@ func (r *Rollout) postgres(ctx context.Context, changed map[string]map[string]bo
 		copying := existing && before[s.Name] == patroni.CreatingReplica
 		if copying && r.newContainer(ctx, s, changed[s.Name]) {
 			// A new container would end the copy, which may run for a day already.
-			files := slices.DeleteFunc(slices.Sorted(maps.Keys(changed[s.Name])), func(f string) bool { return !strings.HasPrefix(f, "/app/postgres/") })
-			r.hold(s.Name, WaitCopy, "", files...)
+			r.hold(s.Name, WaitCopy, "", postgresFiles(changed[s.Name])...)
 			r.emit("postgres", s.Name, Skipped, "copies the database; it gets its new container when the copy is done")
+			continue
+		}
+		if existing && s.Name == primary && r.Unattended && r.newContainer(ctx, s, changed[s.Name]) {
+			r.hold(s.Name, WaitPrimary, "", postgresFiles(changed[s.Name])...)
+			r.emit("postgres", s.Name, Skipped, "it is the primary now, and its new container would move that role. That waits for an Apply")
 			continue
 		}
 		if existing && s.Name == primary {
@@ -730,6 +736,9 @@ func (r *Rollout) postgres(ctx context.Context, changed map[string]map[string]bo
 				detail = "copies the database and joins by itself"
 			case err != nil && down && ctx.Err() == nil:
 				r.emit("postgres", s.Name, Skipped, fmt.Sprintf("it did not run before this change (%s) and does not run now: %v. The change goes on without it", cmp.Or(before[s.Name], "not a member"), err))
+				if changed[s.Name][patroniYML] { // Patroni still has the old one in memory
+					r.hold(s.Name, WaitDown, err.Error(), patroniYML)
+				}
 				continue
 			case err != nil:
 				r.emit("postgres", s.Name, Failed, "not a healthy "+role+": "+err.Error())
@@ -749,6 +758,10 @@ func (r *Rollout) postgres(ctx context.Context, changed map[string]map[string]bo
 		r.emit("postgres", s.Name, OK, detail)
 	}
 	return primary, nil
+}
+
+func postgresFiles(changed map[string]bool) []string {
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(changed)), func(f string) bool { return !strings.HasPrefix(f, "/app/postgres/") })
 }
 
 // recreatesNode is an agent that can say what a compose up would replace.

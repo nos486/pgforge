@@ -78,6 +78,8 @@ func run() error {
 		},
 		Ops: &agent.Ops{
 			X:          agent.OSExec{},
+			Root:       *filesRoot,
+			Log:        log,
 			NftTable:   *nftTable,
 			RulesPath:  filepath.Join(*filesRoot, "app/pgforge-agent/config/nftables.nft"),
 			BackupPath: filepath.Join(*filesRoot, "app/pgforge-agent/data/nftables.prev"),
@@ -113,6 +115,7 @@ func run() error {
 		defer cancel()
 		_ = hs.Shutdown(sctx)
 	}()
+	srv.Ops.ResumeTrash()
 	// The schedule exists only on the repository host; elsewhere Tick is a no-op.
 	go srv.BackupLoop(ctx)
 	// Table and database backups, on the servers that store them.

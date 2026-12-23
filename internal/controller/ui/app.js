@@ -187,7 +187,8 @@ async function loadStatus(again) {
 
 // lateText names the servers that a change went on without.
 function lateText(l) {
-  const why = { agent: "does not answer", copy: "copies the database", etcd: "waits until every etcd member is back", backup: "checks the changed backup settings when the running backup is done" };
+  const why = { agent: "does not answer", copy: "copies the database", etcd: "waits until every etcd member is back", backup: "checks the changed backup settings when the running backup is done",
+    down: "does not run PostgreSQL", primary: "became the primary and needs a new container: press Apply, which moves the primary first" };
   return "Version " + l.version + " is not on every server yet: " + l.servers.map((s) => s.name + " " + (why[s.wait] || s.wait)).join(", ") +
     (l.held ? ". This controller came back from a backup or took over, so it does not finish this by itself: check the version, then press Apply." : ". PGForge finishes this by itself as soon as it can.") + (l.error ? " The last attempt failed: " + l.error + ". It is tried again." : "");
 }

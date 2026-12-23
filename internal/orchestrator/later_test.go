@@ -231,6 +231,29 @@ func TestApplyWhileAReplicaCopies(t *testing.T) {
 	}
 }
 
+// Nobody watches when PGForge finishes a server that was off, so it does not
+// take the role of the primary from it.
+func TestFinishTheServerThatBecameThePrimary(t *testing.T) {
+	w, prev := upWorld(t)
+	x := newSite()
+	was := w.primary
+	x.recreates[was] = "postgres"
+	run := func(unattended bool) Report {
+		w.log = nil
+		r := siteRollout(t, w, x, prev)
+		r.Only, r.Unattended = []string{was}, unattended
+		return r.Run(context.Background())
+	}
+	rep := run(true)
+	if rep.Error != "" || w.primary != was || rep.Left[was].Wait != WaitPrimary || w.index("up "+was+" postgres") >= 0 {
+		t.Fatalf("%q, primary %s, left %v, %v", rep.Error, w.primary, rep.Left, w.log)
+	}
+	// A person who presses Apply gets it done.
+	if rep = run(false); rep.Error != "" || w.primary == was || len(rep.Left) > 0 || w.index("up "+was+" postgres") < 0 {
+		t.Fatalf("%q, primary %s, left %v, %v", rep.Error, w.primary, rep.Left, w.log)
+	}
+}
+
 func TestApplyWithABrokenReplica(t *testing.T) {
 	w, prev := upWorld(t)
 	x := newSite()
@@ -242,12 +265,18 @@ func TestApplyWithABrokenReplica(t *testing.T) {
 	r := siteRollout(t, w, x, prev)
 	r.Probe = brokenProbe{siteProbe{w, x}, w, s}
 	w.c.Patroni.TTL++ // and Patroni's settings change
+	var kept map[string][]string
+	r.KeepUnfinished = func(f map[string][]string) { kept = f }
 	rep := r.Run(context.Background())
 	if rep.Error != "" {
 		t.Fatal(rep.Error)
 	}
 	if len(w.patches) != 1 {
 		t.Fatalf("the settings did not stay: %v", w.patches)
+	}
+	// Its Patroni runs, and has not read the new patroni.yml.
+	if rep.Left[s].Wait != WaitDown || !slices.Contains(kept[s], patroniYML) {
+		t.Fatalf("left %v, kept %v", rep.Left, kept)
 	}
 
 	// A replica that ran before must come back.
