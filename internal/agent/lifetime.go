@@ -88,6 +88,7 @@ type LifetimeFacts struct {
 	ArchiveFailing     bool            `json:"archive_failing"`
 	Replicas           []ReplicaState  `json:"replicas"`
 	StandbyDelay       string          `json:"standby_delay"`
+	Synchronous        bool            `json:"synchronous"` // commits wait for a replica
 	DataDisk           *FSUsage        `json:"data_disk,omitempty"`
 	WALDisk            *FSUsage        `json:"wal_disk,omitempty"`
 }
@@ -207,7 +208,7 @@ SELECT json_build_object('now', now(), 'time_based', d.iv IS NOT NULL, 'chunk_in
        OR (q.hypertable_schema = a.materialization_hypertable_schema AND q.hypertable_name = a.materialization_hypertable_name))
    WHERE a.hypertable_schema = ` + s + ` AND a.hypertable_name = ` + n + `),
  'archive_failing', (SELECT coalesce(last_failed_time > coalesce(last_archived_time, '-infinity'), false) FROM pg_stat_archiver),
- 'standby_delay', current_setting('max_standby_streaming_delay'),
+ 'standby_delay', current_setting('max_standby_streaming_delay'), 'synchronous', current_setting('synchronous_standby_names') <> '',
  'replicas', (` + replicasSQL + `))
 FROM p LEFT JOIN d ON true CROSS JOIN recent`
 }
@@ -396,6 +397,10 @@ func (p *LifetimePreview) evaluateCompression(add func(string, string, ...any)) 
 		if f.ArchiveFailing {
 			add("warning", "WAL archiving is failing. The WAL of the compression stays on the disk until it works again.")
 		}
+	}
+	// Compressing a chunk writes about a quarter of it to the WAL in one piece.
+	if chunk := max(f.LargestChunk, int64(f.RawBytesPerDay*f.IntervalDays)); f.Synchronous && chunk > 1<<30 {
+		add("warning", "TimescaleDB compresses a chunk in one transaction. Commits of every application wait while the synchronous replica receives it: with chunks of %s about %d minutes over a link of 20 Mbit/s, and not noticeably over 1 Gbit/s. Over a slow link use smaller chunks.", gib(chunk), max(1, chunk/4/2500000/60))
 	}
 	if !f.CompressionEnabled && len(p.Request.SegmentBy) == 0 {
 		add("warning", "Compression is not enabled on this table yet and no segment-by column is given. Queries that filter on a device or customer column are faster when that column is the segment-by, and it cannot be changed for chunks that are already compressed.")

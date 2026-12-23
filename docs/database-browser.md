@@ -66,10 +66,15 @@ only to people who may see all data of the cluster.
 - With synchronous replication a commit of any application waits until the
   replica has all WAL written before it. A conversion therefore writes about
   8 MB at a time and lets the replica catch up. The commit of another
-  application waited at most about 4 seconds in a test over 20 Mbit/s. Two
-  things cannot be split: compressing or decompressing one chunk, and building
-  one index on an existing table. Do these at a quiet time if the link to the
-  synchronous replica is slow.
+  application waited at most about 4 seconds in a test over 20 Mbit/s.
+  Decompressing a chunk works the same way, batch by batch, except when the
+  chunk has neither a segment-by column nor a sorted one to split it by.
+- Compressing one chunk and building one index on an existing table cannot be
+  split. Before these the job sends 4 MB to the synchronous replica to measure
+  the link. If commits would wait more than 20 seconds, it changes nothing and
+  says how long; tick **Go on even if applications have to wait** to do it
+  anyway. The automatic compression of a table does not measure; its form warns
+  about large chunks.
 - VACUUM from the menu runs at the pace of autovacuum.
 - Indexes of plain tables are built with `CONCURRENTLY`. On a hypertable they
   are built chunk by chunk; a unique index there blocks writes meanwhile.

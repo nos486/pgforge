@@ -364,7 +364,7 @@ function brIndexes() {
     const acts = el("span");
     if (brCan("config.apply")) {
       acts.append(brButton("Rename", () => brOp(t, "rename_index", { title: "Rename index " + i.name, fields: [{ key: "new_name", label: "New name", value: i.name, required: true }], args: { index: i.name }, submit: "Rename" })));
-      if (!t.hypertable && t.kind !== "p") acts.append(brButton("Rebuild", () => brOp(t, "reindex", { title: "Rebuild index " + i.name, help: "Builds a fresh copy next to the old one, without blocking reads or writes. It needs free space for a second copy (" + bytes(i.size_bytes) + "). Over a slow link to the synchronous replica, commits of applications can wait while it is sent there.", args: { index: i.name }, submit: "Rebuild" })));
+      if (!t.hypertable && t.kind !== "p") acts.append(brButton("Rebuild", () => brOp(t, "reindex", { title: "Rebuild index " + i.name, help: "Builds a fresh copy next to the old one, without blocking reads or writes. It needs free space for a second copy (" + bytes(i.size_bytes) + ").", fields: [brSlow], values: (v) => ({ slow_ok: !!v.slow }), args: { index: i.name }, submit: "Rebuild" })));
       if (!i.constraint) acts.append(brButton("Drop", () => brOp(t, "drop_index", { title: "Drop index " + i.name, warn: "Queries that use this index become slower. It was used " + brNum(i.scans || 0) + " times on this server since the statistics were reset; replicas count their own use.", args: { index: i.name }, submit: "Drop index" })));
     }
     return [n, el("code", i.definition), t.hypertable ? "per chunk" : bytes(i.size_bytes), brNum(i.scans || 0) + " times", acts];
@@ -656,6 +656,10 @@ async function brConvert(t) {
     run: (v, h) => send(Object.assign({ action: "start" }, args(v)), h) });
 }
 
+// A statement that cannot be split stops the commits of all applications while
+// a slow synchronous replica receives it. The server measures and refuses.
+const brSlow = { key: "slow", label: "Go on even if applications have to wait", type: "check", hint: "Needed only when the link to the synchronous replica is slow. The job measures it first and says how long commits would wait." };
+
 const brIdent = (s) => (/^[a-z_][a-z0-9_]*$/.test(s) ? s : '"' + s.replaceAll('"', '""') + '"');
 
 // brOp shows the form of a table operation and sends it.
@@ -704,11 +708,11 @@ function brNewIndex(t) {
     title: "New index on " + brName(t),
     help: t.hypertable ? "Built chunk by chunk: writes to one chunk wait while its part is built. A unique index must contain " + t.hypertable.time_column + " and blocks writes to the whole table while it is built." :
       t.kind === "p" ? "This table is partitioned: writes to it wait until the index is built on every partition. For a large table, create the index on each partition with CREATE INDEX CONCURRENTLY first." :
-      "Built without blocking reads or writes. On a large table it takes long and needs free disk space. Over a slow link to the synchronous replica, commits of applications can wait while the index is sent there.",
+      "Built without blocking reads or writes. On a large table it takes long and needs free disk space.",
     fields: [{ key: "c1", label: "Column", type: "select", options: cols }, { key: "d1", label: "Newest or largest first", type: "check" }, { key: "c2", label: "Then", type: "select", options: none }, { key: "d2", label: "Newest or largest first", type: "check", show: (v) => v.c2 }, { key: "c3", label: "Then", type: "select", options: none, show: (v) => v.c2 },
       { key: "method", label: "Type", type: "select", options: [["btree", "btree (default)"], ["brin", "brin (very small, for time-ordered data)"], ["gin", "gin (json, arrays, text search)"], ["gist", "gist (ranges, geometry)"], ["hash", "hash (only =)"]] },
-      { key: "unique", label: "Unique", type: "check", hint: "Refuses two rows with the same values.", show: (v) => v.method === "btree" }, { key: "new_name", label: "Name", placeholder: "chosen for you" }],
-    values: (v) => ({ columns: [[v.c1, v.d1], [v.c2, v.c2 && v.d2], [v.c2 && v.c3, false]].filter(([c]) => c).map(([name, desc]) => ({ name, desc })), method: v.method, unique: v.unique && v.method === "btree", new_name: v.new_name }),
+      { key: "unique", label: "Unique", type: "check", hint: "Refuses two rows with the same values.", show: (v) => v.method === "btree" }, { key: "new_name", label: "Name", placeholder: "chosen for you" }, brSlow],
+    values: (v) => ({ columns: [[v.c1, v.d1], [v.c2, v.c2 && v.d2], [v.c2 && v.c3, false]].filter(([c]) => c).map(([name, desc]) => ({ name, desc })), method: v.method, unique: v.unique && v.method === "btree", new_name: v.new_name, slow_ok: !!v.slow }),
     submit: "Create index",
   });
 }
@@ -763,11 +767,12 @@ async function brCompress(t) {
     fields: [{ key: "days", label: "Older than (days)", type: "number", value: 7, hint: "0 takes every chunk that no longer receives rows." },
       ...(setup ? [{ key: "seg", label: "Group by column", placeholder: "device_id", hint: "The column your queries filter by, such as a device or customer. Separate several with commas. May stay empty." }, { key: "order", label: "Order by", value: h.time_column + " DESC" }] : []),
       ...(auto ? [] : [{ key: "keep", label: "Do this automatically from now on", type: "check", value: true }]),
+      brSlow,
       { key: "sum", label: "This run", type: "note", text: (v) => { const c = pick(v); return brChunkCount(c.length) + ", " + bytes(c.reduce((n, k) => n + k.size_bytes, 0)) + ". Free space is checked on every server before each chunk."; } }],
     submit: "Compress",
     run: async (v, head) => {
       const r = await api("POST", brURL("compression"), { database: br.db, schema: t.schema, table: t.name, action: "compress", older_than_days: v.days || 0,
-        segment_by: (v.seg || "").split(",").map((x) => x.trim()).filter(Boolean), order_by: v.order || "", policy_days: v.keep ? v.days || 0 : 0 }, head);
+        segment_by: (v.seg || "").split(",").map((x) => x.trim()).filter(Boolean), order_by: v.order || "", policy_days: v.keep ? v.days || 0 : 0, slow_ok: !!v.slow }, head);
       brWatch(r.job, true);
     },
   });
@@ -784,11 +789,11 @@ async function brDecompress(t) {
     help: "Brings chunks back to normal rows, one after another. The table grows on the primary and on every replica.",
     fields: [{ key: "which", label: "Chunks", type: "select", options: [["new", "Only the newest"], ["all", "All"]] }, { key: "n", label: "How many", type: "number", min: 1, value: 1, show: (v) => v.which === "new" },
       { key: "sum", label: "This run", type: "note", text: (v) => { if (!chunks.length) return "No chunk is compressed."; const c = newest(v); return brChunkCount(c.length) + (c.length === 1 ? " grows from " : " grow from ") + bytes(c.reduce((n, k) => n + k.size_bytes, 0)) + " to about " + bytes(c.reduce((n, k) => n + (k.before_bytes || 0), 0)) + ". The job stops before a disk gets full."; } },
-      ...(auto ? [{ key: "off", label: "Turn automatic compression off", type: "check", value: true, hint: "Otherwise the chunks are compressed again on its next run." }] : [])],
+      ...(auto ? [{ key: "off", label: "Turn automatic compression off", type: "check", value: true, hint: "Otherwise the chunks are compressed again on its next run." }] : []), brSlow],
     submit: "Decompress",
     run: async (v, head) => {
       if (!chunks.length) throw new Error("No chunk is compressed.");
-      const r = await api("POST", brURL("compression"), { database: br.db, schema: t.schema, table: t.name, action: "decompress", chunks: newest(v).map((k) => k.name), remove_policy: !!v.off }, head);
+      const r = await api("POST", brURL("compression"), { database: br.db, schema: t.schema, table: t.name, action: "decompress", chunks: newest(v).map((k) => k.name), remove_policy: !!v.off, slow_ok: !!v.slow }, head);
       brWatch(r.job, true);
     },
   });

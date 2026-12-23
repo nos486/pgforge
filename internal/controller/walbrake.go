@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -131,4 +132,55 @@ func retryLock(ctx context.Context, what string, ev func(orchestrator.Status, st
 		case <-time.After(lockRetry):
 		}
 	}
+}
+
+// slowNode is the part of the agent API that tells how long commits wait.
+type slowNode interface {
+	SyncRate(ctx context.Context) (*agent.SyncRate, error)
+	TableOpWAL(ctx context.Context, op agent.TableOp) (*agent.OpWAL, error)
+}
+
+// slowErr explains the error of an agent that has no such call yet.
+func slowErr(node string, err error) error {
+	if err != nil && strings.Contains(err.Error(), ": 404 ") {
+		return fmt.Errorf("the agent of the primary %s cannot measure the synchronous replica; update it", node)
+	}
+	return err
+}
+
+// slowMax is how long commits of applications may wait without a yes.
+const slowMax = 20 * time.Second
+
+// holdSlow refuses a statement whose WAL goes out in one piece and would stop
+// the commits of every application for long. rate is measured when nil.
+func (t *browserTarget) holdSlow(ctx context.Context, op agent.TableOp, rate *agent.SyncRate) error {
+	if op.SlowOK || !slices.Contains([]string{"compress_chunk", "decompress_chunk", "create_index", "reindex"}, op.Op) {
+		return nil
+	}
+	n, ok := t.conn.Nodes[t.primary].(slowNode)
+	if !ok {
+		return fmt.Errorf("the agent of the primary %s cannot measure the synchronous replica; update it", t.primary)
+	}
+	if rate != nil && !rate.Synchronous {
+		return nil
+	}
+	w, err := n.TableOpWAL(ctx, op)
+	if err != nil || w.Bytes < 32<<20 {
+		return slowErr(t.primary, err)
+	}
+	if rate == nil {
+		if rate, err = n.SyncRate(ctx); err != nil {
+			return slowErr(t.primary, err)
+		}
+	}
+	wait := rate.Wait(w.Bytes)
+	if wait <= slowMax {
+		return nil
+	}
+	what := op.Table
+	if op.Chunk != "" {
+		what = op.Chunk
+	}
+	return fmt.Errorf("%s of %s writes about %d MB to the WAL in one piece, and the synchronous replica takes about %.1f MB/s. Every commit of every application would wait up to about %s. Start it again at a quiet time with \"Go on even if applications have to wait\"",
+		strings.ReplaceAll(op.Op, "_", " "), what, w.Bytes>>20, float64(rate.BytesPerSecond)/(1<<20), wait.Round(time.Second))
 }

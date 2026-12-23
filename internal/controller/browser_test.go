@@ -30,6 +30,7 @@ type browseDB struct {
 	chunks []browserChunk
 	busy   int // chunk operations to fail with a lock timeout
 	conv   convertDB
+	rate   int64   // of the synchronous replica
 	queue  []int64 // WAL waiting for the archive at each look
 }
 
@@ -151,6 +152,14 @@ func (n browseFake) WALQueue(context.Context) (*agent.WALQueue, error) {
 		q.Archive, n.db.queue = n.db.queue[0], n.db.queue[1:]
 	}
 	return q, nil
+}
+func (n browseFake) SyncRate(context.Context) (*agent.SyncRate, error) {
+	n.db.mu.Lock()
+	defer n.db.mu.Unlock()
+	return &agent.SyncRate{Synchronous: n.db.rate > 0, BytesPerSecond: n.db.rate}, nil
+}
+func (n browseFake) TableOpWAL(context.Context, agent.TableOp) (*agent.OpWAL, error) {
+	return &agent.OpWAL{Bytes: 1 << 30}, nil
 }
 func (n browseFake) LifetimePreview(context.Context, agent.LifetimeRequest) (*agent.LifetimePreview, error) {
 	return &agent.LifetimePreview{LifetimeFacts: agent.LifetimeFacts{DropAfter: "1 year"}}, nil
@@ -318,6 +327,20 @@ func TestBrowserCompression(t *testing.T) {
 	if calls = db.text(); j.Error != "" || !strings.Contains(calls, "m c3") || strings.Contains(calls, "m c4") {
 		t.Fatalf("the open chunk was compressed\n%s", calls)
 	}
+	// 1 GB at 2 MB/s stops the commits of applications for minutes.
+	db.mu.Lock()
+	db.rate, db.calls = 2<<20, nil
+	db.mu.Unlock()
+	j = start(`{"database":"shop","schema":"public","table":"m","action":"compress","segment_by":["dev"]}`)
+	if calls = db.text(); !strings.Contains(j.Error, "nothing was changed: compress chunk of c") || !strings.Contains(j.Error, "wait up to about 8m") || strings.Contains(calls, "compress") {
+		t.Fatalf("%+v\n%s", j, calls)
+	}
+	if j = start(`{"database":"shop","schema":"public","table":"m","action":"compress","slow_ok":true}`); j.Error != "" || !strings.Contains(db.text(), "compress_chunk m c1") {
+		t.Fatalf("%+v", j)
+	}
+	db.mu.Lock()
+	db.rate, db.calls = 0, nil
+	db.mu.Unlock()
 	// 200 GB do not fit anywhere: nothing is decompressed.
 	j = start(`{"database":"shop","schema":"public","table":"m","action":"decompress"}`)
 	if !strings.Contains(j.Error, "not enough free space on pg-node") || strings.Contains(db.text(), "decompress_chunk") {
