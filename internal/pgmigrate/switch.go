@@ -2,6 +2,8 @@ package pgmigrate
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,8 +23,10 @@ func (e *Engine) step(s string) { e.set(func(st *Status) { st.Switch.Step = s })
 func (e *Engine) switchOver(ctx context.Context, o SwitchOptions) (done bool, err error) {
 	start := e.Status().Switch.Started
 	e.set(func(s *Status) { s.Phase = PhaseSwitching })
+	e.run.NotesKept = len(e.run.Notes)
 	err = e.lastCopy(ctx, o)
 	if err != nil {
+		e.run.Notes = e.run.Notes[:e.run.NotesKept]
 		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 			err = fmt.Errorf("the last copy was not complete after %s", o.MaxPause)
 		}
@@ -42,15 +46,149 @@ func (e *Engine) switchOver(ctx context.Context, o SwitchOptions) (done bool, er
 	if err := e.patiently(ctx, e.saveRun); err != nil {
 		return false, err
 	}
-	if err := e.patiently(ctx, e.complete); err != nil {
+	return e.finish(ctx, start, true)
+}
+
+// finish is the part of the switch after the last copy. Only its first
+// attempt right after that copy may trust it. Any later one asks the source
+// first: while the switch hung, the application may have been given the
+// source back, and opening the target would then lose what it wrote. In that
+// case the switch is undone, done is false and the copy follows again.
+func (e *Engine) finish(ctx context.Context, start time.Time, fresh bool) (done bool, err error) {
+	undone := ""
+	err = e.patiently(ctx, func(ctx context.Context) error {
+		if !fresh {
+			var err error
+			if undone, err = e.sourceMoved(ctx); err != nil {
+				return err
+			}
+			if undone != "" {
+				return e.undo(ctx)
+			}
+		}
+		fresh = false
+		return e.complete(ctx)
+	})
+	if err != nil {
 		return false, err
 	}
 	now := time.Now().UTC()
+	if undone != "" {
+		e.set(func(s *Status) {
+			s.Phase = PhaseFollowing
+			s.Switch.Finished, s.Switch.Copied, s.Switch.Step, s.Switch.Error = &now, false, "", undone+", so the switch was undone and the copy goes on"
+			s.Problems = e.problems()
+		})
+		return false, nil
+	}
 	e.set(func(s *Status) {
 		s.Phase = PhaseSwitched
 		s.Switch.Finished, s.Switch.OK, s.Switch.Step, s.Switch.Seconds, s.Switch.Notes = &now, true, "", now.Sub(start).Seconds(), e.problems()
 	})
 	return true, nil
+}
+
+// seal is a hash of all change counters of the source.
+func (c *catalog) seal() string {
+	var l []string
+	for _, u := range c.units {
+		for k, v := range u.fp {
+			l = append(l, u.key+"\t"+k[0]+"\t"+k[1]+"\t"+v)
+		}
+	}
+	slices.Sort(l)
+	h := sha256.Sum256([]byte(c.epoch + "\n" + strings.Join(l, "\n")))
+	return hex.EncodeToString(h[:])
+}
+
+const closedSQL = `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_db_role_setting s JOIN pg_catalog.pg_database d ON d.oid = s.setdatabase
+WHERE d.datname = pg_catalog.current_database() AND s.setrole = 0 AND 'default_transaction_read_only=on' = ANY (s.setconfig));`
+
+// sourceMoved says why the last copy may not be complete any more, "" when
+// it is. An opened target is always complete.
+func (e *Engine) sourceMoved(ctx context.Context) (string, error) {
+	if r, err := e.loadRun(ctx); err != nil {
+		return "", err
+	} else if r != nil && r.Phase == PhaseSwitched {
+		return "", nil // its commit went through, only the answer was lost
+	}
+	e.step("checking that the source took no writes since the last copy")
+	why, err := e.compareSeal(ctx)
+	if err != nil && ctx.Err() == nil && e.Opt.SourceGone {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("the last copy is complete, but the source cannot be asked whether it took writes since: %w", err)
+	}
+	return why, nil
+}
+
+func (e *Engine) compareSeal(ctx context.Context) (string, error) {
+	closed, err := e.Src.Query(ctx, closedSQL)
+	if err != nil {
+		return "", err
+	}
+	if e.run.Closed && closed != "t" {
+		return "the source was opened for writes again", nil
+	}
+	// A session can still hold back its counts, and may write right after.
+	for i := 0; ; i++ {
+		who, err := e.sessions(ctx)
+		if err != nil {
+			return "", err
+		}
+		if len(who) == 0 {
+			break
+		}
+		if i == 10 { // longer than monitoring, which comes and goes
+			return "the source is in use again (" + listSome(who, 5) + ")", nil
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
+	if n, err := e.prepared(ctx); err != nil {
+		return "", err
+	} else if n > 0 {
+		return "the source has " + plural(n, "prepared transaction"), nil
+	}
+	now, err := e.readSource(ctx)
+	if err != nil {
+		return "", err
+	}
+	if now.seal() != e.run.Seal {
+		return "the source changed after the last copy", nil
+	}
+	return "", nil
+}
+
+// undo takes back what complete did, so that tables can be copied again. The
+// target is still read-only for everybody else. Triggers may stay, because
+// the copy's sessions do not fire them.
+func (e *Engine) undo(ctx context.Context) error {
+	e.step("undoing the switch")
+	for i := range e.run.Foreign {
+		f := &e.run.Foreign[i]
+		for _, t := range append([]string{f.Table}, f.Leaves...) {
+			if _, err := e.Dst.Query(ctx, "ALTER TABLE "+t+" DROP CONSTRAINT IF EXISTS "+pgcopy.Ident(f.Name)+";"); err != nil {
+				return err
+			}
+		}
+		f.Leaves = nil
+	}
+	if ts, err := e.Dst.TimescaleSchema(ctx); err != nil {
+		return err
+	} else if ts != "" {
+		if _, err := e.Dst.Query(ctx, `SELECT `+pgcopy.Ident(ts)+`.delete_job(job_id) FROM timescaledb_information.jobs WHERE proc_name LIKE 'policy\_%' AND hypertable_name IS NOT NULL;`); err != nil {
+			return err
+		}
+	}
+	e.run.Notes = e.run.Notes[:min(e.run.NotesKept, len(e.run.Notes))]
+	e.run.Phase, e.run.Seal, e.run.Later = PhaseFollowing, "", nil
+	e.undone = true
+	return e.saveRun(ctx)
 }
 
 func (e *Engine) lastCopy(ctx context.Context, o SwitchOptions) error {
@@ -82,6 +220,9 @@ func (e *Engine) lastCopy(ctx context.Context, o SwitchOptions) error {
 			return errors.New("the source keeps changing: something still writes to it")
 		}
 	}
+	// The replicated tables have no records to compare with, so the counters
+	// of all tables must stay as they are now.
+	before := e.last.seal()
 	if err := e.catchUp(ctx); err != nil {
 		return err
 	}
@@ -93,7 +234,7 @@ func (e *Engine) lastCopy(ctx context.Context, o SwitchOptions) error {
 	for i := 0; ; i++ {
 		if n, err := e.passN(ctx, true, false); err != nil {
 			return err
-		} else if n > 0 {
+		} else if n > 0 || e.last.seal() != before {
 			return errors.New("the source changed during the switch: something still writes to it")
 		}
 		// Monitoring may just look at the source. When such a session has
@@ -106,9 +247,17 @@ func (e *Engine) lastCopy(ctx context.Context, o SwitchOptions) error {
 			return err
 		}
 	}
+	closed, err := e.Src.Query(ctx, closedSQL)
+	if err != nil {
+		return err
+	}
+	e.run.Seal, e.run.Closed = before, closed == "t"
 	// The last look at the source: from here on the switch goes through
 	// without it.
 	if err := e.readPolicies(ctx); err != nil {
+		return err
+	}
+	if err := e.checkDefinitions(ctx); err != nil {
 		return err
 	}
 	return e.checkAccess(ctx)
@@ -121,40 +270,54 @@ type session struct {
 	Type string `json:"type"`
 }
 
+// sessions lists who else uses the source database. Without pg_read_all_stats
+// the type of a session is hidden, but an autovacuum worker has no user and a
+// walsender is in pg_stat_replication for everybody. The scheduler of pg_cron
+// does not write; each of its jobs has a session of its own.
+func (e *Engine) sessions(ctx context.Context) ([]string, error) {
+	var l []session
+	if err := e.Src.QueryJSON(ctx, `SELECT coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('pid', pid, 'user', coalesce(usename, ''), 'app', coalesce(application_name, ''), 'type', coalesce(backend_type, '')) ORDER BY pid), '[]')
+FROM pg_catalog.pg_stat_activity WHERE datname = pg_catalog.current_database() AND pid <> pg_catalog.pg_backend_pid() AND coalesce(application_name, '') NOT IN ('pgforge-migration', 'pg_cron scheduler')
+ AND coalesce(backend_type, '') NOT IN ('walsender', 'autovacuum worker', 'parallel worker', 'pg_cron launcher') AND usesysid IS NOT NULL AND pid NOT IN (SELECT pid FROM pg_catalog.pg_stat_replication);`, &l); err != nil {
+		return nil, err
+	}
+	var who []string
+	for _, s := range l {
+		name := s.App
+		if name == "" {
+			name = s.Type
+		}
+		who = append(who, strings.TrimSpace(fmt.Sprintf("%d %s %s", s.PID, s.User, name)))
+	}
+	return who, nil
+}
+
+// prepared counts the prepared transactions of the source database.
+func (e *Engine) prepared(ctx context.Context) (n int, err error) {
+	err = e.Src.QueryJSON(ctx, `SELECT pg_catalog.count(*) FROM pg_catalog.pg_prepared_xacts WHERE database = pg_catalog.current_database();`, &n)
+	return n, err
+}
+
 // quiet makes sure that no other session uses the source database. Counters
 // alone are not enough: an idle session can still hold back the counts of its
-// last transaction. Without pg_read_all_stats the type of a session is hidden,
-// but an autovacuum worker has no user and a walsender is in
-// pg_stat_replication for everybody.
+// last transaction.
 func (e *Engine) quiet(ctx context.Context, patience time.Duration) error {
 	deadline := time.Now().Add(patience)
 	for {
-		var l []session
-		var prepared int
-		if err := e.Src.QueryJSON(ctx, `SELECT coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('pid', pid, 'user', coalesce(usename, ''), 'app', coalesce(application_name, ''), 'type', coalesce(backend_type, '')) ORDER BY pid), '[]')
-FROM pg_catalog.pg_stat_activity WHERE datname = pg_catalog.current_database() AND pid <> pg_catalog.pg_backend_pid() AND coalesce(application_name, '') <> 'pgforge-migration'
- AND coalesce(backend_type, '') NOT IN ('walsender', 'autovacuum worker', 'parallel worker') AND usesysid IS NOT NULL AND pid NOT IN (SELECT pid FROM pg_catalog.pg_stat_replication);`, &l); err != nil {
+		who, err := e.sessions(ctx)
+		if err != nil {
 			return err
 		}
-		if err := e.Src.QueryJSON(ctx, `SELECT pg_catalog.count(*) FROM pg_catalog.pg_prepared_xacts WHERE database = pg_catalog.current_database();`, &prepared); err != nil {
+		if n, err := e.prepared(ctx); err != nil {
 			return err
+		} else if n > 0 {
+			return fmt.Errorf("the source has %s; commit or roll them back first", plural(n, "prepared transaction"))
 		}
-		if prepared > 0 {
-			return fmt.Errorf("the source has %s; commit or roll them back first", plural(prepared, "prepared transaction"))
-		}
-		if len(l) == 0 {
+		if len(who) == 0 {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			var who []string
-			for _, s := range l {
-				name := s.App
-				if name == "" {
-					name = s.Type
-				}
-				who = append(who, strings.TrimSpace(fmt.Sprintf("%d %s %s", s.PID, s.User, name)))
-			}
-			return fmt.Errorf("%s still connected to the source: %s. Stop the application and end them first", map[bool]string{true: "a session is", false: plural(len(l), "session") + " are"}[len(l) == 1], listSome(who, 5))
+			return fmt.Errorf("%s still connected to the source: %s. Stop the application and end them first", map[bool]string{true: "a session is", false: plural(len(who), "session") + " are"}[len(who) == 1], listSome(who, 5))
 		}
 		select {
 		case <-ctx.Done():
@@ -226,12 +389,26 @@ func (e *Engine) complete(ctx context.Context) error {
 	if err := e.policies(ctx); err != nil {
 		return err
 	}
-	now := time.Now().UTC()
-	e.run.Phase, e.run.SwitchedAt = PhaseSwitched, &now
-	if _, err := e.Admin.Query(ctx, `ALTER DATABASE `+pgcopy.Ident(e.Dst.Name)+` RESET default_transaction_read_only;`); err != nil {
+	if err := e.applySettings(ctx); err != nil {
 		return err
 	}
-	return e.saveRun(ctx)
+	// Opening the database and the record of it are one transaction, so that
+	// nobody can write to a target the migration still takes for closed.
+	now, r := time.Now().UTC(), *e.run
+	r.Phase, r.SwitchedAt = PhaseSwitched, &now
+	save, err := r.saveSQL()
+	if err != nil {
+		return err
+	}
+	if _, err := e.Dst.Query(ctx, "SET synchronous_commit = on;\nBEGIN;\nALTER DATABASE "+pgcopy.Ident(e.Dst.Name)+" RESET default_transaction_read_only;\n"+save+"\nCOMMIT;"); err != nil {
+		return err
+	}
+	e.run.Phase, e.run.SwitchedAt = PhaseSwitched, &now
+	// Sessions from before stay read-only, and a pooler keeps them for up to
+	// an hour. It opens new ones by itself.
+	_, err = e.Dst.Query(ctx, `SELECT pg_catalog.count(pg_catalog.pg_terminate_backend(pid)) FROM pg_catalog.pg_stat_activity
+WHERE datname = pg_catalog.current_database() AND pid <> pg_catalog.pg_backend_pid() AND backend_type = 'client backend' AND application_name <> 'pgforge-migration';`)
+	return err
 }
 
 // note keeps an error for the user.
@@ -324,6 +501,8 @@ func (e *Engine) readPolicies(ctx context.Context) error {
 	return e.Src.QueryJSON(ctx, `SELECT coalesce(pg_catalog.jsonb_agg(pg_catalog.format('%I.%I', proc_schema, proc_name)), '[]') FROM timescaledb_information.jobs WHERE proc_schema !~ '^_timescaledb_';`, &e.run.Jobs)
 }
 
+const pausedNote = "%s is paused on the source, so it is paused here too"
+
 func (e *Engine) policies(ctx context.Context) error {
 	ts, err := e.Dst.TimescaleSchema(ctx)
 	if err != nil || ts == "" {
@@ -340,7 +519,12 @@ func (e *Engine) policies(ctx context.Context) error {
 			q, why := a.policySQL(ts, p)
 			if why != "" {
 				e.note("continuous aggregate "+a.Rel.String(), errors.New(why))
-			} else if err := e.try(ctx, "policy of "+a.Rel.String(), q); err != nil {
+				continue
+			}
+			if p.Paused {
+				e.note("policy of "+a.Rel.String(), fmt.Errorf(pausedNote, p.Proc))
+			}
+			if err := e.try(ctx, "policy of "+a.Rel.String(), q); err != nil {
 				return err
 			}
 		}
@@ -350,6 +534,11 @@ func (e *Engine) policies(ctx context.Context) error {
 		for _, q := range sql {
 			if err := e.try(ctx, "policy of "+t.Rel.String(), q); err != nil {
 				return err
+			}
+		}
+		for _, p := range t.Policies {
+			if p.Paused {
+				e.note("policy of "+t.Rel.String(), fmt.Errorf(pausedNote, p.Proc))
 			}
 		}
 		for _, s := range skipped {
@@ -387,15 +576,15 @@ func (a cagg) policySQL(ts string, p pgcopy.Policy) (sql, why string) {
 		if val("start_offset") == "" {
 			return "", "its refresh policy has no start offset, so its first run would rebuild the whole history and lose the part whose raw rows are gone. Add it by hand with a start offset"
 		}
-		return "SELECT " + fn + "add_continuous_aggregate_policy(" + rel + ", start_offset => " + val("start_offset") + ", end_offset => " + end +
-			", schedule_interval => " + pgcopy.Literal(p.Schedule) + "::pg_catalog.interval, if_not_exists => true)", ""
+		return pgcopy.Paused(ts, fn+"add_continuous_aggregate_policy("+rel+", start_offset => "+val("start_offset")+", end_offset => "+end+
+			", schedule_interval => "+pgcopy.Literal(p.Schedule)+"::pg_catalog.interval, if_not_exists => true)", p.Paused), ""
 	case "policy_retention":
 		if v := val("drop_after"); v != "" {
-			return "SELECT " + fn + "add_retention_policy(" + rel + ", drop_after => " + v + ", if_not_exists => true)", ""
+			return pgcopy.Paused(ts, fn+"add_retention_policy("+rel+", drop_after => "+v+", if_not_exists => true)", p.Paused), ""
 		}
 	case "policy_compression":
 		if v := val("compress_after"); v != "" {
-			return "SELECT " + fn + "add_compression_policy(" + rel + ", compress_after => " + v + ", if_not_exists => true)", ""
+			return pgcopy.Paused(ts, fn+"add_compression_policy("+rel+", compress_after => "+v+", if_not_exists => true)", p.Paused), ""
 		}
 	}
 	return "", p.Proc + " is not copied, add it by hand"
