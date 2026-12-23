@@ -46,6 +46,7 @@ type drWorld struct {
 	free  int64
 	mu    sync.Mutex
 	calls []string
+	gone  string             // a server of the DR site whose agent does not answer
 	late  bool               // new passwords have not reached the DR site
 	sites map[string]*drSite // by IP prefix: "10.10." main, "10.30." dr
 }
@@ -146,6 +147,14 @@ type drNode struct {
 	w    *drWorld
 }
 
+func (n drNode) Facts(ctx context.Context) (agent.Facts, error) {
+	n.w.mu.Lock()
+	defer n.w.mu.Unlock()
+	if n.w.gone == n.name {
+		return agent.Facts{}, io.ErrUnexpectedEOF
+	}
+	return n.okNode.Facts(ctx)
+}
 func (n drNode) Apply(context.Context, agent.ApplyRequest) ([]agent.FileResult, error) {
 	return []agent.FileResult{}, nil
 }
@@ -494,7 +503,7 @@ func TestPromoteWithoutPrimarySite(t *testing.T) {
 	if s.lastLag(context.Background(), "dr") == nil {
 		t.Fatal("no lag noted")
 	}
-	w.sites["10.10."].down = true
+	w.sites["10.10."].down, w.gone = true, "dr-node3"
 	if _, out := req(t, "GET", ts.URL+"/api/v1/clusters/dr/dr", nil, nil); out["last_lag"] == nil || out["has"] == nil {
 		t.Fatalf("what is known is not shown: %v", out)
 	}
@@ -516,6 +525,13 @@ func TestPromoteWithoutPrimarySite(t *testing.T) {
 	ctx := context.Background()
 	if c, _, _ := s.loadDRSpec(ctx, "dr"); c.IsStandbyCluster() {
 		t.Error("still a DR site")
+	}
+	// A server that is off keeps neither the backup nor the others waiting.
+	if l, err := s.late(ctx, "dr"); err != nil || l == nil || len(l.Servers) != 1 || l.Servers["dr-node3"].Wait != orchestrator.WaitAgent {
+		t.Errorf("left for later: %+v %v", l, err)
+	}
+	if !slices.ContainsFunc(w.calls, func(c string) bool { return strings.HasPrefix(c, "backup "+agent.KindIncr) }) {
+		t.Errorf("no backup after the promotion: %v", w.calls)
 	}
 
 	// It was only cut off, and comes back as a second primary.

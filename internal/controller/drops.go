@@ -177,10 +177,17 @@ func (s *Server) sitePrimary(ctx context.Context, sc *siteCtx) (m patroni.Member
 
 // reconfigure writes every database and repository server's files for the
 // site's current role and reloads Patroni: restore_command, replica methods
-// and the backup schedule change with the role.
+// and the backup schedule change with the role. A server that is off does not
+// keep the others waiting: LateLoop finishes it when it is back.
 func (s *Server) reconfigure(ctx context.Context, sc *siteCtx, ev func(string, string, orchestrator.Status, string, ...any)) error {
+	left := map[string]orchestrator.Left{}
 	for _, sv := range sc.c.Servers {
 		if !sv.Has(spec.RoleDB) && !sv.Has(spec.RoleRepo) {
+			continue
+		}
+		if err := answers(ctx, sc.conn.Nodes[sv.Name]); err != nil {
+			left[sv.Name] = orchestrator.Left{Wait: orchestrator.WaitAgent, Detail: err.Error()}
+			ev("files", sv.Name, orchestrator.Skipped, "the server does not answer; PGForge finishes it by itself when it is back (%v)", err)
 			continue
 		}
 		n, err := orchestrator.WriteServerFiles(ctx, sc.c, sc.conn.Nodes[sv.Name], sv.Name, sc.secrets)
@@ -196,6 +203,12 @@ func (s *Server) reconfigure(ctx context.Context, sc *siteCtx, ev func(string, s
 		}
 		ev("files", sv.Name, orchestrator.OK, "%d file(s) written", n)
 	}
+	if len(left) > 0 {
+		if err := s.keepLate(ctx, sc.c, sc.version, 0, left, false); err != nil {
+			ev("files", "", orchestrator.Failed, "%v", err)
+			return err
+		}
+	}
 	live, err := sc.config(ctx)
 	if err == nil {
 		if p, _ := orchestrator.ClusterPatch(sc.c, live); len(p) > 0 {
@@ -210,6 +223,17 @@ func (s *Server) reconfigure(ctx context.Context, sc *siteCtx, ev func(string, s
 	return nil
 }
 
+// answers asks the agent of a server for a sign of life.
+func answers(ctx context.Context, n orchestrator.Node) error {
+	if n == nil {
+		return errors.New("no connection to its agent")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	_, err := n.Facts(ctx)
+	return err
+}
+
 // offDBs are the addresses of the database servers whose agent does not answer.
 func (sc *siteCtx) offDBs(ctx context.Context) []string {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -219,10 +243,8 @@ func (sc *siteCtx) offDBs(ctx context.Context) []string {
 	var off []string
 	for _, sv := range sc.c.With(spec.RoleDB) {
 		wg.Go(func() {
-			if n, ok := sc.conn.Nodes[sv.Name]; ok {
-				if _, err := n.Facts(ctx); err == nil {
-					return
-				}
+			if answers(ctx, sc.conn.Nodes[sv.Name]) == nil {
+				return
 			}
 			mu.Lock()
 			defer mu.Unlock()
