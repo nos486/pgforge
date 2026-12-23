@@ -29,6 +29,14 @@ type rotNode struct {
 	log   *[]string
 	fail  bool
 	certs map[string][]agent.CertInfo
+	off   *string // the name of a server that does not answer
+}
+
+func (n rotNode) Facts(ctx context.Context) (agent.Facts, error) {
+	if n.off != nil && *n.off == n.name {
+		return agent.Facts{}, errors.New("no route to host")
+	}
+	return n.okNode.Facts(ctx)
 }
 
 func (n rotNode) Apply(_ context.Context, r agent.ApplyRequest) ([]agent.FileResult, error) {
@@ -225,6 +233,103 @@ func TestRotationAPI(t *testing.T) {
 	}
 	if !audited {
 		t.Fatal("rotation not audited")
+	}
+}
+
+// A rotation that stopped in the middle is finished by the controller, or by
+// the next Apply, with the password that PostgreSQL may have already.
+func TestInterruptedRotation(t *testing.T) {
+	st, _ := store.Open(t.TempDir())
+	t.Cleanup(func() { st.Close() })
+	cf, _ := compat.Load("../../compat.yaml")
+	var mu sync.Mutex
+	var log []string
+	off := ""
+	now := time.Now()
+	s := &Server{Store: st, Compat: cf, Token: "t0ken", Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Clock: func() time.Time { return now },
+		ApplyOptions: orchestrator.Options{PollInterval: time.Millisecond, EtcdTimeout: time.Second},
+		Connect: func(c *spec.Cluster) (*orchestrator.Conn, error) {
+			nodes := map[string]orchestrator.Node{}
+			for _, sv := range c.Servers {
+				nodes[sv.Name] = rotNode{name: sv.Name, mu: &mu, log: &log, off: &off}
+			}
+			return &orchestrator.Conn{Nodes: nodes, Probe: okProbe{}, Patroni: &livePG{dcs: map[string]string{}}}, nil
+		}}
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	body, _ := os.ReadFile("../../examples/standard.yaml")
+	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"})
+	u := ts.URL + "/api/v1/clusters/main"
+	ctx := context.Background()
+	idle := func() {
+		t.Helper()
+		for deadline := time.Now().Add(20 * time.Second); s.jobs.busy("main"); time.Sleep(2 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("the job does not end")
+			}
+		}
+	}
+	state := func() string {
+		r, _ := st.Rotations(ctx, "main")
+		return r["pg_monitor"].State
+	}
+
+	// The controller stopped after the primary had the new password.
+	_, next, _, err := st.BeginRotation(ctx, "main", "pg_monitor", "ops")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, out := req(t, "GET", u+"/status", nil, nil); out["rotation"] == nil || out["rotation"].(map[string]any)["waits"] != false {
+		t.Fatalf("%v", out)
+	}
+	// The primary is off: the rotation stays unfinished, whatever changed before.
+	off = "pg-node1"
+	s.finishLate(ctx)
+	idle()
+	if state() != store.RotationPending {
+		t.Fatal(state())
+	}
+	n := len(log)
+	s.finishLate(ctx) // too soon for the next attempt
+	if idle(); len(log) != n {
+		t.Fatal("no pause between attempts")
+	}
+	// A replica is off: the others get the password, and it follows later.
+	off, now = "pg-node3", now.Add(time.Hour)
+	s.finishLate(ctx)
+	idle()
+	sec, _ := st.Secrets(ctx, "main")
+	if state() != store.RotationDone || sec["pg_monitor"] != next {
+		t.Fatal(state(), sec["pg_monitor"] == next)
+	}
+	if l, _ := s.late(ctx, "main"); l == nil || l.Servers["pg-node3"].Wait != orchestrator.WaitAgent {
+		t.Fatalf("%+v", l)
+	}
+	off = ""
+	s.finishLate(ctx)
+	idle()
+	if l, _ := s.late(ctx, "main"); l != nil {
+		t.Fatalf("%+v", l)
+	}
+
+	// After a restore of the controller a person finishes it, with Apply.
+	if _, next, _, err = st.BeginRotation(ctx, "main", "pg_monitor", "ops"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.HoldOperations(ctx, "was restored from a backup"); err != nil {
+		t.Fatal(err)
+	}
+	s.finishLate(ctx)
+	if idle(); state() != store.RotationPending {
+		t.Fatal(state())
+	}
+	_, out := req(t, "POST", u+"/apply", nil, map[string]string{"X-PGForge-Reason": "go on"})
+	waitJob(t, ts.URL, out["job"].(string)) // the rest of an Apply needs more than these servers offer
+	if sec, _ = st.Secrets(ctx, "main"); state() != store.RotationDone || sec["pg_monitor"] != next {
+		t.Fatal(state())
+	}
+	if _, out := req(t, "GET", u+"/status", nil, nil); out["rotation"] != nil {
+		t.Fatalf("%v", out)
 	}
 }
 

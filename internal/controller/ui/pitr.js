@@ -292,7 +292,7 @@ const IN_PLACE = {
 // An in-place restore that is not finished: running, or stopped with an error.
 function showInPlace(box, r, progress) {
   const what = "In-place restore to " + describe(r.target) + " on " + r.node + ", " + (IN_PLACE[r.phase] || r.phase);
-  box.appendChild(el("p", r.error ? what + " failed: " + r.error : what + (progress ? " (" + progress + ")" : "") + "; the steps are under Job", r.error ? "err" : "muted"));
+  box.appendChild(el("p", r.error ? what + " stopped: " + r.error : what + (progress ? " (" + progress + ")" : "") + "; the steps are under Job", r.error ? "err" : "muted"));
   if (!r.error) return;
   const row = box.appendChild(el("p"));
   const act = (label, title, text, method, path) => {

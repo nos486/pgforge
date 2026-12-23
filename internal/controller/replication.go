@@ -426,6 +426,9 @@ func (s *Server) putReplication(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.startJob(w, r, "replication", name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+		if err := s.finishRotations(ctx, old, conn, secrets, emit); err != nil {
+			return "", err
+		}
 		ex := s.executor(old, cur, plan, conn, secrets, emit)
 		var late error
 		if len(plan.Changes) > 0 {

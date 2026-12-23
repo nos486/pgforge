@@ -113,6 +113,17 @@ controller should it come back.
 5. Open the Drift page of every cluster: changes made after the archive
    (break-glass, `patronictl edit-config`) show up there to revert or adopt.
 
+**What the archive found unfinished waits for you.** An in-place restore, the move of a database,
+a migration, servers that a change left for later and an interrupted change of a password do not go
+on by themselves after a restore or a takeover, because the servers may be further than the archive.
+Each page says so and offers to continue or to drop it. Scheduled restarts are cancelled; schedule
+them again.
+
+**Settings saved after the archive** are still on the servers: every server keeps a copy of the
+newest version of its cluster. The Overview page then offers to take that version over. Do that
+before you change anything, because the next change you save replaces the copies. After a change of
+passwords PGForge takes a controller backup at once.
+
 The restored CA is the one the agents trust, so the controller reaches them
 right away.
 

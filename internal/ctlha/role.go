@@ -65,6 +65,10 @@ type Role struct {
 	// Unrecorded is a promotion that is not in the audit log yet: the store
 	// was sealed.
 	Unrecorded *Promotion `json:"unrecorded_promotion,omitempty"`
+
+	// Hold says why the unfinished operations of the store wait for a person:
+	// "was restored from a backup". The controller clears it once they do.
+	Hold string `json:"hold_operations,omitempty"`
 }
 
 // Writable reports whether this controller may change anything.
@@ -137,7 +141,18 @@ func RaiseEpoch(dir string) (Role, error) {
 		return r, err
 	}
 	r.Epoch++
+	r.Hold = "was restored from a backup"
 	return r, SaveRole(dir, r)
+}
+
+// Held clears Hold.
+func Held(dir string) error {
+	r, err := LoadRole(dir)
+	if err != nil || r.Hold == "" {
+		return err
+	}
+	r.Hold = ""
+	return SaveRole(dir, r)
 }
 
 // Activate makes a fenced controller the active one again. The agents follow
@@ -157,6 +172,7 @@ func Activate(dir, actor, reason string) (Role, error) {
 		max(r.Epoch, r.FencedBy)+1, r.FencedBy, r.FencedAt, r.FencedReason, reason)}
 	r.Role, r.Epoch = RoleActive, max(r.Epoch, r.FencedBy)+1
 	r.FencedBy, r.FencedAt, r.FencedReason = 0, "", ""
+	r.Hold = "is active again after it was fenced"
 	return r, SaveRole(dir, r)
 }
 

@@ -63,6 +63,7 @@ var restCmds = []restCmd{
 	{Use: "activity list", Route: "GET /api/v1/clusters/{name}/activity"},
 	{Use: "activity cancel", Route: "POST /api/v1/clusters/{name}/activity/{pid}/{action}", Fixed: map[string]string{"action": "cancel"}},
 	{Use: "activity terminate", Route: "POST /api/v1/clusters/{name}/activity/{pid}/{action}", Fixed: map[string]string{"action": "terminate"}},
+	{Use: "cluster take-newer", Route: "POST /api/v1/clusters/{name}/newer-version"},
 	{Use: "wal free-reserve", Route: "DELETE /api/v1/clusters/{name}/wal/reserve"},
 	{Use: "wal", Route: "GET /api/v1/clusters/{name}/wal"},
 	{Use: "diskguard", Route: "GET /api/v1/clusters/{name}/diskguard"},

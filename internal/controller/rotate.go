@@ -1,11 +1,13 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"slices"
@@ -21,6 +23,7 @@ import (
 	"github.com/nos486/pgforge/internal/patroni"
 	"github.com/nos486/pgforge/internal/render"
 	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgforge/internal/store"
 )
 
 // Credential and certificate rotation (plan §11.26, §11.16): the managed
@@ -150,8 +153,154 @@ func (s *Server) rotateSecret(w http.ResponseWriter, r *http.Request) {
 				return "", err
 			}
 		}
+		s.rotated(ctx, c.Name, who)
 		return "", nil
 	})
+}
+
+// rotated is called after passwords changed. A controller that comes back from
+// a backup must know them, so the backup does not wait for the night.
+func (s *Server) rotated(ctx context.Context, cluster, who string) {
+	if err := s.Store.SetState(context.WithoutCancel(ctx), rotationRetryKey(cluster), ""); err != nil {
+		s.Log.Warn("rotation state", "cluster", cluster, "err", err)
+	}
+	s.backupSoon(who, "passwords of "+cluster+" changed")
+}
+
+// A rotation that stopped in the middle leaves PostgreSQL with one password
+// and some servers with the other. It is finished before anything else writes
+// passwords, and LateLoop finishes it when nobody does.
+
+type rotationRetry struct {
+	Tries int       `json:"tries,omitempty"`
+	Next  time.Time `json:"next,omitzero"`
+	// Held: only a person goes on with it (HoldOperations).
+	Held bool `json:"held,omitempty"`
+}
+
+// rotationTries is how often the controller tries by itself.
+const rotationTries = 5
+
+func rotationRetryKey(cluster string) string { return "rotation_retry/" + cluster }
+
+func (s *Server) rotationRetry(ctx context.Context, cluster string) (rotationRetry, error) {
+	var x rotationRetry
+	v, err := s.Store.Setting(ctx, rotationRetryKey(cluster))
+	if err != nil || v == "" {
+		return x, err
+	}
+	return x, json.Unmarshal([]byte(v), &x)
+}
+
+func (s *Server) setRotationRetry(ctx context.Context, cluster string, x rotationRetry) error {
+	b, err := json.Marshal(x)
+	if err != nil {
+		return err
+	}
+	return s.Store.SetState(context.WithoutCancel(ctx), rotationRetryKey(cluster), string(b))
+}
+
+// pendingRotations are the unfinished rotations in the safe order.
+func (s *Server) pendingRotations(ctx context.Context, cluster string) ([]orchestrator.ManagedSecret, []store.Rotation, error) {
+	all, err := s.Store.Rotations(ctx, cluster)
+	if err != nil {
+		return nil, nil, err
+	}
+	var out []orchestrator.ManagedSecret
+	var rot []store.Rotation
+	for _, m := range orchestrator.ManagedSecrets {
+		if r, ok := all[m.Name]; ok && r.State == store.RotationPending {
+			out, rot = append(out, m), append(rot, r)
+		}
+	}
+	return out, rot, nil
+}
+
+// finishRotations finishes the unfinished rotations inside a job of the
+// cluster and brings secrets up to date.
+func (s *Server) finishRotations(ctx context.Context, c *spec.Cluster, conn *orchestrator.Conn, secrets map[string]string, emit func(orchestrator.Event)) error {
+	list, _, err := s.pendingRotations(ctx, c.Name)
+	if err != nil || len(list) == 0 {
+		return err
+	}
+	for _, m := range list {
+		if err := s.rotateOne(ctx, c, conn, m, "pgforge", "finish the unfinished rotation", emit); err != nil {
+			// A rotation that went back to the old password is finished as well.
+			if l, _, perr := s.pendingRotations(ctx, c.Name); perr != nil || slices.ContainsFunc(l, func(x orchestrator.ManagedSecret) bool { return x.Name == m.Name }) {
+				return fmt.Errorf("the change of a password has to be finished first: %w", err)
+			}
+		}
+	}
+	s.rotated(ctx, c.Name, "pgforge")
+	fresh, err := s.Store.Secrets(ctx, c.Name)
+	maps.Copy(secrets, fresh)
+	return err
+}
+
+// settle finishes the unfinished rotations before a rollout.
+func (s *Server) settle(ctx context.Context, ro *orchestrator.Rollout, conn *orchestrator.Conn, emit func(orchestrator.Event)) error {
+	if err := s.finishRotations(ctx, ro.Cluster, conn, ro.Secrets, emit); err != nil {
+		return err
+	}
+	if conn.Patroni == nil && conn.HTTP != nil {
+		ro.Patroni = &patroni.Client{HTTP: conn.HTTP, Username: "patroni", Password: ro.Secrets["patroni_rest"]}
+	}
+	return nil
+}
+
+func (s *Server) finishRotationOf(ctx context.Context, name string) error {
+	list, _, err := s.pendingRotations(ctx, name)
+	if err != nil || len(list) == 0 || s.Connect == nil || s.jobs.busy(name) {
+		return err
+	}
+	x, err := s.rotationRetry(ctx, name)
+	if err != nil || x.Held || x.Tries >= rotationTries || s.now().Before(x.Next) {
+		return err
+	}
+	c, _, version, err := s.storedCluster(ctx, name)
+	if err != nil {
+		return err
+	}
+	conn, secrets, err := s.connect(ctx, c)
+	if err != nil {
+		return err
+	}
+	_, err = s.launchJob(ctx, "pgforge", "rotate", name, version, "finish the unfinished change of "+list[0].Name, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+		err := s.finishRotations(ctx, c, conn, secrets, emit)
+		if err != nil {
+			x.Tries++
+			x.Next = s.now().Add(min(time.Hour, time.Minute<<min(x.Tries, 6))).UTC()
+			err = errors.Join(err, s.setRotationRetry(ctx, name, x))
+		}
+		return "", err
+	})
+	var busy errBusy
+	if errors.As(err, &busy) {
+		return nil
+	}
+	return err
+}
+
+// RotationView is an unfinished rotation for the panel.
+type RotationView struct {
+	Secrets []string `json:"secrets"`
+	Error   string   `json:"error,omitempty"`
+	// Waits: only a person goes on with it.
+	Waits bool `json:"waits"`
+}
+
+func (s *Server) rotationView(ctx context.Context, name string) *RotationView {
+	list, rot, err := s.pendingRotations(ctx, name)
+	if err != nil || len(list) == 0 || s.jobs.busy(name) {
+		return nil
+	}
+	x, _ := s.rotationRetry(ctx, name)
+	v := &RotationView{Waits: x.Held || x.Tries >= rotationTries}
+	for i, m := range list {
+		v.Secrets = append(v.Secrets, m.Name)
+		v.Error = cmp.Or(v.Error, rot[i].Detail)
+	}
+	return v
 }
 
 func patroniFor(conn *orchestrator.Conn) func(string) orchestrator.PatroniAPI {
@@ -164,6 +313,26 @@ func patroniFor(conn *orchestrator.Conn) func(string) orchestrator.PatroniAPI {
 }
 
 func (s *Server) rotateOne(ctx context.Context, c *spec.Cluster, conn *orchestrator.Conn, m orchestrator.ManagedSecret, who, reason string, emit func(orchestrator.Event)) error {
+	// The files come from the version the servers run: a saved change that
+	// nobody applied yet does not slip in.
+	version, err := s.appliedVersion(ctx, c.Name)
+	if err != nil {
+		return err
+	}
+	if version > 0 {
+		v, err := s.Store.GetVersion(ctx, c.Name, version)
+		if err != nil {
+			return err
+		}
+		if c, _, err = parseSpec(strings.NewReader(v.Spec)); err != nil {
+			return err
+		}
+		if conn, err = s.Connect(c); err != nil {
+			return err
+		}
+	} else if _, _, version, err = s.storedCluster(ctx, c.Name); err != nil {
+		return err
+	}
 	old, next, resumed, err := s.Store.BeginRotation(ctx, c.Name, m.Name, who)
 	if err != nil {
 		return err
@@ -181,6 +350,12 @@ func (s *Server) rotateOne(ctx context.Context, c *spec.Cluster, conn *orchestra
 	}
 	res := x.Run(ctx)
 	target := c.Name + "/" + m.Name
+	if len(res.Left) > 0 {
+		if err := s.keepLate(ctx, c, version, version, res.Left, false); err != nil {
+			res.Err = errors.Join(res.Err, fmt.Errorf("remember the servers to finish later: %w", err))
+			res.RolledBack = false
+		}
+	}
 	switch {
 	case res.Err == nil:
 		if err := s.Store.FinishRotation(ctx, c.Name, m.Name); err != nil {
@@ -188,7 +363,7 @@ func (s *Server) rotateOne(ctx context.Context, c *spec.Cluster, conn *orchestra
 		}
 		_ = s.Store.Audit(ctx, who, "secret.rotate", target, reason)
 		return nil
-	case res.RolledBack:
+	case res.RolledBack && !(resumed && res.Untouched):
 		_ = s.Store.AbortRotation(ctx, c.Name, m.Name, res.Err.Error())
 		_ = s.Store.Audit(ctx, who, "secret.rotate.rollback", target, res.Err.Error())
 	default:

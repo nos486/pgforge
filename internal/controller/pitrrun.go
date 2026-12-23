@@ -425,10 +425,34 @@ func (x *inPlaceJob) restore(ctx context.Context) error {
 	return nil
 }
 
+// pitrLeaderTimeout is how long the leader key of a killed primary may stay.
+var pitrLeaderTimeout = 2 * time.Minute
+
 func (x *inPlaceJob) dcs(ctx context.Context) error {
 	if cl, err := x.ex.State(ctx); err == nil {
 		if m, ok := cl.Leader(); ok && m.Healthy() {
 			return x.fail("dcs", m.Name, fmt.Errorf("%s runs as the primary: the cluster was started in the meantime", m.Name), "")
+		}
+	}
+	// No server answers for the usual reason, they are stopped, or for a bad
+	// one: a cut link to a cluster that runs. etcd knows. The key of a primary
+	// that did not stop cleanly disappears after its time to live.
+	deadline := time.Now().Add(pitrLeaderTimeout)
+	for {
+		leader, err := dcsLeader(ctx, x.pc.conn, x.pc.c)
+		if err != nil {
+			return x.fail("dcs", "", err, x.stopped()+"; "+x.run.Node+" holds the restored data")
+		}
+		if leader == "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			return x.fail("dcs", leader, fmt.Errorf("%s holds the leader key: the cluster was started in the meantime", leader), "")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(x.poll):
 		}
 	}
 	if err := dcsReset(ctx, x.pc.conn, x.pc.c); err != nil {

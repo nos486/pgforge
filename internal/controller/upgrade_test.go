@@ -95,7 +95,9 @@ func TestMajorUpgrade(t *testing.T) {
 		w.log("dcs-config " + strconv.Itoa(c.PGMajor))
 		return nil
 	}
-	t.Cleanup(func() { dcsDeletePrefix, dcsPutConfig = saved, savedPut })
+	savedLeader := dcsLeader
+	dcsLeader = func(context.Context, *orchestrator.Conn, *spec.Cluster) (string, error) { return "", nil }
+	t.Cleanup(func() { dcsDeletePrefix, dcsPutConfig, dcsLeader = saved, savedPut, savedLeader })
 	runs, failPGU := map[string]*agent.UpgradeRun{}, false
 	s := &Server{Store: st, Compat: cf, Token: "t0ken", Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)), BackupPoll: time.Millisecond,
 		ConfigOptions: pgconfig.Options{PollInterval: time.Millisecond, ConvergeTimeout: time.Second},

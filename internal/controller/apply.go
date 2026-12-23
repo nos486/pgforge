@@ -170,6 +170,9 @@ func (s *Server) rolloutJob(ctx context.Context, c *spec.Cluster, name string, v
 		}
 	}
 	return func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+		if err := s.settle(ctx, ro, conn, emit); err != nil {
+			return "", err
+		}
 		if err := s.rememberUnfinished(ctx, ro); err != nil {
 			return "", err
 		}
