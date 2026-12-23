@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/nos486/pgforge/internal/spec"
@@ -57,4 +58,25 @@ func (s *Server) SameController(c *spec.Cluster) ([]*spec.Cluster, error) {
 		}
 	}
 	return out, nil
+}
+
+// servedRemoved reports whether the controller's server of c was the one of a
+// cluster that was removed: its firewall is still the one of that cluster.
+func (s *Server) servedRemoved(ctx context.Context, c *spec.Cluster) (bool, error) {
+	l, err := s.Store.RemovedClusters(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, r := range l {
+		o, _, err := parseSpec(strings.NewReader(r.Spec))
+		if err != nil {
+			continue
+		}
+		for _, sv := range o.With(spec.RoleController) {
+			if slices.ContainsFunc(c.With(spec.RoleController), func(x spec.Server) bool { return x.IP == sv.IP }) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }

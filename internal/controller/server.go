@@ -112,6 +112,7 @@ type Server struct {
 	probes           probeCache
 	pitr             pitrRequests
 	points           sync.Mutex // the list of restore points
+	ownServers       sync.Mutex // strangers.go
 	vault            vaultState
 	images           imageCopies
 	drills           drillRuns

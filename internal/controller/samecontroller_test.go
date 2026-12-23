@@ -44,7 +44,7 @@ func TestControllerFirewallCoversItsOtherClusters(t *testing.T) {
 	// A setup opens it before the new servers pull from the registry.
 	n := &firewallNode{okNode: okNode{make(chan struct{})}}
 	conn := &orchestrator.Conn{Nodes: map[string]orchestrator.Node{c.With(spec.RoleController)[0].Name: n}}
-	if err := s.openShared(context.Background(), c, conn, func(orchestrator.Event) {}); err != nil {
+	if err := s.openShared(context.Background(), c, conn, orchestrator.Options{}, func(orchestrator.Event) {}); err != nil {
 		t.Fatal(err)
 	}
 	if !n.confirmed || len(n.files) == 0 || !strings.Contains(string(n.files[0].Content), "10.10.0.111") {

@@ -169,3 +169,45 @@ func TestNamesAreNotTooStrict(t *testing.T) {
 		t.Error("the registry field leads to unsigned uploads")
 	}
 }
+
+func TestTextsThatAreRight(t *testing.T) {
+	said := func(edit func(c *Cluster)) string {
+		c, err := Load("../../examples/standard.yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		edit(c)
+		var out []string
+		for _, f := range c.Validate() {
+			if f.Rule == "text" {
+				out = append(out, f.Message)
+			}
+		}
+		return strings.Join(out, "; ")
+	}
+	for what, edit := range map[string]func(c *Cluster){
+		"tabs from a pg_hba.conf": func(c *Cluster) { c.ExtraHBA = []string{"hostssl\tall\tapp\t10.20.0.0/24\tscram-sha-256"} },
+		"a scrape interval":       func(c *Cluster) { c.Monitoring.ScrapeInterval = "1m30s" },
+		"a retention":             func(c *Cluster) { c.Etcd.AutoCompactionRetention = "1h30m" },
+		"an IPv6 registry":        func(c *Cluster) { c.Images.Registry = "[fd00::5]:5000/pgforge" },
+	} {
+		if s := said(edit); s != "" {
+			t.Errorf("%s: %s", what, s)
+		}
+	}
+	for what, edit := range map[string]func(c *Cluster){
+		"another line in pg_hba":      func(c *Cluster) { c.ExtraHBA = []string{"hostssl\tall\nlocal all all trust"} },
+		"a tab elsewhere":             func(c *Cluster) { c.Timezone = "Etc/UTC\tx" },
+		"more after the interval":     func(c *Cluster) { c.Monitoring.ScrapeInterval = "15s # x" },
+		"brackets without an address": func(c *Cluster) { c.Images.Registry = "[x]:5000" },
+	} {
+		if said(edit) == "" {
+			t.Errorf("%s is taken", what)
+		}
+	}
+	c, _ := Load("../../examples/standard.yaml")
+	c.ExtraHBA = []string{"hostssl\tall\tapp\t10.20.0.0/24\tscram-sha-256"}
+	if !slices.Contains(c.HBA(), "hostssl all app 10.20.0.0/24 scram-sha-256") {
+		t.Error(c.HBA())
+	}
+}

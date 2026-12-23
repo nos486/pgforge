@@ -23,6 +23,7 @@ type slowPull struct {
 	has   string
 	fail  func(n int) error
 	gate  chan struct{}
+	ops   *Ops
 }
 
 func (x *slowPull) Exec(ctx context.Context, name string, args ...string) (string, error) {
@@ -48,7 +49,8 @@ func pullServer(t *testing.T, x *slowPull) (*Client, *httptest.Server) {
 	old := pullPause
 	pullPause = time.Millisecond
 	t.Cleanup(func() { pullPause = old })
-	s := &Server{Ops: &Ops{X: x}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	x.ops = &Ops{X: x}
+	s := &Server{Ops: x.ops, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	h := s.handler()
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cert := &x509.Certificate{Subject: pkix.Name{CommonName: ControllerCN}}
@@ -120,5 +122,44 @@ func TestPullFromAnOlderAgent(t *testing.T) {
 	defer ts.Close()
 	if err := (&Client{BaseURL: ts.URL, HTTP: ts.Client()}).Pull(context.Background(), []string{"a:1"}); err != nil || calls != 1 {
 		t.Fatalf("%v %d", err, calls)
+	}
+}
+
+// A pull that failed when nobody waited for it any more does not stop the
+// next job with its old error.
+func TestPullStartsAgainAfterAFailureNobodySaw(t *testing.T) {
+	full := true
+	x := &slowPull{gate: make(chan struct{})}
+	x.fail = func(int) error {
+		if full {
+			return errors.New("no space left on device")
+		}
+		return nil
+	}
+	c, _ := pullServer(t, x)
+	until := func(want string) {
+		for state := ""; state != want; time.Sleep(time.Millisecond) {
+			x.ops.pulls.mu.Lock()
+			if st := x.ops.pulls.runs["r:5000/a:1"]; st != nil {
+				state = st.State
+			}
+			x.ops.pulls.mu.Unlock()
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	gone := make(chan error)
+	go func() { gone <- c.Pull(ctx, []string{"r:5000/a:1"}) }()
+	until("running")
+	cancel()
+	if err := <-gone; !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	close(x.gate)
+	until("failed")
+	x.mu.Lock()
+	full = false
+	x.mu.Unlock()
+	if err := c.Pull(t.Context(), []string{"r:5000/a:1"}); err != nil || x.pulls != 2 {
+		t.Fatalf("%v, %d pulls", err, x.pulls)
 	}
 }

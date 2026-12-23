@@ -264,7 +264,10 @@ func (c *Cluster) ManagedHBA() (head, tail []string) {
 // operator's extra rules, then those of other sites and the cluster network.
 func (c *Cluster) HBA() []string {
 	head, tail := c.ManagedHBA()
-	return append(append(head, c.ExtraHBA...), tail...)
+	for _, l := range c.ExtraHBA {
+		head = append(head, strings.ReplaceAll(l, "\t", " "))
+	}
+	return append(head, tail...)
 }
 
 // HBARules parses the effective pg_hba lines (lines that do not parse are skipped).

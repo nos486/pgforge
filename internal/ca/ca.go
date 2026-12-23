@@ -125,13 +125,33 @@ func LoadOrCreate(dir, commonName string) (c *CA, created bool, err error) {
 	}
 	for _, f := range []string{"ca.crt", "ca.key"} {
 		if _, serr := os.Lstat(filepath.Join(dir, f)); !errors.Is(serr, os.ErrNotExist) {
-			return nil, false, fmt.Errorf("the CA in %s cannot be read: %w. A new one is not created, because the servers trust only this one: take the directory from a backup of the controller", dir, err)
+			return nil, false, fmt.Errorf("the CA in %s cannot be read: %w. A new one is not created, because the servers trust only this one: take the directory from a backup of the controller. Only if this controller never finished its first start, move the directory away and start again", dir, err)
 		}
 	}
 	if c, err = New(commonName); err != nil {
 		return nil, false, err
 	}
-	return c, true, c.Save(dir)
+	return c, true, c.saveNew(dir)
+}
+
+// saveNew makes dir appear with both files in it: a first start that is cut
+// between them would leave a CA that cannot be read and is not replaced.
+func (c *CA) saveNew(dir string) error {
+	tmp := filepath.Clean(dir) + ".new"
+	if err := os.RemoveAll(tmp); err != nil { // of a start that was cut
+		return err
+	}
+	if err := c.Save(tmp); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, dir); err == nil {
+		return nil
+	}
+	// dir holds other files, or is a mount of its own.
+	if err := os.RemoveAll(tmp); err != nil {
+		return err
+	}
+	return c.Save(dir)
 }
 
 // Save writes ca.crt (0644) and ca.key (0600) into dir, each complete or not at

@@ -155,7 +155,7 @@ func (s *Server) prepareNode(w http.ResponseWriter, r *http.Request) {
 		s.registryJoining(sv.IP, name+"/"+sv.Name)
 		defer s.registryJoining(sv.IP, "")
 		if guest != nil {
-			if err := s.openController(ctx, guest, conn, emit); err != nil {
+			if err := s.openController(ctx, guest, conn, s.ApplyOptions, emit); err != nil {
 				return "", err
 			}
 		}

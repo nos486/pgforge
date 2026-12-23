@@ -265,6 +265,8 @@ func (o *Ops) ComposePS(ctx context.Context, project string) (string, error) {
 // PullRequest pre-pulls images before a rollout (plan §13b.4).
 type PullRequest struct {
 	Images []string `json:"images"`
+	// First is the first question of a caller.
+	First bool `json:"-"`
 }
 
 // Pull pulls every image; a rollout must not start unless all succeed.

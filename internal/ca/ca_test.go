@@ -108,3 +108,41 @@ func TestLoadOrCreateNeverReplaces(t *testing.T) {
 		}
 	}
 }
+
+// A first start that is cut leaves nothing that stops the next one.
+func TestCAAppearsWhole(t *testing.T) {
+	for what, prepare := range map[string]func(dir string) error{
+		"nothing there":      func(string) error { return nil },
+		"an empty directory": func(dir string) error { return os.MkdirAll(dir, 0o700) },
+		"other files": func(dir string) error {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(dir, "hostkeys.json"), []byte("{}"), 0o600)
+		},
+		"a start that was cut": func(dir string) error {
+			if err := os.MkdirAll(dir+".new", 0o700); err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(dir+".new", "ca.crt"), []byte("half"), 0o644)
+		},
+	} {
+		dir := filepath.Join(t.TempDir(), "data", "ca")
+		if err := prepare(dir); err != nil {
+			t.Fatal(err)
+		}
+		first, created, err := LoadOrCreate(dir, "x")
+		if err != nil || !created {
+			t.Fatalf("%s: %v %v", what, created, err)
+		}
+		if again, created, err := LoadOrCreate(dir, "x"); err != nil || created || !again.Cert.Equal(first.Cert) {
+			t.Fatalf("%s: %v %v", what, created, err)
+		}
+		if _, err := os.Stat(dir + ".new"); !os.IsNotExist(err) {
+			t.Fatalf("%s: %v", what, err)
+		}
+		if fi, err := os.Stat(filepath.Join(dir, "ca.key")); err != nil || fi.Mode().Perm() != 0o600 {
+			t.Fatalf("%s: %v %v", what, fi, err)
+		}
+	}
+}

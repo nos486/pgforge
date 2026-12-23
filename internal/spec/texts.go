@@ -16,6 +16,7 @@ var (
 	hostNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
 	wordRE     = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 	amountRE   = regexp.MustCompile(`^[0-9]+(\.[0-9]+)? ?[A-Za-z]*$`)
+	periodRE   = regexp.MustCompile(`^([0-9]+(\.[0-9]+)? ?[A-Za-z]*|([0-9]+[a-z]+)+)$`) // 15s, 1h30m
 )
 
 // plainTexts are the fields that are printed without quotes, by path.
@@ -30,10 +31,10 @@ var plainTexts = map[string]*regexp.Regexp{
 	"backup.archive_push_queue_max":  amountRE,
 	"backup.stanza":                  stanzaRE,
 	"backup.repo_path":               regexp.MustCompile(`^/[A-Za-z0-9._/-]+$`),
-	"monitoring.scrape_interval":     amountRE,
-	"etcd.auto_compaction_retention": amountRE,
+	"monitoring.scrape_interval":     periodRE,
+	"etcd.auto_compaction_retention": periodRE,
 
-	"images.registry": regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]{1,5})?(/[a-z0-9._-]+)*$`),
+	"images.registry": regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9.-]*|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?(/[a-z0-9._-]+)*$`),
 }
 
 // imageRE is a reference below the registry; "" takes the default.
@@ -41,6 +42,9 @@ var imageRE = regexp.MustCompile(`^[a-z0-9][A-Za-z0-9._/@:-]*$`)
 
 func (c *Cluster) checkTexts(add func(Severity, string, string, ...any)) {
 	walkTexts(reflect.ValueOf(c).Elem(), "", func(p, s string) {
+		if p == "extra_hba" { // people copy these lines from a file with tabs; HBA prints a space
+			s = strings.ReplaceAll(s, "\t", " ")
+		}
 		if strings.ContainsFunc(s, unicode.IsControl) {
 			add(Blocker, "text", "%s must be one line without control characters: %q", p, s)
 			return
