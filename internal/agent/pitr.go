@@ -127,6 +127,9 @@ func (t PITRTarget) moment() (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// Moment is when the target was, if that is known.
+func (t PITRTarget) Moment() (time.Time, bool) { return t.moment() }
+
 // String describes the target for logs and the audit trail.
 func (t PITRTarget) String() string {
 	if t.Repo == 2 {

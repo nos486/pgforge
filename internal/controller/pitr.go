@@ -124,6 +124,7 @@ type pitrCtx struct {
 	secrets map[string]string
 	repo    spec.Server
 	repoAg  pitrAgent
+	away    []siteAway // see archiveUnbroken
 }
 
 func (s *Server) pitrContext(r *http.Request) (*pitrCtx, int, error) {
@@ -154,7 +155,11 @@ func (s *Server) pitrContextOf(ctx context.Context, name string) (*pitrCtx, int,
 	if !ok {
 		return nil, http.StatusNotImplemented, errors.New("the repository host's agent does not support point-in-time restore; upgrade it")
 	}
-	return &pitrCtx{c: c, version: row.Version, conn: conn, secrets: secrets, repo: repos[0], repoAg: ag}, 0, nil
+	away, err := s.sitesAway(ctx, name)
+	if err != nil {
+		return nil, http.StatusInternalServerError, err
+	}
+	return &pitrCtx{c: c, version: row.Version, conn: conn, secrets: secrets, repo: repos[0], repoAg: ag, away: away}, 0, nil
 }
 
 func requireReason(w http.ResponseWriter, r *http.Request) (string, bool) {

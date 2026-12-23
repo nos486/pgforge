@@ -118,6 +118,13 @@ rebuild the DR site after it.
 A new primary site starts with an incremental backup, which is a full one if its repository is empty.
 A drill takes a backup only at its end. The site can be restored to times after that backup ends.
 
+The archive of a site has a hole for the time in which the other site was the primary one. It can even hold
+WAL of the wrong history there: what the old primary site wrote after it had been replaced, often under the
+same timeline number. So PGForge refuses a restore that would have to replay through that time. A site can be
+restored to a time before it lost the role, and to times after its first backup since it came back. For the
+time in between, use the backups of the other site. This is read from the stored versions and the audit log,
+so it also holds for role changes made with an older version of PGForge.
+
 ### Large primaries
 
 PostgreSQL stops with a checkpoint, and writes stand still until it is done. The planned switchover

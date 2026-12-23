@@ -339,6 +339,24 @@ func (s *Store) History(ctx context.Context, cluster string) ([]Version, error) 
 	return out, rows.Err()
 }
 
+// Specs lists every config version with its spec, oldest first.
+func (s *Store) Specs(ctx context.Context, cluster string) ([]Version, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT version,spec,created_at FROM config_versions WHERE cluster=? ORDER BY version`, cluster)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Version
+	for rows.Next() {
+		var v Version
+		if err := rows.Scan(&v.Version, &v.Spec, &v.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
 // GetVersion returns one config version including its spec (for rollback/diff).
 func (s *Store) GetVersion(ctx context.Context, cluster string, version int) (*Version, error) {
 	var v Version

@@ -112,9 +112,19 @@ func directCheck[T any](ctx context.Context, c *spec.Cluster, conn *orchestrator
 	return zero, "", errors.Join(errs...)
 }
 
-// check runs the pre-check on the backup server, or for the second repository
-// on a database server when the backup server is down.
+// check runs the pre-check and refuses what the archive cannot tell by itself:
+// a way that leads through the time of another site.
 func (pc *pitrCtx) check(ctx context.Context, t agent.PITRTarget) (*agent.PITRCheck, error) {
+	chk, err := pc.ask(ctx, t)
+	if err == nil {
+		refuseAway(chk, t, pc.away)
+	}
+	return chk, err
+}
+
+// ask runs the pre-check on the backup server, or for the second repository
+// on a database server when the backup server is down.
+func (pc *pitrCtx) ask(ctx context.Context, t agent.PITRTarget) (*agent.PITRCheck, error) {
 	if repoAnswers(ctx, pc.conn.Nodes[pc.repo.Name]) {
 		return pc.repoAg.PITRCheck(ctx, t)
 	}
