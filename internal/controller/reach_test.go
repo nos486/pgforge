@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -39,6 +40,7 @@ func TestOperatorCheckNeedsANewConnection(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			io.Copy(io.Discard, res.Body) // read to the end, or the client drops the connection instead of using it again
 			res.Body.Close()
 			return res
 		}
