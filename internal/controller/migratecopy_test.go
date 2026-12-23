@@ -119,6 +119,20 @@ func TestMigrationCopy(t *testing.T) {
 	if len(cs.starts) != 1 {
 		t.Fatal("a running copy was started again")
 	}
+	stalled := func() string {
+		var b strings.Builder
+		s.migrationMetrics(ctx, &b)
+		return b.String()[strings.LastIndex(b.String(), "pgforge_migration_stalled"):]
+	}
+	const series = `pgforge_migration_stalled{cluster="main",source="history"} `
+	if got := stalled(); got != series+"0\n" {
+		t.Fatal(got)
+	}
+	cs.status = &pgmigrate.Status{Phase: pgmigrate.PhaseCopying, Running: true, Waiting: "WAL waits"}
+	s.resumeMigrations(ctx)
+	if got := stalled(); got != series+"1\n" {
+		t.Fatal(got)
+	}
 	cs.status = &pgmigrate.Status{Phase: pgmigrate.PhaseCopying}
 	s.resumeMigrations(ctx)
 	if len(cs.starts) != 2 || cs.starts[1].Options.Workers != 6 {
@@ -129,7 +143,7 @@ func TestMigrationCopy(t *testing.T) {
 	s.resumeMigrations(ctx)
 	cs.status = &pgmigrate.Status{Phase: pgmigrate.PhaseCopying}
 	s.resumeMigrations(ctx)
-	if run, _ := s.migrationRunOf(ctx, "main", "history"); len(cs.starts) != 2 || run.Want != "stop" || run.Error == "" {
+	if run, _ := s.migrationRunOf(ctx, "main", "history"); len(cs.starts) != 2 || run.Want != "stop" || run.Error == "" || stalled() != series+"1\n" {
 		t.Fatalf("%+v %+v", cs.starts, run)
 	}
 	call(202, "POST", "/migration/history/copy", `{"accept_schema":true,"logical":true}`, why)

@@ -136,6 +136,9 @@ async function loadStatus(again) {
     tb.replaceChildren();
     $("lateNote").textContent = st.late ? lateText(st.late) : "";
     $("lateNote").hidden = !st.late;
+    newerNote(st.newer, st.version);
+    $("rotationNote").textContent = st.rotation ? rotationText(st.rotation) : "";
+    $("rotationNote").hidden = !st.rotation;
     say(p.pause ? "Patroni is paused (maintenance mode)." : "Live view from Patroni.", p.pause ? "warn" : "muted");
     for (const m of p.members) {
       const tr = el("tr");
@@ -171,6 +174,8 @@ async function loadStatus(again) {
     tb.dataset.cluster = "";
     tb.replaceChildren();
     $("lateNote").hidden = true;
+    $("newerNote").hidden = true;
+    $("rotationNote").hidden = true;
     say("Status unavailable: " + e.message, "err");
   }
 }
@@ -179,7 +184,35 @@ async function loadStatus(again) {
 function lateText(l) {
   const why = { agent: "does not answer", copy: "copies the database", etcd: "waits until every etcd member is back", backup: "checks the changed backup settings when the running backup is done" };
   return "Version " + l.version + " is not on every server yet: " + l.servers.map((s) => s.name + " " + (why[s.wait] || s.wait)).join(", ") +
-    ". PGForge finishes this by itself as soon as it can." + (l.error ? " The last attempt failed: " + l.error + ". It is tried again." : "");
+    (l.held ? ". This controller came back from a backup or took over, so it does not finish this by itself: check the version, then press Apply." : ". PGForge finishes this by itself as soon as it can.") + (l.error ? " The last attempt failed: " + l.error + ". It is tried again." : "");
+}
+
+// rotationText is about a change of passwords that stopped in the middle.
+function rotationText(r) {
+  return "The change of the password " + r.secrets.join(", ") + " is not finished, so some servers may use the old one" + (r.error ? ": " + r.error : "") + ". " +
+    (r.waits ? "Finish it with Rotate under Credentials and certificates, or press Apply." : "PGForge finishes this by itself.");
+}
+
+// newerNote offers the version that the servers hold when this controller came
+// back from an older backup.
+function newerNote(n, ours) {
+  const p = $("newerNote");
+  p.hidden = !n;
+  p.replaceChildren();
+  if (!n) return;
+  p.append("The servers hold version " + n.version + " of this cluster, saved " + new Date(n.updated_at).toLocaleString() + ". This controller came back from an older backup and has version " + ours +
+    ". Take the newer one over before you change anything. ");
+  const b = actionButton("Take over version " + n.version, async () => {
+    try {
+      const h = { "X-PGForge-Reason": reason() };
+      if (!window.confirm("Make version " + n.version + " of the servers the newest version here? No server is changed. If you save another change first, the version of the servers is lost.")) return;
+      const r = await api("POST", base("/newer-version"), undefined, h);
+      report("Taken over as version " + r.version + ". Look at it, then press Apply.", "ok");
+      await selectCluster(cluster.name);
+    } catch (e) { report(e.message, "err"); }
+  });
+  b.dataset.need = "config.edit";
+  p.append(b);
 }
 
 // copyText says how far the copy of the database to a new replica is.

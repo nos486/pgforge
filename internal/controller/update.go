@@ -264,6 +264,7 @@ func (s *Server) planUpdate(ctx context.Context, name string, req UpdateRequest)
 			oldBase, newBase = "", ""
 		}
 		s.collationCheck(ctx, p, req.AckCollation, oldBase, newBase)
+		s.localeCheck(ctx, p)
 	}
 	if rep := s.report(ctx, p.after); rep.Blocked {
 		p.check("blocker", "the new version does not validate: %s", firstBlocker(rep))
@@ -532,6 +533,13 @@ func (s *Server) runUpdate(ctx context.Context, name string, p *UpdatePlan, req 
 		}
 		return rep.Primary, nil
 	}
+	prepare := func(u *orchestrator.MinorUpdate) error {
+		u.OnEvent = emit
+		if err := s.settle(ctx, u.Rollout, conn, emit); err != nil {
+			return err
+		}
+		return u.Prepare(ctx)
+	}
 	changed := "no server was changed"
 	if p.store && orchestrator.AgentChanges(before, p.after) && len(p.Changes) > 0 {
 		// The agents go first, as a version of their own: the new ones pull
@@ -539,8 +547,7 @@ func (s *Server) runUpdate(ctx context.Context, name string, p *UpdatePlan, req 
 		agents := cloneSpec(before)
 		agents.Images.Agent = p.after.Images.Agent
 		u := s.minorUpdate(before, agents, conn, secrets, opt)
-		u.OnEvent = emit
-		if err := u.Prepare(ctx); err != nil {
+		if err := prepare(u); err != nil {
 			return "", fmt.Errorf("%s: %w", changed, err)
 		}
 		if err := store(agents, reason+" (agents)"); err != nil {
@@ -558,8 +565,7 @@ func (s *Server) runUpdate(ctx context.Context, name string, p *UpdatePlan, req 
 		return "", store(p.after, reason) // no server uses the images that change
 	}
 	u := s.minorUpdate(before, p.after, conn, secrets, opt)
-	u.OnEvent = emit
-	if err := u.Prepare(ctx); err != nil {
+	if err := prepare(u); err != nil {
 		return "", fmt.Errorf("%s: %w", changed, err)
 	}
 	if p.composed != nil {

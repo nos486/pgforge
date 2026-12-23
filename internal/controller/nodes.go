@@ -234,11 +234,15 @@ func (s *Server) membership(w http.ResponseWriter, r *http.Request, kind string,
 	}
 	m := &orchestrator.Membership{Rollout: ro, Before: before, Replace: replace, Etcd: etcdClient(conn), Member: opts, Certs: conn.Certs}
 	s.startJob(w, r, kind, name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+		const stored = " (the new version is stored; fix the cause and run the same change again, or apply the previous version)"
+		if err := s.settle(ctx, ro, conn, emit); err != nil {
+			return "", errors.New(err.Error() + stored)
+		}
 		m.OnEvent = emit
 		noteStored(ctx, name, row.Version, version)
 		rep := m.Run(ctx)
 		if rep.Error != "" {
-			return rep.Primary, errors.New(rep.Error + " (the new version is stored; fix the cause and run the same change again, or apply the previous version)")
+			return rep.Primary, errors.New(rep.Error + stored)
 		}
 		return rep.Primary, s.keepLate(ctx, after, version, row.Version, rep.Left, false)
 	})

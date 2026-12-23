@@ -95,6 +95,10 @@ type Event struct {
 type Options struct {
 	// FirewallConfirmSeconds is the rollback window (plan §6.4).
 	FirewallConfirmSeconds int
+	// BeforeFirewallConfirm, when set, must pass after a server's new
+	// ruleset is loaded and before it is confirmed. A failure leaves the
+	// ruleset unconfirmed, so the server puts the old one back.
+	BeforeFirewallConfirm func(ctx context.Context, s spec.Server) error
 	// SkipFirewall leaves nftables alone (lab hosts without nft).
 	SkipFirewall bool
 	// Pull pre-pulls every image before anything is restarted (plan §13b.4).
@@ -465,8 +469,21 @@ func loadFirewall(ctx context.Context, n Node, backend string, seconds int) erro
 func (r *Rollout) firewall(ctx context.Context) error {
 	return r.forEach(ctx, "firewall", r.here(r.Cluster.Servers), func(ctx context.Context, s spec.Server) (string, error) {
 		defer lockServer(s)()
-		if err := loadFirewall(ctx, r.Nodes[s.Name], r.Cluster.FirewallOn(s), r.Options.FirewallConfirmSeconds); err != nil {
+		n, check := r.Nodes[s.Name], r.Options.BeforeFirewallConfirm
+		if check == nil {
+			if err := loadFirewall(ctx, n, r.Cluster.FirewallOn(s), r.Options.FirewallConfirmSeconds); err != nil {
+				return "", err
+			}
+			return "applied and confirmed", nil
+		}
+		if err := applyFirewall(ctx, n, r.Cluster.FirewallOn(s), r.Options.FirewallConfirmSeconds); err != nil {
 			return "", err
+		}
+		if err := check(ctx, s); err != nil {
+			return "", err
+		}
+		if err := n.ConfirmFirewall(ctx); err != nil {
+			return "", fmt.Errorf("controller lost access after the new ruleset; it rolls back in %ds: %w", r.Options.FirewallConfirmSeconds, err)
 		}
 		return "applied and confirmed", nil
 	})

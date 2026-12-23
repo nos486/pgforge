@@ -288,7 +288,10 @@ function mgProgress(r) {
     box.append(el("p", "To do by hand:", "err"), mgList(st.problems));
   }
   const sw = st.switch;
-  if (sw) {
+  if (st.phase === "switching" && !st.running) {
+    box.appendChild(el("p", "The switch stopped after its last copy" + (sw && sw.error ? ": " + sw.error : "") + ". Every row is here, but the database is not open yet. Leave the source closed and press Continue to finish the switch. " +
+      "If you must go back, open the source with the SQL below and then press Continue: PGForge sees that and goes on copying from the source instead.", "err"));
+  } else if (sw) {
     box.appendChild(sw.finished
       ? el("p", sw.ok ? "The switch took " + mgTime(sw.seconds) + " and copied " + sw.pieces + " pieces." : "The switch did not happen: " + sw.error + ". Nothing changed; give the source back to its application or try again.", sw.ok ? "ok" : "err")
       : el("p", "Switch: " + (sw.step || "running") + "...", "ok"));
@@ -318,10 +321,14 @@ function mgActions(s, r) {
         mgCall(s, "/copy/action", act("switch", { max_pause_seconds: Number(min.value) * 60 }), "The switch started.");
       }));
       ol.appendChild(el("li", "Point the application at this cluster."));
+      if (st.connected && st.connected.length) {
+        d.appendChild(el("p", "Connected to the source at the last look, besides PGForge. The switch needs all of them gone, also monitoring and scheduled jobs:"));
+        d.appendChild(mgList(st.connected));
+      }
       const back = d.appendChild(el("p", "To give the source back, before the application has written here:"));
       back.after(mgSQL(r.resume_sql));
     }
-    if (st.phase !== "switching") row.appendChild(actionButton("Stop the copy", () => mgCall(s, "/copy/action", act("stop"), "The copy stopped. Continue takes it up where it is.")));
+    if (st.phase !== "switching" || (st.switch && st.switch.copied)) row.appendChild(actionButton("Stop the copy", () => mgCall(s, "/copy/action", act("stop"), "The copy stopped. Continue takes it up where it is.")));
   } else if (st.phase === "switched") {
     const d = box.appendChild(el("details"));
     d.append(el("summary", "Go back to the source"),
@@ -340,9 +347,14 @@ function mgActions(s, r) {
     const err = st.error || r.run.error || "";
     const problems = err.includes("could not be created") ? check("Accept objects that could not be created") : null;
     const schema = err.includes("tables changed since") || err.includes("still differ") || err.includes("existing rows other values") ? check("The same schema change was made here") : null;
+    const half = st.phase === "switching";
+    const gone = half ? check("The source is gone for good: finish without checking it") : null;
+    if (half) box.append(el("p", "To give the source back to its application:"), mgSQL(r.resume_sql));
     const logical = mgLogical(box, s, r.run.logical);
-    row.appendChild(actionButton("Continue the copy", () =>
-      mgCall(s, "/copy", { logical: logical.checked, accept_problems: !!(problems && problems.checked), accept_schema: !!(schema && schema.checked) }, "The copy continues.")));
+    row.appendChild(actionButton(half ? "Continue the switch" : "Continue the copy", () => {
+      if (gone && gone.checked && !window.confirm("Rows that the source took after the last copy will be missing here. Finish without checking the source?")) return;
+      mgCall(s, "/copy", { logical: logical.checked, source_gone: !!(gone && gone.checked), accept_problems: !!(problems && problems.checked), accept_schema: !!(schema && schema.checked) }, "The copy continues.");
+    }));
     row.appendChild(actionButton("Forget the copy", () => {
       if (window.confirm("Forget this copy? Database " + r.run.database + " stays; drop it under Databases and roles before you start over.")) mgCall(s, "/copy/action", act("forget"), "The copy is forgotten.");
     }));
@@ -368,7 +380,7 @@ async function mgWatch(s) {
       const open = $("mgCopy-" + s.name);
       if (!open || !cluster || cluster.name !== name) return;
       progress.replaceChildren(mgProgress(r));
-      const now = JSON.stringify([r.status && r.status.phase, r.status && r.status.running, r.run, r.status && !r.status.running && r.status.error]);
+      const now = JSON.stringify([r.status && r.status.phase, r.status && r.status.running, r.run, r.status && !r.status.running && r.status.error, r.status && r.status.switch && r.status.switch.copied, r.status && r.status.connected]);
       if (!actions || now !== state) {
         state = now;
         actions = mgActions(s, r);

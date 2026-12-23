@@ -279,6 +279,12 @@ type SetupRequest struct {
 	VIP string `json:"vip,omitempty"`
 	// ClientNets are the networks of the applications; default: the servers' network.
 	ClientNets []string `json:"client_nets,omitempty"`
+	// AdminNets are the networks the people who manage the cluster work
+	// from: only they and the servers' own network reach SSH and this panel
+	// once the firewall is loaded.
+	AdminNets []string `json:"admin_nets,omitempty"`
+	// From is the address the request came from, which must stay allowed.
+	From string `json:"-"`
 	// Shared is what other clusters already run on the controller server.
 	Shared *SharedController `json:"-"`
 }
@@ -504,6 +510,17 @@ func Propose(in SetupRequest) (*Proposal, error) {
 	if cidr != "" {
 		c.Network.AdminNets = []string{cidr}
 	}
+	for _, n := range in.AdminNets {
+		if n = strings.TrimSpace(n); n != "" && !slices.Contains(c.Network.AdminNets, n) {
+			c.Network.AdminNets = append(c.Network.AdminNets, n)
+		}
+	}
+	// The person at the browser must not lock themselves out: the firewall
+	// drops SSH and this panel from every address outside these networks.
+	if in.From != "" && !inNets(in.From, c.Network.AdminNets) {
+		c.Network.AdminNets = append(c.Network.AdminNets, in.From+"/32")
+		note("You are working from %s, which is outside the networks allowed to manage the cluster, so that one address was added. Enter the whole network you manage from if you also use other machines.", in.From)
+	}
 	if c.Profile != spec.ProfileLab {
 		c.Network.VIP = strings.TrimSpace(in.VIP)
 		c.Network.VRID = 57
@@ -616,6 +633,7 @@ func (s *Server) setupPropose(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	in.From = operatorAddr(r)
 	p, err := Propose(in)
 	if err != nil {
 		writeErr(w, http.StatusUnprocessableEntity, err)
@@ -627,7 +645,8 @@ func (s *Server) setupPropose(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	out := map[string]any{"spec": p.Spec, "yaml": string(text), "notes": p.Notes, "needs": p.Needs, "small": tooSmall(p.Spec), "report": s.report(r.Context(), p.Spec)}
+	out := map[string]any{"spec": p.Spec, "yaml": string(text), "notes": p.Notes, "needs": p.Needs, "small": tooSmall(p.Spec), "report": s.report(r.Context(), p.Spec),
+		"from": in.From, "admin_nets": p.Spec.Network.AdminNets}
 	if _, err := s.Store.GetCluster(r.Context(), in.Name); err == nil {
 		out["exists"] = true
 	}
@@ -710,6 +729,13 @@ func (s *Server) setupInstall(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnprocessableEntity, rep)
 		return
 	}
+	// The firewall this installs drops SSH and the panel from every address
+	// outside the admin networks. Whoever sends this must be inside them.
+	from := operatorAddr(r)
+	if from != "" && !inNets(from, c.Network.AdminNets) && !s.ApplyOptions.SkipFirewall {
+		writeErr(w, http.StatusUnprocessableEntity, fmt.Errorf("you are connected from %s, which is not in the networks allowed to manage this cluster (%s). The firewall would close this panel and SSH for you. Add your network under \"Networks you manage from\" and try again", from, strings.Join(c.Network.AdminNets, ", ")))
+		return
+	}
 	if small := tooSmall(c); len(small) > 0 && !in.Small && !in.Force {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"small": small,
 			"error": "some servers are smaller than their roles need: " + strings.Join(small, "; ") + ". Use larger servers, or confirm that this is a test setup"})
@@ -755,7 +781,9 @@ func (s *Server) setupInstall(w http.ResponseWriter, r *http.Request) {
 	s.registry.nodes = nil
 	s.registry.mu.Unlock()
 
-	rollout, err := s.rolloutJob(ctx, c, c.Name, version)
+	opt := s.ApplyOptions
+	opt.BeforeFirewallConfirm = s.operatorConfirm(from)
+	rollout, err := s.rolloutJobWith(ctx, c, c.Name, version, opt)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return

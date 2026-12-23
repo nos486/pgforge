@@ -263,6 +263,7 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	s.registryMetrics(w, r)
 	s.haMetrics(w)
 	s.gitopsMetrics(w)
+	s.migrationMetrics(r.Context(), w)
 }
 
 // jobMetrics tells the alert rules which clusters have a job running (its

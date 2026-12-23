@@ -1,12 +1,15 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -150,6 +153,7 @@ func (s *Server) startMigrationCopy(w http.ResponseWriter, r *http.Request) {
 		Workers        int    `json:"workers"`
 		AcceptProblems bool   `json:"accept_problems"`
 		AcceptSchema   bool   `json:"accept_schema"`
+		SourceGone     bool   `json:"source_gone"`
 		// Logical is kept when it is left out.
 		Logical *bool `json:"logical"`
 	}
@@ -200,7 +204,7 @@ func (s *Server) startMigrationCopy(w http.ResponseWriter, r *http.Request) {
 	}
 	logical := req.Logical != nil && *req.Logical
 	start := agent.MigrationCopyRequest{Source: src, Database: req.Database,
-		Options: pgmigrate.Options{Workers: req.Workers, AcceptProblems: req.AcceptProblems, AcceptSchema: req.AcceptSchema, Logical: logical}}
+		Options: pgmigrate.Options{Workers: req.Workers, AcceptProblems: req.AcceptProblems, AcceptSchema: req.AcceptSchema, SourceGone: req.SourceGone, Logical: logical}}
 	if err := start.Validate(); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -362,7 +366,9 @@ func (s *Server) resumeMigrations(ctx context.Context) {
 			continue
 		}
 		for name, m := range src {
-			if err := s.resumeMigration(ctx, row.Name, name, m); err != nil {
+			err := s.resumeMigration(ctx, row.Name, name, m)
+			if err != nil {
+				s.migrationTrouble.Store(row.Name+"/"+name, err.Error())
 				s.Log.Warn("migration not continued", "cluster", row.Name, "source", name, "err", err)
 			}
 		}
@@ -374,6 +380,8 @@ func (s *Server) resumeMigrations(ctx context.Context) {
 func (s *Server) resumeMigration(ctx context.Context, cluster, name string, src agent.MigrationSource) error {
 	migrationMu.Lock()
 	defer migrationMu.Unlock()
+	trouble := ""
+	defer func() { s.migrationTrouble.Store(cluster+"/"+name, trouble) }()
 	run, err := s.migrationRunOf(ctx, cluster, name)
 	if err != nil || run == nil || run.Want != "run" {
 		return err
@@ -401,6 +409,7 @@ func (s *Server) resumeMigration(ctx context.Context, cluster, name string, src 
 	case err != nil:
 		return err
 	case st != nil && st.Running:
+		trouble = cmp.Or(st.Waiting, st.Error)
 		return nil
 	case st != nil && st.Phase == pgmigrate.PhaseSwitched && (st.Settled || st.Error != ""):
 		run.Want, run.Error = "done", ""
@@ -413,4 +422,30 @@ func (s *Server) resumeMigration(ctx context.Context, cluster, name string, src 
 	s.Log.Info("continuing a migration", "cluster", cluster, "source", name)
 	return n.MigrationCopyStart(ctx, agent.MigrationCopyRequest{Source: src, Database: run.Database,
 		Options: pgmigrate.Options{Workers: run.Workers, AcceptProblems: run.AcceptProblems, Logical: run.Logical}})
+}
+
+// migrationMetrics is for the alert on a copy that stands still.
+func (s *Server) migrationMetrics(ctx context.Context, w io.Writer) {
+	rows, err := s.Store.ListClusters(ctx)
+	if err != nil {
+		return
+	}
+	fmt.Fprint(w, "# HELP pgforge_migration_stalled 1 while a migration's copy waits, fails or was stopped by an error.\n# TYPE pgforge_migration_stalled gauge\n")
+	for _, row := range rows {
+		src, err := s.migrationSources(ctx, row.Name)
+		if err != nil {
+			continue
+		}
+		for _, name := range slices.Sorted(maps.Keys(src)) {
+			run, err := s.migrationRunOf(ctx, row.Name, name)
+			if err != nil || run == nil || run.Want == "done" {
+				continue
+			}
+			stalled := 0
+			if v, _ := s.migrationTrouble.Load(row.Name + "/" + name); run.Error != "" || run.Want == "run" && v != nil && v != "" {
+				stalled = 1
+			}
+			fmt.Fprintf(w, "pgforge_migration_stalled{cluster=%q,source=%q} %d\n", row.Name, name, stalled)
+		}
+	}
 }

@@ -119,6 +119,17 @@ RUN set -eux; \
       rm -rf /var/lib/apt/lists/*; \
     fi
 
+# A database that comes from another server keeps its sort order only when its
+# locale exists here (docs/migration.md).
+RUN set -eux; \
+    for l in en_US en_GB en_CA en_AU de_DE de_AT de_CH fr_FR es_ES it_IT pt_BR pt_PT nl_NL sv_SE da_DK nb_NO fi_FI pl_PL cs_CZ sk_SK hu_HU ro_RO \
+             ru_RU uk_UA bg_BG el_GR tr_TR fa_IR ar_SA ar_AE ar_EG he_IL hi_IN en_IN id_ID vi_VN th_TH ja_JP ko_KR zh_CN zh_TW; do \
+      localedef -i "$l" -f UTF-8 "$l.UTF-8"; \
+    done; \
+    # The controller reads it: an image without the locale of a database cannot run it.
+    install -d /usr/share/pgforge; \
+    locale -a > /usr/share/pgforge/locales
+
 # The tiger geocoder is US-only data and not shipped (plan §7.5).
 RUN rm -f /usr/share/postgresql/${PG_MAJOR}/extension/postgis_tiger_geocoder*
 

@@ -52,8 +52,13 @@ type Server struct {
 	Version string
 	Log     *slog.Logger
 	// Connect opens agent connections for Apply; nil disables Apply.
-	Connect       Connector
-	ApplyOptions  orchestrator.Options
+	Connect      Connector
+	ApplyOptions orchestrator.Options
+	// OperatorCheck says the http.Server uses ConnContext, so a new firewall
+	// on the controller's server is confirmed only after the browser that
+	// started the change got through it (reach.go).
+	OperatorCheck bool
+	reach         reach
 	ConfigOptions pgconfig.Options
 	// BackupPoll is how often a backup job polls the repository host.
 	BackupPoll time.Duration
@@ -101,14 +106,17 @@ type Server struct {
 	renew    renewState
 	registry registryState
 	drift    driftCache
-	probes   probeCache
-	pitr     pitrRequests
-	points   sync.Mutex // the list of restore points
-	vault    vaultState
-	images   imageCopies
-	drills   drillRuns
-	gitops   gitopsState
-	browser  browserState
+	// migrationTrouble says per cluster/source why a wanted copy does not get
+	// on. MigrationLoop writes it.
+	migrationTrouble sync.Map
+	probes           probeCache
+	pitr             pitrRequests
+	points           sync.Mutex // the list of restore points
+	vault            vaultState
+	images           imageCopies
+	drills           drillRuns
+	gitops           gitopsState
+	browser          browserState
 
 	readiness readinessCache
 
@@ -226,6 +234,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/v1/clusters/{name}/replication", s.getReplication)
 	api.HandleFunc("PUT /api/v1/clusters/{name}/replication", s.putReplication)
 	api.HandleFunc("GET /api/v1/clusters/{name}/diskguard", s.getDiskGuard)
+	api.HandleFunc("POST /api/v1/clusters/{name}/newer-version", s.takeNewerCopy)
 	api.HandleFunc("DELETE /api/v1/clusters/{name}/wal/reserve", s.freeWALReserve)
 	api.HandleFunc("GET /api/v1/clusters/{name}/metrics", s.getMetrics)
 	api.HandleFunc("GET /api/v1/clusters/{name}/prometheus/{path...}", s.getPrometheus)
@@ -323,7 +332,7 @@ func (s *Server) Handler() http.Handler {
 	root.Handle("/api/", s.auth(api))
 	sub, _ := fs.Sub(uiFS, "ui")
 	root.Handle("/", http.FileServerFS(sub))
-	return securityHeaders(root)
+	return s.seen(securityHeaders(root))
 }
 
 func securityHeaders(next http.Handler) http.Handler {

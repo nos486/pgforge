@@ -53,6 +53,11 @@ If a firewall is active on the server, open port 443 for your own network; `sudo
 setup` shows the command for firewalld. The setup of a cluster that includes this server then manages
 its firewall.
 
+That firewall lets SSH and the panel in only from the servers' own network and from the networks you
+enter under "Networks you manage from" in the setup. The address your browser uses is always kept, and
+the new rules on this server are confirmed only after your browser reached the panel through them;
+otherwise the server puts the old rules back by itself within a minute.
+
 ## Update
 
 1. With internet: `git pull && KIT=docker make offline`, with the same `pgforge-signing.key`.
@@ -75,6 +80,8 @@ resumed.
 If glibc or ICU change with the PostgreSQL image, text may sort in another order, and indexes built in
 the old order miss rows or let duplicates in. The plan compares both versions and stops until you confirm
 that you planned a `REINDEX`. After the update the page names the databases that need it.
+An image without a locale that a database uses is refused, also on the way back: PostgreSQL could not open
+that database.
 
 An agent that does not start with the new image goes back to its previous one by itself. Images in the
 registry are never replaced: a new PostgreSQL image gets a new tag, so a cluster changes only when you

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"slices"
 	"sync"
@@ -111,18 +112,37 @@ func (h *hold) set(on bool) {
 	}
 }
 
-func (h *hold) wait(ctx context.Context) error {
+func (h *hold) wait(ctx context.Context) error { return h.waitMax(ctx, 0) }
+
+// waitMax gives up with errLongHold after limit, unless it is 0.
+func (h *hold) waitMax(ctx context.Context, limit time.Duration) error {
 	h.mu.Lock()
 	ch := h.ch
 	h.mu.Unlock()
-	if ch != nil {
-		select {
-		case <-ch:
-		case <-ctx.Done():
-		}
+	if ch == nil {
+		return ctx.Err()
+	}
+	var late <-chan time.Time
+	if limit > 0 {
+		t := time.NewTimer(limit)
+		defer t.Stop()
+		late = t.C
+	}
+	select {
+	case <-ch:
+	case <-ctx.Done():
+	case <-late:
+		return errLongHold
 	}
 	return ctx.Err()
 }
+
+// longHold is how long a stream may stand still. Its snapshot keeps vacuum
+// on the source from removing dead rows, so a longer rest gives it up and
+// reads the piece again later.
+const longHold = 2 * time.Hour
+
+var errLongHold = errors.New("the copy had to wait too long and lets go of the source")
 
 type heldWriter struct {
 	ctx context.Context
@@ -131,7 +151,7 @@ type heldWriter struct {
 }
 
 func (w *heldWriter) Write(p []byte) (int, error) {
-	if err := w.h.wait(w.ctx); err != nil {
+	if err := w.h.waitMax(w.ctx, longHold); err != nil {
 		return 0, err
 	}
 	return w.w.Write(p)

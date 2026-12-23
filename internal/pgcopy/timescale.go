@@ -40,6 +40,17 @@ type Policy struct {
 	Proc     string          `json:"proc"`
 	Schedule string          `json:"schedule"`
 	Config   json.RawMessage `json:"config,omitempty"`
+	// Paused policies (alter_job(..., scheduled => false)) stay paused.
+	Paused bool `json:"paused,omitempty"`
+}
+
+// Paused wraps the call that adds a policy, so that it never runs before it
+// is paused.
+func Paused(ts, add string, paused bool) string {
+	if !paused {
+		return "SELECT " + add
+	}
+	return "SELECT " + Ident(ts) + ".alter_job(" + add + ", scheduled => false, if_exists => true)"
 }
 
 // rangeTypes are the column types a range piece can compare. Others (UUIDv7,
@@ -96,7 +107,7 @@ func (d DB) hypertables(ctx context.Context, snap *Snapshot, tables []*Table) er
       'partitions', coalesce(x.num_partitions, 0)) ORDER BY x.dimension_number)
     FROM timescaledb_information.dimensions x WHERE x.hypertable_schema = h.hypertable_schema AND x.hypertable_name = h.hypertable_name),
   'compression', CASE WHEN h.compression_enabled THEN `+settings+` END,
-  'policies', (SELECT coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('proc', j.proc_name, 'schedule', j.schedule_interval::text, 'config', j.config) ORDER BY j.job_id), '[]')
+  'policies', (SELECT coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('proc', j.proc_name, 'schedule', j.schedule_interval::text, 'config', j.config, 'paused', NOT j.scheduled) ORDER BY j.job_id), '[]')
     FROM timescaledb_information.jobs j WHERE j.hypertable_schema = h.hypertable_schema AND j.hypertable_name = h.hypertable_name AND j.proc_name LIKE 'policy\_%'),
   'chunks', (SELECT coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('from', r.f, 'to', r.t, 'bytes', r.b, 'compressed', r.c) ORDER BY r.o), '[]') FROM (
       SELECT coalesce(k.range_start::text, k.range_start_integer::text, '') AS f, coalesce(k.range_end::text, k.range_end_integer::text, '') AS t,
@@ -248,11 +259,11 @@ func (h *Hypertable) PolicySQL(ts string, r Rel) (sql, skipped []string) {
 		idx, _ := cfg["index_name"].(string)
 		switch {
 		case p.Proc == "policy_retention" && after("drop_after") != "":
-			sql = append(sql, "SELECT "+fn+"add_retention_policy("+rel+", drop_after => "+after("drop_after")+", if_not_exists => true)")
+			sql = append(sql, Paused(ts, fn+"add_retention_policy("+rel+", drop_after => "+after("drop_after")+", if_not_exists => true)", p.Paused))
 		case p.Proc == "policy_compression" && after("compress_after") != "":
-			sql = append(sql, "SELECT "+fn+"add_compression_policy("+rel+", compress_after => "+after("compress_after")+", if_not_exists => true)")
+			sql = append(sql, Paused(ts, fn+"add_compression_policy("+rel+", compress_after => "+after("compress_after")+", if_not_exists => true)", p.Paused))
 		case p.Proc == "policy_reorder" && idx != "":
-			sql = append(sql, "SELECT "+fn+"add_reorder_policy("+rel+", "+Literal(idx)+", if_not_exists => true)")
+			sql = append(sql, Paused(ts, fn+"add_reorder_policy("+rel+", "+Literal(idx)+", if_not_exists => true)", p.Paused))
 		default:
 			skipped = append(skipped, p.Proc)
 		}

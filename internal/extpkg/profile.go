@@ -28,6 +28,32 @@ type Profile struct {
 	// Versioned are the libraries with a version in their name (TimescaleDB).
 	// A profile from before this field has null here.
 	Versioned []string `json:"versioned"`
+	// Locales are the image's locales as "locale -a" writes them. Images from
+	// before the list have none but C.
+	Locales []string `json:"locales,omitempty"`
+}
+
+const localesFile = "usr/share/pgforge/locales"
+
+// HasLocale reports whether PostgreSQL can use a locale with the image. glibc
+// ignores the case and the punctuation of the encoding: UTF-8 is utf8.
+func (p *Profile) HasLocale(name string) bool {
+	norm := func(l string) string {
+		lang, enc, _ := strings.Cut(l, ".")
+		enc, mod, _ := strings.Cut(enc, "@")
+		return lang + "." + strings.ToLower(strings.NewReplacer("-", "", "_", "").Replace(enc)) + "@" + mod
+	}
+	switch n := norm(name); n {
+	case ".@", "C.@", "POSIX.@", "C.utf8@":
+		return true
+	default:
+		for _, l := range p.Locales {
+			if norm(l) == n {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Has finds an extension for a PostgreSQL major.
@@ -66,7 +92,7 @@ var keyFiles = []struct {
 
 func wanted(p string) bool {
 	switch {
-	case p == "var/lib/dpkg/status", p == "usr/lib/os-release", p == "etc/os-release",
+	case p == localesFile, p == "var/lib/dpkg/status", p == "usr/lib/os-release", p == "etc/os-release",
 		strings.HasPrefix(p, "var/lib/dpkg/status.d/"), extPathRE.MatchString(p), versionedRE.MatchString(p):
 		return true
 	}
@@ -104,6 +130,8 @@ func ReadProfile(next func() (io.ReadCloser, error)) (*Profile, error) {
 					p.Codename = strings.Trim(v, `"' `)
 				}
 			}
+		case name == localesFile:
+			p.Locales = strings.Fields(string(body))
 		case versionedRE.MatchString(name):
 			p.Versioned = append(p.Versioned, name)
 		default:

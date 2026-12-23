@@ -139,6 +139,29 @@ func TestUpdateComparesCollationLibraries(t *testing.T) {
 	}
 }
 
+// Going back to an image without a database's locale is refused.
+func TestUpdateChecksLocales(t *testing.T) {
+	e := extensionServer(t)
+	old := e.base
+	db := func(l ...string) { e.databases(agent.PGDatabase{Name: "app", Locales: l}) }
+	files := timescaleImage(e, "2.24.0", "2.41-12", "76.1-4")
+	files["usr/share/pgforge/locales"] = "C\nC.utf8\nPOSIX\nde_DE.utf8\n"
+	db("C.UTF-8")
+	e.ok(t, "clusters/main/update", `{"bundle":"`+e.releaseOf(t, "18.9", files)+`"}`)
+	db("de_DE.UTF-8", "C.UTF-8")
+	if blocked, checks := e.plan(t, "ack_collation=1&to_version=1"); !blocked || !strings.Contains(checks, "app uses the locale de_DE.UTF-8, which") {
+		t.Fatalf("back to %s: %v %s", old, blocked, checks)
+	}
+	db("C.UTF-8", "C")
+	if blocked, checks := e.plan(t, "ack_collation=1&to_version=1"); blocked {
+		t.Fatal(checks)
+	}
+	db() // an agent that does not say
+	if _, checks := e.plan(t, "ack_collation=1&to_version=1"); !strings.Contains(checks, "lacks locales that the running one has") {
+		t.Fatal(checks)
+	}
+}
+
 // The agents are a version of their own, and nothing else is stored before
 // every server has its images.
 func TestUpdateStoresAfterThePull(t *testing.T) {

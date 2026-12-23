@@ -153,7 +153,7 @@ func readCaggs(ctx context.Context, d pgcopy.DB) ([]cagg, error) {
   'mat', pg_catalog.jsonb_build_object('schema', a.materialization_hypertable_schema, 'name', a.materialization_hypertable_name),
   'raw', pg_catalog.jsonb_build_object('schema', a.hypertable_schema, 'name', a.hypertable_name),
   'column', x.column_name, 'type', x.column_type::text, 'interval', coalesce(x.time_interval::text, ''), 'integer', coalesce(x.integer_interval, 0),
-  'policies', (SELECT coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('proc', j.proc_name, 'schedule', j.schedule_interval::text, 'config', j.config) ORDER BY j.job_id), '[]')
+  'policies', (SELECT coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('proc', j.proc_name, 'schedule', j.schedule_interval::text, 'config', j.config, 'paused', NOT j.scheduled) ORDER BY j.job_id), '[]')
     FROM timescaledb_information.jobs j WHERE j.proc_name LIKE 'policy\_%' AND ((j.hypertable_schema = a.materialization_hypertable_schema AND j.hypertable_name = a.materialization_hypertable_name)
       OR (j.hypertable_schema = a.view_schema AND j.hypertable_name = a.view_name)))
  ) || (SELECT `+settings+` FROM timescaledb_information.compression_settings s

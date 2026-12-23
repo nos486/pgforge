@@ -131,6 +131,11 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 // the agents: the files, the VIP certificates and the declared objects. With
 // only it finishes a version on the servers that were left out of it.
 func (s *Server) rolloutJob(ctx context.Context, c *spec.Cluster, name string, version int, only ...string) (jobFunc, error) {
+	return s.rolloutJobWith(ctx, c, name, version, s.ApplyOptions, only...)
+}
+
+// rolloutJobWith is rolloutJob with its own rollout options.
+func (s *Server) rolloutJobWith(ctx context.Context, c *spec.Cluster, name string, version int, opt orchestrator.Options, only ...string) (jobFunc, error) {
 	secrets, err := s.Store.Secrets(ctx, name)
 	if err != nil {
 		return nil, err
@@ -140,7 +145,7 @@ func (s *Server) rolloutJob(ctx context.Context, c *spec.Cluster, name string, v
 		return nil, err
 	}
 
-	ro := &orchestrator.Rollout{Cluster: c, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets, Options: s.ApplyOptions, HTTP: conn.HTTP, Certs: conn.Certs, Only: only}
+	ro := &orchestrator.Rollout{Cluster: c, Nodes: conn.Nodes, Probe: conn.Probe, Secrets: secrets, Options: opt, HTTP: conn.HTTP, Certs: conn.Certs, Only: only}
 	ro.Patroni = conn.Patroni
 	if ro.Patroni == nil && conn.HTTP != nil {
 		ro.Patroni = &patroni.Client{HTTP: conn.HTTP, Username: "patroni", Password: secrets["patroni_rest"]}
@@ -170,6 +175,9 @@ func (s *Server) rolloutJob(ctx context.Context, c *spec.Cluster, name string, v
 		}
 	}
 	return func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+		if err := s.settle(ctx, ro, conn, emit); err != nil {
+			return "", err
+		}
 		if err := s.rememberUnfinished(ctx, ro); err != nil {
 			return "", err
 		}

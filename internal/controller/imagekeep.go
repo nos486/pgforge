@@ -266,6 +266,48 @@ func (s *Server) collationCheck(ctx context.Context, p *UpdatePlan, ack bool, ol
 	}
 }
 
+// localeCheck refuses an image without a locale that a database uses, such as
+// one from before the image had more than C.UTF-8: PostgreSQL would start with it
+// and refuse every connection to that database.
+func (s *Server) localeCheck(ctx context.Context, p *UpdatePlan) {
+	after := p.after.Images.Postgres
+	if p.on != nil {
+		after = p.on.BaseRef()
+	}
+	is, err := s.profileOf(ctx, after)
+	if err != nil {
+		p.check("warning", "cannot read which locales the new image has: %v", err)
+		return
+	}
+	var live *agent.PGObjects
+	if p.before.DR.StandbyOf == nil {
+		if _, n, _, err := s.primaryObjects(ctx, p.before); err == nil {
+			live, _ = n.Objects(ctx)
+		}
+	}
+	unknown := live == nil
+	if live != nil {
+		for _, d := range live.Databases {
+			unknown = unknown || len(d.Locales) == 0 // an older agent
+			var missing []string
+			for _, l := range d.Locales {
+				if !is.HasLocale(l) {
+					missing = append(missing, l)
+				}
+			}
+			if len(missing) > 0 {
+				p.check("blocker", "the database %s uses the locale %s, which the new image does not have: PostgreSQL could not open it. Choose an image that has it, or move the data to a database with another locale first", d.Name, strings.Join(missing, ", "))
+			}
+		}
+	}
+	if !unknown {
+		return
+	}
+	if was, err := s.profileOf(ctx, p.before.Images.Postgres); err == nil && slices.ContainsFunc(was.Locales, func(l string) bool { return !is.HasLocale(l) }) {
+		p.check("warning", "the new image lacks locales that the running one has, and the databases could not be asked which they use (update the agents first): a database with a missing locale cannot be opened")
+	}
+}
+
 func (s *Server) profileOf(ctx context.Context, ref string) (*extpkg.Profile, error) {
 	reg, err := s.registryClient()
 	if err != nil {

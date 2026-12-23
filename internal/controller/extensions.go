@@ -793,6 +793,9 @@ func (x *extRun) image(ctx context.Context, ref, why string) error {
 	next.Images.Postgres = ref
 	u := x.s.minorUpdate(x.c, next, x.conn, x.secrets, orchestrator.UpdateOptions{})
 	u.OnEvent = x.emit
+	if err := x.s.settle(ctx, u.Rollout, x.conn, x.emit); err != nil {
+		return fmt.Errorf("no server was changed: %w", err)
+	}
 	if err := u.Prepare(ctx); err != nil {
 		return fmt.Errorf("no server was changed: %w", err)
 	}
