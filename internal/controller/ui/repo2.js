@@ -92,7 +92,7 @@ async function r2Save() {
 $("r2Type").addEventListener("change", r2Form);
 $("r2Server").addEventListener("change", r2Form);
 $("r2Save").addEventListener("click", r2Save);
-$("r2Apply").addEventListener("click", () => run("POST", base("/apply"), "Roll version " + cluster.version + " out to every node?"));
+$("r2Apply").addEventListener("click", () => applyVersion(cluster.version));
 
 $("repo2Save").addEventListener("click", async () => {
   try {

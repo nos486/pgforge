@@ -430,6 +430,7 @@
       </table>
       <p id="lateNote" class="warn" hidden></p>
       <p id="newerNote" class="warn" hidden></p>
+      <p id="serversNote" class="warn" hidden></p>
       <p id="rotationNote" class="warn" hidden></p>
     </section>
 
@@ -996,7 +997,7 @@
         <button id="nodeAdd">Plan</button>
       </div>
       <h3>etcd members</h3>
-      <p class="muted">Pick 3 or 5 servers. PGForge adds new members first (as learners, promoted once in sync) and removes old ones last, one at a time.</p>
+      <p class="muted">Pick 3 or 5 servers. PGForge adds new members first (as learners, promoted once in sync) and removes old ones last, one at a time. A member that does not work leaves first.</p>
       <div class="row" id="etcdMembers"></div>
       <button id="etcdPlan">Plan</button>
       <div id="nodePlan"></div>

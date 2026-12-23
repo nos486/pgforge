@@ -380,7 +380,7 @@ $("lbTables").addEventListener("change", lbFilter);
 $("lbStart").addEventListener("click", lbStart);
 $("lbSaveSchedule").addEventListener("click", lbSaveSchedule);
 $("lbApply").addEventListener("click", async () => {
-  await run("POST", base("/apply"), "Roll version " + cluster.version + " out to every node?");
+  await applyVersion(cluster.version);
   $("lbApply").hidden = true;
 });
 lbForm();

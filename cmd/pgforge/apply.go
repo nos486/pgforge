@@ -190,13 +190,36 @@ func cmdApply(args []string) error {
 	cluster := fs.String("cluster", "", "cluster name")
 	ver := fs.Int("version", 0, "stored version to apply (default: latest)")
 	reason := fs.String("reason", "", "why (required, goes to the audit log)")
+	dry := fs.Bool("dry-run", false, "only say which servers would be added, removed or rebuilt")
 	fs.Parse(args)
-	if *cluster == "" || *reason == "" {
+	if *cluster == "" || *reason == "" && !*dry {
 		return errors.New("-cluster and -reason are required")
 	}
 	path := clusterPath(*cluster, "/apply")
 	if *ver > 0 {
 		path += "?version=" + strconv.Itoa(*ver)
+	}
+	if *dry {
+		if *ver > 0 {
+			path += "&dry_run=1"
+		} else {
+			path += "?dry_run=1"
+		}
+		var p controller.ApplyPlan
+		if err := api.call(http.MethodPost, path, nil, nil, &p); err != nil {
+			return err
+		}
+		fmt.Printf("version %d\n", p.Version)
+		if p.Report.Blocked {
+			fmt.Println("the validation report blocks this version (pgforge validate)")
+		}
+		if len(p.Steps) == 0 {
+			fmt.Println("no server is added to etcd, removed or rebuilt")
+		}
+		for _, s := range p.Steps {
+			fmt.Println("- " + s)
+		}
+		return nil
 	}
 	var started jobStarted
 	if err := api.call(http.MethodPost, path, map[string]string{"X-PGForge-Reason": *reason}, nil, &started); err != nil {

@@ -137,6 +137,7 @@ async function loadStatus(again) {
     $("lateNote").textContent = st.late ? lateText(st.late) : "";
     $("lateNote").hidden = !st.late;
     newerNote(st.newer, st.version);
+    serversNote(st.servers);
     $("rotationNote").textContent = st.rotation ? rotationText(st.rotation) : "";
     $("rotationNote").hidden = !st.rotation;
     say(p.pause ? "Patroni is paused (maintenance mode)." : "Live view from Patroni.", p.pause ? "warn" : "muted");
@@ -175,6 +176,7 @@ async function loadStatus(again) {
     tb.replaceChildren();
     $("lateNote").hidden = true;
     $("newerNote").hidden = true;
+    $("serversNote").hidden = true;
     $("rotationNote").hidden = true;
     say("Status unavailable: " + e.message, "err");
   }
@@ -191,6 +193,32 @@ function lateText(l) {
 function rotationText(r) {
   return "The change of the password " + r.secrets.join(", ") + " is not finished, so some servers may use the old one" + (r.error ? ": " + r.error : "") + ". " +
     (r.waits ? "Finish it with Rotate under Credentials and certificates, or press Apply." : "PGForge finishes this by itself.");
+}
+
+// serversNote is about a change of servers that stopped in the middle.
+function serversNote(c) {
+  const p = $("serversNote");
+  p.hidden = !c;
+  p.replaceChildren();
+  if (!c) return;
+  p.append("A change of the servers did not finish" + (c.error ? ": " + c.error : "") + ". The cluster is between version " + c.back + " and version " + c.version + ". ");
+  for (const [label, v] of [["Finish the change", c.version], ["Take it back", c.back]]) {
+    const b = actionButton(label, () => applyVersion(v));
+    b.dataset.need = "config.apply";
+    p.append(b, " ");
+  }
+}
+
+// applyVersion rolls a version out. When that adds, removes or rebuilds
+// servers it says so first.
+async function applyVersion(v) {
+  let ask = "Roll version " + v + " out to every node?";
+  try {
+    reason();
+    const p = await api("POST", base("/apply?dry_run=1&version=" + v));
+    if (p.steps.length) ask = "Roll version " + v + " out? This also changes the servers of the cluster:\n\n" + p.steps.map((s) => "- " + s).join("\n");
+  } catch (e) { report(e.message, "err"); return; }
+  await run("POST", base("/apply?version=" + v), ask);
 }
 
 // newerNote offers the version that the servers hold when this controller came
@@ -656,7 +684,7 @@ async function start() {
 $("save").addEventListener("click", () => { sessionStorage.setItem(tokenKey, $("token").value); start(); });
 $("cluster").addEventListener("change", (e) => selectCluster(e.target.value));
 $("refresh").addEventListener("click", () => selectCluster(cluster.name));
-$("applyBtn").addEventListener("click", () => run("POST", base("/apply"), "Roll version " + cluster.version + " out to every node?"));
+$("applyBtn").addEventListener("click", () => applyVersion(cluster.version));
 $("rollingBtn").addEventListener("click", () => run("POST", base("/restart"), "Restart every member that has a pending restart, one at a time?"));
 $("rollingWinBtn").addEventListener("click", async () => {
   try {
