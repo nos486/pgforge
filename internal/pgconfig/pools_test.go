@@ -162,3 +162,20 @@ func TestFailoverPriorityChange(t *testing.T) {
 		t.Fatalf("files %v", s.files)
 	}
 }
+
+// A server that cannot reserve does not keep the next one from it: only one of
+// them has to start first.
+func TestReserveHostMemoryTriesEveryServer(t *testing.T) {
+	c := load(t)
+	for i := range c.Servers {
+		c.Servers[i].Overrides = map[string]string{"huge_pages": "on"}
+	}
+	e, _, h, _ := memExecutor(t, c, c)
+	h.fail = "pg-node1"
+	if err := e.ReserveHostMemory(context.Background()); err == nil || !strings.Contains(err.Error(), "pg-node1") {
+		t.Fatalf("%v", err)
+	}
+	if h.pages["pg-node2"] == 0 || h.pages["pg-node3"] == 0 {
+		t.Fatalf("%v", h.pages)
+	}
+}

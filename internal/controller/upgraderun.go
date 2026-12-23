@@ -687,15 +687,25 @@ func (x *upgradeRunner) appliedBack(ctx context.Context) {
 	x.applied(ctx, x.st.BackFrom, x.st.BackTo)
 }
 
-func (x *upgradeRunner) lead(ctx context.Context, node string) error {
-	// The check before the upgrade did it; since then the servers may have restarted.
+// reserve makes room for shared_buffers on every server. The check before the
+// upgrade did it; since then the servers may have restarted.
+func (x *upgradeRunner) reserve(ctx context.Context) {
 	if err := x.ex.ReserveHostMemory(ctx); err != nil {
-		x.ev("start", node, orchestrator.Skipped, "%v", err)
+		x.ev("start", "", orchestrator.Skipped, "%v", err)
 	}
+}
+
+func (x *upgradeRunner) watch(ctx context.Context, node string, after time.Duration) *startWatch {
+	return watchStart(ctx, x.node(node), node, after, x.ev)
+}
+
+func (x *upgradeRunner) lead(ctx context.Context, node string) error {
+	x.reserve(ctx)
+	w := x.watch(ctx, node, startFailsFor)
 	if err := x.patiently(ctx, func() error { return x.node(node).ComposeUp(ctx, "postgres", false) }); err != nil {
 		return x.fail("start", node, err)
 	}
-	if err := waitLeader(ctx, x.ex, node, x.poll, upgradeStartLimit); err != nil {
+	if err := waitLeader(ctx, x.ex, node, x.poll, upgradeStartLimit, w); err != nil {
 		return x.fail("start", node, err)
 	}
 	return nil
@@ -735,20 +745,22 @@ func (x *upgradeRunner) undo(ctx context.Context) error {
 	}
 	order := slices.DeleteFunc(slices.Clone(x.dbs), func(sv spec.Server) bool { return x.without(sv.Name) })
 	sort.SliceStable(order, func(i, j int) bool { return order[i].Name == st.Primary && order[j].Name != st.Primary })
-	led := func() error {
-		return waitState(ctx, x.ex, x.poll, upgradeStartLimit, func(cl *patroni.Cluster) bool {
+	led := func(w *startWatch) error {
+		return waitStart(ctx, x.ex, x.poll, upgradeStartLimit, w, func(cl *patroni.Cluster) bool {
 			m, ok := cl.Leader()
 			return ok && m.State == "running"
 		}, "no server became the running primary")
 	}
+	x.reserve(ctx)
 	var bad []error
 	for _, sv := range order {
+		w := x.watch(ctx, sv.Name, startFailsFor)
 		err := x.write(ctx, x.uc.c, sv.Name)
 		if err == nil {
 			err = x.patiently(ctx, func() error { return x.node(sv.Name).ComposeUp(ctx, "postgres", false) })
 		}
 		if err == nil && sv.Name == st.Primary {
-			err = led()
+			err = led(w)
 		}
 		if err != nil {
 			bad = append(bad, x.fail("start", sv.Name, err))
@@ -759,7 +771,7 @@ func (x *upgradeRunner) undo(ctx context.Context) error {
 		x.ev("start", sv.Name, orchestrator.OK, "PostgreSQL %d", st.From)
 	}
 	if len(bad) == 0 && x.without(st.Primary) {
-		if err := led(); err != nil {
+		if err := led(nil); err != nil {
 			bad = append(bad, x.fail("start", "", err))
 		}
 	}
@@ -972,10 +984,11 @@ func (x *upgradeRunner) rebuild(ctx context.Context, node string, drop bool) err
 	if err := x.write(ctx, x.uc.c, node); err != nil {
 		return err
 	}
+	w := x.watch(ctx, node, replicaFailsFor)
 	if err := x.patiently(ctx, func() error { return x.node(node).ComposeUp(ctx, "postgres", false) }); err != nil {
 		return err
 	}
-	if err := waitState(ctx, x.ex, x.poll, pitrRejoinTimeout, func(cl *patroni.Cluster) bool {
+	if err := waitStart(ctx, x.ex, x.poll, pitrRejoinTimeout, w, func(cl *patroni.Cluster) bool {
 		m, ok := cl.Member(node)
 		return ok && !m.IsLeader() && m.Healthy()
 	}, "it did not rejoin as a replica"); err != nil {
