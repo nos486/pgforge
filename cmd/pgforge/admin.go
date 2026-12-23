@@ -28,9 +28,10 @@ func cmdAdmin(args []string) error {
 	clusters := fs.String("clusters", "", `roles on single clusters, "main=dba,shop=viewer" (replaces the list; "-" clears it)`)
 	disable := fs.Bool("disable", false, "disable the user")
 	resetTOTP := fs.Bool("reset-totp", false, "turn off the user's two-factor sign-in")
+	unseal := fs.String("unseal-passphrase-file", "", "file with the passphrase of a sealed master key")
 	fs.Parse(args[1:])
 	defer keepOwner(*dataDir)()
-	st, err := store.Open(*dataDir)
+	st, err := openStoreHere(*dataDir, *unseal)
 	if err != nil {
 		return err
 	}

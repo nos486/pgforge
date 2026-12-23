@@ -209,13 +209,25 @@ func (c *Cluster) validateHBA(add func(Severity, string, string, ...any)) {
 	}
 }
 
-// hbaExtraAt is the number of PGForge rules before extra_hba.
-const hbaExtraAt = 6
+// OutsideServers are the servers that are not in the cluster network, such as
+// a replica in another datacenter. Rules for the network do not cover them.
+func (c *Cluster) OutsideServers() []Server {
+	p, err := netip.ParsePrefix(c.Network.ClusterCIDR)
+	if err != nil {
+		return nil
+	}
+	var out []Server
+	for _, s := range c.Servers {
+		if a, err := netip.ParseAddr(s.IP); err == nil && !p.Contains(a) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
 
-// HBA returns the effective pg_hba lines: PGForge's rules first, the
-// operator's extra rules, then the cluster network catch-all.
-func (c *Cluster) HBA() []string {
-	hba := []string{
+// ManagedHBA are PGForge's own pg_hba lines, before and after the operator's.
+func (c *Cluster) ManagedHBA() (head, tail []string) {
+	head = []string{
 		"local   all             postgres                          peer",
 		"local   all             all                               scram-sha-256",
 		"local   replication     replicator                        scram-sha-256", // Patroni on its own server
@@ -223,23 +235,42 @@ func (c *Cluster) HBA() []string {
 		fmt.Sprintf("hostssl all             rewind_user  %-20s scram-sha-256", c.Network.ClusterCIDR),
 		"hostssl all             all          127.0.0.1/32         scram-sha-256",
 	}
-	hba = append(hba, c.ExtraHBA...)
+	copies := func(net string) { // streams from here, and rewinds against it
+		tail = append(tail,
+			fmt.Sprintf("hostssl replication     replicator   %-20s scram-sha-256", net),
+			fmt.Sprintf("hostssl all             rewind_user  %-20s scram-sha-256", net))
+	}
 	// The DR site's standby_leader streams from this site and, on failback,
 	// rewinds against it (plan §11.24).
 	for _, n := range c.DR.SiteNets {
-		hba = append(hba,
-			fmt.Sprintf("hostssl replication     replicator   %-20s scram-sha-256", n),
-			fmt.Sprintf("hostssl all             rewind_user  %-20s scram-sha-256", n))
+		copies(n)
+	}
+	outside := c.OutsideServers()
+	for _, s := range outside {
+		if s.Has(RoleDB) {
+			copies(s.IP + "/32")
+		}
 	}
 	for _, ip := range c.Network.MoveReaders {
-		hba = append(hba, fmt.Sprintf("hostssl all             %s %-20s scram-sha-256", MoveRole, ip+"/32"))
+		tail = append(tail, fmt.Sprintf("hostssl all             %s %-20s scram-sha-256", MoveRole, ip+"/32"))
 	}
-	return append(hba, fmt.Sprintf("hostssl all             all          %-20s scram-sha-256", c.Network.ClusterCIDR))
+	for _, s := range outside {
+		tail = append(tail, fmt.Sprintf("hostssl all             all          %-20s scram-sha-256", s.IP+"/32"))
+	}
+	return head, append(tail, fmt.Sprintf("hostssl all             all          %-20s scram-sha-256", c.Network.ClusterCIDR))
+}
+
+// HBA returns the effective pg_hba lines: PGForge's rules first, the
+// operator's extra rules, then those of other sites and the cluster network.
+func (c *Cluster) HBA() []string {
+	head, tail := c.ManagedHBA()
+	return append(append(head, c.ExtraHBA...), tail...)
 }
 
 // HBARules parses the effective pg_hba lines (lines that do not parse are skipped).
 func (c *Cluster) HBARules() []HBARule {
 	var out []HBARule
+	head, _ := c.ManagedHBA()
 	n := len(c.ExtraHBA)
 	for i, l := range c.HBA() {
 		r, err := ParseHBA(l)
@@ -247,7 +278,7 @@ func (c *Cluster) HBARules() []HBARule {
 			continue
 		}
 		r.Line = i + 1
-		r.Extra = i >= hbaExtraAt && i < hbaExtraAt+n
+		r.Extra = i >= len(head) && i < len(head)+n
 		out = append(out, r)
 	}
 	return out

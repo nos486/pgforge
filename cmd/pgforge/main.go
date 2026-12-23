@@ -265,7 +265,7 @@ Commands:
     member restart|reinit     job show       scheduled list|cancel   hba simulate
     drift show|resolve        config effective|suggestions|tuning
     replication show|set
-    activity list|cancel|terminate   wal   diskguard   metrics
+    activity list|cancel|terminate   wal [free-reserve]   diskguard   metrics
     queries list|reset        correlation list|show
     backup list|run           pitr status|check|side|side-drop|in-place|approve|continue|cancel
     logical list|catalog|backup|test|restore|delete|cancel   (tables and databases)

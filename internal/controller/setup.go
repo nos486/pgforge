@@ -467,20 +467,31 @@ func Propose(in SetupRequest) (*Proposal, error) {
 	}
 	add(*ctl, "controller")
 
-	// Network: the servers' own network, unless they disagree.
-	cidr := ctl.CIDR
-	for _, sv := range rest {
-		if sv.CIDR != "" && cidr == "" {
-			cidr = sv.CIDR
+	// Network: the one most servers are in. A server of another datacenter gets
+	// access rules of its own, but the load balancers share one address and
+	// have to be in the same network.
+	cidr, inside := "", 0
+	for _, sv := range append([]SetupServer{*ctl}, rest...) {
+		if n := len(inNetwork(sv.CIDR, in.Servers)); n > inside {
+			cidr, inside = sv.CIDR, n
 		}
 	}
-	if pfx, err := netip.ParsePrefix(cidr); err == nil {
+	if inside < len(in.Servers) && cidr != "" {
+		in1 := inNetwork(cidr, in.Servers)
+		var out []string
 		for _, sv := range in.Servers {
-			if a, err := netip.ParseAddr(sv.IP); err == nil && !pfx.Contains(a) {
-				cidr = ""
-				note("The servers are not all in one network; enter the cluster network by hand in the detailed setup.")
-				break
+			if in1[sv.IP] {
+				continue
 			}
+			out = append(out, sv.label())
+			if slices.Contains(roles[sv.IP], spec.RoleLB) {
+				cidr = ""
+			}
+		}
+		if cidr == "" {
+			note("The load balancers are not in one network and could not share an address; choose the roles and the cluster network by hand in the detailed setup.")
+		} else {
+			note("Outside the network of the other servers (%s): %s. If the link there is slow or sometimes cut, turn on \"weak network\" for that server in the detailed setup.", cidr, strings.Join(out, ", "))
 		}
 	}
 	if cidr == "" {
@@ -908,4 +919,19 @@ func (s *Server) bootstrapOne(ctx context.Context, c *spec.Cluster, sv spec.Serv
 		}
 	}
 	return err
+}
+
+// inNetwork tells which servers are in a network, by address.
+func inNetwork(cidr string, servers []SetupServer) map[string]bool {
+	out := map[string]bool{}
+	p, err := netip.ParsePrefix(cidr)
+	if err != nil {
+		return out
+	}
+	for _, sv := range servers {
+		if a, err := netip.ParseAddr(sv.IP); err == nil && p.Contains(a) {
+			out[sv.IP] = true
+		}
+	}
+	return out
 }
