@@ -443,3 +443,18 @@ func TestInstallNeverReplacesAnInstalledCluster(t *testing.T) {
 		t.Fatalf("the installed cluster changed: version %d, %v", row.Version, err)
 	}
 }
+
+// The application networks entered in the setup reach the description, next
+// to the servers' own network.
+func TestProposeApplicationNetworks(t *testing.T) {
+	p, err := Propose(SetupRequest{Name: "c1", Servers: setupServers(4), VIP: "10.10.0.100", ClientNets: []string{" 10.50.0.0/16", "10.50.0.0/16", "10.60.4.0/24"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"10.10.0.0/24", "10.50.0.0/16", "10.60.4.0/24"}; !slices.Equal(p.Spec.Network.ClientNets, want) {
+		t.Fatalf("client networks %v, want %v", p.Spec.Network.ClientNets, want)
+	}
+	if p, _ = Propose(SetupRequest{Name: "c1", Servers: setupServers(4), VIP: "10.10.0.100"}); !slices.Equal(p.Spec.Network.ClientNets, []string{"10.10.0.0/24"}) || !strings.Contains(strings.Join(p.Notes, " "), "gives no answer") {
+		t.Fatalf("default client networks %v, notes %v", p.Spec.Network.ClientNets, p.Notes)
+	}
+}

@@ -523,6 +523,14 @@ func (s *Server) putCluster(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Nobody takes their own way in away: the firewall drops SSH and this
+	// panel from every address outside the admin networks.
+	if from := operatorAddr(r); from != "" {
+		if prev, err := s.loadSpec(r.Context(), name); err == nil && inNets(from, prev.Network.AdminNets) && !inNets(from, c.Network.AdminNets) {
+			writeErr(w, http.StatusUnprocessableEntity, fmt.Errorf("you are connected from %s. This change takes that address out of the networks allowed to manage the cluster (%s), so its firewall would close this panel and SSH for you. Keep a network that holds your address, or make the change from a machine inside the networks that stay", from, strings.Join(c.Network.AdminNets, ", ")))
+			return
+		}
+	}
 	drFs, drText, code, err := s.prepareDRSpec(r.Context(), c, base)
 	if err != nil {
 		writeErr(w, code, err)

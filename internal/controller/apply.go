@@ -119,7 +119,11 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnprocessableEntity, rep)
 		return
 	}
-	run, err := s.rolloutJob(r.Context(), c, name, version)
+	// A rollout that changes who may manage the cluster is confirmed on the
+	// controller's server only after this browser got through the new rules.
+	opt := s.ApplyOptions
+	opt.BeforeFirewallConfirm = s.operatorConfirm(operatorAddr(r))
+	run, err := s.rolloutJobWith(r.Context(), c, name, version, opt)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -173,6 +177,11 @@ func (s *Server) rolloutJobWith(ctx context.Context, c *spec.Cluster, name strin
 				ro.Previous = prev
 			}
 		}
+	}
+	// The browser check costs the person an open page, so it runs only when
+	// the admin networks change (or on a first rollout).
+	if ro.Previous != nil && sameNets(ro.Previous.Network.AdminNets, c.Network.AdminNets) {
+		ro.Options.BeforeFirewallConfirm = nil
 	}
 	return func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		if err := s.settle(ctx, ro, conn, emit); err != nil {

@@ -502,10 +502,17 @@ func Propose(in SetupRequest) (*Proposal, error) {
 			c.Network.VIPPrefix = pfx.Bits()
 		}
 	}
-	c.Network.ClientNets = in.ClientNets
-	if len(c.Network.ClientNets) == 0 && cidr != "" {
+	for _, n := range in.ClientNets {
+		if n = strings.TrimSpace(n); n != "" && !slices.Contains(c.Network.ClientNets, n) {
+			c.Network.ClientNets = append(c.Network.ClientNets, n)
+		}
+	}
+	switch {
+	case len(c.Network.ClientNets) == 0 && cidr != "":
 		c.Network.ClientNets = []string{cidr}
-		note("Applications may connect from the servers' own network (%s). Add the networks of your applications if they live elsewhere.", cidr)
+		note("Applications may connect from the servers' own network (%s) only. Enter the networks of your applications if they run elsewhere; from any other network the database address gives no answer.", cidr)
+	case cidr != "" && !slices.Contains(c.Network.ClientNets, cidr):
+		c.Network.ClientNets = append([]string{cidr}, c.Network.ClientNets...)
 	}
 	if cidr != "" {
 		c.Network.AdminNets = []string{cidr}

@@ -56,13 +56,13 @@ function hasLogin() { const l = login(); return !!(l.key.trim() || l.password); 
 function addresses() { return $("suIPs").value.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean); }
 
 function saveForm() {
-  localStorage.setItem(formKey, JSON.stringify({ name: $("suName").value, ips: $("suIPs").value, user: $("suUser").value, auth: $("suAuth").value, port: $("suPort").value, vip: $("suVIP").value, admin: $("suAdmin").value }));
+  localStorage.setItem(formKey, JSON.stringify({ name: $("suName").value, ips: $("suIPs").value, user: $("suUser").value, auth: $("suAuth").value, port: $("suPort").value, vip: $("suVIP").value, admin: $("suAdmin").value, client: $("suClient").value }));
 }
 function loadForm() {
   try {
     const f = JSON.parse(localStorage.getItem(formKey)) || {};
     $("suName").value = f.name || ""; $("suIPs").value = f.ips || ""; $("suUser").value = f.user || "root";
-    $("suAuth").value = f.auth || "password"; $("suPort").value = f.port || 22; $("suVIP").value = f.vip || ""; $("suAdmin").value = f.admin || "";
+    $("suAuth").value = f.auth || "password"; $("suPort").value = f.port || 22; $("suVIP").value = f.vip || ""; $("suAdmin").value = f.admin || ""; $("suClient").value = f.client || "";
   } catch (e) { /* a broken draft is dropped */ }
 }
 function authFields() {
@@ -147,7 +147,7 @@ async function propose(open) {
       proposal = { yaml: r.yaml, spec: r.spec, report: r.report, needs: [], notes: ["This layout was changed in the detailed wizard."] };
     } else {
       proposal = await api("POST", "/api/v1/setup/propose", { name: $("suName").value.trim(), vip: $("suVIP").value.trim(),
-        admin_nets: $("suAdmin").value.split(/[\s,]+/).filter(Boolean), servers: probed.filter((p) => p.ok) });
+        admin_nets: $("suAdmin").value.split(/[\s,]+/).filter(Boolean), client_nets: $("suClient").value.split(/[\s,]+/).filter(Boolean), servers: probed.filter((p) => p.ok) });
       proposal.seen = proposal.exists ? proposal.version : 0; // the version Install may continue from
     }
     showProposal();
@@ -164,6 +164,7 @@ function showProposal() {
   const lab = p.spec.profile === "lab";
   $("vipBox").hidden = lab || !!localStorage.getItem(yamlKey);
   $("adminBox").hidden = !!localStorage.getItem(yamlKey);
+  $("clientBox").hidden = lab || !!localStorage.getItem(yamlKey);
   const nets = (p.spec.network && p.spec.network.admin_nets) || [];
   $("suFrom").textContent = (p.from ? "You are at " + p.from + ". " : "") + (nets.length ? "Allowed after the install: " + nets.join(", ") + "." : "");
   $("layout").querySelector("tbody").replaceChildren(...p.spec.servers.map((s) => {
@@ -320,7 +321,7 @@ $("retryBtn").addEventListener("click", () => {
   if (!proposal || !hasLogin()) { sessionStorage.removeItem(jobKey); show(1); $("probeMsg").className = "err"; $("probeMsg").textContent = "Enter the login again and check the servers; then Install continues the setup."; return; }
   install();
 });
-for (const id of ["suVIP", "suAdmin"]) $(id).addEventListener("input", () => { saveForm(); clearTimeout(timer); timer = setTimeout(() => propose(false), 500); });
+for (const id of ["suVIP", "suAdmin", "suClient"]) $(id).addEventListener("input", () => { saveForm(); clearTimeout(timer); timer = setTimeout(() => propose(false), 500); });
 $("dropEdited").addEventListener("click", () => { localStorage.removeItem(yamlKey); $("editedBox").hidden = true; });
 $("toWizard").addEventListener("click", () => {
   if (!proposal) return;
