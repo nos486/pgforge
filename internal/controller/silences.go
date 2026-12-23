@@ -107,7 +107,9 @@ func (s *Server) silences(ctx context.Context, cluster string) ([]Silence, error
 			case "cluster":
 				mine = m.Value == cluster && m.IsEqual && !m.IsRegex
 			case "alertname":
-				x.Alert = m.Value
+				if m.IsEqual {
+					x.Alert = m.Value
+				}
 			case "node":
 				x.Node = m.Value
 			case "severity":
@@ -130,6 +132,9 @@ func (s *Server) addSilence(ctx context.Context, cluster string, x Silence) (str
 	m := []amMatcher{{Name: "cluster", Value: cluster, IsEqual: true}}
 	if x.Alert != "" {
 		m = append(m, amMatcher{Name: "alertname", Value: x.Alert, IsEqual: true})
+	} else if x.Node == "" {
+		// Somebody waits for a test alert, also right after an Apply.
+		m = append(m, amMatcher{Name: "alertname", Value: testAlert})
 	}
 	if x.Node != "" {
 		m = append(m, amMatcher{Name: "node", Value: x.Node, IsEqual: true})
@@ -242,6 +247,8 @@ func (s *Server) deleteSilence(w http.ResponseWriter, r *http.Request) {
 	writeErr(w, http.StatusNotFound, errors.New("no such silence"))
 }
 
+const testAlert = "TestAlert"
+
 // postTestAlert sends a harmless alert through the cluster's real route, so
 // somebody can check that the webhook and the mailbox receive it. The servers
 // that report a dead controller have their own way out and send one each.
@@ -258,8 +265,9 @@ func (s *Server) postTestAlert(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().UTC()
 	err = s.alertmanager(r.Context(), http.MethodPost, "/alerts", []any{map[string]any{
-		// A new label each time, or a second test within hours would be a repeat and not be sent.
-		"labels":      map[string]string{"alertname": "TestAlert", "severity": "info", "cluster": name, "test": now.Format("150405")},
+		// Alertmanager groups by node. A new one each time, or a second test would wait
+		// five minutes for the group of the first and be over by then.
+		"labels":      map[string]string{"alertname": testAlert, "severity": "info", "cluster": name, "node": "test-" + now.Format("150405")},
 		"annotations": map[string]string{"summary": "Test alert of cluster " + name + ", sent by " + actor(r) + " from the panel. Nothing is wrong."},
 		"startsAt":    now, "endsAt": now.Add(2 * time.Minute),
 	}}, nil)
