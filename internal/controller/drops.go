@@ -17,8 +17,8 @@ import (
 	"github.com/nos486/pgforge/internal/orchestrator"
 	"github.com/nos486/pgforge/internal/patroni"
 	"github.com/nos486/pgforge/internal/pgconfig"
-	"github.com/nos486/pgforge/internal/render"
 	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgforge/internal/tune"
 )
 
 // Limits of the DR operations.
@@ -167,7 +167,7 @@ func (s *Server) reconfigure(ctx context.Context, sc *siteCtx, ev func(string, s
 	}
 	live, err := sc.ex.Patroni.Config(ctx, sc.base(sc.c.With(spec.RoleDB)[0]))
 	if err == nil {
-		if p, _ := orchestrator.DCSPatch(live, render.DCSSettings(sc.c)); len(p) > 0 {
+		if p, _ := orchestrator.ClusterPatch(sc.c, live); len(p) > 0 {
 			err = sc.patch(ctx, p)
 		}
 	}
@@ -323,10 +323,13 @@ func (s *Server) afterRoleChange(ctx context.Context, old *spec.Cluster, next st
 // ---- promote -----------------------------------------------------------------
 
 type drPromoteBody struct {
-	PrimaryDown     bool   `json:"primary_site_down"`
-	PrimaryFenced   bool   `json:"primary_site_fenced"`
-	FencePrimary    bool   `json:"fence_primary"` // stop the primary site's PostgreSQL first
-	AcceptRPOBytes  *int64 `json:"accept_rpo_bytes"`
+	PrimaryDown    bool   `json:"primary_site_down"`
+	PrimaryFenced  bool   `json:"primary_site_fenced"`
+	FencePrimary   bool   `json:"fence_primary"` // stop the primary site's PostgreSQL first
+	AcceptRPOBytes *int64 `json:"accept_rpo_bytes"`
+	// AcceptUnknown is for a primary site that does not answer: nobody can know
+	// the number then.
+	AcceptUnknown   bool   `json:"accept_unknown_loss"`
 	ClientsRedirect bool   `json:"clients_redirect_planned"`
 	Confirm         string `json:"confirm"`
 }
@@ -340,8 +343,8 @@ func (b drPromoteBody) problems(name string) []string {
 	if !b.PrimaryDown && !b.PrimaryFenced && !b.FencePrimary {
 		p = append(p, "confirm that the primary site is dead (primary_site_down) or fenced (primary_site_fenced), or ask to fence it now (fence_primary)")
 	}
-	if b.AcceptRPOBytes == nil {
-		p = append(p, "accept_rpo_bytes: confirm the last lag you saw, which is the data a promotion loses")
+	if b.AcceptRPOBytes == nil && !b.AcceptUnknown {
+		p = append(p, "accept_rpo_bytes: confirm the last lag you saw, which is the data a promotion loses, or accept_unknown_loss when the primary site does not answer")
 	}
 	if !b.ClientsRedirect {
 		p = append(p, "clients_redirect_planned: clients must be pointed at the DR site's VIP")
@@ -399,6 +402,10 @@ func (s *Server) drPromote(w http.ResponseWriter, r *http.Request) {
 	}
 	var lag *DRLag
 	if alivePrimary {
+		if b.AcceptRPOBytes == nil {
+			writeErr(w, http.StatusConflict, fmt.Errorf("%s answers, so the loss is known: accept the number (accept_rpo_bytes)", pname))
+			return
+		}
 		if lag, err = s.measureLag(ctx, dsc, psc); err == nil && lag.Bytes > *b.AcceptRPOBytes+drSlack {
 			writeJSON(w, http.StatusConflict, map[string]any{"error": fmt.Sprintf("the lag is now %d bytes, more than the %d you accepted: review it", lag.Bytes, *b.AcceptRPOBytes), "lag": lag})
 			return
@@ -481,6 +488,12 @@ func (s *Server) drPromote(w http.ResponseWriter, r *http.Request) {
 			e.RPONote = "lag measured before the promotion"
 		default:
 			e.RPONote = fmt.Sprintf("the primary site was unreachable: everything it wrote after %s (received by the DR site) is lost", after.ReceiveLSN)
+			if after.ReplayTimestamp != nil {
+				e.RPONote += "; its last transaction is from " + after.ReplayTimestamp.UTC().Format("2006-01-02 15:04:05") + " UTC"
+			}
+			if l := s.lastLag(ctx, name); l != nil {
+				e.RPONote += fmt.Sprintf("; the last lag measured was %s, at %s UTC", tune.HumanBytes(l.Bytes), l.At.UTC().Format("2006-01-02 15:04:05"))
+			}
 		}
 		ev("rpo", "", orchestrator.OK, "%s", e.RPONote)
 		t0 := time.Now()

@@ -114,6 +114,13 @@ DR site has time for the last WAL as long as more of it arrives. It reads that W
 which on a site with a DR pair leads to the leader whatever its role is. Apply both sites once after an
 update of PGForge from a version before this, so that HAProxy has that check.
 
+### How much a promotion loses
+
+While both sites answer, the DR site page shows the lag, and Promote asks you to accept that number. When
+the primary site does not answer, nobody can know it. The page then shows the time of the last
+transaction the DR site has and the last lag that was measured (PGForge measures it every minute), and
+you accept an unknown loss.
+
 ### When a role change stops in between
 
 The controller may restart, or a site may stop answering, while neither site takes writes. The role
@@ -176,7 +183,7 @@ The report compares the measured values with `rto_target` and `rpo_target`.
 | --- | --- |
 | `GET /api/v1/clusters/{name}/dr` | Role, standby_leader, lag, slot, parameter differences, secrets that differ, findings, the promotion checklist, events, next and last drill |
 | `POST .../dr/sync` | `{parameters: "required"\|"all", secrets: bool}` |
-| `POST .../dr/promote` | `{confirm, primary_site_down, primary_site_fenced, fence_primary, accept_rpo_bytes, clients_redirect_planned}` |
+| `POST .../dr/promote` | `{confirm, primary_site_down, primary_site_fenced, fence_primary, accept_rpo_bytes \| accept_unknown_loss, clients_redirect_planned}` |
 | `POST .../dr/failback` | `{confirm, primary, rewind?, discard_old_data?}` on the old primary site |
 | `GET .../dr/space`, `POST .../dr/drop-copy` | free space and old copies; `{server, copy, confirm}` deletes one |
 | `POST .../dr/finish` | `{confirm}`: end a role change that stopped in between |

@@ -53,6 +53,8 @@ type PITRRequest struct {
 	Expires time.Time        `json:"expires"`
 	// NoUndo goes on when the state before the restore can not be saved.
 	NoUndo bool `json:"no_undo,omitempty"`
+	// Warning is what else the restore does.
+	Warning string `json:"warning,omitempty"`
 }
 
 // pitrRequestTTL is how long an in-place request waits for approval.
@@ -460,6 +462,10 @@ func (s *Server) pitrInPlaceRequest(w http.ResponseWriter, r *http.Request) {
 	now := s.now().UTC()
 	req := &PITRRequest{ID: newID(), Cluster: pc.c.Name, Node: body.Node, Target: body.Target, Set: chk.Backup.Label,
 		Actor: actor(r), Reason: reason, Created: now, Expires: now.Add(pitrRequestTTL), NoUndo: body.NoUndo}
+	for _, d := range s.drSitesOf(r.Context(), pc.c.Name) {
+		req.Warning += "The DR site " + d.Name + " cannot follow after this restore. It keeps the data from before it, and is no protection until you rebuild it on its DR site page. "
+	}
+	req.Warning = strings.TrimSpace(req.Warning)
 	s.pitr.add(req)
 	_ = s.Store.Audit(r.Context(), req.Actor, "pitr-inplace.request", pc.c.Name,
 		fmt.Sprintf("request %s: %s on %s from backup %s: %s", req.ID, body.Target.String(), body.Node, req.Set, reason))

@@ -1379,6 +1379,7 @@
           <label><input type="checkbox" id="drFenced"> The primary site is fenced (PostgreSQL stopped and cannot restart)</label><br>
           <label><input type="checkbox" id="drFence"> Fence it: stop PostgreSQL on every server of the primary site now, or as soon as it answers</label><br>
           <label>Accepted data loss (bytes) <input id="drRPO" type="number" min="0" size="14"></label><br>
+          <label id="drUnknownRow" hidden><input type="checkbox" id="drUnknown"> The primary site does not answer, so the loss cannot be known: I accept it</label>
           <label><input type="checkbox" id="drRedirect"> Clients will be redirected to this site's VIP</label><br>
           <label>Type the cluster name <input id="drConfirm" size="12"></label>
           <div class="row">

@@ -1,6 +1,7 @@
 package render
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -86,12 +87,35 @@ func dcsSection(c *spec.Cluster, params map[string]string) omap {
 	}
 	if len(c.Network.MoveReaders) > 0 {
 		// Patroni drops slots it does not know, also the one of the copy.
-		m = append(m, kv{"ignore_slots", []any{omap{{"type", "logical"}, {"plugin", "pgoutput"}}}})
+		m = append(m, kv{"ignore_slots", moveSlots})
 	}
 	if sc := standbyCluster(c); sc != nil {
 		m = append(m, kv{"standby_cluster", sc})
 	}
 	return m
+}
+
+var moveSlots = []any{omap{{"type", "logical"}, {"plugin", "pgoutput"}}}
+
+// StaleDCS names what PGForge put into the DCS for a role or a move that c no
+// longer has: the slots, which hold WAL that nobody reads, and ignore_slots.
+func StaleDCS(c *spec.Cluster, live map[string]any) (slots []string, ignore bool) {
+	names := []string{spec.DefaultDRSlot}
+	if so := c.DR.StandbyOf; so != nil && so.SlotName != "" && so.SlotName != spec.DefaultDRSlot {
+		names = append(names, so.SlotName)
+	}
+	have, _ := live["slots"].(map[string]any)
+	for _, n := range names {
+		if _, ok := have[n]; ok && n != c.DRSlot() {
+			slots = append(slots, n)
+		}
+	}
+	if len(c.Network.MoveReaders) == 0 && live["ignore_slots"] != nil {
+		a, _ := json.Marshal(live["ignore_slots"])
+		b, _ := json.Marshal(plain(moveSlots))
+		ignore = bytes.Equal(a, b)
+	}
+	return slots, ignore
 }
 
 // plain converts ordered maps to map[string]any for JSON bodies.

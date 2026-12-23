@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"sort"
@@ -177,6 +178,33 @@ func sameJSON(a, b any) bool {
 	return bytes.Equal(x, y)
 }
 
+// ClusterPatch is DCSPatch for the desired state of c. It also takes away what
+// PGForge put there for a role c had before.
+func ClusterPatch(c *spec.Cluster, live map[string]any) (patch, revert map[string]any) {
+	patch, revert = DCSPatch(live, render.DCSSettings(c))
+	slots, ignore := render.StaleDCS(c, live)
+	if len(slots) > 0 {
+		have, _ := live["slots"].(map[string]any)
+		p, _ := patch["slots"].(map[string]any)
+		r, _ := revert["slots"].(map[string]any)
+		p, r = maps.Clone(p), maps.Clone(r)
+		if p == nil {
+			p = map[string]any{}
+		}
+		if r == nil {
+			r = map[string]any{}
+		}
+		for _, n := range slots {
+			p[n], r[n] = nil, have[n]
+		}
+		patch["slots"], revert["slots"] = p, r
+	}
+	if ignore {
+		patch["ignore_slots"], revert["ignore_slots"] = nil, live["ignore_slots"]
+	}
+	return patch, revert
+}
+
 // DCSPatch returns the PATCH /config body that makes live match want (the
 // settings of render.DCSSettings) and the body that undoes it.
 func DCSPatch(live, want map[string]any) (patch, revert map[string]any) {
@@ -282,7 +310,7 @@ func (r *Rollout) dcs(ctx context.Context) error {
 		r.emit("dcs", "", Failed, last.Error())
 		return fmt.Errorf("dcs: %w", last)
 	}
-	patch, revert := DCSPatch(live, render.DCSSettings(r.Cluster))
+	patch, revert := ClusterPatch(r.Cluster, live)
 	if err := archivePatch(r.Cluster, live, patch, revert); err != nil {
 		return err
 	}

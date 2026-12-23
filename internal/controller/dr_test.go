@@ -397,6 +397,10 @@ func TestDRSite(t *testing.T) {
 		t.Fatalf("primary alive: %d %v", resp.StatusCode, out)
 	}
 	fence := `{"confirm":"dr","fence_primary":true,"accept_rpo_bytes":16777216,"clients_redirect_planned":true}`
+	unknown := `{"confirm":"dr","fence_primary":true,"accept_unknown_loss":true,"clients_redirect_planned":true}`
+	if resp, out := req(t, "POST", api+"dr/dr/promote", []byte(unknown), reason); resp.StatusCode != http.StatusConflict || !strings.Contains(stringify(out), "loss is known") {
+		t.Fatalf("unknown loss with a primary that answers: %d %v", resp.StatusCode, out)
+	}
 	if resp, out := req(t, "POST", api+"dr/dr/promote?dry_run=1", []byte(fence), reason); resp.StatusCode != 200 || out["primary_running"] != true {
 		t.Fatalf("dry run: %d %v", resp.StatusCode, out)
 	}
@@ -471,7 +475,14 @@ func TestDRSite(t *testing.T) {
 // standby_leader has nobody to stream from: this is what Promote is for.
 func TestPromoteWithoutPrimarySite(t *testing.T) {
 	s, w, ts := drServer(t)
+	s.noteLags(context.Background())
+	if s.lastLag(context.Background(), "dr") == nil {
+		t.Fatal("no lag noted")
+	}
 	w.sites["10.10."].down = true
+	if _, out := req(t, "GET", ts.URL+"/api/v1/clusters/dr/dr", nil, nil); out["last_lag"] == nil || out["has"] == nil {
+		t.Fatalf("what is known is not shown: %v", out)
+	}
 	stuck := make(chan struct{})
 	defer close(stuck)
 	if _, err := s.launchJob(context.Background(), "t", "apply", "main", 1, "t", func(context.Context, func(orchestrator.Event)) (string, error) {
@@ -480,7 +491,7 @@ func TestPromoteWithoutPrimarySite(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/dr/dr/promote", []byte(`{"confirm":"dr","primary_site_down":true,"accept_rpo_bytes":0,"clients_redirect_planned":true}`), map[string]string{"X-PGForge-Reason": "t"})
+	resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/dr/dr/promote", []byte(`{"confirm":"dr","primary_site_down":true,"accept_unknown_loss":true,"clients_redirect_planned":true}`), map[string]string{"X-PGForge-Reason": "t"})
 	if resp.StatusCode != 202 {
 		t.Fatalf("%d %v", resp.StatusCode, out)
 	}
