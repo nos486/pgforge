@@ -110,6 +110,13 @@ func TestLogicalLiveBrake(t *testing.T) {
 	if done := it.ok(slow, nil); done.Waiting != "" {
 		t.Fatal(done.Waiting)
 	}
+	if it.timescale { // each chunk is compressed after the replica caught up
+		metrics := it.ok(l.StartBackup(LogicalBackupRequest{Conn: it.conn, Level: LevelTable, Database: "shop", Tables: []pgcopy.Rel{{Schema: "public", Name: "metrics"}}}, "controller"))
+		it.ok(l.StartRestore(LogicalRestoreRequest{Conn: it.conn, ID: metrics.ID, Mode: RestoreCopy}))
+		if n := it.q("shop", "SELECT count(*) FILTER (WHERE is_compressed) FROM timescaledb_information.chunks WHERE hypertable_schema LIKE 'public_restored%';"); n == "0" {
+			t.Fatal("no chunk of the copy is compressed")
+		}
+	}
 	it.q("postgres", "ALTER SYSTEM RESET synchronous_standby_names;")
 	it.q("postgres", "SELECT pg_reload_conf();")
 	in("pkill pg_receivewal")

@@ -23,6 +23,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nos486/pgforge/internal/pgcopy"
@@ -70,7 +71,11 @@ type Engine struct {
 	// Pause returns why no piece may start now ("" when it may), for example
 	// because the target's disk is filling up. It may be nil.
 	Pause func(ctx context.Context) string
-	Log   *slog.Logger
+	// SyncLag is how many bytes of WAL the target's synchronous replica lacks,
+	// and whether there is one. Commits on the target wait for them. It may
+	// be nil.
+	SyncLag func(ctx context.Context) (lag int64, sync bool)
+	Log     *slog.Logger
 	// Every is the time between two passes while following (default 2 minutes).
 	Every time.Duration
 	// PieceSize splits plain tables (default 1 GiB).
@@ -86,6 +91,14 @@ type Engine struct {
 	// endPass ends the running pass, so that a switch does not wait for it.
 	endPass context.CancelFunc
 	hold    hold
+	// watched: watchPause is running. draining: a chunk waits to be
+	// compressed. compressing has room for the one that is.
+	watched, draining atomic.Bool
+	// synced: the target has a synchronous replica. sent are the bytes copied
+	// since the last look at it.
+	synced            atomic.Bool
+	sent              atomic.Int64
+	wake, compressing chan struct{}
 	// last is the source as the last pass saw it.
 	last *catalog
 	// undone is set when a switch was taken back.
@@ -238,6 +251,7 @@ func (e *Engine) Init() {
 		e.Log = slog.New(slog.DiscardHandler)
 	}
 	e.switches = make(chan switchRequest, 1)
+	e.wake, e.compressing = make(chan struct{}, 1), make(chan struct{}, 1)
 	e.started = time.Now()
 	id := make([]byte, 8)
 	_, _ = rand.Read(id)

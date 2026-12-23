@@ -107,10 +107,12 @@ from there in parts.
 
 With a synchronous replica every commit of every application waits until the replica has all WAL
 written before it, so there the restore runs in slices of a second or less and pauses while the
-replica is more than 64 MB behind. Rows inside a live table are then replaced up to 512 MB only.
-One thing cannot be paused: the build of a single index. PGForge builds them one at a time, but
-on a slow link a large index (tens of GB) holds up commits until its WAL has arrived. Restore very
-large tables at a quiet hour, or restore into another cluster.
+replica is more than 64 MB behind. Before each compressed chunk it waits until the replica has
+caught up, and compresses one chunk at a time. Rows inside a live table are then replaced up to 512
+MB only. Two things cannot be paused: the compression of a single chunk and the build of a single
+index. PGForge does them one at a time, but on a slow link a large chunk or index (tens of GB) holds
+up commits until its WAL has arrived. Restore very large tables at a quiet hour, or restore into
+another cluster.
 
 ## Limits
 

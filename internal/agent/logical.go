@@ -522,6 +522,10 @@ type op struct {
 	gate gate
 	// syncReplica: commits of the live cluster wait for a replica (brake).
 	syncReplica bool
+	// drain asks the brake to close the channel once the replica caught up.
+	// chunk is held while a chunk is compressed.
+	drain chan chan struct{}
+	chunk sync.Mutex
 }
 
 func (o *op) step(name string, total int64) {

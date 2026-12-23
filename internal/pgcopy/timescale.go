@@ -220,14 +220,16 @@ func (h *Hypertable) CompressionSQL(r Rel) string {
 	return "ALTER TABLE " + r.SQL() + " SET (" + strings.Join(o, ", ") + ")"
 }
 
-// CompressRangeSQL compresses the chunks of r inside the piece's range, so a
-// loaded table never needs much more disk than it does compressed.
-func (p Piece) CompressRangeSQL(ts string, r Rel) string {
+// CompressRange compresses the chunks of r inside the piece's range, so a
+// loaded table never needs much more disk than it does compressed. Each chunk
+// is a transaction of its own. turn is called before each: it returns when
+// the server can take the WAL of a chunk, and what to call after it.
+func (d DB) CompressRange(ctx context.Context, ts string, r Rel, p Piece, turn func(context.Context) (done func(), err error)) error {
 	start, end, typ := "range_start", "range_end", "pg_catalog.timestamptz"
 	if strings.HasPrefix(p.Type, "pg_catalog.int") {
 		start, end, typ = "range_start_integer", "range_end_integer", "pg_catalog.int8"
 	}
-	q := "SELECT pg_catalog.count(" + Ident(ts) + ".compress_chunk(pg_catalog.format('%I.%I', chunk_schema, chunk_name)::pg_catalog.regclass)) FROM timescaledb_information.chunks" +
+	q := "SELECT coalesce(pg_catalog.json_agg(pg_catalog.format('%I.%I', chunk_schema, chunk_name) ORDER BY " + start + ", chunk_name), '[]') FROM timescaledb_information.chunks" +
 		" WHERE hypertable_schema = " + Literal(r.Schema) + " AND hypertable_name = " + Literal(r.Name) + " AND NOT is_compressed"
 	if p.From != "" {
 		q += " AND " + start + " >= " + Literal(p.From) + "::" + typ
@@ -235,7 +237,22 @@ func (p Piece) CompressRangeSQL(ts string, r Rel) string {
 	if p.To != "" {
 		q += " AND " + end + " <= " + Literal(p.To) + "::" + typ
 	}
-	return q
+	var chunks []string
+	if err := d.QueryJSON(ctx, q+";", &chunks); err != nil {
+		return err
+	}
+	for _, c := range chunks {
+		done, err := turn(ctx)
+		if err != nil {
+			return err
+		}
+		_, err = d.Query(ctx, "SELECT 1 FROM "+Ident(ts)+".compress_chunk("+Literal(c)+"::pg_catalog.regclass);")
+		done()
+		if err != nil {
+			return fmt.Errorf("%s: %w", c, err)
+		}
+	}
+	return nil
 }
 
 // PolicySQL adds the compression, retention and reorder policies again.

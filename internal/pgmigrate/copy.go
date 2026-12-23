@@ -372,7 +372,7 @@ func (e *Engine) stream(ctx context.Context, snap *pgcopy.Snapshot, u *unit, p p
 	dg := pgcopy.NewDigestWriter()
 	out := make(chan error, 1)
 	go func() {
-		err := e.Src.CopyOut(ctx, snap, u.Table, p, io.MultiWriter(dg, &heldWriter{ctx, &e.hold, pw}))
+		err := e.Src.CopyOut(ctx, snap, u.Table, p, io.MultiWriter(dg, &heldWriter{ctx, e, pw}))
 		_ = pw.CloseWithError(err) // nil becomes io.EOF
 		out <- err
 	}()
@@ -482,7 +482,7 @@ func (e *Engine) compress(ctx context.Context, u *unit, p pgcopy.Piece) error {
 	if !p.Compressed {
 		return nil
 	}
-	if _, err := e.Dst.Query(ctx, p.CompressRangeSQL(e.dstTS, u.into)+";"); err != nil {
+	if err := e.Dst.CompressRange(ctx, e.dstTS, u.into, p, e.compressTurn); err != nil {
 		return fmt.Errorf("compress: %w", err)
 	}
 	return nil

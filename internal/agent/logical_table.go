@@ -393,7 +393,7 @@ func (o *op) loadTables(ctx context.Context, m *LogicalManifest, dst pgcopy.DB, 
 			return &damagedPiece{sha: sp.SHA256, of: piece.String()}
 		}
 		if piece.Compressed && piece.Kind == pgcopy.PieceRange {
-			if _, err := dst.Query(ctx, piece.CompressRangeSQL(ts, into)+";"); err != nil {
+			if err := dst.CompressRange(ctx, ts, into, piece, o.compressTurn); err != nil {
 				return fmt.Errorf("compress %s: %w", piece, err)
 			}
 		}
