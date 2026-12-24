@@ -22,6 +22,7 @@ const (
 	CNPgBackRestClient = "pgbackrest-client" // DB nodes → repo
 	CNPgBackRestRepo   = "pgbackrest-repo"   // repo → DB nodes
 	CNLogShipper       = "log-shipper"       // Alloy → Loki (monitoring.loki)
+	CNScrape           = "pgfort-scrape"     // VictoriaMetrics → agents, exporters, Loki (scrape.go)
 )
 
 type issuer struct {
@@ -69,14 +70,18 @@ func Server(root *ca.CA, c *spec.Cluster, s spec.Server) ([]render.File, error) 
 	)
 	steps := []func() error{
 		func() error {
+			trust, err := ScrapeTrust(root, c, s)
+			if err != nil {
+				return err
+			}
+			i.files = append(i.files, trust...)
 			i.put("/app/pgfort-agent/config/certs/ca.crt", 0, 0o644, root.PEM)
 			return i.pair("/app/pgfort-agent/config/certs", "agent", 0, host(s, ca.Server))
 		},
 		func() error {
-			// Exporters: TLS server certificate; scrapes need the controller's client certificate.
-			d := "/app/exporters/config/certs"
-			i.put(d+"/ca.crt", render.UIDNobody, 0o644, root.PEM)
-			return i.pair(d, "exporter", render.UIDNobody, host(s, ca.Server))
+			// Exporters: TLS server certificate; scrapes need a client
+			// certificate (ScrapeTrust writes their ca.crt).
+			return i.pair("/app/exporters/config/certs", "exporter", render.UIDNobody, host(s, ca.Server))
 		},
 	}
 	if s.Has(spec.RoleDB) {
@@ -162,10 +167,10 @@ func Server(root *ca.CA, c *spec.Cluster, s spec.Server) ([]render.File, error) 
 			}
 		}
 		steps = append(steps, func() error {
-			// VictoriaMetrics scrapes with a controller client certificate.
-			d := "/app/victoriametrics/config/certs"
-			i.put(d+"/ca.crt", render.UIDVictoriaMetrics, 0o644, root.PEM)
-			return i.pair(d, "scrape", render.UIDVictoriaMetrics, ca.Request{CommonName: CNController, Usage: ca.Client})
+			i.put("/app/victoriametrics/config/certs/ca.crt", render.UIDVictoriaMetrics, 0o644, root.PEM)
+			files, err := Scrape(root)
+			i.files = append(i.files, files...)
+			return err
 		}, func() error {
 			i.put("/app/registry/config/certs/ca.crt", 1003, 0o644, root.PEM)
 			return i.pair("/app/registry/config/certs", "registry", 1003, ca.Request{CommonName: host, DNSNames: []string{host}, IPs: []string{s.IP}, Usage: ca.Server})
@@ -193,7 +198,6 @@ func Server(root *ca.CA, c *spec.Cluster, s spec.Server) ([]render.File, error) 
 		if s.Has(spec.RoleController) {
 			steps = append(steps, func() error {
 				d := "/app/loki/config/certs"
-				i.put(d+"/ca.crt", render.UIDLoki, 0o644, root.PEM)
 				return i.pair(d, "server", render.UIDLoki, host(s, ca.Server))
 			})
 		}

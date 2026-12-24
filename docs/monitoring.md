@@ -10,6 +10,12 @@ Alerts are sent from the controller, so its loss would be silent. Two servers of
 
 Live connections are part of this: client connections to PgBouncer and sessions on PostgreSQL per database and user (`pgfort_client_sessions`, `pgfort_pg_sessions{state}`), their average and longest age, and the time sessions spend connected and active per database. At most 200 pairs of database and user are named per server; the rest is summed up. Single sessions are not metrics, the panel lists them live.
 
+## What the monitoring's key can do
+
+VictoriaMetrics reads the servers with a client certificate of its own, `pgfort-scrape`. The agents let it read `/metrics` and nothing else, and the exporters have only metrics. It comes from a separate CA that etcd, Patroni, PostgreSQL and pgBackRest do not trust, so its key opens none of them. Patroni and HAProxy show their metrics without a certificate. With central logs on, Loki accepts it too, and Loki has no finer rights: there the key can also read and add logs.
+
+Before this, VictoriaMetrics had the controller's own certificate. An installation from that time changes by itself once all agents of the clusters that share the controller server are updated and answer: PgFort makes every server accept the new certificate, reads each one with it, and only then gives it to VictoriaMetrics, so no metrics are lost. Nothing restarts, except Loki once. Until then the certificates part of the panel says what it waits for. The job is in the history as `certs` by `pgfort-scrape-key`. The old certificate stays valid until it expires, two years after it was issued: treat an old copy of `/app/victoriametrics/config/certs`, for example in a server backup, like a key to the servers.
+
 ## Your own Prometheus or Grafana
 
 VictoriaMetrics listens only on the controller itself. Each cluster offers its series through the panel's address, read-only, with an API token (My account, API tokens) of a user who may read the cluster:

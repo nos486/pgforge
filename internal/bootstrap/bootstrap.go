@@ -208,6 +208,15 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 		if err != nil {
 			return "", err
 		}
+		if s.Has(spec.RoleController) {
+			// The server may monitor clusters whose servers do not accept the
+			// new kind of scrape certificate yet.
+			if old, err := (sshx.Host{R: r, Ctx: ctx}).ReadFile(pki.ScrapeCertPath); err == nil && pki.IsOldScrape(old) {
+				if files, err = pki.KeepOldScrape(o.CA, files); err != nil {
+					return "", err
+				}
+			}
+		}
 		for _, f := range files {
 			if err := sshx.Upload(ctx, r, f.Path, f.Content, f.Mode, f.UID, f.GID); err != nil {
 				return "", fmt.Errorf("%s: %w", f.Path, err)

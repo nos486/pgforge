@@ -17,7 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nos486/pgfort/internal/agent"
 	"github.com/nos486/pgfort/internal/ca"
+	"github.com/nos486/pgfort/internal/pki"
 	"github.com/nos486/pgfort/internal/spec"
 )
 
@@ -213,6 +215,42 @@ func TestRescueWritesEverythingThenRestartsEtcdTogether(t *testing.T) {
 	for _, s := range rw.c.With(spec.RoleDB) {
 		if i := rw.index("patroni-reload " + s.Name); i < lastEtcd {
 			t.Errorf("Patroni on %s reloaded before every etcd member restarted", s.Name)
+		}
+	}
+}
+
+type scrapeCertNode struct {
+	Node
+	subject string
+}
+
+func (n scrapeCertNode) Certs(context.Context) ([]agent.CertInfo, error) {
+	return []agent.CertInfo{{Path: pki.ScrapeCertPath, Subject: n.subject}}, nil
+}
+
+// A renewal must not bring the limited scrape certificate before the other
+// servers accept it, nor take it back afterwards.
+func TestReissueKeepsTheKindOfScrapeCertificate(t *testing.T) {
+	root, _ := ca.New("test CA")
+	c, err := spec.Load("../../examples/standard.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctrl := c.With(spec.RoleController)[0]
+	files, err := pki.Server(root, c, ctrl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := &CertReissue{Cluster: c, CA: root}
+	for _, cn := range []string{pki.CNController, pki.CNScrape} {
+		got, err := x.sameScrape(context.Background(), scrapeCertNode{subject: cn}, files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range got {
+			if f.Path == pki.ScrapeCertPath && pki.IsOldScrape(f.Content) != (cn == pki.CNController) {
+				t.Errorf("a server with %s got the other kind", cn)
+			}
 		}
 	}
 }

@@ -705,6 +705,11 @@ func (x *CertReissue) write(ctx context.Context, r *Rollout, s spec.Server) ([]r
 	if err != nil {
 		return nil, nil, err
 	}
+	if s.Has(spec.RoleController) {
+		if files, err = x.sameScrape(ctx, r.Nodes[s.Name], files); err != nil {
+			return nil, nil, fmt.Errorf("certificates on %s: %w", s.Name, err)
+		}
+	}
 	req := agent.ApplyRequest{}
 	issued := map[string]bool{}
 	for _, f := range files {
@@ -725,6 +730,25 @@ func (x *CertReissue) write(ctx context.Context, r *Rollout, s spec.Server) ([]r
 	}
 	r.emit("certs", s.Name, OK, "written")
 	return files, issued, nil
+}
+
+// sameScrape keeps the kind of scrape certificate that the server has: while it
+// is the old one, some server may not accept the new one (pki.KeepOldScrape).
+func (x *CertReissue) sameScrape(ctx context.Context, n Node, files []render.File) ([]render.File, error) {
+	cn, ok := n.(CertNode)
+	if !ok {
+		return files, nil
+	}
+	live, err := cn.Certs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range live {
+		if c.Path == pki.ScrapeCertPath && c.Subject == pki.CNController {
+			return pki.KeepOldScrape(x.CA, files)
+		}
+	}
+	return files, nil
 }
 
 // reload makes every service of the server read its new certificate. In a

@@ -7,7 +7,9 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/hkdf"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -80,6 +82,55 @@ func New(commonName string) (*CA, error) {
 		MaxPathLenZero:        true,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
+	if err != nil {
+		return nil, err
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, err
+	}
+	return &CA{Cert: cert, Key: key, PEM: pemBlock("CERTIFICATE", der)}, nil
+}
+
+// Derive returns a second root CA whose key follows from this one's. It is the
+// same at every call, byte for byte, so it needs no file and no backup. A
+// certificate it signs is worth nothing where only this CA is trusted.
+func (c *CA) Derive(commonName string) (*CA, error) {
+	k, ok := c.Key.(*ecdsa.PrivateKey)
+	if !ok {
+		return nil, errors.New("ca: unsupported key type")
+	}
+	secret, err := k.Bytes()
+	if err != nil {
+		return nil, err
+	}
+	var key *ecdsa.PrivateKey
+	for i := 0; key == nil; i++ { // a value outside the curve's order is as good as impossible
+		b, err := hkdf.Key(sha256.New, secret, nil, fmt.Sprintf("pgfort derived ca/%s/%d", commonName, i), 32)
+		if err != nil {
+			return nil, err
+		}
+		if key, err = ecdsa.ParseRawPrivateKey(elliptic.P256(), b); err != nil && i > 8 {
+			return nil, err
+		}
+	}
+	pub, err := x509.MarshalPKIXPublicKey(key.Public())
+	if err != nil {
+		return nil, err
+	}
+	id := sha256.Sum256(pub)
+	tmpl := &x509.Certificate{
+		SerialNumber:          new(big.Int).SetBytes(id[:16]),
+		Subject:               pkix.Name{CommonName: commonName, Organization: []string{"PgFort"}},
+		NotBefore:             c.Cert.NotBefore,
+		NotAfter:              c.Cert.NotAfter,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign | x509.KeyUsageDigitalSignature,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+		MaxPathLenZero:        true,
+	}
+	// Without a random source ECDSA signs deterministically (RFC 6979).
+	der, err := x509.CreateCertificate(nil, tmpl, tmpl, key.Public(), key)
 	if err != nil {
 		return nil, err
 	}

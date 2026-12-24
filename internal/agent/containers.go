@@ -13,7 +13,7 @@ import (
 // Restartable are the containers the controller may restart one at a time
 // during a component rollout (plan §8b.7). PostgreSQL is restarted through
 // Patroni only.
-var Restartable = map[string]bool{"etcd": true, "pgbouncer": true, "keepalived": true, "pgbackrest": true, "pgbackrest-server": true, spec.EntryProject: true}
+var Restartable = map[string]bool{"etcd": true, "pgbouncer": true, "keepalived": true, "pgbackrest": true, "pgbackrest-server": true, spec.EntryProject: true, "loki": true}
 
 // RestartContainer restarts one allow-listed container and waits until it runs.
 func (o *Ops) RestartContainer(ctx context.Context, name string) error {

@@ -1,7 +1,10 @@
 # Rendered by PgFort for cluster {{ .C.Name }}: VictoriaMetrics scrape jobs
-# (included through scrape_config_files). Every target needs the controller's
-# client certificate except etcd's plain metrics listener on the internal IP.
+# (included through scrape_config_files). The agents and the exporters need the
+# scrape certificate. Patroni and HAProxy show their metrics without one, and
+# Patroni would refuse this one; etcd has a plain metrics listener on the
+# internal IP.
 {{- $tls := "  tls_config:\n    ca_file: /config/certs/ca.crt\n    cert_file: /config/certs/scrape.crt\n    key_file: /config/certs/scrape.key" }}
+{{- $ca := "  tls_config:\n    ca_file: /config/certs/ca.crt" }}
 {{- $c := .C }}
 - job_name: {{ .C.Name }}-node
   scrape_interval: {{ .C.Monitoring.ScrapeInterval }}
@@ -47,7 +50,7 @@
 - job_name: {{ .C.Name }}-patroni
   scrape_interval: {{ .C.Monitoring.ScrapeInterval }}
   scheme: https
-{{ $tls }}
+{{ $ca }}
   static_configs:
 {{- range .DB }}
     - targets: ["{{ .IP }}:{{ $c.Network.Ports.PatroniAPI }}"]
@@ -64,7 +67,7 @@
 - job_name: {{ .C.Name }}-haproxy
   scrape_interval: {{ .C.Monitoring.ScrapeInterval }}
   scheme: https
-{{ $tls }}
+{{ $ca }}
   static_configs:
 {{- range .LB }}
     - targets: ["{{ .IP }}:{{ $c.Network.Ports.HAStats }}"]

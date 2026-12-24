@@ -23,7 +23,11 @@ import (
 )
 
 // ControllerCN is the only client certificate common name the agent accepts.
-const ControllerCN = "pgfort-controller"
+// ScrapeCN, which VictoriaMetrics uses, is accepted for GET /metrics alone.
+const (
+	ControllerCN = "pgfort-controller"
+	ScrapeCN     = "pgfort-scrape"
+)
 
 // ApplyRequest writes files after substituting secrets.
 type ApplyRequest struct {
@@ -348,10 +352,17 @@ func (s *Server) reply(w http.ResponseWriter, r *http.Request, msg string, v any
 	writeJSON(w, http.StatusOK, v)
 }
 
-// requireController rejects any client whose verified certificate is not the controller's.
+// requireController rejects any client whose verified certificate is not the
+// controller's, except that the scrape certificate may read the metrics.
 func requireController(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if peerCN(r) != ControllerCN {
+		switch cn := peerCN(r); {
+		case cn == ControllerCN:
+		case cn == ScrapeCN && r.Method == http.MethodGet && r.URL.Path == "/metrics":
+			// An epoch would be remembered, and a high one would lock the
+			// controller out.
+			r.Header.Del(EpochHeader)
+		default:
 			writeErr(w, http.StatusForbidden, errors.New("controller certificate required"))
 			return
 		}
