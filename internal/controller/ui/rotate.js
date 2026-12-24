@@ -96,6 +96,8 @@ function renderCerts(data) {
   if (errors.length) parts.push("Not reachable: " + errors.join("; "));
   rotMsg("certMsg", parts.join(" ") || "Every certificate is valid for more than " + data.warn_days + " days.", errors.length || worst ? "warn" : "ok");
   renderRenew(data.auto_renew || {});
+  $("certScrape").hidden = !data.scrape_key_waits;
+  $("certScrape").textContent = data.scrape_key_waits ? "The certificate of the monitoring still opens more than the metrics. PgFort limits it by itself; it waits: " + data.scrape_key_waits + "." : "";
 }
 
 // Automatic renewal: certificates are renewed past two thirds of their life,

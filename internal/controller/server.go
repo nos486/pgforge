@@ -69,6 +69,9 @@ type Server struct {
 	// ServedCert reads the certificate a TLS service presents, also an expired
 	// one; nil skips the check of running services.
 	ServedCert func(ctx context.Context, addr string) (*x509.Certificate, error)
+	// ScrapeRead reads a metrics address with the scrape certificate; nil does
+	// it over the network (scrapekey.go).
+	ScrapeRead func(ctx context.Context, url string) error
 	// AuditExport ships the audit log to syslog/SIEM; nil disables it.
 	AuditExport *siem.Shipper
 	// Clock replaces time.Now in tests of maintenance windows.
@@ -102,10 +105,11 @@ type Server struct {
 	// MonitoringURLs are VictoriaMetrics and vmalert on this host.
 	MonitoringURLs MonitoringURLs
 
-	jobs     jobs
-	renew    renewState
-	registry registryState
-	drift    driftCache
+	jobs       jobs
+	renew      renewState
+	scrapeKeys scrapeKeys
+	registry   registryState
+	drift      driftCache
 	// migrationTrouble says per cluster/source why a wanted copy does not get
 	// on. MigrationLoop writes it.
 	migrationTrouble sync.Map

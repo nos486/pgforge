@@ -458,6 +458,7 @@ func cmdServe(args []string) error {
 			log.Warn("lab setting: new leaf certificates are short-lived", ca.LabLeafValidityEnv, v, "validity", ca.DefaultLeafValidity().String())
 		}
 		go srv.CertRenewLoop(wctx, *certRenewEvery)
+		go srv.ScrapeKeyLoop(wctx)
 		go srv.MigrationLoop(wctx, 30*time.Second)
 		go srv.MoveLoop(wctx, 30*time.Second)
 		go srv.SupersededLoop(wctx, 30*time.Second)

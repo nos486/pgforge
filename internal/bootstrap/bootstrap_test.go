@@ -9,6 +9,7 @@ import (
 
 	"github.com/nos486/pgfort/internal/ca"
 	"github.com/nos486/pgfort/internal/compat"
+	"github.com/nos486/pgfort/internal/pki"
 	"github.com/nos486/pgfort/internal/spec"
 )
 
@@ -162,6 +163,29 @@ func TestFirewalldPolicyBeforeTheAgent(t *testing.T) {
 		loaded = loaded || c == firewalldFirstPolicy
 		if strings.HasSuffix(c, "docker compose up -d --remove-orphans") && !loaded {
 			t.Fatal("the agent started before the policy was loaded")
+		}
+	}
+}
+
+// A controller server that monitors with the certificate of an older version
+// keeps that kind: the other servers may not accept the new one yet.
+func TestBootstrapKeepsTheOldScrapeCertificate(t *testing.T) {
+	for _, old := range []bool{false, true} {
+		o, fr := setup(t)
+		o.Force = true
+		o.Server, _ = o.Cluster.Server("controller")
+		if old {
+			l, err := pki.Controller(o.CA)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fr.files[pki.ScrapeCertPath] = string(l.CertPEM)
+		}
+		if _, err := Run(context.Background(), o); err != nil {
+			t.Fatal(err)
+		}
+		if got := fr.uploads[pki.ScrapeCertPath]; got == "" || pki.IsOldScrape([]byte(got)) != old {
+			t.Fatalf("old %v: %q", old, got)
 		}
 	}
 }

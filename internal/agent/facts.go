@@ -42,6 +42,8 @@ type Facts struct {
 	BootID string `json:"boot_id,omitempty"`
 	// Work is long work that a restart of the agent or of a container cuts.
 	Work []Work `json:"work,omitempty"`
+	// ScrapeCert: this agent knows the certificate that may only read metrics.
+	ScrapeCert bool `json:"scrape_cert,omitempty"`
 }
 
 // root lets tests point fact gathering at a fake filesystem.
@@ -63,7 +65,7 @@ func rp(p string) string { return strings.TrimSuffix(root, "/") + p }
 
 // Gather collects host facts. Missing sources leave fields empty.
 func Gather(version string) Facts {
-	f := Facts{Arch: runtime.GOARCH, CPUs: runtime.NumCPU(), AgentVer: version}
+	f := Facts{Arch: runtime.GOARCH, CPUs: runtime.NumCPU(), AgentVer: version, ScrapeCert: true}
 	f.Hostname, _ = os.Hostname()
 	if kv := parseOSRelease(rp("/etc/os-release")); kv != nil {
 		f.OSID, f.OSVersion, f.OSPretty = kv["ID"], kv["VERSION_ID"], kv["PRETTY_NAME"]
