@@ -88,3 +88,11 @@ Everything else is in [docs](docs/README.md). Good places to start:
 - [Monitoring, alerts and logs](docs/monitoring.md) and the [runbooks](docs/runbooks/README.md)
 - [API and command line](docs/api.md)
 - [Development and testing](docs/development.md)
+
+## License
+
+PgFort is free to use, change and share under the [Apache License 2.0](LICENSE). Copyright 2026 Geekio.
+
+The libraries inside its programs are listed in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt). PgFort also
+installs separate programs that keep their own licenses, among them PostgreSQL, TimescaleDB, HAProxy, keepalived and,
+if you use it, MinIO. Read those before you pass on an installation bundle or offer a database as a service.
