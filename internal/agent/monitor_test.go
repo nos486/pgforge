@@ -200,3 +200,37 @@ func TestMonitorIT(t *testing.T) {
 		t.Errorf("TimescaleDB:\n%s", out)
 	}
 }
+
+// The one-time containers of the Docker kit end with 0; only a failed one is
+// a container that does not run.
+func TestMonitorOneTimeContainers(t *testing.T) {
+	kit, err := os.ReadFile("../../deploy/docker/docker-compose.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "app/pgfort/docker-compose.yml"), string(kit))
+	b, _ := json.Marshal(render.MonitorJob{Projects: []string{"pgfort"}})
+	writeFile(t, filepath.Join(dir, render.MonitorJobPath), string(b))
+	setup, images := `pgfort_container_running{container="pgfort-setup",project="pgfort"}`, `pgfort_container_running{container="pgfort-images",project="pgfort"}`
+	for name, c := range map[string]struct {
+		list string
+		want []string // of the two series; the others must be missing
+	}{
+		"done":    {`[{"Id":"a","Name":"/pgfort-setup","State":{"Status":"exited"}},{"Id":"b","Name":"/pgfort-images","State":{"Status":"exited"}}]`, nil},
+		"removed": {`[]`, nil},
+		"failed":  {`[{"Id":"a","Name":"/pgfort-setup","State":{"Status":"exited","ExitCode":1}},{"Id":"b","Name":"/pgfort-images","State":{"Status":"created"}}]`, []string{setup + " 0", images + " 0"}},
+		"at work": {`[{"Id":"a","Name":"/pgfort-setup","State":{"Status":"exited"}},{"Id":"b","Name":"/pgfort-images","State":{"Status":"running","Running":true}}]`, []string{images + " 1"}},
+	} {
+		m := &Monitor{O: newOps(t, &fakeExec{out: map[string]string{"docker ps -aq": "a\nb\n", "docker inspect": c.list}}), Root: dir}
+		out := monitorText(m, m.fast)
+		if n := strings.Count(out, setup) + strings.Count(out, images); n != len(c.want) {
+			t.Errorf("%s: %d series\n%s", name, n, out)
+		}
+		for _, w := range append(c.want, `pgfort_container_running{container="pgfort",project="pgfort"} 0`) {
+			if !strings.Contains(out, w+"\n") {
+				t.Errorf("%s: missing %s", name, w)
+			}
+		}
+	}
+}

@@ -506,7 +506,8 @@ groups:
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "Interface {{ "{{ $labels.device }}" }} on {{ "{{ $labels.node }}" }} has network errors", runbook: "11.3", runbook_url: "{{ $rb }}/NodeNetworkErrors" }
       - alert: NodeClockUnsynced
-        expr: node_timex_sync_status{cluster="{{ $c }}"} == 0
+        # The controller is the time source of the others and has none itself (chrony "local").
+        expr: node_timex_sync_status{cluster="{{ $c }}",node!="{{ .Ctrl.Name }}"} == 0
         for: 10m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "The clock of {{ "{{ $labels.node }}" }} is not synchronized", runbook: "11.14", runbook_url: "{{ $rb }}/NodeClockUnsynced" }

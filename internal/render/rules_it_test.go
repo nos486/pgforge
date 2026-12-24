@@ -69,7 +69,7 @@ func healthySeries() series {
 		add("node_filesystem_files", l+`,fstype="vfat",mountpoint="/boot/efi"`, flat(0))
 		add("node_vmstat_oom_kill", l, flat(3))
 		add("node_timex_offset_seconds", l, flat(0.001))
-		add("node_timex_sync_status", l, flat(1))
+		add("node_timex_sync_status", l, flat(b2f(n != "controller"))) // the time source has no source
 		add("node_cpu_seconds_total", l+`,mode="idle",cpu="0"`, perMin(48))
 		add("node_memory_MemAvailable_bytes", l, flat(30*gb))
 		add("node_memory_MemTotal_bytes", l, flat(64*gb))
