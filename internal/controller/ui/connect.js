@@ -49,10 +49,10 @@ function drawConnect() {
   const rows = [["Writing and reading the newest data", ports.rw || 5432], ["Reading only (reports, dashboards)", ports.ro || 5433]];
   for (const x of s.servers || []) {
     const r = x.read_server;
-    if (r) rows.push(["Heavy reads on " + x.name + " (" + r.databases.join(", ") + ")", r.port, r.databases.includes(db) ? db : r.databases[0], (r.users || [])[0]]);
+    if (r) rows.push(["Heavy reads on " + x.name + " (" + r.databases.join(", ") + ")", r.port, r.databases.includes(db) ? db : r.databases[0], (r.users || []).includes(user) ? user : (r.users || [])[0]]);
   }
   for (const [what, port, onlyDB, onlyUser] of rows) {
-    const text = connText($("connForm").value, host, port, onlyDB || db, $("connUser").value.trim() || onlyUser || user);
+    const text = connText($("connForm").value, host, port, onlyDB || db, onlyUser || user);
     const tr = el("tr");
     tr.appendChild(el("td", what));
     tr.appendChild(el("td")).appendChild(el("code", text));
