@@ -148,6 +148,12 @@ func (o *Ops) restoreFirewalld(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// DropFirewall takes PgFort's own rules out of the firewall of the node.
+func (c *Client) DropFirewall(ctx context.Context) error {
+	var out map[string]bool
+	return c.do(ctx, http.MethodPost, "/v1/firewall/apply", FirewallRequest{Backend: "none"}, &out)
+}
+
 // ApplyFirewalld loads the rendered firewalld policy with a rollback timer;
 // ConfirmFirewall confirms it like the nftables ruleset.
 func (c *Client) ApplyFirewalld(ctx context.Context, confirmSeconds int) error {

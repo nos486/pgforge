@@ -90,6 +90,7 @@ func (s *Server) overlap(ctx context.Context, c *spec.Cluster) []spec.Finding {
 			}
 			fs = append(fs, spec.Finding{Severity: sev, Rule: x.rule, Message: x.msg})
 		}
+		fs = append(fs, sharedHost(c, o)...)
 	}
 	return fs
 }
@@ -97,6 +98,30 @@ func (s *Server) overlap(ctx context.Context, c *spec.Cluster) []spec.Finding {
 func namesCluster(ctx context.Context, name string) bool {
 	p, _ := ctx.Value(principalKey{}).(*Principal)
 	return p != nil && p.CanOn(PermRead, name)
+}
+
+// sharedHost checks what two clusters on one controller server have to agree
+// on: the server has one agent, one node exporter and one firewall.
+func sharedHost(c, o *spec.Cluster) []spec.Finding {
+	var fs []spec.Finding
+	for _, s := range c.With(spec.RoleController) {
+		for _, t := range o.With(spec.RoleController) {
+			if addr(s.IP) != addr(t.IP) {
+				continue
+			}
+			add := func(rule, format string, a ...any) {
+				fs = append(fs, spec.Finding{Severity: spec.Blocker, Rule: rule, Message: fmt.Sprintf(format, a...)})
+			}
+			p, q := c.Network.Ports, o.Network.Ports
+			if p.Agent != q.Agent || p.NodeExporter != q.NodeExporter {
+				add("network.ports", "server %q is the controller of another cluster too, and has one agent (port %d) and one node exporter (port %d): use the same ports", s.Name, q.Agent, q.NodeExporter)
+			}
+			if a, b := c.FirewallOn(s), o.FirewallOn(t); a != b && (a == spec.FirewallNone || b == spec.FirewallNone) {
+				add("server.firewall", "server %q is the controller of another cluster too, and its firewall setting there is %s: give the server the same one (firewall: %s)", s.Name, b, b)
+			}
+		}
+	}
+	return fs
 }
 
 type clash struct {

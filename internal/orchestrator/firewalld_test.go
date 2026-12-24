@@ -33,3 +33,23 @@ func TestApplyFirewallBackend(t *testing.T) {
 		t.Fatalf("a node without the firewalld backend must fail: %v", err)
 	}
 }
+
+type noFirewallNode struct {
+	fwNode
+	dropped int
+}
+
+func (n *noFirewallNode) DropFirewall(context.Context) error { n.dropped++; return nil }
+
+// With "none" nothing is loaded, and nothing has to be confirmed.
+func TestFirewallLeftAlone(t *testing.T) {
+	c := &spec.Cluster{Network: spec.Network{Firewall: spec.FirewallNone}}
+	n := &noFirewallNode{}
+	opt := Options{BeforeFirewallConfirm: func(context.Context, spec.Server) error {
+		t.Error("asked the operator about a firewall that did not change")
+		return nil
+	}}
+	if err := loadFirewall(context.Background(), n, c, spec.Server{Name: "a"}, opt); err != nil || n.dropped != 1 || n.nft+n.fwd != 0 {
+		t.Fatalf("%v %+v", err, n)
+	}
+}

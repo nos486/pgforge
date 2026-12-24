@@ -336,6 +336,9 @@ func cgroupMemory(id string) (float64, bool) {
 
 // firewall reports whether PgFort's rules are in place.
 func (m *Monitor) firewall(ctx context.Context, p *promText, backend string) {
+	if backend == "none" {
+		return // the server's firewall is not PgFort's business
+	}
 	loaded := false
 	if backend == "firewalld" {
 		rules, policy, _ := m.O.firewalldPaths()

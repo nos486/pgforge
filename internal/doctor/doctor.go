@@ -61,9 +61,14 @@ type Report struct {
 	Arch      string    `json:"arch"`
 	CPUs      int       `json:"cpus"`
 	MemMB     int       `json:"mem_mb"`
+	MemUsedMB int       `json:"mem_used_mb,omitempty"`
 	Checks    []Check   `json:"checks"`
 	Ready     bool      `json:"ready"`
 	CheckedAt time.Time `json:"checked_at"`
+	// Others are the containers that are not PgFort's, and Busy the ports
+	// something other than PgFort listens on.
+	Others []Container `json:"others,omitempty"`
+	Busy   []int       `json:"busy,omitempty"`
 }
 
 // Options select what is checked.
@@ -82,6 +87,11 @@ type Options struct {
 	// Firewall is the cluster's firewall backend (spec.Network.Firewall);
 	// empty when the check runs without a cluster spec.
 	Firewall string
+	// InUse: the server runs other programs, which must go on
+	// (spec.Cluster.ServersInUse). Docker and the system stay as they are.
+	InUse bool
+	// NoWatchdog: the cluster runs without the watchdog.
+	NoWatchdog bool
 }
 
 // Minimum resources by role (plan §3.3).
@@ -161,8 +171,12 @@ func Run(ctx context.Context, h Host, o Options) Report {
 	}
 	r.CPUs = cpuCount(h)
 	r.MemMB = memMB(h, "MemTotal:")
+	if free := memMB(h, "MemAvailable:"); free > 0 {
+		r.MemUsedMB = r.MemMB - free
+	}
 
 	c := &collector{h: h, o: o, r: &r, ctx: ctx}
+	c.look()
 	c.osChecks()
 	c.resourceChecks()
 	c.dockerChecks()
@@ -170,6 +184,7 @@ func Run(ctx context.Context, h Host, o Options) Report {
 	c.kernelChecks()
 	c.filesystemChecks()
 	c.conflictChecks()
+	c.inUseChecks()
 	c.securityChecks()
 	c.firewallChecks()
 	c.timeChecks()
@@ -188,6 +203,10 @@ type collector struct {
 	o   Options
 	r   *Report
 	ctx context.Context
+	// Set by look: the containers on the server, and who holds a port that
+	// PgFort does not ("" when that is not known).
+	own, others []Container
+	holders     map[int]string
 }
 
 func (c *collector) add(ch Check) { c.r.Checks = append(c.r.Checks, ch) }
@@ -359,6 +378,10 @@ func (c *collector) resourceChecks() {
 // DockerMissing is the detail of docker.engine on a server without Docker.
 const DockerMissing = "docker is not installed"
 
+// inUseDocker is the oldest Docker PgFort leaves in place on a server in use:
+// the client in the agent speaks API 1.44 and later.
+const inUseDocker = "25.0"
+
 var dockerVersionRE = regexp.MustCompile(`(\d+\.\d+\.\d+)`)
 
 func (c *collector) dockerChecks() {
@@ -373,6 +396,15 @@ func (c *collector) dockerChecks() {
 		switch {
 		case v == "":
 			d.Status, d.Detail, d.Fix = Fail, "docker daemon is not running", "systemctl enable --now docker"
+		case c.o.InUse && compat.CompareVersions(v, inUseDocker) >= 0 && compat.CompareVersions(v, "29.0") < 0:
+			d.Status, d.Detail = Warn, "docker "+v+" stays as it is, because this server is in use; PgFort is tested with 29"
+			if _, err := c.h.Run(c.ctx, "docker", "compose", "version"); err != nil {
+				d.Status, d.Detail = Fail, "docker compose plugin missing"
+				d.Install, d.Fix = []string{"docker-compose-plugin"}, c.installCmd("docker-compose-plugin")
+			}
+		case c.o.InUse && compat.CompareVersions(v, inUseDocker) < 0:
+			d.Status, d.AutoFix = Fail, false
+			d.Detail = "docker " + v + " is older than " + inUseDocker + ", and PgFort cannot work with it. PgFort does not upgrade it, because this server is in use and an upgrade can restart its containers; upgrade it yourself at a quiet hour"
 		case compat.CompareVersions(v, "29.0") < 0:
 			d.Status, d.Detail = Fail, "docker "+v+" is older than 29.0"
 			d.Install, d.Fix = pkgs, c.installCmd(pkgs...)
@@ -399,6 +431,8 @@ func (c *collector) dockerChecks() {
 	cf := Check{ID: "docker.conflicts", Category: "docker", Title: "No conflicting container packages", Required: true, AutoFix: true}
 	if len(conflicts) == 0 {
 		cf.Status, cf.Detail = Pass, "none"
+	} else if c.o.InUse {
+		cf.Status, cf.Detail = Warn, "installed: "+strings.Join(conflicts, ", ")+"; they stay, because this server is in use"
 	} else {
 		cf.Status, cf.Detail, cf.Remove = Fail, "installed: "+strings.Join(conflicts, ", ")+" (removal needs a separate approval)", conflicts
 		if c.rpm() {
@@ -416,9 +450,12 @@ func (c *collector) toolChecks() {
 	if c.rpm() {
 		tools = append(tools, tool{"tuned-adm", "tuned", ""})
 	}
-	fw := c.h.LookPath("nft") || c.h.LookPath("firewall-cmd")
+	fw := c.h.LookPath("nft") || c.h.LookPath("firewall-cmd") || c.o.Firewall == spec.FirewallNone || c.o.InUse && c.o.Firewall == ""
 	var missing []string
 	for _, t := range tools {
+		if c.o.InUse && (t.bin == "chronyd" || t.bin == "tuned-adm") {
+			continue // the server keeps its own time service and tuning
+		}
 		if !c.h.LookPath(t.bin) {
 			p := t.pkgDEB
 			if c.rpm() {
@@ -444,7 +481,10 @@ func (c *collector) toolChecks() {
 
 func (c *collector) kernelChecks() {
 	mods := []string{"overlay", "br_netfilter"}
-	if has(c.o.Roles, spec.RoleDB) {
+	if c.o.InUse {
+		mods = mods[:1] // the other one changes how bridged traffic is filtered
+	}
+	if has(c.o.Roles, spec.RoleDB) && !c.o.NoWatchdog {
 		mods = append(mods, "softdog")
 	}
 	var missing []string
@@ -462,7 +502,7 @@ func (c *collector) kernelChecks() {
 	}
 	c.add(ch)
 
-	if has(c.o.Roles, spec.RoleDB) {
+	if has(c.o.Roles, spec.RoleDB) && !c.o.NoWatchdog {
 		w := Check{ID: "kernel.watchdog", Category: "kernel", Title: "/dev/watchdog or softdog", Required: true, AutoFix: true}
 		if _, err := c.h.Stat("/dev/watchdog"); err == nil {
 			w.Status, w.Detail = Pass, "/dev/watchdog present"
@@ -581,21 +621,28 @@ func listening(h Host) map[int]bool {
 
 func (c *collector) conflictChecks() {
 	if len(c.o.Ports) > 0 {
-		l := listening(c.h)
 		var busy []string
+		foreign := false
 		for _, p := range c.o.Ports {
-			if l[p] {
-				busy = append(busy, strconv.Itoa(p))
+			who, taken := c.holders[p]
+			if !taken {
+				continue
 			}
+			if who == "" {
+				busy = append(busy, strconv.Itoa(p))
+				continue
+			}
+			foreign = true
+			busy = append(busy, fmt.Sprintf("%d (%s)", p, who))
 		}
 		ch := Check{ID: "conflict.ports", Category: "conflicts", Title: "Required ports are free", Required: true}
 		if len(busy) == 0 {
 			ch.Status, ch.Detail = Pass, "free"
-		} else if c.managed() {
+		} else if c.managed() && !foreign {
 			// The controller host after install.sh, or a server that is bootstrapped again.
 			ch.Status, ch.Detail = Warn, "in use: "+strings.Join(busy, ", ")+" (PgFort already runs on this server)"
 		} else {
-			ch.Status, ch.Detail = Fail, "in use: "+strings.Join(busy, ", ")
+			ch.Status, ch.Detail = Fail, "in use: "+strings.Join(busy, ", ")+". Choose other ports for the cluster (network.ports), or stop what uses them"
 		}
 		c.add(ch)
 	}
@@ -609,6 +656,8 @@ func (c *collector) conflictChecks() {
 	}
 	if len(found) == 0 {
 		pg.Status, pg.Detail = Pass, "none"
+	} else if c.o.InUse {
+		pg.Status, pg.Detail = Warn, "found "+strings.Join(found, ", ")+"; it stays as it is, and the cluster needs other ports than it has"
 	} else {
 		pg.Status, pg.Detail = Fail, "found "+strings.Join(found, ", ")+" (adopt or remove explicitly)"
 	}
@@ -627,10 +676,18 @@ func (c *collector) conflictChecks() {
 	}
 	if len(foreign) == 0 {
 		app.Status, app.Detail = Pass, "ok"
+	} else if c.o.InUse {
+		app.Status, app.Detail = Warn, "other entries in /app: "+strings.Join(foreign, ", ")+"; they stay as they are"
 	} else {
 		app.Status, app.Detail = Fail, "unexpected entries in /app: "+strings.Join(foreign, ", ")
 	}
 	c.add(app)
+
+	fo := Check{ID: "conflict.folders", Category: "conflicts", Title: "No other program uses a folder of PgFort", Required: true, Status: Pass, Detail: "ok"}
+	if l := c.foreignFolders(); len(l) > 0 {
+		fo.Status, fo.Detail = Fail, "not from PgFort: "+strings.Join(l, ", ")+". PgFort would write its own files there; move them to another folder"
+	}
+	c.add(fo)
 
 	u := Check{ID: "conflict.uid", Category: "conflicts", Title: "Fixed UIDs/GIDs 999/1001/1002/99 free or acknowledged", Required: false}
 	b, _ := c.h.ReadFile("/etc/passwd")
@@ -716,6 +773,11 @@ func (c *collector) timeChecks() {
 		} else {
 			ch.Status, ch.Detail = Fail, "skew "+d.Round(time.Millisecond).String()
 			ch.Fix = "chronyc makestep (after chrony points at the controller)"
+			if c.o.InUse {
+				ch.AutoFix = false
+				ch.Detail += "; PgFort leaves the time service alone on a server in use. Set the clocks of the servers and of the controller from the same source"
+				ch.Fix = "timedatectl set-ntp true"
+			}
 		}
 	}
 	c.add(ch)

@@ -43,6 +43,10 @@ servers:
   - {name: ctl, ip: 10.0.0.5, roles: [controller], firewall: nftables}
 ```
 
+`firewall: none` leaves the firewall alone: PgFort adds, removes and checks no
+rule, and only takes back rules of its own from before. See
+[servers that already run something](servers-in-use.md#the-firewall).
+
 With `firewalld`, each node gets `/app/pgfort-agent/config/firewalld.xml`
 instead of `nftables.nft`. It is a firewalld **policy** named `pgfort`
 (firewalld 0.9 or later): ingress zone `ANY`, egress zone `HOST`, priority

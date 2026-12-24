@@ -91,7 +91,10 @@ var fixedByStandards = map[string]bool{"time.skew": true, "kernel.modules": true
 
 // FixedByStandards reports whether the Standards step repairs a failed doctor
 // check by itself, so it does not hold a bootstrap back.
-func FixedByStandards(id string) bool { return fixedByStandards[id] }
+// On servers in use it leaves the time service alone.
+func FixedByStandards(id string, inUse bool) bool {
+	return fixedByStandards[id] && !(inUse && id == "time.skew")
+}
 
 // ErrNotReady is returned when required prerequisites fail and Force is off.
 var ErrNotReady = errors.New("bootstrap: server is not ready; fix the failed prerequisites or rerun with force")
@@ -122,7 +125,7 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 		res.Report = doctor.Run(ctx, sshx.Host{R: r, Ctx: ctx}, doctor.Options{
 			Roles: s.Roles, Compat: o.Compat, PGMaj: c.PGMajor, Ports: c.PortsOn(s),
 			Clock: o.Now, Production: c.Profile == spec.ProfileProduction,
-			Firewall: c.FirewallOn(s),
+			Firewall: c.FirewallOn(s), InUse: c.ServersInUse, NoWatchdog: c.Replication.Watchdog == "off",
 		})
 	}
 	examine()
@@ -146,7 +149,7 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 	if err := step("prerequisites", func() (string, error) {
 		var failed []string
 		for _, ch := range res.Report.Checks {
-			if !o.SkipStandards && fixedByStandards[ch.ID] || o.AllowSmall && ch.ID == doctor.SizeCheck {
+			if !o.SkipStandards && FixedByStandards(ch.ID, c.ServersInUse) || o.AllowSmall && ch.ID == doctor.SizeCheck {
 				continue
 			}
 			if ch.Required && ch.Status == doctor.Fail {
@@ -291,6 +294,9 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 					return "", ctx.Err()
 				case <-time.After(time.Duration(i+1) * 500 * time.Millisecond):
 				}
+			}
+			if c.FirewallOn(s) == spec.FirewallNone {
+				return "", fmt.Errorf("agent not reachable over mTLS: %w. PgFort does not change the firewall of this server; let the controller reach TCP port %d there", last, c.Network.Ports.Agent)
 			}
 			return "", fmt.Errorf("agent not reachable over mTLS: %w", last)
 		}); err != nil {

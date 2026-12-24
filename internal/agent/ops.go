@@ -305,7 +305,8 @@ type FirewallRequest struct {
 	// ConfirmWithin is how long the controller has to call /v1/firewall/confirm
 	// before the previous ruleset is restored (plan §6.4: 60 seconds).
 	ConfirmSeconds int `json:"confirm_seconds"`
-	// Backend is "nftables" (default) or "firewalld" (plan §5b.4, firewalld.go).
+	// Backend is "nftables" (default), "firewalld" (plan §5b.4, firewalld.go)
+	// or "none", which takes PgFort's own rules away and needs no confirmation.
 	Backend string `json:"backend,omitempty"`
 }
 
@@ -325,6 +326,8 @@ func (o *Ops) ApplyFirewall(ctx context.Context, r FirewallRequest) error {
 	switch r.Backend {
 	case "firewalld":
 		return o.applyFirewalld(ctx, within)
+	case "none":
+		return o.dropFirewall(ctx)
 	case "", "nftables":
 	default:
 		return fmt.Errorf("unknown firewall backend %q", r.Backend)
@@ -352,6 +355,33 @@ func (o *Ops) ApplyFirewall(ctx context.Context, r FirewallRequest) error {
 	}
 	o.rollback = time.AfterFunc(within, func() { _ = o.restoreFirewall(context.Background()) })
 	o.pending = "nftables"
+	return nil
+}
+
+// dropFirewall takes away what PgFort itself put into the firewall, and
+// nothing else. On a server where it never loaded rules it changes nothing.
+func (o *Ops) dropFirewall(ctx context.Context) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.rollback != nil {
+		o.rollback.Stop()
+		o.rollback = nil
+	}
+	o.pending = ""
+	if err := os.Remove(o.confirmedPath()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err // the agent would load it again at its next start
+	}
+	if _, err := o.X.Exec(ctx, "nft", "list", "table", "inet", o.NftTable); err == nil {
+		if _, err := o.X.Exec(ctx, "nft", "delete", "table", "inet", o.NftTable); err != nil {
+			return err
+		}
+	}
+	_, policy, _ := o.firewalldPaths()
+	if err := os.Remove(policy); err == nil {
+		return o.reloadFirewalld(ctx)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	return nil
 }
 

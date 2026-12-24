@@ -21,10 +21,10 @@ import (
 
 // rolePorts are the default ports each role listens on (plan §6.2).
 var rolePorts = map[spec.Role][]int{
-	spec.RoleDB:         {5432, 6432, 8008, 8432, 9187, 9127},
-	spec.RoleEtcd:       {2379, 2380, 2381},
-	spec.RoleLB:         {5432, 5433, 7000},
-	spec.RoleRepo:       {8432},
+	spec.RoleDB:         {5432, 6432, 8008, 8432, 9100, 9187, 9127},
+	spec.RoleEtcd:       {2379, 2380, 2381, 9100},
+	spec.RoleLB:         {5432, 5433, 7000, 8405, 9100},
+	spec.RoleRepo:       {8432, 9100},
 	spec.RoleMinIO:      {9000},
 	spec.RoleController: {443, 5000},
 }
@@ -38,6 +38,7 @@ func main() {
 	compatPath := flag.String("compat", "", "compat.yaml (default: the one built into this binary)")
 	pg := flag.Int("pg", 18, "PostgreSQL major")
 	prod := flag.Bool("production", false, "apply production resource recommendations")
+	inUse := flag.Bool("in-use", false, "the server runs other programs, which must go on (servers_in_use)")
 	root := flag.String("root", "/", "host filesystem root")
 	showVersion := flag.Bool("version", false, "print version")
 	flag.Parse()
@@ -56,7 +57,7 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	o := doctor.Options{Compat: cf, PGMaj: *pg, Production: *prod}
+	o := doctor.Options{Compat: cf, PGMaj: *pg, Production: *prod, InUse: *inUse, NoWatchdog: *inUse}
 	seen := map[int]bool{}
 	for _, r := range strings.Split(*roles, ",") {
 		role := spec.Role(strings.TrimSpace(r))

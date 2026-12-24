@@ -13,11 +13,17 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 FIRST=
 [ -s "$APP/pgfort/data/pgfort.db" ] || FIRST=1
 if [ -n "$FIRST" ]; then
-  # 0A: a listening socket; 01BB: port 443.
-  if cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk '$4 == "0A" && $2 ~ /:01BB$/ {f=1} END {exit !f}' &&
-    ! grep -qsx pgfort /proc/[0-9]*/comm; then
-    die "port 443 is in use on this server; the panel needs it. Stop that program and run docker compose up -d again"
-  fi
+  # The panel, the registry gateway, the registry, metrics, alert rules, alerts.
+  # A program of PgFort that a first try started may have its port.
+  for X in 443=pgfort 5000=pgfort 5001=registry 8428='victoria-metric.*' 8880='vmalert.*' 9093=alertmanager; do
+    PORT=${X%%=*}
+    HEX=$(printf ':%04X' "$PORT")
+    # 0A: a listening socket.
+    if cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk -v p="$HEX" '$4 == "0A" && substr($2, length($2)-4) == p {f=1} END {exit !f}' &&
+      ! grep -qsx "${X#*=}" /proc/[0-9]*/comm; then
+      die "port $PORT is in use on this server; the controller needs it. Stop that program and run docker compose up -d again"
+    fi
+  done
 fi
 if [ "$(cat "$HOST/version" 2>/dev/null || true)" != "$VERSION" ]; then
   FREE=$(df -Pm "$APP" | awk 'NR==2 {print $4}')

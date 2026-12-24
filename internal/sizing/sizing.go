@@ -41,9 +41,10 @@ type ServerCheck struct {
 	Issues      []tune.Issue        `json:"issues"`
 }
 
-// OtherMB is the memory the services next to PostgreSQL need on s.
+// OtherMB is the memory the services next to PostgreSQL need on s, with what
+// is left for programs that are not PgFort's.
 func OtherMB(s spec.Server) int {
-	mb := 0
+	mb := s.OtherRAMMB
 	for role, n := range map[spec.Role]int{spec.RoleEtcd: 1024, spec.RoleLB: 512, spec.RoleRepo: 1024, spec.RoleController: 3072, spec.RoleMinIO: 2048} {
 		if s.Has(role) {
 			mb += n

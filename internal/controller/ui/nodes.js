@@ -180,7 +180,7 @@ async function checkMachine() {
   $("nodeCheck").disabled = true;
   nodeNewMsg("Logging in to " + ip + " and looking at it. This takes up to a minute.");
   try {
-    const r = await api("POST", "/api/v1/setup/probe", { servers: [ip], ssh: l });
+    const r = await api("POST", "/api/v1/setup/probe", { servers: [ip], ssh: l, cluster: cluster ? cluster.name : "" });
     showMachine(r.servers[0]);
   } catch (e) {
     nodeNewMsg(e.message, "err");
@@ -226,6 +226,7 @@ function machineRequests() {
   const sv = { name: $("nodeNewName").value.trim(), ip, roles };
   if (p.ram_mb) sv.ram_mb = p.ram_mb;
   if (p.cpus) sv.cpus = p.cpus;
+  if (p.ram_mb > 2048 && roles.includes("db") && (p.others || []).length) sv.other_ram_mb = Math.round(p.ram_mb / 2);
   if (roles.includes("lb") && $("nodeNewIface").value.trim()) sv.interface = $("nodeNewIface").value.trim();
   return {
     title: "Add " + sv.name + " (" + ip + ")",

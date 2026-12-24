@@ -52,6 +52,8 @@ Open `https://10.10.0.5/` in a browser. The first time, the browser warns about 
 - [3] Enter the SSH password, or choose a private key. This login is not stored.
 - [4] Press **Check the servers**. This takes up to a minute and changes nothing on the servers.
 
+If another program or an old database runs on these servers and must go on, choose **Other programs or a database, and they must go on** above the name. PgFort then leaves Docker, the other containers and the firewall as they are and takes free ports.
+
 ![The form that names the servers](servers)
 
 If a server has a problem, the table below the form gives the reason and the fix. Solve it and check again.

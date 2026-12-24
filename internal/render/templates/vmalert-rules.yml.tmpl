@@ -470,11 +470,13 @@ groups:
         for: 2m
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "PgFort's firewall rules are not loaded on {{ "{{ $labels.node }}" }}", runbook: "6.4", runbook_url: "{{ $rb }}/FirewallDrift" }
+{{- if not .C.ServersInUse }}
       - alert: UnexpectedOpenPort
         expr: pgfort_container_published_port{cluster="{{ $c }}"} == 1
         for: 5m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "Container {{ "{{ $labels.container }}" }} on {{ "{{ $labels.node }}" }} publishes port {{ "{{ $labels.host_port }}" }} past the firewall", runbook: "6.3", runbook_url: "{{ $rb }}/UnexpectedOpenPort" }
+{{- end }}
       - alert: NodeCpuHigh
         expr: 1 - avg by (node) (rate(node_cpu_seconds_total{cluster="{{ $c }}",mode="idle"}[5m])) > 0.9
         for: 15m

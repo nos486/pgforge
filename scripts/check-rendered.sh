@@ -15,18 +15,19 @@ SUDO=""; [ "$(id -u)" -eq 0 ] || SUDO=sudo
 
 if command -v nft >/dev/null 2>&1; then
   for f in "$R"/*/app/pgfort-agent/config/nftables.nft; do
+    [ -f "$f" ] || continue # firewalld, or a firewall PgFort leaves alone
     if $SUDO nft -c -f "$f" >/dev/null 2>&1; then ok "nft $f"; else bad "nft $f"; $SUDO nft -c -f "$f" || true; fi
   done
 else skip "nft not installed"; fi
 
 # Real load, rollback and confirm of the agent's firewall in a throwaway network namespace.
-if command -v nft >/dev/null 2>&1 && command -v unshare >/dev/null 2>&1 && $SUDO unshare -n true 2>/dev/null; then
+if ls "$R"/*/app/pgfort-agent/config/nftables.nft >/dev/null 2>&1 && command -v nft >/dev/null 2>&1 && command -v unshare >/dev/null 2>&1 && $SUDO unshare -n true 2>/dev/null; then
   f=$(realpath "$(ls "$R"/*/app/pgfort-agent/config/nftables.nft | head -1)")
   if $SUDO env "PATH=$PATH" "HOME=$HOME" "GOCACHE=$(go env GOCACHE)" "GOMODCACHE=$(go env GOMODCACHE)" PGFORT_NFT_RULES="$f" \
        unshare -n go test -count=1 -tags nftlocal -run TestRealFirewall ./internal/agent/ >/tmp/pgfort-nft.log 2>&1; then
     ok "firewall apply/rollback/confirm (netns)"
   else bad "firewall apply/rollback/confirm (netns)"; cat /tmp/pgfort-nft.log; fi
-else skip "network namespaces not available for the firewall round trip"; fi
+else skip "no nftables rules or no network namespaces for the firewall round trip"; fi
 
 if docker info >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
   docker volume inspect pg_run >/dev/null 2>&1 || docker volume create pg_run >/dev/null

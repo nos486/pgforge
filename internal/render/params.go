@@ -135,6 +135,9 @@ func ClusterParameters(c *spec.Cluster) (map[string]string, error) {
 	for k, v := range tune.Recommend(ram) {
 		p[k] = v
 	}
+	if c.ServersInUse && p["huge_pages"] == "on" {
+		p["huge_pages"] = "try" // none are reserved there
+	}
 	var errs []string
 	for k, v := range c.Parameters {
 		if Managed[k] && k != "cron.timezone" {

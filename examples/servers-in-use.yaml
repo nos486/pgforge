@@ -1,0 +1,30 @@
+# Three database servers that already run other programs, one of them an old
+# PostgreSQL in Docker on port 5432. They go on while the data moves
+# (docs/servers-in-use.md).
+name: main
+profile: production
+pg_major: 18
+timezone: Asia/Tehran
+servers_in_use: true # Docker, its settings, the other containers and the system settings stay as they are
+servers:
+  # other_ram_mb: what the old programs need. The cluster is sized from the rest.
+  - {name: pg-node1, ip: 10.10.0.11, interface: eth0, roles: [db, etcd, lb], ram_mb: 65536, other_ram_mb: 24576, cpus: 16}
+  - {name: pg-node2, ip: 10.10.0.12, interface: eth0, roles: [db, etcd, lb], ram_mb: 65536, other_ram_mb: 8192, cpus: 16}
+  - {name: pg-node3, ip: 10.10.0.13, interface: eth0, roles: [db, etcd], ram_mb: 65536, other_ram_mb: 8192, cpus: 16}
+  - {name: controller, ip: 10.10.0.5, roles: [controller, repo], ram_mb: 16384, other_ram_mb: 2048, cpus: 4}
+network:
+  vip: 10.10.0.100
+  vip_prefix: 24
+  cluster_cidr: 10.10.0.0/24
+  client_nets: [10.50.0.0/16]
+  admin_nets: [10.20.0.0/24]
+  firewall: none # PgFort adds and removes no rule
+  ports:
+    rw: 5442 # what applications use; 5432 belongs to the old database
+    ro: 5443
+    postgres: 5452
+    node_exporter: 9110 # 9100 when a monitoring agent has it already
+replication:
+  synchronous_mode: quorum
+  synchronous_node_count: 1
+  watchdog: "off" # a watchdog restarts the whole server, with the other programs on it

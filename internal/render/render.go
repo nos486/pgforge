@@ -195,7 +195,7 @@ func (d data) SharedPorts() []SharedPort {
 	var out []SharedPort
 	for _, g := range d.Guests {
 		for _, sv := range firewallServices(g) {
-			if sv.proto == "tcp" && (sv.port == g.P.Agent || sv.port == 9100) {
+			if sv.proto == "tcp" && (sv.port == g.P.Agent || sv.port == g.P.NodeExporter) {
 				continue
 			}
 			m := fmt.Sprintf("%s dport %d", sv.proto, sv.port)
@@ -484,7 +484,7 @@ func Server(c *spec.Cluster, s spec.Server) ([]File, error) {
 			return nil, err
 		}
 		files = append(files, File{Path: FirewalldPath, Mode: 0o600, Content: pol})
-	} else {
+	} else if c.FirewallOn(s) == spec.FirewallNftables {
 		items = append(items, item{NftablesPath, "nftables.nft.tmpl", 0o600, 0})
 	}
 	items = append(items, item{"/app/pgfort-agent/docker-compose.yml", "agent-compose.yml.tmpl", 0o640, 0})

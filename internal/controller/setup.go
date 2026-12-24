@@ -118,11 +118,20 @@ type ProbedServer struct {
 	// Installs are the packages setup will add from the bundle.
 	Installs []string `json:"installs,omitempty"`
 	Warnings int      `json:"warnings,omitempty"`
+	// Others are the running containers that are not PgFort's, Busy the ports
+	// that something other than PgFort uses, and UsedMB the memory in use.
+	Others []string `json:"others,omitempty"`
+	Busy   []int    `json:"busy,omitempty"`
+	UsedMB int      `json:"used_mb,omitempty"`
 }
 
 type probeRequest struct {
 	Servers []string `json:"servers"`
 	SSH     SetupSSH `json:"ssh"`
+	// InUse: the servers run other programs, which must go on.
+	InUse bool `json:"in_use,omitempty"`
+	// Cluster is the cluster the server is meant for: its servers_in_use counts.
+	Cluster string `json:"cluster,omitempty"`
 }
 
 // maxSetupServers bounds one setup; a cluster is a handful of servers.
@@ -162,6 +171,16 @@ func (s *Server) setupProbe(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	if in.Cluster != "" {
+		row, err := s.Store.GetCluster(r.Context(), in.Cluster)
+		if err != nil {
+			writeStoreErr(w, err)
+			return
+		}
+		if c, _, err := parseSpec(strings.NewReader(row.Spec)); err == nil {
+			in.InUse = in.InUse || c.ServersInUse
+		}
+	}
 	out := make([]ProbedServer, len(ips))
 	var wg sync.WaitGroup
 	for i, ip := range ips {
@@ -170,7 +189,7 @@ func (s *Server) setupProbe(w http.ResponseWriter, r *http.Request) {
 			defer wg.Done()
 			ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 			defer cancel()
-			out[i] = s.probeOne(ctx, ip, in.SSH)
+			out[i] = s.probeOne(ctx, ip, in.SSH, in.InUse)
 		}()
 	}
 	wg.Wait()
@@ -178,7 +197,7 @@ func (s *Server) setupProbe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"servers": out})
 }
 
-func (s *Server) probeOne(ctx context.Context, ip string, login SetupSSH) ProbedServer {
+func (s *Server) probeOne(ctx context.Context, ip string, login SetupSSH, inUse bool) ProbedServer {
 	p := ProbedServer{IP: ip}
 	rm, err := s.setupDial()(ctx, ip, login, "")
 	if err != nil {
@@ -187,15 +206,21 @@ func (s *Server) probeOne(ctx context.Context, ip string, login SetupSSH) Probed
 	}
 	defer rm.Close()
 	p.HostKey = rm.HostKey
-	rep := doctor.Run(ctx, sshx.Host{R: rm, Ctx: ctx}, doctor.Options{Compat: s.Compat, PGMaj: 18, Clock: s.now})
+	rep := doctor.Run(ctx, sshx.Host{R: rm, Ctx: ctx}, doctor.Options{Compat: s.Compat, PGMaj: 18, Clock: s.now, InUse: inUse, NoWatchdog: inUse})
 	p.OS, p.CPUs, p.RAMMB = rep.OS.Pretty, rep.CPUs, rep.MemMB
+	p.Busy, p.UsedMB = rep.Busy, rep.MemUsedMB
+	for _, x := range rep.Others {
+		if x.Running {
+			p.Others = append(p.Others, x.Name)
+		}
+	}
 	repo := bootstrap.Repo(s.Packages, rep.OS)
 	for _, ch := range rep.Checks {
 		pkgs := bootstrap.Installable(ch)
 		switch {
 		case repo != "" && len(pkgs) > 0:
 			p.Installs = append(p.Installs, pkgs...)
-		case ch.Status == doctor.Fail && ch.Required && !bootstrap.FixedByStandards(ch.ID):
+		case ch.Status == doctor.Fail && ch.Required && !bootstrap.FixedByStandards(ch.ID, inUse):
 			p.Problems = append(p.Problems, ch)
 		case ch.Status == doctor.Fail || ch.Status == doctor.Warn:
 			p.Warnings++
@@ -293,6 +318,10 @@ type SetupServer struct {
 	Interface  string `json:"interface,omitempty"`
 	CIDR       string `json:"cidr,omitempty"`
 	Controller bool   `json:"controller,omitempty"`
+	// What else runs there, as the probe saw it.
+	Others []string `json:"others,omitempty"`
+	Busy   []int    `json:"busy,omitempty"`
+	UsedMB int      `json:"used_mb,omitempty"`
 }
 
 // SetupRequest asks for a proposal.
@@ -310,6 +339,12 @@ type SetupRequest struct {
 	// Timezone is the IANA zone the backup schedules and the maintenance
 	// window are read in (default UTC), usually the browser's.
 	Timezone string `json:"timezone,omitempty"`
+	// InUse: the servers run other programs, which must go on (spec.ServersInUse).
+	InUse bool `json:"in_use,omitempty"`
+	// Ports are the ports somebody chose; the others are left to PgFort.
+	Ports spec.Ports `json:"ports,omitzero"`
+	// Firewall is network.firewall; empty: none on servers in use, else the default.
+	Firewall string `json:"firewall,omitempty"`
 	// From is the address the request came from, which must stay allowed.
 	From string `json:"-"`
 	// Shared is what other clusters already run on the controller server.
@@ -321,6 +356,9 @@ type SharedController struct {
 	Clusters    []string
 	Roles       map[spec.Role]bool
 	BackupPorts map[int]bool
+	// The server has one agent, one node exporter and one firewall.
+	Agent, NodeExporter int
+	Firewall            string
 }
 
 func (s *SharedController) who() string {
@@ -559,7 +597,7 @@ func Propose(in SetupRequest) (*Proposal, error) {
 	}
 	// The person at the browser must not lock themselves out: the firewall
 	// drops SSH and this panel from every address outside these networks.
-	if in.From != "" && !inNets(in.From, c.Network.AdminNets) {
+	if in.From != "" && !inNets(in.From, c.Network.AdminNets) && in.firewall() != spec.FirewallNone {
 		c.Network.AdminNets = append(c.Network.AdminNets, in.From+"/32")
 		note("You are working from %s, which is outside the networks allowed to manage the cluster, so that one address was added. Enter the whole network you manage from if you also use other machines.", in.From)
 	}
@@ -580,14 +618,28 @@ func Propose(in SetupRequest) (*Proposal, error) {
 
 	// Parameters follow the smallest database server.
 	minRAM := 0
-	for _, sv := range db {
-		if sv.RAMMB > 0 && (minRAM == 0 || sv.RAMMB < minRAM) {
-			minRAM = sv.RAMMB
+	if in.InUse {
+		for i := range c.Servers {
+			if sv := &c.Servers[i]; sv.Has(spec.RoleDB) {
+				sv.OtherRAMMB = otherRAM(in.Servers, sv.IP)
+			}
+		}
+	}
+	for _, sv := range c.With(spec.RoleDB) {
+		if r := sv.OwnRAMMB(); r > 0 && (minRAM == 0 || r < minRAM) {
+			minRAM = r
 		}
 	}
 	if minRAM > 0 {
 		c.Parameters = tune.Starting(minRAM)
-		note("Memory settings are sized for %d GB of RAM, the smallest database server.", (tune.Nominal(minRAM)+512)/1024)
+		if in.InUse {
+			if c.Parameters["huge_pages"] == "on" {
+				c.Parameters["huge_pages"] = "try"
+			}
+			note("Memory settings are sized for %d MB of RAM on every database server. The rest stays for what runs there now; when that is gone, set other_ram_mb of the servers to 0 and take the recommended values under Server settings.", minRAM)
+		} else {
+			note("Memory settings are sized for %d GB of RAM, the smallest database server.", (tune.Nominal(minRAM)+512)/1024)
+		}
 	}
 	sizing.SetShm(c.Servers)
 	if tz := strings.TrimSpace(in.Timezone); tz != "" && tz != "Local" {
@@ -595,6 +647,9 @@ func Propose(in SetupRequest) (*Proposal, error) {
 			return nil, fmt.Errorf("the time zone %q is not known; use a name like Europe/Berlin or Asia/Tehran, or UTC", tz)
 		}
 		c.Timezone = tz
+	}
+	if err := in.hostSettings(c, note); err != nil {
+		return nil, err
 	}
 	c.ApplyDefaults()
 	if len(c.Maintenance.Windows) == 0 {
@@ -678,6 +733,7 @@ func (s *Server) sharedController(ctx context.Context, in SetupRequest) (*Shared
 				out = &SharedController{Roles: map[spec.Role]bool{}, BackupPorts: map[int]bool{}}
 			}
 			out.Clusters = append(out.Clusters, o.Name)
+			out.Agent, out.NodeExporter, out.Firewall = o.Network.Ports.Agent, o.Network.Ports.NodeExporter, o.FirewallOn(t)
 			for _, r := range t.Roles {
 				out.Roles[r] = true
 			}
@@ -718,7 +774,7 @@ func (s *Server) setupPropose(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := map[string]any{"spec": p.Spec, "yaml": string(text), "notes": p.Notes, "needs": p.Needs, "small": tooSmall(p.Spec), "report": s.report(r.Context(), p.Spec),
-		"from": in.From, "admin_nets": p.Spec.Network.AdminNets}
+		"from": in.From, "admin_nets": p.Spec.Network.AdminNets, "default_ports": spec.DefaultPorts()}
 	// A name that is taken: an unfinished first setup may go on, a cluster
 	// that was rolled out once is never replaced from here.
 	if row, err := s.Store.GetCluster(r.Context(), in.Name); err == nil {
@@ -822,7 +878,7 @@ func (s *Server) setupInstall(w http.ResponseWriter, r *http.Request) {
 	// The firewall this installs drops SSH and the panel from every address
 	// outside the admin networks. Whoever sends this must be inside them.
 	from := operatorAddr(r)
-	if from != "" && !inNets(from, c.Network.AdminNets) && !s.ApplyOptions.SkipFirewall {
+	if from != "" && !inNets(from, c.Network.AdminNets) && !s.ApplyOptions.SkipFirewall && !leavesFirewall(c) {
 		writeErr(w, http.StatusUnprocessableEntity, fmt.Errorf("you are connected from %s, which is not in the networks allowed to manage this cluster (%s). The firewall would close this panel and SSH for you. Add your network under \"Networks you manage from\" and try again", from, strings.Join(c.Network.AdminNets, ", ")))
 		return
 	}
@@ -1036,7 +1092,7 @@ func (s *Server) bootstrapOne(ctx context.Context, c *spec.Cluster, sv spec.Serv
 	res, err := bootstrap.Run(ctx, opts)
 	if err != nil && errors.Is(err, bootstrap.ErrNotReady) && res != nil {
 		for _, ch := range res.Report.Checks {
-			if ch.Required && ch.Status == doctor.Fail && !bootstrap.FixedByStandards(ch.ID) {
+			if ch.Required && ch.Status == doctor.Fail && !bootstrap.FixedByStandards(ch.ID, c.ServersInUse) {
 				d := ch.Title + ": " + ch.Detail
 				if ch.Fix != "" {
 					d += " Fix: " + ch.Fix

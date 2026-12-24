@@ -20,7 +20,7 @@ const MonitorJobPath = "/app/pgfort-agent/config/monitor.json"
 type MonitorJob struct {
 	// Projects are the compose projects under /app that should be running.
 	Projects []string `json:"projects"`
-	Firewall string   `json:"firewall"`           // nftables | firewalld
+	Firewall string   `json:"firewall"`           // nftables | firewalld | none
 	VIP      string   `json:"vip,omitempty"`      // load balancers only
 	Etcd     string   `json:"etcd,omitempty"`     // local client URL, etcd members only
 	MinIO    string   `json:"minio,omitempty"`    // host:port, MinIO server only
