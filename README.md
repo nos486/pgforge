@@ -7,6 +7,10 @@ After that it backs it up, watches it, updates it and helps you when something b
 It is built on tools you can trust and inspect: PostgreSQL 18, Patroni, etcd, HAProxy, keepalived, PgBouncer and
 pgBackRest, with TimescaleDB and PostGIS included.
 
+[![Watch the one-minute introduction](media/pgfort-intro.jpg)](media/pgfort-intro-en.mp4)
+
+One-minute introduction: [English video](media/pgfort-intro-en.mp4) · [ویدیوی فارسی](media/pgfort-intro-fa.mp4)
+
 ![All clusters on one page: health, readiness, alerts, connections and running jobs](docs/images/clusters.png)
 
 ## What it does

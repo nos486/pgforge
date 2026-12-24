@@ -2,7 +2,9 @@ package controller
 
 import (
 	"encoding/json"
+	"fmt"
 	"io/fs"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -83,6 +85,30 @@ func TestPersianMenuAndHelp(t *testing.T) {
 	}
 	if n < 60 {
 		t.Fatalf("only %d texts found, the markup of index.html changed", n)
+	}
+}
+
+// The reasons on the review step of the setup are written in setup.go; the
+// panel translates them, so every one needs its Persian text.
+func TestPersianSetupNotes(t *testing.T) {
+	list, err := fs.ReadFile(uiFS, "ui/fa.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := os.ReadFile("setup.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	notes := regexp.MustCompile(`\bnote\(("(?:[^"\\]|\\.)*")`).FindAllStringSubmatch(string(src), -1)
+	if len(notes) < 15 {
+		t.Fatalf("only %d notes found, setup.go changed", len(notes))
+	}
+	for _, m := range notes {
+		n := -1
+		key := regexp.MustCompile(`%[sd]`).ReplaceAllStringFunc(m[1], func(string) string { n++; return fmt.Sprintf("{%d}", n) })
+		if !strings.Contains(string(list), "\n  "+key+": ") {
+			t.Errorf("no Persian text in fa.js for %s", key)
+		}
 	}
 }
 

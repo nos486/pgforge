@@ -4,5 +4,6 @@
 /rendered
 /offline
 /packages
+/media
 *.tar.zst
 *-signing.*
