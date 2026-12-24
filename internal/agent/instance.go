@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/render"
+	"github.com/nos486/pgfort/internal/render"
 )
 
 // A controller server can hold the backup repositories of several clusters.

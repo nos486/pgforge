@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/ctlha"
-	"github.com/nos486/pgforge/internal/orchestrator"
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/ctlha"
+	"github.com/nos486/pgfort/internal/orchestrator"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 func jobServer(t *testing.T, st *store.Store) (*Server, string) {

@@ -14,8 +14,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/nos486/pgforge/internal/render"
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/render"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 // Parameter templates and export/import (plan §8b.6): a named parameter set

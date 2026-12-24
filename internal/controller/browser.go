@@ -14,10 +14,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/orchestrator"
-	"github.com/nos486/pgforge/internal/scram"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/orchestrator"
+	"github.com/nos486/pgfort/internal/scram"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // Database browser: a small pgAdmin inside the panel. Panel permissions map

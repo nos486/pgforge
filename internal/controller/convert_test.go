@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // convertDB is a conversion of two ranges behind the fake agents.

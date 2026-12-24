@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/render"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/render"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // Agents are updated before any other image: the controller may rely on what

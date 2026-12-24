@@ -13,14 +13,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/ca"
-	"github.com/nos486/pgforge/internal/compat"
-	"github.com/nos486/pgforge/internal/doctor"
-	"github.com/nos486/pgforge/internal/pki"
-	"github.com/nos486/pgforge/internal/render"
-	"github.com/nos486/pgforge/internal/spec"
-	"github.com/nos486/pgforge/internal/sshx"
-	"github.com/nos486/pgforge/internal/standards"
+	"github.com/nos486/pgfort/internal/ca"
+	"github.com/nos486/pgfort/internal/compat"
+	"github.com/nos486/pgfort/internal/doctor"
+	"github.com/nos486/pgfort/internal/pki"
+	"github.com/nos486/pgfort/internal/render"
+	"github.com/nos486/pgfort/internal/spec"
+	"github.com/nos486/pgfort/internal/sshx"
+	"github.com/nos486/pgfort/internal/standards"
 )
 
 // StepStatus of one bootstrap step.

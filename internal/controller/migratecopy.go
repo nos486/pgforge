@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/migrate"
-	"github.com/nos486/pgforge/internal/pgmigrate"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/migrate"
+	"github.com/nos486/pgfort/internal/pgmigrate"
 )
 
 // The full copy of a migration. The agent of the primary runs it for hours or

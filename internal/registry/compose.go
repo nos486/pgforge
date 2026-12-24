@@ -13,7 +13,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/nos486/pgforge/internal/extpkg"
+	"github.com/nos486/pgfort/internal/extpkg"
 )
 
 // PostgreSQL images with added extension packages: the layers of a base

@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/advisor"
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/chaos"
-	"github.com/nos486/pgforge/internal/patroni"
-	"github.com/nos486/pgforge/internal/pgconfig"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/advisor"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/chaos"
+	"github.com/nos486/pgfort/internal/patroni"
+	"github.com/nos486/pgfort/internal/pgconfig"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 var now = time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)

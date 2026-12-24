@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/adopt"
-	"github.com/nos486/pgforge/internal/sshx"
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/adopt"
+	"github.com/nos486/pgfort/internal/sshx"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 // cmdAdopt rebuilds a cluster's desired state and secrets on a new controller

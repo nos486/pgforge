@@ -16,10 +16,10 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/patroni"
-	"github.com/nos486/pgforge/internal/render"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/patroni"
+	"github.com/nos486/pgfort/internal/render"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // DR site and standby cluster (plan §3.2 profile DR, §11.24):

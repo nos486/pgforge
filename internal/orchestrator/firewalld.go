@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // firewalldNode loads the rendered firewalld policy (agent.Client).

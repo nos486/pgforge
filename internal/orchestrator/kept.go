@@ -3,8 +3,8 @@ package orchestrator
 import (
 	"strings"
 
-	"github.com/nos486/pgforge/internal/render"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/render"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // After a major upgrade one replica is kept, stopped, on the data of the old

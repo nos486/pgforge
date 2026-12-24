@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/store"
 	"gopkg.in/yaml.v3"
 )
 

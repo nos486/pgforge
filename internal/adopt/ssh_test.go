@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nos486/pgforge/internal/sshx"
+	"github.com/nos486/pgfort/internal/sshx"
 )
 
 // localShell runs the remote commands with sh, with /app moved to a temp dir.

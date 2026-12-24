@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 func TestKeepalivedMayRunItsCheck(t *testing.T) {

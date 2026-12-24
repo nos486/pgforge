@@ -9,9 +9,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/pgcopy"
-	"github.com/nos486/pgforge/internal/pgmigrate"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/pgcopy"
+	"github.com/nos486/pgfort/internal/pgmigrate"
 )
 
 // Severities of a finding.

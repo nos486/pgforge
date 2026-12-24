@@ -14,7 +14,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/nos486/pgforge/internal/controller"
+	"github.com/nos486/pgfort/internal/controller"
 )
 
 // bundleUpload sends a bundle to the controller in chunks (resuming after

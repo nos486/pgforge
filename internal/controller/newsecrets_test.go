@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/ctlbackup"
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/ctlbackup"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 func TestNewSecretsAreBackedUpOnce(t *testing.T) {

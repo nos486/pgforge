@@ -8,9 +8,9 @@ import (
 	"sort"
 	"time"
 
-	"github.com/nos486/pgforge/internal/orchestrator"
-	"github.com/nos486/pgforge/internal/patroni"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/orchestrator"
+	"github.com/nos486/pgfort/internal/patroni"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // RestartRequest selects what the rolling restart does.

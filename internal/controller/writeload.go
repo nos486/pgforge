@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // The write distribution page: how much each database writes, on which

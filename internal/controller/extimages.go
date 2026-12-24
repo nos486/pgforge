@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/registry"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/registry"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // Copies of the images with added extensions. Such an image exists only in

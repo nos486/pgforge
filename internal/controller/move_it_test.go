@@ -17,11 +17,11 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/orchestrator"
-	"github.com/nos486/pgforge/internal/render"
-	"github.com/nos486/pgforge/internal/scram"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/orchestrator"
+	"github.com/nos486/pgfort/internal/render"
+	"github.com/nos486/pgfort/internal/scram"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // TestMoveLive moves a database between two real PostgreSQL servers behind a

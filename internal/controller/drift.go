@@ -13,9 +13,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/orchestrator"
-	"github.com/nos486/pgforge/internal/pgconfig"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/orchestrator"
+	"github.com/nos486/pgfort/internal/pgconfig"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // driftCache keeps the last detection per cluster for the panel and /metrics.

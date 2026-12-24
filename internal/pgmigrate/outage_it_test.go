@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/pgcopy"
+	"github.com/nos486/pgfort/internal/pgcopy"
 )
 
 // TestMigrateOutageLive runs with a role that has only pg_read_all_data. The

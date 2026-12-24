@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/totp"
+	"github.com/nos486/pgfort/internal/totp"
 )
 
 // call sends a request with a bearer value.

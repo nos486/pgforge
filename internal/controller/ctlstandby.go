@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/ctlbackup"
-	"github.com/nos486/pgforge/internal/ctlha"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/ctlbackup"
+	"github.com/nos486/pgfort/internal/ctlha"
 )
 
 // Controller standby (plan §11.15, §13b.5): this controller serves its

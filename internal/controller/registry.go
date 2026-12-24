@@ -21,9 +21,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/nos486/pgforge/internal/bundle"
-	"github.com/nos486/pgforge/internal/registry"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/bundle"
+	"github.com/nos486/pgfort/internal/registry"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // The internal registry (plan §13b): the authenticating gateway's access

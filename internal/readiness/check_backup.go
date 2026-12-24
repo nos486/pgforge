@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // The ages come from spec.BackupAges, which the alert rules (BackupAnyTooOld,

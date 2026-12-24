@@ -9,9 +9,9 @@ import (
 	"os"
 	"time"
 
-	"github.com/nos486/pgforge/internal/ca"
-	"github.com/nos486/pgforge/internal/controller"
-	"github.com/nos486/pgforge/internal/registry"
+	"github.com/nos486/pgfort/internal/ca"
+	"github.com/nos486/pgfort/internal/controller"
+	"github.com/nos486/pgfort/internal/registry"
 )
 
 // registryGatewayFlags configure the authenticating front of the internal

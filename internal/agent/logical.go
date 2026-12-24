@@ -18,9 +18,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/cron"
-	"github.com/nos486/pgforge/internal/pgcopy"
-	"github.com/nos486/pgforge/internal/render"
+	"github.com/nos486/pgfort/internal/cron"
+	"github.com/nos486/pgfort/internal/pgcopy"
+	"github.com/nos486/pgfort/internal/render"
 )
 
 // Table and database level backup and restore. The whole-server level is

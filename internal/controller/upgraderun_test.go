@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/orchestrator"
-	"github.com/nos486/pgforge/internal/spec"
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/orchestrator"
+	"github.com/nos486/pgfort/internal/spec"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 // upgStep posts one step and returns its job.

@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nos486/pgforge/internal/pgcopy"
+	"github.com/nos486/pgfort/internal/pgcopy"
 )
 
 // DBInfo is what a dump does not carry but a restore needs: the properties of

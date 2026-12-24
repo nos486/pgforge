@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/pgcopy"
+	"github.com/nos486/pgfort/internal/pgcopy"
 )
 
 // TestLogicalLiveBrake holds a restore back while a replica is behind, and

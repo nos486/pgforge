@@ -7,9 +7,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nos486/pgforge/internal/orchestrator"
-	"github.com/nos486/pgforge/internal/scram"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/orchestrator"
+	"github.com/nos486/pgfort/internal/scram"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // The roles of a DR site are the primary site's, passwords included. After a

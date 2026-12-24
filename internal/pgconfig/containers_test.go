@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nos486/pgforge/internal/patroni"
+	"github.com/nos486/pgfort/internal/patroni"
 )
 
 // ups are the containers recreated so far.

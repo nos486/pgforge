@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nos486/pgforge/internal/render"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/render"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 const entryDir = "/app/" + spec.EntryProject + "/config/"

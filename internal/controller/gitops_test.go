@@ -13,9 +13,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nos486/pgforge/internal/compat"
-	"github.com/nos486/pgforge/internal/gitops"
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/compat"
+	"github.com/nos486/pgfort/internal/gitops"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 func gitopsServer(t *testing.T) *Server {

@@ -20,8 +20,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/ca"
-	"github.com/nos486/pgforge/internal/render"
+	"github.com/nos486/pgfort/internal/ca"
+	"github.com/nos486/pgfort/internal/render"
 )
 
 func TestWatch(t *testing.T) {

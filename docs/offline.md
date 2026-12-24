@@ -9,7 +9,7 @@ A Mac or a Linux machine with Docker, git and make, and about 40 GB of free disk
 x86_64 (amd64) servers, also when the Mac has Apple silicon.
 
 ```sh
-git clone https://github.com/nos486/pgforge pgfort && cd pgfort
+git clone https://github.com/nos486/pgfort && cd pgfort
 KIT=docker make offline
 ```
 

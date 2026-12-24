@@ -7,8 +7,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nos486/pgforge/internal/cron"
-	"github.com/nos486/pgforge/internal/render"
+	"github.com/nos486/pgfort/internal/cron"
+	"github.com/nos486/pgfort/internal/render"
 )
 
 // A scheduled backup that found another one running, failed, or fell into a

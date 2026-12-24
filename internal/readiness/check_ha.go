@@ -5,9 +5,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/chaos"
-	"github.com/nos486/pgforge/internal/patroni"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/chaos"
+	"github.com/nos486/pgfort/internal/patroni"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 const (

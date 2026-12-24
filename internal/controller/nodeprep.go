@@ -9,10 +9,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nos486/pgforge/internal/bootstrap"
-	"github.com/nos486/pgforge/internal/orchestrator"
-	"github.com/nos486/pgforge/internal/sizing"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/bootstrap"
+	"github.com/nos486/pgfort/internal/orchestrator"
+	"github.com/nos486/pgfort/internal/sizing"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // Preparing a machine from the panel, so that a server is added or rebuilt

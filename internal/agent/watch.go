@@ -21,7 +21,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/render"
+	"github.com/nos486/pgfort/internal/render"
 )
 
 // Watch reports a lost controller. Metrics, alert rules and notifications

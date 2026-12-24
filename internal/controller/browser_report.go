@@ -10,7 +10,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nos486/pgforge/internal/agent"
+	"github.com/nos486/pgfort/internal/agent"
 )
 
 // accessNode is the part of the agent API that sets rights.

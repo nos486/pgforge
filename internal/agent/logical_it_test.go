@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/pgcopy"
+	"github.com/nos486/pgfort/internal/pgcopy"
 )
 
 // itCerts writes a CA (as the agent has it) and a server certificate for 127.0.0.1.

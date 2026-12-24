@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strconv"
 
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 // cmdTemplate manages parameter templates on the controller (plan §8b.6).

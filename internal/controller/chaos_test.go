@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/chaos"
-	"github.com/nos486/pgforge/internal/compat"
-	"github.com/nos486/pgforge/internal/patroni"
-	"github.com/nos486/pgforge/internal/spec"
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/chaos"
+	"github.com/nos486/pgfort/internal/compat"
+	"github.com/nos486/pgfort/internal/patroni"
+	"github.com/nos486/pgfort/internal/spec"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 // drillEnv is a three-member cluster whose primary pg-node1 either restarts

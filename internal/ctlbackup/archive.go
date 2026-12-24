@@ -20,7 +20,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 // Format is the archive layout version.

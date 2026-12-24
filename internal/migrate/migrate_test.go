@@ -3,7 +3,7 @@ package migrate
 import (
 	"testing"
 
-	"github.com/nos486/pgforge/internal/agent"
+	"github.com/nos486/pgfort/internal/agent"
 )
 
 func codes(fs []Finding) map[string]string {

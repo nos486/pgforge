@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nos486/pgforge/internal/agent"
+	"github.com/nos486/pgfort/internal/agent"
 )
 
 // busyNode is a backup server whose full backup takes hours.

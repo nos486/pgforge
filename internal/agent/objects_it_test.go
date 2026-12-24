@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nos486/pgforge/internal/scram"
+	"github.com/nos486/pgfort/internal/scram"
 )
 
 // TestObjectsLive runs against a local container named "postgres" (any

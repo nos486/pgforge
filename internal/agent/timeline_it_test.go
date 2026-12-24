@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/render"
+	"github.com/nos486/pgfort/internal/render"
 )
 
 // TestTimelineLive goes back to a point before an earlier restore, with the

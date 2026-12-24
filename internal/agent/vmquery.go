@@ -5,7 +5,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/nos486/pgforge/internal/correlate"
+	"github.com/nos486/pgfort/internal/correlate"
 )
 
 // metricsRoutes serves the controller's metric queries (plan §8b.6). Only

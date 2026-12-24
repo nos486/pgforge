@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/pgcopy"
+	"github.com/nos486/pgfort/internal/pgcopy"
 )
 
 func (e *Engine) step(s string) { e.set(func(st *Status) { st.Switch.Step = s }) }

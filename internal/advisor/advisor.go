@@ -9,9 +9,9 @@ import (
 	"sort"
 	"strconv"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/spec"
-	"github.com/nos486/pgforge/internal/tune"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/spec"
+	"github.com/nos486/pgfort/internal/tune"
 )
 
 // Suggestion is one proposed change (Name set) or a design warning.

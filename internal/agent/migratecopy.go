@@ -16,9 +16,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/pgcopy"
-	"github.com/nos486/pgforge/internal/pgmigrate"
-	"github.com/nos486/pgforge/internal/render"
+	"github.com/nos486/pgfort/internal/pgcopy"
+	"github.com/nos486/pgfort/internal/pgmigrate"
+	"github.com/nos486/pgfort/internal/render"
 )
 
 // The full copy of a migration. It runs in this agent, on the primary, for as

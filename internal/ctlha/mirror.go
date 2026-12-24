@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/registry"
+	"github.com/nos486/pgfort/internal/registry"
 )
 
 // Registry mirror (plan §13b.5): the standby controller keeps a copy of

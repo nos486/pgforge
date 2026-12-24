@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/ca"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/ca"
 )
 
 // ownCert is a certificate that this process serves. It is renewed while the

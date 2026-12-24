@@ -15,10 +15,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nos486/pgforge/internal/compat"
-	"github.com/nos486/pgforge/internal/controller"
-	"github.com/nos486/pgforge/internal/ctlha"
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/compat"
+	"github.com/nos486/pgfort/internal/controller"
+	"github.com/nos486/pgfort/internal/ctlha"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 type active struct {

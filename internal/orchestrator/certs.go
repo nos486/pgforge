@@ -7,8 +7,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 var serverLocks sync.Map // server IP -> *sync.Mutex

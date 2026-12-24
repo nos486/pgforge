@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/bundle"
-	"github.com/nos486/pgforge/internal/extpkg/exttest"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/bundle"
+	"github.com/nos486/pgfort/internal/extpkg/exttest"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // timescaleImage is a PostgreSQL image with one TimescaleDB version.

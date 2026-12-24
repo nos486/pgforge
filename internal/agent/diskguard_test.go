@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/render"
+	"github.com/nos486/pgfort/internal/render"
 )
 
 func newGuard(t *testing.T, x Executor, used map[string]float64) *DiskGuard {

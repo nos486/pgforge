@@ -31,16 +31,16 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/nos486/pgforge/internal/bootstrap"
-	"github.com/nos486/pgforge/internal/doctor"
-	"github.com/nos486/pgforge/internal/orchestrator"
-	"github.com/nos486/pgforge/internal/render"
-	"github.com/nos486/pgforge/internal/sizing"
-	"github.com/nos486/pgforge/internal/spec"
-	"github.com/nos486/pgforge/internal/sshx"
-	"github.com/nos486/pgforge/internal/standards"
-	"github.com/nos486/pgforge/internal/store"
-	"github.com/nos486/pgforge/internal/tune"
+	"github.com/nos486/pgfort/internal/bootstrap"
+	"github.com/nos486/pgfort/internal/doctor"
+	"github.com/nos486/pgfort/internal/orchestrator"
+	"github.com/nos486/pgfort/internal/render"
+	"github.com/nos486/pgfort/internal/sizing"
+	"github.com/nos486/pgfort/internal/spec"
+	"github.com/nos486/pgfort/internal/sshx"
+	"github.com/nos486/pgfort/internal/standards"
+	"github.com/nos486/pgfort/internal/store"
+	"github.com/nos486/pgfort/internal/tune"
 )
 
 // SetupSSH is how the controller logs in to the servers during setup.

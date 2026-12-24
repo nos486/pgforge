@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nos486/pgforge/internal/ca"
+	"github.com/nos486/pgfort/internal/ca"
 )
 
 func TestFilesAllowListAndHistory(t *testing.T) {

@@ -54,7 +54,7 @@ Servers run RHEL, Rocky or Alma 9 or 8.10, or Ubuntu 22.04 or 24.04, on x86_64.
 1. On a machine with internet and Docker, build the one file that holds everything:
 
    ```sh
-   git clone https://github.com/nos486/pgforge pgfort && cd pgfort
+   git clone https://github.com/nos486/pgfort && cd pgfort
    KIT=docker make offline
    ```
 

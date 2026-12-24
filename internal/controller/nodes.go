@@ -14,11 +14,11 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/nos486/pgforge/internal/dialer"
-	"github.com/nos486/pgforge/internal/orchestrator"
-	"github.com/nos486/pgforge/internal/patroni"
-	"github.com/nos486/pgforge/internal/sizing"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/dialer"
+	"github.com/nos486/pgfort/internal/orchestrator"
+	"github.com/nos486/pgfort/internal/patroni"
+	"github.com/nos486/pgfort/internal/sizing"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // Node membership (plan §11.25, §11.12): add, remove and replace nodes and

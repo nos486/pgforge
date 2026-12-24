@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nos486/pgforge/internal/bundle"
-	"github.com/nos486/pgforge/internal/registry"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/bundle"
+	"github.com/nos486/pgfort/internal/registry"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // The installer pushes the images of the unpacked bundle; the panel then

@@ -1,6 +1,6 @@
 package render
 
-import "github.com/nos486/pgforge/internal/spec"
+import "github.com/nos486/pgfort/internal/spec"
 
 // AgentJob is one scrape job of the agents.
 type AgentJob struct {

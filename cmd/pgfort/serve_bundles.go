@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/bundle"
-	"github.com/nos486/pgforge/internal/ca"
-	"github.com/nos486/pgforge/internal/controller"
-	"github.com/nos486/pgforge/internal/registry"
+	"github.com/nos486/pgfort/internal/bundle"
+	"github.com/nos486/pgfort/internal/ca"
+	"github.com/nos486/pgfort/internal/controller"
+	"github.com/nos486/pgfort/internal/registry"
 )
 
 // bundleStore wires bundle uploads (DATA/bundles), the trusted signing keys

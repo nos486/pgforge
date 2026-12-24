@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/controller"
-	"github.com/nos486/pgforge/internal/ctlbackup"
-	"github.com/nos486/pgforge/internal/ctlha"
-	"github.com/nos486/pgforge/internal/store"
-	"github.com/nos486/pgforge/internal/version"
+	"github.com/nos486/pgfort/internal/controller"
+	"github.com/nos486/pgfort/internal/ctlbackup"
+	"github.com/nos486/pgfort/internal/ctlha"
+	"github.com/nos486/pgfort/internal/store"
+	"github.com/nos486/pgfort/internal/version"
 )
 
 // Controller backup and restore (plan §11.15).

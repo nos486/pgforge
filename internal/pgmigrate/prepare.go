@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/pgcopy"
+	"github.com/nos486/pgfort/internal/pgcopy"
 )
 
 // foreignKey is created at the switch, not validated where that is possible:

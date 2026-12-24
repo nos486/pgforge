@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/ctlbackup"
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/ctlbackup"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 // Checklist is what the operator confirms before a promotion.

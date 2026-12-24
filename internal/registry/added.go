@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/extpkg"
+	"github.com/nos486/pgfort/internal/extpkg"
 )
 
 // Added describes an image with added packages well enough to put it back,

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"regexp"
 
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 var entryRoleRE = regexp.MustCompile("^" + spec.EntryRolePrefix + "[a-z0-9_]{1,40}$")

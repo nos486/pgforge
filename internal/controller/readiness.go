@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/readiness"
+	"github.com/nos486/pgfort/internal/readiness"
 )
 
 // Production readiness of a cluster: internal/readiness holds the checks,

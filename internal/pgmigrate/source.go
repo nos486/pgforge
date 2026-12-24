@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nos486/pgforge/internal/pgcopy"
+	"github.com/nos486/pgfort/internal/pgcopy"
 )
 
 // fingerprint tells whether a piece changed. Counters holds the relation's

@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/orchestrator"
-	"github.com/nos486/pgforge/internal/spec"
-	"github.com/nos486/pgforge/internal/window"
+	"github.com/nos486/pgfort/internal/orchestrator"
+	"github.com/nos486/pgfort/internal/spec"
+	"github.com/nos486/pgfort/internal/window"
 )
 
 // Automatic certificate renewal and rescue (plan §11.16). The renewal loop

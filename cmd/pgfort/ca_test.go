@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nos486/pgforge/internal/ca"
+	"github.com/nos486/pgfort/internal/ca"
 )
 
 // On a machine with a controller, the commands use its CA and never make a

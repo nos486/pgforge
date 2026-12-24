@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 // HoldOperations stops every unfinished operation of the store from going on

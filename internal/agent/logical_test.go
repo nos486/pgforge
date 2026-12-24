@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/pgcopy"
-	"github.com/nos486/pgforge/internal/render"
+	"github.com/nos486/pgfort/internal/pgcopy"
+	"github.com/nos486/pgfort/internal/render"
 )
 
 func TestSealedFile(t *testing.T) {

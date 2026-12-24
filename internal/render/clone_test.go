@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // cloneRun runs clone_replica.sh with stand-ins for pgbackrest and

@@ -18,7 +18,7 @@ import (
 	"text/template"
 	"time"
 
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 //go:embed templates/*

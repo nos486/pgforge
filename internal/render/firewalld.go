@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strconv"
 
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // FirewalldPath is where the rendered firewalld policy is written; the agent

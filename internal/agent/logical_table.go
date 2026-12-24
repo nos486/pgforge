@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/pgcopy"
+	"github.com/nos486/pgfort/internal/pgcopy"
 )
 
 // parallel runs fn for 0..n-1 with several workers and stops at the first error.

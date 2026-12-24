@@ -7,10 +7,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/advisor"
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/render"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/advisor"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/render"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 type statsNode interface {

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/ca"
+	"github.com/nos486/pgfort/internal/ca"
 )
 
 func TestMetrics(t *testing.T) {

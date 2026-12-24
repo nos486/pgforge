@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/agent"
+	"github.com/nos486/pgfort/internal/agent"
 )
 
 // selfNode is an agent that can replace itself; broken ones keep the old image.

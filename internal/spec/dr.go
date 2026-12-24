@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nos486/pgforge/internal/cron"
+	"github.com/nos486/pgfort/internal/cron"
 )
 
 // DR site (plan §3.2 profile DR, §11.24). Two independent clusters, each

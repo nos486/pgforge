@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 // cmdUndoUpdate goes back to the version and the database from before an

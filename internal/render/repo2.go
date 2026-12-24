@@ -5,7 +5,7 @@ import (
 	"net"
 	"strconv"
 
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // UIDMinIO runs MinIO (backup.repo2.type minio).

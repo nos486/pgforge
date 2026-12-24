@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/compat"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/compat"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // fake is an in-memory Host.

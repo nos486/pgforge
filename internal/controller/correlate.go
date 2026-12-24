@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/correlate"
-	"github.com/nos486/pgforge/internal/spec"
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/correlate"
+	"github.com/nos486/pgfort/internal/spec"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 // Config-change correlation (plan §8b.6, §8b.8 "a change made performance

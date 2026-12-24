@@ -1,6 +1,6 @@
 VERSION ?= 0.1.0-dev
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
-LDFLAGS := -s -w -X github.com/nos486/pgforge/internal/version.Version=$(VERSION) -X github.com/nos486/pgforge/internal/version.Commit=$(COMMIT)
+LDFLAGS := -s -w -X github.com/nos486/pgfort/internal/version.Version=$(VERSION) -X github.com/nos486/pgfort/internal/version.Commit=$(COMMIT)
 PG_MAJOR ?= 18
 PG_IMAGE ?= pgfort/postgres:$(PG_MAJOR)
 # Keep in step with the spec defaults (internal/spec).

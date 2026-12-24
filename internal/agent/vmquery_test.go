@@ -8,7 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/nos486/pgforge/internal/correlate"
+	"github.com/nos486/pgfort/internal/correlate"
 )
 
 func TestSeriesRoute(t *testing.T) {

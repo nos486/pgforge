@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nos486/pgforge/internal/doctor"
+	"github.com/nos486/pgfort/internal/doctor"
 )
 
 type streamRemote struct {

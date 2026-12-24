@@ -5,8 +5,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/nos486/pgforge/internal/spec"
-	"github.com/nos486/pgforge/internal/tune"
+	"github.com/nos486/pgfort/internal/spec"
+	"github.com/nos486/pgfort/internal/tune"
 )
 
 // SharedPreloadLibraries is the default preload list of plan §7.3. timescaledb

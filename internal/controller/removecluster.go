@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/spec"
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/spec"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 // Removing a cluster from PgFort. A first installation that failed for good

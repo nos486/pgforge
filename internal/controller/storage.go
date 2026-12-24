@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/correlate"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/correlate"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // Storage page: when the data disk of each server fills up, from its used

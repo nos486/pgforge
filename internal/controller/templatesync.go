@@ -8,10 +8,10 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/nos486/pgforge/internal/pgconfig"
-	"github.com/nos486/pgforge/internal/spec"
-	"github.com/nos486/pgforge/internal/store"
-	"github.com/nos486/pgforge/internal/tune"
+	"github.com/nos486/pgfort/internal/pgconfig"
+	"github.com/nos486/pgfort/internal/spec"
+	"github.com/nos486/pgfort/internal/store"
+	"github.com/nos486/pgfort/internal/tune"
 )
 
 // Template sync (plan §8b.6): a template marked shared is compared with

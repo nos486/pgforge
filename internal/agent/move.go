@@ -21,9 +21,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/nos486/pgforge/internal/pgcopy"
-	"github.com/nos486/pgforge/internal/pgmigrate"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/pgcopy"
+	"github.com/nos486/pgfort/internal/pgmigrate"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // Moving a database to another cluster of the same controller. The copy is a

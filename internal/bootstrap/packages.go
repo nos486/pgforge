@@ -12,8 +12,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nos486/pgforge/internal/doctor"
-	"github.com/nos486/pgforge/internal/sshx"
+	"github.com/nos486/pgfort/internal/doctor"
+	"github.com/nos486/pgfort/internal/sshx"
 )
 
 // The bundle carries a small dnf or apt repository for every supported

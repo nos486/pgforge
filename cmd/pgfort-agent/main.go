@@ -20,9 +20,9 @@ import (
 
 	_ "time/tzdata" // backup schedules run in the cluster's time zone
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/correlate"
-	"github.com/nos486/pgforge/internal/version"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/correlate"
+	"github.com/nos486/pgfort/internal/version"
 )
 
 func main() {

@@ -11,8 +11,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nos486/pgforge/internal/controller"
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/controller"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 // cmdAdmin works on the controller's state directly, on the controller

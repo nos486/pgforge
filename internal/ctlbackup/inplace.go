@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 // Restoring from the panel of a new controller: the running controller only

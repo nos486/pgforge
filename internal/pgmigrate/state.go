@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/pgcopy"
+	"github.com/nos486/pgfort/internal/pgcopy"
 )
 
 // runState is the migration's own record in the target database.

@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/cron"
+	"github.com/nos486/pgfort/internal/cron"
 )
 
 // BackupAges say how old the newest success may be before somebody should

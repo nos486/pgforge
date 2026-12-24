@@ -11,8 +11,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/sshx"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/sshx"
 )
 
 // StateDir is where the agent keeps the desired states (agent.DefaultVaultDir/state).

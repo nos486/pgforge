@@ -6,8 +6,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // The second apply finds no changed file, but nothing loaded those of the first.

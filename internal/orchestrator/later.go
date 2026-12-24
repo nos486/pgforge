@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/patroni"
-	"github.com/nos486/pgforge/internal/render"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/patroni"
+	"github.com/nos486/pgfort/internal/render"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // A change does not need every server at once. A site behind a poor link may be
