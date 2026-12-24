@@ -45,6 +45,7 @@ const ICONS = {
   "f:users": "M9 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8M2 21c0-4 3-6 7-6s7 2 7 6M16 4.5a4 4 0 0 1 0 7M18.5 15.500c2 .8 3.5 2.5 3.5 5.5",
   "f:account": "M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8M4 21c0-4 3.5-6 8-6s8 2 8 6",
   "setup.html": "M12 5v14M5 12h14",
+  "guides.html": "M12 6c-2-1.500-5-2-9-2v14c4 0 7 .5 9 2 2-1.500 5-2 9-2V4c-4 0-7 .5-9 2M12 6v14",
   "wizard.html": "M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4",
   "c:overview": "M4 4h7v7H4zM13 4h7v4h-7zM13 11h7v9h-7zM4 14h7v6H4z",
   "c:monitoring": "M3 12h4l3-8 4 16 3-8h4",
