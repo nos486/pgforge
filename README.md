@@ -80,6 +80,9 @@ the setup only and is never stored.
 Everything else is in [docs](docs/README.md). Good places to start:
 
 - [Step-by-step installation guide in Persian (راهنمای نصب)](docs/install-guide-fa.md)
+- How-to guides with pictures (PDF), also in the panel under **How-to guides**:
+  - English: [set up a cluster](docs/guides/en/1-cluster.pdf) · [create a database](docs/guides/en/2-database.pdf) · [bring a database over](docs/guides/en/3-migration.pdf) · [back up and restore](docs/guides/en/4-backup.pdf) · [monitoring](docs/guides/en/5-monitoring.pdf)
+  - فارسی: [راه‌اندازی کلاستر](docs/guides/fa/1-cluster.pdf) · [ساخت دیتابیس](docs/guides/fa/2-database.pdf) · [آوردن دیتابیس](docs/guides/fa/3-migration.pdf) · [پشتیبان‌گیری](docs/guides/fa/4-backup.pdf) · [پایش و هشدار](docs/guides/fa/5-monitoring.pdf)
 - [Install, update and recover](docs/offline.md)
 - [Migrate from another PostgreSQL server](docs/migration.md)
 - [Monitoring, alerts and logs](docs/monitoring.md) and the [runbooks](docs/runbooks/README.md)
