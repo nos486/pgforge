@@ -156,7 +156,7 @@ async function loadActivity() {
     }
     renderSessions(r.node, a);
     renderPools(r);
-    if ($("actMsg").textContent.startsWith("Activity unavailable")) actMsg("");
+    if (sourceText($("actMsg")).startsWith("Activity unavailable")) actMsg("");
   } catch (e) {
     actMsg("Activity unavailable: " + e.message, "err");
   }

@@ -798,6 +798,10 @@ function resolveDrift(action) {
 // ---- wiring ----------------------------------------------------------------
 
 async function start() {
+  try { await startPanel(); } finally { document.documentElement.classList.remove("booting"); }
+}
+
+async function startPanel() {
   fleetReadAt = {}; // another user may have signed in
   const h = await (await fetch("/healthz")).json();
   $("ver").textContent = "v" + h.version;
@@ -814,7 +818,7 @@ async function start() {
   }
 }
 
-$("save").addEventListener("click", () => { sessionStorage.setItem(tokenKey, $("token").value); start(); });
+$("save").addEventListener("click", () => { sessionStorage.setItem(tokenKey, $("token").value); whileBusy($("save"), start); });
 $("cluster").addEventListener("change", (e) => selectCluster(e.target.value));
 $("refresh").addEventListener("click", () => selectCluster(cluster.name));
 $("applyBtn").addEventListener("click", () => applyVersion(cluster.version));

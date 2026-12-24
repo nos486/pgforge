@@ -13,3 +13,21 @@ Tests run in two layers so GitHub CI stays light and fast:
 make check      # before every push
 make smoke      # when the postgres image changes
 ```
+
+## Texts, languages and themes of the panel
+
+The panel is written in English. `ui/i18n.js` translates what is on the page, and what appears on it later, from the
+list in `ui/fa.js`: one entry a line, the English text and the Persian one. `{0}`, `{1}` stand for what the panel fills
+in, at most ten in one text. A text without an entry stays English, so a new text never breaks a page; add its line to
+`fa.js` in the same change. `go test ./internal/controller -run Persian` checks the list, the menu, the tabs and the
+explanations.
+
+A script that compares a text on the page must use `sourceText(element)`, which gives the English text back. Names,
+SQL, commands and logs are not translated: put them in `<code>` or `<pre>`, or set `translate="no"`. The runbooks are
+written in English only.
+
+Colours are the variables at the top of `ui/app.css`, once for light and once for dark. Write margins and sides as
+`inline-start` and `inline-end`, not left and right, so that they turn around in Persian.
+
+Every request shows the bar at the top (`ui/busy.js`), and the button that started it shows that it works. Wrap an
+action of several requests in `whileBusy(button, action)`.

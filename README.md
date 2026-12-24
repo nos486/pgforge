@@ -26,6 +26,8 @@ pgBackRest, with TimescaleDB and PostGIS included.
   will be full.
 - **Controls access.** Roles per cluster, LDAP, two-factor sign-in, a second person for dangerous actions, and an audit
   log that shows tampering.
+- **Speaks your language.** The panel is in English and Persian (right to left), light and dark, on a computer, a
+  tablet or a phone.
 - **Reaches a second site.** A standby cluster in another location, with planned switchover and regular drills.
 
 ## Screenshots

@@ -107,8 +107,8 @@ const READS = [
 // The same for the pages that belong to no cluster; they are read again when
 // they are opened later.
 const FLEET_READS = {
-  clusters: () => { loadOverview(fleetReadAt.clusters ? true : undefined); loadRemoved(); }, registry: () => loadRegistry(), audit: () => loadAudit(),
-  users: () => { if (can("admin")) loadAdmin(); }, account: () => { if (me.kind !== "bootstrap") loadAccount(); }, approvals: () => loadApprovals(),
+  clusters: () => Promise.allSettled([loadOverview(fleetReadAt.clusters ? true : undefined), loadRemoved()]), registry: () => loadRegistry(), audit: () => loadAudit(),
+  users: () => can("admin") && loadAdmin(), account: () => me.kind !== "bootstrap" && loadAccount(), approvals: () => loadApprovals(),
 };
 // These read on a timer too and check themselves whether they are on the screen.
 const FLEET_WATCH = ["loadAlerts", "loadWrites"], CLUSTER_WATCH = ["loadMonitoring", "alLoad", "lgLoad"];
@@ -137,7 +137,8 @@ function loadPage() {
   for (const f of FLEET_WATCH) window[f]();
   const fleet = route.scope === "f" && FLEET_READS[route.page], last = fleetReadAt[route.page];
   if (fleet && !(last && (Date.now() - last < READ_AGAIN / 2 || document.querySelector('[data-page="f:' + route.page + '"][data-typed]')))) {
-    fleet();
+    const work = fleet();
+    for (const s of document.querySelectorAll('[data-page="f:' + route.page + '"]')) sectionBusy(s, work);
     fleetReadAt[route.page] = Date.now();
   }
   if (route.scope !== "c" || !cluster || cluster.name !== route.cluster || (wanted && wanted !== cluster.name)) return Promise.resolve();
@@ -147,7 +148,7 @@ function loadPage() {
     if (readAt[name] && !(kind === "live" && Date.now() - readAt[name] > READ_AGAIN)) continue;
     readAt[name] = Date.now();
     if (kind === "form") delete sectionOf(id).dataset.typed;
-    work.push((async () => window[name]())());
+    work.push(sectionBusy(sectionOf(id), (async () => window[name]())()));
   }
   for (const f of CLUSTER_WATCH) window[f]();
   return Promise.allSettled(work);
@@ -162,14 +163,18 @@ setInterval(() => {
 
 window.addEventListener("hashchange", showRoute);
 
-// On a narrow window the menu is folded under a button, so a page starts with
-// its own content; choosing a page folds it again.
+// On a narrow window the menu is a drawer behind a button; choosing a page
+// closes it again.
 function menuOpen(on) {
   document.querySelector(".side").classList.toggle("open", on);
   $("menuBtn").setAttribute("aria-expanded", on ? "true" : "false");
 }
 $("menuBtn").addEventListener("click", () => menuOpen(!document.querySelector(".side").classList.contains("open")));
 window.addEventListener("hashchange", () => menuOpen(false));
+$("scrim").addEventListener("click", () => menuOpen(false));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") menuOpen(false); });
+$("menuBtn").appendChild(icon("menu"));
+for (const a of document.querySelectorAll(".side nav a:not(.back)")) a.prepend(icon(a.dataset.nav || a.getAttribute("href")));
 $("cluster").addEventListener("change", (e) => go("c:" + (route.scope === "c" ? route.page : "overview"), "", e.target.value));
 new MutationObserver(() => { if (!$("app").hidden) showRoute(); }).observe($("app"), { attributes: true, attributeFilter: ["hidden"] });
 $("loginWrap").hidden = !$("app").hidden;
@@ -287,7 +292,7 @@ function paletteItems() {
 
 function paletteFill() {
   const q = $("paletteInput").value.trim().toLowerCase();
-  const hits = paletteItems().filter((i) => i.label.toLowerCase().includes(q)).slice(0, 12);
+  const hits = paletteItems().filter((i) => i.label.toLowerCase().includes(q) || tr(i.label).toLowerCase().includes(q)).slice(0, 12);
   $("paletteList").replaceChildren(...hits.map((i, n) => {
     const li = el("li", i.label, n === 0 ? "on" : "");
     li.addEventListener("click", () => { $("palette").close(); location.hash = i.href; });
