@@ -202,6 +202,15 @@ func (d data) Strong() []spec.Server {
 	return d.dbWhere(func(s spec.Server) bool { return !s.WeakNetwork })
 }
 
+// StrongPool are those of Strong that share the general reads.
+func (d data) StrongPool() []spec.Server {
+	return d.dbWhere(func(s spec.Server) bool { return !s.WeakNetwork && s.ReadServer == nil })
+}
+
+// Steady are the servers that should never be more than a little behind. A
+// read server may be: a long query there holds the changes back.
+func (d data) Steady() []spec.Server { return d.StrongPool() }
+
 // Promotable are the database servers that may take over as primary.
 func (d data) Promotable() []spec.Server {
 	return d.dbWhere(func(s spec.Server) bool { return s.Promotable() })

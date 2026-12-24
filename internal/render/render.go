@@ -246,6 +246,20 @@ func (d data) CloneSources() []string {
 
 func (d data) PgBouncer() spec.PgBouncerSettings { return d.C.PgBouncerFor(d.S) }
 
+// ReadPool are the database servers that share the general reads.
+func (d data) ReadPool() []spec.Server {
+	return d.dbWhere(func(s spec.Server) bool { return s.ReadServer == nil })
+}
+
+// ReadServers are the database servers with a read port of their own.
+func (d data) ReadServers() []spec.Server { return d.C.ReadServers() }
+
+// RefusedUsers are the users this server's pooler refuses.
+func (d data) RefusedUsers() []string { return d.C.RefusedUsers(d.S) }
+
+// PoolerRules reports whether this server's pooler has access rules.
+func (d data) PoolerRules() bool { return d.S.ReadServer != nil || len(d.RefusedUsers()) > 0 }
+
 // EntryPoolPort is the port of the shared address' pooler.
 func (d data) EntryPoolPort() int { return spec.EntryPoolPort }
 
@@ -264,8 +278,15 @@ var funcs = template.FuncMap{
 	"monitoringPorts": func() map[string]int {
 		return map[string]int{"victoriametrics": 8428, "vmalert": 8880, "alertmanager": 9093}
 	},
-	"dec":    func(i int) int { return i - 1 },
-	"join":   func(s []string) string { return strings.Join(s, ", ") },
+	"dec":  func(i int) int { return i - 1 },
+	"join": func(s []string) string { return strings.Join(s, ", ") },
+	// quoted is a list of names in a rule of the pooler; without names, all.
+	"quoted": func(s []string) string {
+		if len(s) == 0 {
+			return "all"
+		}
+		return `"` + strings.Join(s, `","`) + `"`
+	},
 	"joinsp": func(s []string) string { return strings.Join(s, " ") },
 	// names is a regular expression that matches the servers' names.
 	"names": func(ss []spec.Server) string {
@@ -386,6 +407,9 @@ func Server(c *spec.Cluster, s spec.Server) ([]File, error) {
 			item{"/app/pgbouncer/config/pgbouncer.ini", "pgbouncer.ini.tmpl", 0o600, UIDPgBouncer},
 			item{"/app/pgbouncer/config/userlist.txt", "userlist.txt.tmpl", 0o600, UIDPgBouncer},
 		)
+		if d.PoolerRules() {
+			items = append(items, item{"/app/pgbouncer/config/pgbouncer_hba.conf", "pgbouncer_hba.conf.tmpl", 0o600, UIDPgBouncer})
+		}
 	}
 	if s.Has(spec.RoleEtcd) {
 		items = append(items,

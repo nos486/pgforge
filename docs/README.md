@@ -18,6 +18,7 @@
 - [Database browser](database-browser.md)
 - [Extensions](extensions.md)
 - [Memory and connections per server](server-settings.md)
+- [A server for heavy reads](read-servers.md)
 - [One address for several clusters](shared-address.md)
 
 **Protection**

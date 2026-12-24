@@ -1,0 +1,14 @@
+# Rendered by PgFort. The first rule that matches decides; no match is refused.
+host pgbouncer all 0.0.0.0/0 scram-sha-256
+{{- if .S.ReadServer }}
+# a read server: these databases{{ if .S.ReadServer.Users }} and users{{ end }} only
+{{- with .RefusedUsers }}
+host all {{ quoted . }} 0.0.0.0/0 reject
+{{- end }}
+host {{ quoted .S.ReadServer.Databases }} {{ quoted .S.ReadServer.Users }} 0.0.0.0/0 scram-sha-256
+{{- else }}
+# these users may only use a read server
+host all {{ quoted .RefusedUsers }} 0.0.0.0/0 reject
+host all all 0.0.0.0/0 scram-sha-256
+local all all scram-sha-256
+{{- end }}

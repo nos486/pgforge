@@ -15,12 +15,12 @@ const DefaultMemberSlotsTTL = "24h"
 
 // Promotable reports whether the server may become primary automatically.
 func (s Server) Promotable() bool {
-	return !s.NoFailover && !s.WeakNetwork && s.FailoverPriority >= 0
+	return !s.NoFailover && !s.WeakNetwork && s.ReadServer == nil && s.FailoverPriority >= 0
 }
 
 // SyncEligible reports whether the server may confirm commits as a
 // synchronous standby.
-func (s Server) SyncEligible() bool { return !s.NoSync && !s.WeakNetwork }
+func (s Server) SyncEligible() bool { return !s.NoSync && !s.WeakNetwork && s.ReadServer == nil }
 
 // SyncCandidates counts the database servers that may be a synchronous
 // standby, the current primary included: below 2 there is never one.
@@ -66,9 +66,9 @@ func (c *Cluster) validateReplication(add func(Severity, string, string, ...any)
 	}
 	if r := c.Replication; r.SynchronousMode != "off" && len(c.With(RoleDB)) > 1 && c.SyncCandidates()-1 < r.SynchronousNodes {
 		if r.SynchronousStrict {
-			add(Blocker, "replication.sync", "synchronous_mode_strict needs %d synchronous standby(s), but nosync and weak_network leave %d: every write would wait forever", r.SynchronousNodes, max(0, c.SyncCandidates()-1))
+			add(Blocker, "replication.sync", "synchronous_mode_strict needs %d synchronous standby(s), but nosync, weak_network and read servers leave %d: every write would wait forever", r.SynchronousNodes, max(0, c.SyncCandidates()-1))
 		} else {
-			add(Warning, "replication.sync", "nosync and weak_network leave too few servers for a synchronous standby: commits are not confirmed by a second server, and a failover can lose the last ones")
+			add(Warning, "replication.sync", "nosync, weak_network and read servers leave too few servers for a synchronous standby: commits are not confirmed by a second server, and a failover can lose the last ones")
 		}
 	}
 	etcd, weak := c.With(RoleEtcd), 0

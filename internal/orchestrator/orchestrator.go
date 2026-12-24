@@ -254,6 +254,9 @@ func (r *Rollout) run(ctx context.Context) (string, error) {
 		}
 		r.emit("kept", r.Kept, Skipped, keptDetail)
 	}
+	if s, ok := c.Server(running); ok && s.ReadServer != nil {
+		return "", fmt.Errorf("nothing was changed: %s is the primary now, and this version makes it a read server, which would cut every application off. Press Switchover on the Overview page to move the primary to another server first", running)
+	}
 	if err := r.reach(ctx, running); err != nil {
 		return "", err
 	}

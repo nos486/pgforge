@@ -41,7 +41,7 @@ func (c *Cluster) validateComponents(add func(Severity, string, string, ...any))
 			// The operator chose the marks; losing the primary then needs a manual decision.
 			add(Warning, "patroni", "only one database server may become primary (the others are marked weak_network): there is no automatic failover")
 		} else {
-			add(Blocker, "patroni", "at least two database servers must be able to become primary (nofailover or weak_network is set on the others)")
+			add(Blocker, "patroni", "at least two database servers must be able to become primary (nofailover or weak_network is set on the others, or they are read servers)")
 		}
 	}
 
