@@ -192,6 +192,43 @@ func TestProposeLayout(t *testing.T) {
 	}
 }
 
+// Three database servers all carry a load balancer, with and without a backup
+// server of their own.
+func TestProposeLoadBalancersOnThree(t *testing.T) {
+	for _, n := range []int{3, 4} {
+		p, err := Propose(SetupRequest{Name: "main", Servers: setupServers(n), VIP: "10.10.0.100"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		lb := p.Spec.With(spec.RoleLB)
+		if len(lb) != 3 {
+			t.Errorf("n=%d: %d load balancers, want 3", n, len(lb))
+		}
+		for _, s := range lb {
+			if !s.Has(spec.RoleDB) || s.Interface != "ens3" {
+				t.Errorf("n=%d: load balancer %s: roles %v, interface %q", n, s.Name, s.Roles, s.Interface)
+			}
+		}
+	}
+
+	// A database server in another network cannot take over the shared address.
+	for i := 1; i <= 3; i++ {
+		servers := setupServers(3)
+		servers[i].IP, servers[i].CIDR = "172.20.5.9", "172.20.5.0/24"
+		p, err := Propose(SetupRequest{Name: "main", Servers: servers, VIP: "10.10.0.100"})
+		if err != nil || len(p.Needs) != 0 {
+			t.Fatalf("server %d outside: %v, needs %v", i, err, p.Needs)
+		}
+		lb := p.Spec.With(spec.RoleLB)
+		if len(lb) != 2 || lb[0].IP == servers[i].IP || lb[1].IP == servers[i].IP {
+			t.Errorf("server %d outside: load balancers %+v", i, lb)
+		}
+		if fs := p.Spec.Validate(); spec.Blocked(fs) {
+			t.Errorf("server %d outside: %v", i, fs)
+		}
+	}
+}
+
 func TestProposeNeeds(t *testing.T) {
 	if _, err := Propose(SetupRequest{Name: "main", Servers: setupServers(3)[1:]}); err == nil {
 		t.Error("no controller server: want an error")

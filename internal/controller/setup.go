@@ -366,6 +366,16 @@ func Propose(in SetupRequest) (*Proposal, error) {
 	give := func(sv SetupServer, r ...spec.Role) { roles[sv.IP] = append(roles[sv.IP], r...) }
 	give(*ctl, spec.RoleController)
 
+	// Network: the one most servers are in. A server of another datacenter gets
+	// access rules of its own, but the load balancers share one address and
+	// have to be in the same network.
+	cidr, inside := "", 0
+	for _, sv := range append([]SetupServer{*ctl}, rest...) {
+		if n := len(inNetwork(sv.CIDR, in.Servers)); n > inside {
+			cidr, inside = sv.CIDR, n
+		}
+	}
+
 	c := &spec.Cluster{Name: in.Name}
 	n := len(rest)
 	if sh := in.Shared; sh != nil {
@@ -404,14 +414,21 @@ func Propose(in SetupRequest) (*Proposal, error) {
 	case n <= 4:
 		c.Profile = spec.ProfileMinimalHA
 		db = rest[:3]
-		for i, sv := range db {
+		// Every database server carries a load balancer, except one outside the
+		// network of the others when two are left without it.
+		near := inNetwork(cidr, db)
+		for _, sv := range db {
 			give(sv, spec.RoleDB, spec.RoleEtcd)
-			if i < 2 {
+			if len(near) < 2 || near[sv.IP] {
 				give(sv, spec.RoleLB)
 			}
 		}
 		note("Three database servers: one leads and two follow; the cluster survives the loss of any one of them.")
-		note("The load balancers run on two of the database servers. With two more servers they get machines of their own.")
+		if len(near) == 2 {
+			note("The load balancers run on the two database servers that are in one network.")
+		} else {
+			note("The load balancers run on the three database servers.")
+		}
 		if n == 4 {
 			give(rest[3], spec.RoleRepo)
 			note("%s is the smallest server and holds the backups.", rest[3].label())
@@ -494,15 +511,6 @@ func Propose(in SetupRequest) (*Proposal, error) {
 	}
 	add(*ctl, "controller")
 
-	// Network: the one most servers are in. A server of another datacenter gets
-	// access rules of its own, but the load balancers share one address and
-	// have to be in the same network.
-	cidr, inside := "", 0
-	for _, sv := range append([]SetupServer{*ctl}, rest...) {
-		if n := len(inNetwork(sv.CIDR, in.Servers)); n > inside {
-			cidr, inside = sv.CIDR, n
-		}
-	}
 	if inside < len(in.Servers) && cidr != "" {
 		in1 := inNetwork(cidr, in.Servers)
 		var out []string
@@ -561,7 +569,7 @@ func Propose(in SetupRequest) (*Proposal, error) {
 		if c.Network.VIP == "" {
 			p.Needs = append(p.Needs, "vip")
 		} else {
-			note("Applications connect to %s. The address moves to the other load balancer when one fails.", c.Network.VIP)
+			note("Applications connect to %s. The address moves to another load balancer when one fails.", c.Network.VIP)
 		}
 		c.Replication.SynchronousMode = "quorum"
 		c.Replication.SynchronousNodes = 1

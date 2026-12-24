@@ -63,24 +63,13 @@ If a server has a problem, the table below the form gives the reason and the fix
 - [3] Choose the time zone. Backups run at night in this zone.
 - [4] Enter the network your applications run in.
 - [5] Look at what each server will do.
-- [6] **Change the details** is only needed for the next step.
-- [7] If you want the layout as it is, press **Install** and skip step 6.
+- [6] Press **Install**.
 
 ![Reviewing the proposed layout](review)
 
-## 6. Put the load balancer on the third server too (optional)
+PgFort puts the load balancer (HAProxy) on all three database servers, and the backups on the controller server. If that server is lost, the panel and the backups go with it, so keep a [second copy of the backups](#backup) on another machine. **Change the details** is only needed if you want another layout.
 
-PgFort puts the load balancer (HAProxy) on two of the three servers. That is enough for the failure of one server. If you want it on all three, press **Change the details** in step 5 and then:
-
-- [1] Tick `lb` in the row of the third server.
-- [2] In the column **VIP interface**, enter the same name the other two servers have, for example `eth0`.
-- [3] Press **10. Review and Plan**, and there press **Continue in setup**.
-
-![Choosing the roles of the servers](roles)
-
-You are back on the setup page. Enter the SSH password again, press **Check the servers** and then **Install**.
-
-## 7. Wait for the install to finish
+## 6. Wait for the install to finish
 
 - [1] First every server is prepared.
 - [2] Then the services are installed and started in order.
@@ -89,7 +78,7 @@ You are back on the setup page. Enter the SSH password again, press **Check the 
 
 Keep this page open and in front until the step `firewall` is done. If a step fails, nothing is lost: solve the cause and press **Try again** to continue from there. At the end press **Open the cluster**.
 
-## 8. See that the cluster is healthy
+## 7. See that the cluster is healthy
 
 - [1] Under **Overview** all three servers should be running: one leader and two replicas.
 

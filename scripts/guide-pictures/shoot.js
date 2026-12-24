@@ -155,19 +155,7 @@ const FRESH = {
   }, ["#login summary", "#token", "#save"], "#login", 760],
   "first-page": [() => hash("clusters"), ["#recCreate", "#ovEmpty a"], ".content", 1100],
   "servers": [fillSetup, ["#suName", "#suIPs", "#suPass", "#probeBtn"], "#step1", 1000],
-  "review": [toReview, ["#suVIP", "#suAdmin", "#suTZ", "#suClient", "#layout tbody", "#toWizard", "#installBtn"], "#step2", 1000],
-  "roles": [async () => {
-    await toReview();
-    await page.click("#toWizard");
-    await page.waitForSelector("#stepView table");
-    const n = await page.evaluate(() => [...document.querySelectorAll("#stepView table tr")].findIndex((r) => r.querySelector("input") && r.querySelector("input").value === "pg-3"));
-    await page.evaluate((i) => { const r = document.querySelectorAll("#stepView table tr")[i]; r.cells[2].id = "gRole"; r.cells[5].id = "gIf";
-      // Room for the whole row: these columns are wide for what they hold.
-      for (const x of document.querySelectorAll("#stepView td:nth-child(4) input, #stepView td:nth-child(5) input, #stepView td:nth-child(8) input")) x.style.width = "5.5em"; }, n);
-    await page.locator("#gRole input").nth(2).check();
-    await page.locator("#gIf input").fill("eth0");
-    await page.waitForTimeout(1200);
-  }, ["#gRole label:nth-child(3)", "#gIf input", "#steps li:last-child"], "main", 1400],
+  "review": [toReview, ["#suVIP", "#suAdmin", "#suTZ", "#suClient", "#layout tbody", "#installBtn"], "#step2", 1000],
   "install": [async () => {
     await page.evaluate((s) => sessionStorage.setItem("pgfort.setup.job", JSON.stringify({ job: "1", name: "main", servers: s })), ALL);
     await page.goto(URL_ + "/setup.html");
@@ -303,10 +291,8 @@ async function shot(name, [prepare, marks, frame, width, maxHeight]) {
     const all = async (list, signedOut) => { for (const l of LANGS) { await open(l, signedOut); for (const [n, s] of Object.entries(list)) if ((n === "sign-in") === !!signedOut) await shot(n, s); await page.close(); } };
     await all(FRESH, true);
     await all(FRESH);
-    // The cluster is the proposal of the setup, with HAProxy on all three.
+    // The cluster is the proposal of the setup.
     const p = await (await ctx.request.post(URL_ + "/api/v1/setup/propose", { headers: auth, data: { name: "main", vip: "10.10.0.100", admin_nets: ["192.168.5.0/24"], client_nets: ["10.50.0.0/16"], timezone: "Asia/Tehran", servers: probe } })).json();
-    const third = p.spec.servers.find((s) => s.name === "pg-3");
-    third.roles.push("lb"); third.interface = "eth0";
     Object.assign(p.spec, { users: [{ name: "shop_app" }], databases: [{ name: "shop", owner: "shop_app" }] });
     const put = await ctx.request.put(URL_ + "/api/v1/clusters/main", { headers: { ...auth, "If-Match": "0", "X-PgFort-Reason": "sample" }, data: p.spec });
     if (!put.ok()) throw new Error("the sample cluster was refused: " + await put.text());
