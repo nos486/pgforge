@@ -1046,6 +1046,21 @@
       <div id="compDiff"></div>
     </section>
 
+    <section data-page="c:nodes" data-tab="Read servers" id="readServers">
+      <div class="row">
+        <h2>Read servers</h2>
+        <span class="spacer"></span>
+        <button id="rsCheck">Check</button>
+        <button id="rsSave" class="primary" data-need="config.edit">Save and show the rollout</button>
+      </div>
+      <p class="help">Which server answers which reads. Normally all replicas share the reads of all databases. A server can also be set apart for a few databases, for example for someone with heavy queries: it gets its own port on the cluster address, opens only those databases, and its load does not touch the other servers. If it is off, only that port stops.</p>
+      <table id="rsServers"><thead><tr><th>Server</th><th>Reads</th><th>Databases</th><th>Only for users</th><th>Port</th><th>Never primary</th></tr></thead><tbody></tbody></table>
+      <p id="rsKnown" class="muted"></p>
+      <p class="muted">Users named here can log in on this port only, not on the normal ports. What they may read inside the database is set under Databases and users. To give the role to another server, set this one back to all databases, then choose the other one: the port and the names move along.</p>
+      <label><input id="rsFallback" type="checkbox"> Send the general reads to the primary when no replica is left</label>
+      <ul id="rsFindings" class="findings"></ul>
+    </section>
+
     <section data-page="c:nodes" data-tab="Nodes and etcd">
       <h2>Nodes and etcd members</h2>
       <p class="help">Add, remove or rebuild a server of this cluster, all from here. etcd is the small store the cluster uses to agree on who the leader is; it needs an odd number of members.</p>
@@ -1676,6 +1691,7 @@
 <script src="drills.js"></script>
 <script src="replicawal.js"></script>
 <script src="replication.js"></script>
+<script src="readservers.js"></script>
 <script src="connect.js"></script>
 <script src="networks.js"></script>
 <script src="kit.js"></script>

@@ -281,6 +281,27 @@ func TestRolloutExistingClusterUpdatesPrimaryLast(t *testing.T) {
 	}
 }
 
+// The pooler of a read server opens a few databases only, so the primary
+// cannot become one.
+func TestRolloutRefusesPrimaryAsReadServer(t *testing.T) {
+	w := newWorld(t)
+	if rep := newRollout(t, w).Run(context.Background()); rep.Error != "" {
+		t.Fatal(rep.Error)
+	}
+	w.mu.Lock()
+	w.primary, w.log = w.c.With(spec.RoleDB)[2].Name, nil
+	w.mu.Unlock()
+	for i := range w.c.Servers {
+		if w.c.Servers[i].Name == w.primary {
+			w.c.Servers[i].ReadServer = &spec.ReadServer{Port: 5436, Databases: []string{"sales"}}
+		}
+	}
+	rep := newRollout(t, w).Run(context.Background())
+	if !strings.Contains(rep.Error, "is the primary now") || len(w.log) > 0 {
+		t.Fatalf("%q, done: %v", rep.Error, w.log)
+	}
+}
+
 func TestRolloutStopsWhenFirewallNotConfirmed(t *testing.T) {
 	w := newWorld(t)
 	lb := w.c.With(spec.RoleLB)[0].Name

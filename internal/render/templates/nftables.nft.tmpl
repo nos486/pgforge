@@ -59,6 +59,11 @@ table inet pgfort {
     ip daddr {{ .C.Network.VIP }} tcp dport { {{ .P.RW }}, {{ .P.RO }} } ip saddr @client_nets accept
     # the controller's probe connects like a client
     ip daddr {{ .C.Network.VIP }} tcp dport { {{ .P.RW }}, {{ .P.RO }} } ip saddr @controller accept
+{{- range .ReadServers }}
+    # read server {{ .Name }}
+    ip daddr {{ $.C.Network.VIP }} tcp dport {{ .ReadServer.Port }} ip saddr @client_nets accept
+    ip daddr {{ $.C.Network.VIP }} tcp dport {{ .ReadServer.Port }} ip saddr @controller accept
+{{- end }}
 {{- if .EntryFrom }}
     # the shared address (entry) leads here
     ip daddr {{ .C.Network.VIP }} tcp dport {{ .P.RW }} ip saddr @entry_sources accept

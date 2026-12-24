@@ -166,7 +166,7 @@ groups:
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "Replica {{ "{{ $labels.slot }}" }} needs WAL that {{ "{{ $labels.node }}" }} has removed{{ if .C.HasArchive }}: it must catch up from the backup repository{{ else }}: it needs a rebuild{{ end }}", runbook: "11.8", runbook_url: "{{ $rb }}/ReplicaWalMissing" }
       - alert: PgReplicationLagBytes
-        expr: pgfort_pg_replica_lag_bytes{cluster="{{ $c }}",replica=~"{{ names .Strong }}"} > 64 * 1024 * 1024
+        expr: pgfort_pg_replica_lag_bytes{cluster="{{ $c }}",replica=~"{{ names .Steady }}"} > 64 * 1024 * 1024
         for: 5m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "Replica {{ "{{ $labels.replica }}" }} of {{ $c }} is {{ "{{ $value | humanize1024 }}" }}B behind the primary", runbook: "11.1", runbook_url: "{{ $rb }}/PgReplicationLagBytes" }
@@ -351,15 +351,15 @@ groups:
         for: 30s
         labels: { severity: critical, cluster: "{{ $c }}" }
         annotations: { summary: "Every HAProxy of {{ $c }} is down", runbook: "11.13", runbook_url: "{{ $rb }}/HaproxyAllDown" }
-{{- if gt (len .Strong) 1 }}
+{{- if gt (len .StrongPool) 1 }}
       - alert: HaproxyRoPoolDegraded
-        expr: haproxy_backend_active_servers{cluster="{{ $c }}",proxy="pg_ro_replicas"} < {{ dec (len .Strong) }}
+        expr: haproxy_backend_active_servers{cluster="{{ $c }}",proxy="pg_ro_replicas"} < {{ dec (len .StrongPool) }}
         for: 5m
         labels: { severity: warning, cluster: "{{ $c }}" }
-        annotations: { summary: "HAProxy on {{ "{{ $labels.node }}" }} has {{ "{{ $value }}" }} of {{ dec (len .Strong) }} replicas for read-only clients", runbook: "11.13", runbook_url: "{{ $rb }}/HaproxyRoPoolDegraded" }
+        annotations: { summary: "HAProxy on {{ "{{ $labels.node }}" }} has {{ "{{ $value }}" }} of {{ dec (len .StrongPool) }} replicas for read-only clients", runbook: "11.13", runbook_url: "{{ $rb }}/HaproxyRoPoolDegraded" }
 {{- end }}
       - alert: HaproxySessionsHigh
-        expr: haproxy_frontend_current_sessions{cluster="{{ $c }}",proxy=~"pg_rw|pg_ro"} / haproxy_frontend_limit_sessions{cluster="{{ $c }}",proxy=~"pg_rw|pg_ro"} > 0.8
+        expr: haproxy_frontend_current_sessions{cluster="{{ $c }}",proxy=~"pg_rw|pg_ro|pg_read_.*"} / haproxy_frontend_limit_sessions{cluster="{{ $c }}",proxy=~"pg_rw|pg_ro|pg_read_.*"} > 0.8
         for: 5m
         labels: { severity: warning, cluster: "{{ $c }}" }
         annotations: { summary: "{{ "{{ $labels.proxy }}" }} on {{ "{{ $labels.node }}" }} uses {{ "{{ $value | humanizePercentage }}" }} of its connections", runbook: "11.13", runbook_url: "{{ $rb }}/HaproxySessionsHigh" }

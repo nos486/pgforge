@@ -36,7 +36,7 @@ func rolloutAction(path string, prev, cur []byte) string {
 			return "PgBouncer restart (" + strings.Join(keys, ", ") + "), one node at a time, the primary's last"
 		}
 		return "PgBouncer reload (SIGHUP), one node at a time"
-	case path == "/app/pgbouncer/config/userlist.txt":
+	case path == "/app/pgbouncer/config/userlist.txt" || path == "/app/pgbouncer/config/pgbouncer_hba.conf":
 		return "PgBouncer reload (SIGHUP)"
 	case strings.HasPrefix(path, "/app/"+spec.EntryProject+"/config/"):
 		return "the shared address loads its new routes (SIGHUP); other databases are not touched"

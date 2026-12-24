@@ -11,7 +11,13 @@ listen_port = {{ .P.PgBouncer }}
 unix_socket_dir = /var/run/pgbouncer
 ; no pidfile: after a power loss PgBouncer refuses to start while an old one exists
 logfile = /var/log/pgbouncer/pgbouncer.log
+{{ if .PoolerRules -}}
+; the rules ask for scram-sha-256 too
+auth_type = hba
+auth_hba_file = /etc/pgbouncer/pgbouncer_hba.conf
+{{- else -}}
 auth_type = scram-sha-256
+{{- end }}
 auth_user = pgbouncer_auth
 ; one place for the lookup: a database made from template0, such as a restored
 ; or migrated one, does not have the function

@@ -101,7 +101,7 @@ const READS = [
   ["storageBox", "loadStorage"], ["objItems", "loadObjects", "live"], ["tsOut", "loadTimescale", "live"], ["extBox", "loadExtPage"],
   ["compForms", "loadComponents", "form"], ["nodesTable", "loadNodes", "live"], ["rmBox", "loadRemoval", "form"], ["rotation", "loadRotation", "live"], ["clusterAccess", "loadClusterAccess"],
   ["backupRuns", "loadBackups", "live"], ["logical", "loadLogical"], ["repo2Page", "loadRepo2"], ["pitr", "loadPITR"],
-  ["migration", "loadMigration"], ["replBox", "loadReplication", "form"], ["netBox", "loadNetworks", "form"], ["drills", "loadDrills"], ["drBox", "loadDR"],
+  ["migration", "loadMigration"], ["replBox", "loadReplication", "form"], ["readServers", "loadReadServers", "form"], ["netBox", "loadNetworks", "form"], ["drills", "loadDrills"], ["drBox", "loadDR"],
   ["updates", "loadUpdates"], ["upgradeBox", "loadUpgrade"], ["jobs", "loadJobs", "live"], ["history", "loadHistory", "live"],
 ];
 // The same for the pages that belong to no cluster; they are read again when

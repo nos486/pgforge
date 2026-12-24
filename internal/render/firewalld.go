@@ -132,6 +132,9 @@ func firewallServices(d data) []fwService {
 		if p.RO != p.RW {
 			add("tcp", p.RO, net.VIP, net.ClientNets, ctrl)
 		}
+		for _, s := range d.ReadServers() {
+			add("tcp", s.ReadServer.Port, net.VIP, net.ClientNets, ctrl)
+		}
 		if net.EnableRWDirect {
 			// The DR site's standby_leader streams through rw_direct (plan §11.24).
 			add("tcp", p.RWDirect, net.VIP, net.AdminNets, d.C.DR.SiteNets)

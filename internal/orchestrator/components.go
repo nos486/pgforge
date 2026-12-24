@@ -25,6 +25,7 @@ const (
 	patroniYML     = "/app/postgres/config/patroni.yml"
 	etcdYML        = "/app/etcd/config/etcd.yml"
 	pgbouncerINI   = "/app/pgbouncer/config/pgbouncer.ini"
+	pgbouncerHBA   = "/app/pgbouncer/config/pgbouncer_hba.conf"
 	userlistTXT    = "/app/pgbouncer/config/userlist.txt"
 	haproxyCFG     = "/app/haproxy/config/haproxy.cfg"
 	keepalivedConf = "/app/keepalived/config/keepalived.conf"
@@ -462,7 +463,7 @@ func (r *Rollout) pgbouncer(ctx context.Context, changed map[string]map[string]b
 		}
 	}
 	for _, s := range append(order, last...) {
-		ini, users := changed[s.Name][pgbouncerINI], changed[s.Name][userlistTXT]
+		ini, users := changed[s.Name][pgbouncerINI], changed[s.Name][userlistTXT] || changed[s.Name][pgbouncerHBA]
 		if !ini && !users {
 			continue
 		}

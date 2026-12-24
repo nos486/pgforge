@@ -62,6 +62,9 @@ type Server struct {
 	// datacenter): it never confirms commits as a synchronous standby and is
 	// never promoted automatically (replication.go).
 	WeakNetwork bool `yaml:"weak_network,omitempty" json:"weak_network,omitempty"`
+	// ReadServer sets the server apart for heavy reads of a few databases
+	// (readserver.go).
+	ReadServer *ReadServer `yaml:"read_server,omitempty" json:"read_server,omitempty"`
 	// EtcdJoin marks an etcd member that joined a running etcd cluster
 	// (initial-cluster-state: existing). PgFort sets it when it adds the
 	// member (plan §11.12); a member of the first cluster leaves it unset.
@@ -113,6 +116,11 @@ func (c *Cluster) PortsOn(s Server) []int {
 		}
 		if c.Entry.Enabled {
 			add(EntryPoolPort)
+		}
+		if !s.Has(RoleDB) {
+			for _, o := range c.ReadServers() {
+				add(o.ReadServer.Port)
+			}
 		}
 	}
 	if s.Has(RoleRepo) {
@@ -610,6 +618,7 @@ func (c *Cluster) ApplyDefaults() {
 	setInt(&e.SnapshotCount, 10000)
 	setStr(&e.LogLevel, "info")
 	c.Entry.defaults(c)
+	c.readServerDefaults()
 }
 
 func setInt(p *int, v int) {
@@ -988,6 +997,7 @@ func (c *Cluster) Validate() []Finding {
 	fs = append(fs, c.validateDR()...)
 	fs = append(fs, c.validateLogical()...)
 	fs = append(fs, c.validateEntry()...)
+	fs = append(fs, c.validateReadServers()...)
 	return append(fs, c.validateRepo2()...)
 }
 

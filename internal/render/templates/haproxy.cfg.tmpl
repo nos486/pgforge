@@ -53,7 +53,7 @@ backend pg_ro_replicas
     http-check send meth GET uri /replica?lag={{ .C.Replication.ROMaxLag }}
     http-check expect status 200
     default-server inter {{ .C.HAProxy.CheckInterval }} fall 3 rise 3 on-marked-down shutdown-sessions {{ $chk }}
-{{- range .DB }}
+{{- range .ReadPool }}
     server {{ .Name }} {{ .IP }}:{{ $.P.PgBouncer }}
 {{- end }}
 {{- if .C.Replication.ROFallbackToPrimary }}
@@ -66,6 +66,22 @@ backend pg_ro_primary
 {{- range .DB }}
     server {{ .Name }} {{ .IP }}:{{ $.P.PgBouncer }}
 {{- end }}
+{{- end }}
+{{- range .ReadServers }}
+
+# ---------- heavy reads of a few databases: {{ .Name }} only ----------
+listen pg_read_{{ .Name }}
+    bind {{ $.C.Network.VIP }}:{{ .ReadServer.Port }}
+    maxconn {{ $.C.HAProxy.ListenMaxConn }}
+{{- if $.C.HAProxy.AllowedNetworks }}
+    tcp-request connection reject if !{ src {{ joinsp $.C.HAProxy.AllowedNetworks }} {{ joinsp $.Controllers }} }
+{{- end }}
+    option httpchk
+    # No lag limit: a long query holds the changes back, and must not be cut for it.
+    http-check send meth GET uri /replica
+    http-check expect status 200
+    default-server inter {{ $.C.HAProxy.CheckInterval }} fall 3 rise 2 on-marked-down shutdown-sessions {{ $chk }}
+    server {{ .Name }} {{ .IP }}:{{ $.P.PgBouncer }}
 {{- end }}
 {{- if .C.Network.EnableRWDirect }}
 

@@ -193,6 +193,9 @@ func ServerParameters(c *spec.Cluster, s spec.Server) (map[string]string, error)
 // patroni.yml (layer 2 of plan §8b.1).
 func NodeParameters(s spec.Server) (map[string]string, error) {
 	p := map[string]string{"unix_socket_directories": "/var/run/postgresql"}
+	if s.ReadServer != nil {
+		p["max_standby_streaming_delay"] = spec.ReadServerDelay
+	}
 	var errs []string
 	for k, v := range s.Overrides {
 		if GlobalOnly[k] {
