@@ -4,12 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PgFort</title>
+<script src="prefs.js"></script>
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="browser.css">
 </head>
 <body class="shell">
+<div class="splash" role="status"><span class="logo" aria-hidden="true"></span><span>Loading the panel...</span></div>
 <main id="loginWrap">
-  <div class="brand"><span class="logo" aria-hidden="true"></span>PgFort</div>
+  <div class="login-head">
+    <div class="brand"><span class="logo" aria-hidden="true"></span>PgFort</div>
+    <span class="prefs" data-prefs></span>
+  </div>
   <section id="login">
     <form id="loginForm" class="row">
       <label for="loginUser">User</label>
@@ -38,7 +43,6 @@
   <aside class="side">
     <div class="side-head">
       <a class="brand" href="#/clusters"><span class="logo" aria-hidden="true"></span>PgFort <span id="ver"></span></a>
-      <button id="menuBtn" type="button" aria-expanded="false" title="Show or hide the menu">Menu</button>
     </div>
 
     <nav id="navFleet" aria-label="All clusters">
@@ -93,19 +97,22 @@
       <button id="logoutBtn" hidden>Sign out</button>
     </div>
   </aside>
+  <div id="scrim"></div>
 
   <div class="main">
     <div class="topbar">
+      <button id="menuBtn" class="iconbtn" type="button" aria-expanded="false" title="Show or hide the menu" aria-label="Menu"></button>
       <h1 id="pageTitle">Clusters</h1>
       <span id="clusterVer" class="muted"></span>
       <span class="spacer"></span>
       <a id="jobPill" class="badge update" href="#" hidden></a>
-      <span class="pf-range" role="group" aria-label="View">
+      <span class="pf-range viewsel" role="group" aria-label="View">
         <button type="button" id="viewSimple" title="Everyday pages and actions only">Simple</button>
         <button type="button" id="viewDetailed" title="Every page, setting and tool">Detailed</button>
       </span>
       <button type="button" id="helpBtn" title="Show or hide the explanation at the top of each section" aria-pressed="true">Explanations</button>
       <button id="paletteBtn" title="Go to a cluster or page">Go to&hellip; <kbd>Ctrl K</kbd></button>
+      <span class="prefs" data-prefs></span>
     </div>
     <div id="tabs" class="tabs" hidden></div>
     <div class="content">
@@ -1627,6 +1634,9 @@
   <ul id="paletteList" class="results"></ul>
 </dialog>
 
+<script src="busy.js"></script>
+<script src="i18n.js"></script>
+<script src="tables.js"></script>
 <script src="access.js"></script>
 <script src="app.js"></script>
 <script src="auth.js"></script>

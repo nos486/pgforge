@@ -39,12 +39,15 @@ function pfRange(onPick, current, ranges) {
   return box;
 }
 
-const PF_COLORS = ["#2456e6", "#c2410c", "#0b6b43", "#7c3aed", "#0e7490", "#a61b12"];
+const PF_COLORS = [1, 2, 3, 4, 5, 6].map((n) => "var(--c" + n + ")"); // app.css, for both themes
 const PF_NS = "http://www.w3.org/2000/svg";
 
 function pfSvg(tag, attrs) {
   const n = document.createElementNS(PF_NS, tag);
-  for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, String(v));
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (String(v).startsWith("var(")) n.style[k] = v; // an attribute takes no variable
+    else n.setAttribute(k, String(v));
+  }
   return n;
 }
 
@@ -87,19 +90,19 @@ function pfChart(series, opt) {
 
   const svg = pfSvg("svg", { viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": (opt.title || "chart") + ", " + series.map((s) => s.name).join(", ") });
   for (const v of [lo, (lo + hi) / 2, hi]) {
-    svg.appendChild(pfSvg("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: "#edf0f3" }));
-    const tx = pfSvg("text", { x: L - 6, y: y(v) + 4, "text-anchor": "end", "font-size": 10, fill: "#5b6474" });
+    svg.appendChild(pfSvg("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: "var(--line-soft)" }));
+    const tx = pfSvg("text", { x: L - 6, y: y(v) + 4, "text-anchor": "end", "font-size": 10, fill: "var(--muted)" });
     tx.textContent = fmt(v);
     svg.appendChild(tx);
   }
   for (const [t, anchor] of [[t0, "start"], [t1, "end"]]) {
-    const tx = pfSvg("text", { x: x(t), y: H - 5, "text-anchor": anchor, "font-size": 10, fill: "#5b6474" });
+    const tx = pfSvg("text", { x: x(t), y: H - 5, "text-anchor": anchor, "font-size": 10, fill: "var(--muted)" });
     tx.textContent = new Date(t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
     svg.appendChild(tx);
   }
   for (const m of opt.markers || []) {
     if (m.t < t0 || m.t > t1) continue;
-    const ln = pfSvg("line", { x1: x(m.t), x2: x(m.t), y1: T, y2: H - B, stroke: "#7a4e00", "stroke-dasharray": "3 3" });
+    const ln = pfSvg("line", { x1: x(m.t), x2: x(m.t), y1: T, y2: H - B, stroke: "var(--warn)", "stroke-dasharray": "3 3" });
     const tip = pfSvg("title");
     tip.textContent = m.label || "";
     ln.appendChild(tip);
@@ -109,7 +112,7 @@ function pfChart(series, opt) {
     const d = s.points.map((p, n) => (n ? "L" : "M") + x(p[0]).toFixed(1) + " " + y(p[1]).toFixed(1)).join(" ");
     svg.appendChild(pfSvg("path", { d, fill: "none", stroke: PF_COLORS[i % PF_COLORS.length], "stroke-width": 1.6, "stroke-linejoin": "round" }));
   });
-  const cursor = pfSvg("line", { y1: T, y2: H - B, stroke: "#161b26", "stroke-width": .6, visibility: "hidden" });
+  const cursor = pfSvg("line", { y1: T, y2: H - B, stroke: "var(--ink)", "stroke-width": .6, visibility: "hidden" });
   svg.appendChild(cursor);
   svg.addEventListener("pointermove", (e) => {
     const box = svg.getBoundingClientRect();

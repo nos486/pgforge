@@ -140,7 +140,7 @@ async function loadPlannedStop() {
   try {
     psStop = (await api("GET", base("/planned-stop"))).stop;
     psDraw();
-    if (psStop && psStop.phase !== "done" && $("psMsg").textContent === psPreparing) psSay("");
+    if (psStop && psStop.phase !== "done" && sourceText($("psMsg")) === psPreparing) psSay("");
   } catch (e) { psSay(e.message, "err"); }
 }
 

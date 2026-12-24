@@ -12,13 +12,17 @@ function msg(id, text, cls) { $(id).textContent = text; $(id).className = cls ||
 $("loginForm").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   msg("loginErr", "", "err");
+  await whileBusy($("loginBtn"), signIn);
+});
+
+async function signIn() {
   try {
     const r = await api("POST", "/api/v1/login", { user: $("loginUser").value.trim(), password: $("loginPass").value, code: $("loginCode").value.trim() });
     sessionStorage.setItem(tokenKey, r.token);
     $("loginPass").value = "";
     $("loginCode").value = "";
     $("codeBox").hidden = true;
-    start();
+    await start();
   } catch (e) {
     if (e.data && e.data.totp_required) {
       $("codeBox").hidden = false;
@@ -26,7 +30,7 @@ $("loginForm").addEventListener("submit", async (ev) => {
     }
     msg("loginErr", e.message, "err");
   }
-});
+}
 
 function signedOut() {
   me = null;

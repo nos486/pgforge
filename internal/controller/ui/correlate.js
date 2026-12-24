@@ -5,18 +5,21 @@
 // after each rollout. Uses the helpers of app.js ($, el, api, base, cluster).
 
 const SVGNS = "http://www.w3.org/2000/svg";
-const corrLine = "#257de0";       // series slot 1
-const corrInk = "#5b6573";        // secondary text
-const corrGrid = "#e6e9ed";
-const corrMarkOK = "#1d3557";
-const corrMarkFail = "#b00020";
+const corrLine = "var(--c1)";       // series slot 1
+const corrInk = "var(--muted)";        // secondary text
+const corrGrid = "var(--line-soft)";
+const corrMarkOK = "var(--ink)";
+const corrMarkFail = "var(--crit)";
 let corrRange = null;             // {from, to} in ms when zoomed to one rollout; null = preset
 
 function corrMsg(msg, cls) { $("corrMsg").textContent = msg; $("corrMsg").className = cls || "muted"; }
 
 function svg(tag, attrs, parent) {
   const e = document.createElementNS(SVGNS, tag);
-  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  for (const k in attrs) {
+    if (String(attrs[k]).startsWith("var(")) e.style[k] = attrs[k]; // an attribute takes no variable
+    else e.setAttribute(k, attrs[k]);
+  }
   if (parent) parent.appendChild(e);
   return e;
 }
@@ -101,7 +104,7 @@ function chart(sd, from, to, annotations) {
   }
   svg("path", { d, "pointer-events": "none", fill: "none", stroke: corrLine, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }, s);
   const cross = svg("line", { "pointer-events": "none", y1: T, y2: H - B, stroke: corrInk, "stroke-width": 1, visibility: "hidden" }, s);
-  const dot = svg("circle", { "pointer-events": "none", r: 4, fill: corrLine, stroke: "#fff", "stroke-width": 2, visibility: "hidden" }, s);
+  const dot = svg("circle", { "pointer-events": "none", r: 4, fill: corrLine, stroke: "var(--surface)", "stroke-width": 2, visibility: "hidden" }, s);
   s.addEventListener("mousemove", (ev) => {
     const r = s.getBoundingClientRect();
     const px = (ev.clientX - r.left) * W / r.width;

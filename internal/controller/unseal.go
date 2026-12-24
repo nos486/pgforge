@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -56,12 +57,15 @@ func (g *UnsealGate) sealed(w http.ResponseWriter, r *http.Request) {
 		g.unseal(w, r)
 	case r.URL.Path == "/" || r.URL.Path == "/index.html":
 		serveUI(w, r, "unseal.html")
-	case r.URL.Path == "/unseal.js" || r.URL.Path == "/app.css":
+	case slices.Contains(sealedFiles, r.URL.Path):
 		serveUI(w, r, r.URL.Path[1:])
 	default:
 		writeErr(w, http.StatusServiceUnavailable, errors.New("the controller is sealed; unseal it first"))
 	}
 }
+
+// sealedFiles are what the unseal page needs, with its theme and language.
+var sealedFiles = []string{"/unseal.js", "/app.css", "/prefs.js", "/busy.js", "/i18n.js", "/tables.js", "/fa.js", "/fonts/vazirmatn.woff2"}
 
 func serveUI(w http.ResponseWriter, r *http.Request, name string) {
 	sub, _ := fs.Sub(uiFS, "ui")
