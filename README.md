@@ -11,6 +11,8 @@ pgBackRest, with TimescaleDB and PostGIS included.
 
 One-minute introduction: [English video](media/pgfort-intro-en.mp4) · [ویدیوی فارسی](media/pgfort-intro-fa.mp4)
 
+How it works underneath, tool by tool (105 seconds): [technical video](media/pgfort-technical-en.mp4)
+
 ![All clusters on one page: health, readiness, alerts, connections and running jobs](docs/images/clusters.png)
 
 ## What it does
