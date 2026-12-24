@@ -13,7 +13,7 @@
 
 **Databases**
 
-- How-to guides with pictures are in the panel itself: menu entry **How-to guides**, Persian and English
+- How-to guides with pictures: in the panel under **How-to guides**, and as PDF in [English](guides/en) and [Persian](guides/fa)
 - [Migrate from another PostgreSQL server](migration.md)
 - [Database browser](database-browser.md)
 - [Extensions](extensions.md)
