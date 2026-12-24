@@ -19,6 +19,7 @@ function rbInline(text) {
     h = h.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, label, href) => {
       const md = /^([A-Za-z][A-Za-z0-9]*)\.md$/.exec(href);
       if (md) return '<a href="' + RUNBOOKS + (md[1] === "README" ? "" : md[1]) + '">' + label + "</a>";
+      if (/^#[a-z]+$/.test(href)) return '<a href="' + href + '">' + label + "</a>"; // another guide (guides.js)
       if (/^https?:\/\//.test(href)) return '<a href="' + href + '" rel="noopener noreferrer">' + label + "</a>";
       return label;
     });

@@ -26,6 +26,11 @@ A script that compares a text on the page must use `sourceText(element)`, which 
 SQL, commands and logs are not translated: put them in `<code>` or `<pre>`, or set `translate="no"`. The runbooks are
 written in English only.
 
+The how-to guides (`guides.html`) are `ui/guides/NAME.en.md` and `NAME.fa.md`, listed in `ui/guides.js`. A line
+`![text](picture)` is a picture and `[1]` is the number of a mark in it. After a change to a page that is in a picture,
+take the pictures again with `scripts/guide-pictures/shoot.js`; it needs no real servers. `go test
+./internal/controller -run Guides` finds a button that has another name now, and a missing or unused picture.
+
 Colours are the variables at the top of `ui/app.css`, once for light and once for dark. Write margins and sides as
 `inline-start` and `inline-end`, not left and right, so that they turn around in Persian.
 
