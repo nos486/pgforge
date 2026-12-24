@@ -126,7 +126,7 @@ func firewallServices(d data) []fwService {
 	}
 	p := d.P
 	add("tcp", p.Agent, "", ctrl)
-	add("tcp", 9100, "", ctrl)
+	add("tcp", p.NodeExporter, "", ctrl)
 	if d.S.Has(spec.RoleLB) {
 		add("tcp", p.RW, net.VIP, net.ClientNets, d.EntryFrom(), ctrl)
 		if p.RO != p.RW {
@@ -154,8 +154,8 @@ func firewallServices(d data) []fwService {
 		add("tcp", p.PgBouncer, "", ips(d.LB))
 		add("tcp", p.PatroniAPI, "", ips(d.LB), ips(d.DB), ctrl)
 		add("tcp", p.PgBackRest, "", repo)
-		add("tcp", 9187, "", ctrl)
-		add("tcp", 9127, "", ctrl)
+		add("tcp", p.PostgresExporter, "", ctrl)
+		add("tcp", p.PgBouncerExporter, "", ctrl)
 	}
 	if d.S.Has(spec.RoleEtcd) {
 		add("tcp", p.EtcdClient, "", ips(d.DB), ips(d.Etcd), ctrl)

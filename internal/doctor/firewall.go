@@ -14,6 +14,29 @@ func (c *collector) firewallChecks() {
 	active := err == nil && strings.TrimSpace(out) == "active"
 	ch := Check{ID: "net.firewall", Category: "network", Title: "Host firewall backend", Required: c.o.Firewall != ""}
 	switch {
+	case c.o.Firewall == spec.FirewallNone || c.o.Firewall == "" && c.o.InUse:
+		var on []string
+		if active {
+			on = append(on, "firewalld")
+		}
+		if out, err := c.h.Run(c.ctx, "ufw", "status"); err == nil && strings.Contains(out, "Status: active") {
+			on = append(on, "ufw")
+		}
+		ch.Status, ch.Detail = Pass, "PgFort leaves the firewall alone"
+		if len(on) > 0 {
+			ch.Status = Warn
+			ch.Detail = strings.Join(on, " and ") + " is on. With the firewall setting none PgFort does not change it: let the servers of the cluster reach each other there"
+			if len(c.o.Ports) > 0 {
+				var l []string
+				for _, p := range c.o.Ports {
+					l = append(l, strconv.Itoa(p))
+				}
+				ch.Detail += " on TCP " + strings.Join(l, ", ")
+			}
+			if has(c.o.Roles, spec.RoleLB) {
+				ch.Detail += ", and the load balancers with VRRP (IP protocol 112)"
+			}
+		}
 	case c.o.Firewall == "":
 		ch.Status, ch.Detail = Pass, "firewalld not running: the nftables backend can be used"
 		if active {

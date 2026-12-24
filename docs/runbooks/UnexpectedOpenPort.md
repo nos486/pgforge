@@ -6,7 +6,7 @@
 
 ## What it means
 
-Docker forwards published ports before the host's input rules apply. PgFort's own containers never publish ports.
+Docker forwards published ports before the host's input rules apply. PgFort's own containers never publish ports. A cluster with `servers_in_use: true` does not have this alert, because other containers belong there.
 
 ## Impact
 
@@ -25,4 +25,4 @@ Whatever listens there can be reached from every network that reaches the server
 
 ## Prevent
 
-- Do not run other software on database servers.
+- Do not run other software on database servers. If they must share them, set `servers_in_use: true` ([guide](../servers-in-use.md)).

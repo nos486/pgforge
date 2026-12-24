@@ -339,9 +339,9 @@ func metricsURL(ip string, port int) string {
 // scrapeURLs are what VictoriaMetrics reads on a server with its certificate,
 // the agent first.
 func scrapeURLs(c *spec.Cluster, sv spec.Server) []string {
-	out := []string{metricsURL(sv.IP, c.Network.Ports.Agent), metricsURL(sv.IP, 9100)}
+	out := []string{metricsURL(sv.IP, c.Network.Ports.Agent), metricsURL(sv.IP, c.Network.Ports.NodeExporter)}
 	if sv.Has(spec.RoleDB) {
-		out = append(out, metricsURL(sv.IP, 9187), metricsURL(sv.IP, 9127))
+		out = append(out, metricsURL(sv.IP, c.Network.Ports.PostgresExporter), metricsURL(sv.IP, c.Network.Ports.PgBouncerExporter))
 	}
 	return out
 }

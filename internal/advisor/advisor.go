@@ -97,7 +97,7 @@ func Advise(in Input) []Suggestion {
 				continue
 			}
 			sv, _ := c.Server(n)
-			rec := tune.ForServer(tune.Hardware{RAMMB: ram, CPUs: sv.CPUs})
+			rec := tune.ForServer(tune.Hardware{RAMMB: ram, CPUs: sv.CPUs, OtherMB: sv.OtherRAMMB})
 			for _, k := range []string{"shared_buffers", "effective_cache_size", "work_mem"} {
 				cur := p[k]
 				if v, ok := sv.Overrides[k]; ok {

@@ -88,6 +88,9 @@ const minStrictRAMMB = 7000
 // the containers reserve, and PostgreSQL cannot map its shared memory.
 func ComputeKernel(c *spec.Cluster, h Host, params map[string]string) Kernel {
 	k := Kernel{OvercommitMemory: 0}
+	if c.ServersInUse {
+		return k // strict accounting or reserved pages would take memory from the other programs
+	}
 	s := h.Server
 	dedicatedDB := s.Has(spec.RoleDB) && !s.Has(spec.RoleController) && !s.Has(spec.RoleLB) && !s.Has(spec.RoleRepo)
 	if s.Has(spec.RoleDB) && params["huge_pages"] != "off" && (s.RAMMB >= 32*1024 || params["huge_pages"] == "on") {
@@ -123,6 +126,13 @@ func Files(c *spec.Cluster, h Host) ([]render.File, Kernel, error) {
 	var out []render.File
 	add := func(path string, mode fs.FileMode, content string) {
 		out = append(out, render.File{Path: path, Mode: mode, Content: []byte(content)})
+	}
+
+	if c.ServersInUse {
+		for _, f := range inUseFiles(c, h) {
+			add(f.Path, f.Mode, string(f.Content))
+		}
+		return out, k, nil
 	}
 
 	// sysctl
@@ -168,22 +178,8 @@ WantedBy=basic.target
 		// Ubuntu puts softdog on the blacklist, so modules-load.d skips it at
 		// boot; without /dev/watchdog Docker does not start postgres. An
 		// explicit modprobe is not subject to the blacklist.
-		add("/etc/systemd/system/pgfort-watchdog.service", 0o644, `# Rendered by PgFort (plan §5.2): the watchdog device before Docker starts postgres.
-[Unit]
-Description=PgFort: watchdog device for Patroni
-DefaultDependencies=no
-After=systemd-udevd.service systemd-modules-load.service
-Before=docker.service
-
-[Service]
-Type=oneshot
-ExecStart=/bin/sh -c '[ -e /dev/watchdog ] || modprobe softdog; udevadm settle --timeout=10'
-RemainAfterExit=yes
-
-[Install]
-WantedBy=basic.target
-`)
-		add("/etc/udev/rules.d/90-pgfort-watchdog.rules", 0o644, "# Rendered by PgFort (plan §5.2): Patroni (uid 999) owns the watchdog.\nKERNEL==\"watchdog\", OWNER=\"999\", GROUP=\"999\", MODE=\"0660\"\n")
+		add(watchdogUnitPath, 0o644, watchdogUnit)
+		add(watchdogRulesPath, 0o644, watchdogRules)
 	}
 	add("/etc/modules-load.d/pgfort.conf", 0o644, "# Rendered by PgFort (plan §5.2).\n"+strings.Join(mods, "\n")+"\n")
 
@@ -231,11 +227,21 @@ WantedBy=basic.target
 	add(chronyConf, 0o644, chrony(c, s))
 	if len(h.CAPEM) > 0 {
 		// Trust the controller registry without insecure-registries (plan §5.2, §13b.1).
-		add("/etc/docker/certs.d/"+c.Images.Registry+"/ca.crt", 0o644, string(h.CAPEM))
+		add(registryCAPath(c), 0o644, string(h.CAPEM))
 	}
 
-	add("/etc/logrotate.d/pgfort", 0o644, `# Rendered by PgFort (plan §5.2). PostgreSQL rotates its own logs.
-/app/*/logs/*.log /app/*/logs/*/*.log {
+	add("/etc/logrotate.d/pgfort", 0o644, logrotate("/app/*"))
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out, k, nil
+}
+
+// logrotate rotates the logs of the PgFort folders that dirs names.
+func logrotate(dirs ...string) string {
+	var files []string
+	for _, d := range dirs {
+		files = append(files, d+"/logs/*.log "+d+"/logs/*/*.log")
+	}
+	return "# Rendered by PgFort (plan §5.2). PostgreSQL rotates its own logs.\n" + strings.Join(files, "\n") + ` {
     daily
     rotate 7
     compress
@@ -245,9 +251,11 @@ WantedBy=basic.target
     copytruncate
     maxsize 200M
 }
-`)
-	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
-	return out, k, nil
+`
+}
+
+func registryCAPath(c *spec.Cluster) string {
+	return "/etc/docker/certs.d/" + c.Images.Registry + "/ca.crt"
 }
 
 func chrony(c *spec.Cluster, s spec.Server) string {
@@ -378,12 +386,18 @@ func DirScript(c *spec.Cluster, s spec.Server) string {
 	b.WriteString("# ---- service users with fixed UIDs (plan §4.3), no login shell ----\n")
 	users := [][3]string{{"postgres", "999", "/var/lib/postgresql"}, {"etcd", "1001", "/var/lib/etcd"}, {"pgbouncer", "1002", "/var/run/pgbouncer"}}
 	for _, u := range users {
-		fmt.Fprintf(&b, "getent group %[2]s >/dev/null || groupadd -r -g %[2]s %[1]s\n", u[0], u[1])
-		fmt.Fprintf(&b, "getent passwd %[2]s >/dev/null || useradd -r -u %[2]s -g %[2]s -d %[3]s -M -s /sbin/nologin %[1]s\n", u[0], u[1], u[2])
+		// The name can belong to another program with another id, such as the
+		// postgres of an older package. The files then have an id without a name,
+		// which is enough for the containers.
+		fmt.Fprintf(&b, "getent group %[2]s >/dev/null || getent group %[1]s >/dev/null || groupadd -r -g %[2]s %[1]s\n", u[0], u[1])
+		fmt.Fprintf(&b, "getent passwd %[2]s >/dev/null || getent passwd %[1]s >/dev/null || ! getent group %[2]s >/dev/null || useradd -r -u %[2]s -g %[2]s -d %[3]s -M -s /sbin/nologin %[1]s\n", u[0], u[1], u[2])
 	}
 
 	b.WriteString("\n# ---- /app tree (plan §4.1) ----\n")
 	for _, d := range appDirs(c, s) {
+		if c.ServersInUse && (d.path == "/app" || d.path == dockerRoot) {
+			fmt.Fprintf(&b, "[ -d %s ] || ", d.path) // it can be another program's: keep its owner and mode
+		}
 		fmt.Fprintf(&b, "install -d -o %d -g %d -m %s %s\n", d.uid, d.uid, d.mode, d.path)
 	}
 	return b.String()
@@ -400,6 +414,12 @@ func ApplyScript(c *spec.Cluster, h Host) string {
 	b.WriteString("\n# ---- /etc/hosts managed block ----\n")
 	b.WriteString("sed -i '/^# BEGIN PGFORT$/,/^# END PGFORT$/d' /etc/hosts\ncat >> /etc/hosts <<'HOSTS'\n" + HostsBlock(c) + "HOSTS\n")
 
+	if c.ServersInUse {
+		b.WriteString(inUseScript(c, h))
+		b.WriteString("\necho \"standards applied on " + s.Name + " (in use: Docker and the system settings stay as they are)\"\n")
+		return b.String()
+	}
+
 	b.WriteString("\n# ---- kernel, limits, journald, THP ----\n")
 	b.WriteString("modprobe -a $(grep -v '^#' /etc/modules-load.d/pgfort.conf)\n")
 	b.WriteString("sysctl --system >/dev/null\n")
@@ -414,7 +434,9 @@ func ApplyScript(c *spec.Cluster, h Host) string {
 		b.WriteString("command -v tuned-adm >/dev/null && systemctl enable --now tuned && tuned-adm profile throughput-performance || true\n")
 	} else {
 		b.WriteString("systemctl disable --now unattended-upgrades apt-daily.timer apt-daily-upgrade.timer 2>/dev/null || true\n")
-		b.WriteString("command -v ufw >/dev/null && ufw disable || true\n")
+		if c.FirewallOn(s) != spec.FirewallNone {
+			b.WriteString("command -v ufw >/dev/null && ufw disable || true\n")
+		}
 		b.WriteString("systemctl disable --now systemd-timesyncd 2>/dev/null || true\n")
 	}
 	b.WriteString("systemctl enable --now irqbalance 2>/dev/null || true\n")

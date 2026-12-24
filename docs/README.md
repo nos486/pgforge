@@ -4,6 +4,7 @@
 
 - [Step-by-step installation guide, in Persian](install-guide-fa.md)
 - [Install, update and recover](offline.md), with or without internet
+- [Servers that already run something](servers-in-use.md)
 - [Bring back a lost controller](controller-recovery.md)
 - [A standby controller](controller-standby.md)
 - [Users and access](access.md)

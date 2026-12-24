@@ -174,10 +174,10 @@ function stepNetwork() {
   field(g, "Client networks", ["network", "client_nets"], { list: true, hint: "comma separated CIDRs allowed to reach the VIP" });
   field(g, "Admin networks", ["network", "admin_nets"], { list: true, hint: "SSH, panel and the optional direct RW port" });
   field(g, "Direct RW port (no PgBouncer)", ["network", "enable_rw_direct"], { bool: true });
-  field(g, "Host firewall", ["network", "firewall"], { options: ["", "nftables", "firewalld"], hint: "nftables (default) or firewalld: PgFort adds its own policy next to the organization's zones and never stops firewalld. A server's own firewall field in the YAML wins" });
+  field(g, "Host firewall", ["network", "firewall"], { options: ["", "nftables", "firewalld", "none"], hint: "nftables (default) or firewalld: PgFort adds its own policy next to the organization's zones and never stops firewalld. With none PgFort leaves the firewall alone. A server's own firewall field in the YAML wins" });
   s.appendChild(el("h2", "Ports"));
   const p = grid(s);
-  for (const [k, label] of [["rw", "Read-write (VIP)"], ["ro", "Read-only (VIP)"], ["rw_direct", "Direct RW (VIP)"], ["postgres", "PostgreSQL"], ["pgbouncer", "PgBouncer"], ["patroni_api", "Patroni REST"], ["etcd_client", "etcd client"], ["etcd_peer", "etcd peer"], ["pgbackrest", "pgBackRest"], ["haproxy_stats", "HAProxy stats"], ["agent", "Agent"]]) {
+  for (const [k, label] of [["rw", "Read-write (VIP)"], ["ro", "Read-only (VIP)"], ["rw_direct", "Direct RW (VIP)"], ["postgres", "PostgreSQL"], ["pgbouncer", "PgBouncer"], ["patroni_api", "Patroni REST"], ["etcd_client", "etcd client"], ["etcd_peer", "etcd peer"], ["etcd_metrics", "etcd metrics"], ["pgbackrest", "pgBackRest"], ["haproxy_stats", "HAProxy stats"], ["agent", "Agent"], ["node_exporter", "Node exporter"], ["postgres_exporter", "PostgreSQL exporter"], ["pgbouncer_exporter", "PgBouncer exporter"]]) {
     field(p, label, ["network", "ports", k], { number: true, placeholder: "default" });
   }
 }

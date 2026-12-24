@@ -18,6 +18,11 @@ const RUNS_HELP = {
   controller: "PgFort itself: the panel, monitoring and the image registry.",
 };
 
+// The ports of the cluster, the ones applications use first.
+const PORTS = [["rw", "Reading and writing"], ["ro", "Reading only"], ["postgres", "PostgreSQL"], ["pgbouncer", "PgBouncer"], ["patroni_api", "Patroni"],
+  ["etcd_client", "etcd client"], ["etcd_peer", "etcd peer"], ["etcd_metrics", "etcd metrics"], ["pgbackrest", "pgBackRest"], ["haproxy_stats", "HAProxy statistics"],
+  ["agent", "PgFort agent"], ["node_exporter", "Node exporter"], ["postgres_exporter", "PostgreSQL exporter"], ["pgbouncer_exporter", "PgBouncer exporter"]];
+
 let probed = [];        // answer of the last probe
 let proposal = null;    // { yaml, spec, notes, needs, report }
 let timer = null;
@@ -55,8 +60,19 @@ function hasLogin() { const l = login(); return !!(l.key.trim() || l.password); 
 
 function addresses() { return $("suIPs").value.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean); }
 
+function inUse() { return document.querySelector("[name=suKind]:checked").value === "used"; }
+function setInUse(on) { document.querySelector("[name=suKind][value=" + (on ? "used" : "blank") + "]").checked = true; }
+function chosenPorts() {
+  const out = {};
+  for (const [k] of PORTS) { const v = Number($("suPort_" + k).value); if (v) out[k] = v; }
+  return out;
+}
+function firewallHint() {
+  for (const n of document.querySelectorAll("[data-fw]")) n.hidden = n.dataset.fw !== $("suFirewall").value;
+}
+
 function saveForm() {
-  localStorage.setItem(formKey, JSON.stringify({ name: $("suName").value, ips: $("suIPs").value, user: $("suUser").value, auth: $("suAuth").value, port: $("suPort").value, vip: $("suVIP").value, admin: $("suAdmin").value, client: $("suClient").value, tz: $("suTZ").value }));
+  localStorage.setItem(formKey, JSON.stringify({ used: inUse(), firewall: $("suFirewall").value, ports: chosenPorts(), name: $("suName").value, ips: $("suIPs").value, user: $("suUser").value, auth: $("suAuth").value, port: $("suPort").value, vip: $("suVIP").value, admin: $("suAdmin").value, client: $("suClient").value, tz: $("suTZ").value }));
 }
 // The browser's time zone as an IANA name, or "" when it is not known.
 function browserTZ() {
@@ -69,6 +85,8 @@ function loadForm() {
     $("suName").value = f.name || ""; $("suIPs").value = f.ips || ""; $("suUser").value = f.user || "root";
     $("suAuth").value = f.auth || "password"; $("suPort").value = f.port || 22; $("suVIP").value = f.vip || ""; $("suAdmin").value = f.admin || ""; $("suClient").value = f.client || "";
     $("suTZ").value = f.tz || browserTZ();
+    setInUse(f.used); $("suFirewall").value = f.firewall || (f.used ? "none" : "nftables");
+    for (const [k] of PORTS) $("suPort_" + k).value = (f.ports && f.ports[k]) || "";
   } catch (e) { /* a broken draft is dropped */ }
 }
 function authFields() {
@@ -103,6 +121,7 @@ function showProbe() {
       res.appendChild(el("span", "ready", "badge ok"));
       if (p.warnings) res.appendChild(el("div", p.warnings + " thing(s) the setup will adjust or that are worth a look later", "muted small"));
     }
+    if (p.ok && (p.others || []).length) res.appendChild(el("div", "runs here now: " + p.others.join(", "), "muted small"));
     if (p.ok && (p.installs || []).length) res.appendChild(el("div", "setup installs: " + p.installs.join(", "), "muted small"));
     tr.appendChild(res);
     return tr;
@@ -121,7 +140,7 @@ async function probe() {
   msg.className = "muted";
   msg.textContent = "Logging in to " + addresses().length + " server(s) and looking at them. This takes up to a minute.";
   try {
-    const r = await api("POST", "/api/v1/setup/probe", { servers: addresses(), ssh: login() });
+    const r = await api("POST", "/api/v1/setup/probe", { servers: addresses(), ssh: login(), in_use: inUse() });
     probed = r.servers;
     showProbe();
     const bad = probed.filter((p) => !p.ok || (p.problems || []).length);
@@ -153,7 +172,7 @@ async function propose(open) {
       proposal = { yaml: r.yaml, spec: r.spec, report: r.report, needs: [], notes: ["This layout was changed in the detailed wizard."] };
     } else {
       proposal = await api("POST", "/api/v1/setup/propose", { name: $("suName").value.trim(), vip: $("suVIP").value.trim(),
-        admin_nets: $("suAdmin").value.split(/[\s,]+/).filter(Boolean), client_nets: $("suClient").value.split(/[\s,]+/).filter(Boolean), timezone: $("suTZ").value.trim(), servers: probed.filter((p) => p.ok) });
+        admin_nets: $("suAdmin").value.split(/[\s,]+/).filter(Boolean), client_nets: $("suClient").value.split(/[\s,]+/).filter(Boolean), timezone: $("suTZ").value.trim(), in_use: inUse(), firewall: $("suFirewall").value, ports: chosenPorts(), servers: probed.filter((p) => p.ok) });
       proposal.seen = proposal.exists ? proposal.version : 0; // the version Install may continue from
     }
     showProposal();
@@ -174,6 +193,13 @@ async function propose(open) {
     const m = open ? $("probeMsg") : $("reviewMsg");
     m.className = "err";
     m.textContent = e.message;
+    if (open && Object.keys(chosenPorts()).length && /port/.test(e.message)) {
+      // The ports are on the review step: start again from the proposed ones.
+      for (const [k] of PORTS) $("suPort_" + k).value = "";
+      saveForm();
+    }
+    proposal = null; // what is on the page is not what the fields say
+    installState();
   }
 }
 
@@ -183,7 +209,13 @@ function showProposal() {
   $("vipBox").hidden = lab || !!localStorage.getItem(yamlKey);
   $("adminBox").hidden = !!localStorage.getItem(yamlKey);
   $("clientBox").hidden = lab || !!localStorage.getItem(yamlKey);
-  $("tzBox").hidden = !!localStorage.getItem(yamlKey);
+  $("tzBox").hidden = $("fwBox").hidden = $("portsBox").hidden = !!localStorage.getItem(yamlKey);
+  // These networks are only used for firewall rules.
+  if ($("suFirewall").value === "none") $("adminBox").hidden = true;
+  firewallHint();
+  const ports = (p.spec.network && p.spec.network.ports) || {}, usual = p.default_ports || {};
+  for (const [k] of PORTS) $("suPort_" + k).placeholder = ports[k] || "";
+  if (PORTS.some(([k]) => usual[k] && ports[k] !== usual[k])) $("portsBox").open = true;
   const nets = (p.spec.network && p.spec.network.admin_nets) || [];
   $("suFrom").textContent = (p.from ? "You are at " + p.from + ". " : "") + (nets.length ? "Allowed after the install: " + nets.join(", ") + "." : "");
   $("layout").querySelector("tbody").replaceChildren(...p.spec.servers.map((s) => {
@@ -332,6 +364,19 @@ function follow() {
 
 // ---- wiring --------------------------------------------------------------------
 
+for (const [k, label] of PORTS) {
+  const l = el("label", label), i = el("input");
+  l.htmlFor = i.id = "suPort_" + k;
+  i.type = "number"; i.min = 1; i.max = 65535;
+  $("suPorts").append(l, i);
+}
+$("suKind").addEventListener("change", () => {
+  // The answers of the last check were for the other kind.
+  probed = []; proposal = null;
+  $("probeTable").hidden = true; $("probeMsg").textContent = "";
+  $("suFirewall").value = inUse() ? "none" : "nftables";
+  saveForm();
+});
 $("suAuth").addEventListener("change", authFields);
 $("probeBtn").addEventListener("click", probe);
 $("back1").addEventListener("click", () => show(1));
@@ -342,7 +387,7 @@ $("retryBtn").addEventListener("click", () => {
   if (!proposal || !hasLogin()) { sessionStorage.removeItem(jobKey); show(1); $("probeMsg").className = "err"; $("probeMsg").textContent = "Enter the login again and check the servers; then Install continues the setup."; return; }
   install();
 });
-for (const id of ["suVIP", "suAdmin", "suClient", "suTZ"]) $(id).addEventListener("input", () => { saveForm(); clearTimeout(timer); timer = setTimeout(() => propose(false), 500); });
+for (const id of ["suVIP", "suAdmin", "suClient", "suTZ", "suFirewall", ...PORTS.map(([k]) => "suPort_" + k)]) $(id).addEventListener("input", () => { saveForm(); clearTimeout(timer); timer = setTimeout(() => propose(false), 500); });
 $("dropEdited").addEventListener("click", () => { localStorage.removeItem(yamlKey); $("editedBox").hidden = true; });
 $("toWizard").addEventListener("click", () => {
   if (!proposal) return;

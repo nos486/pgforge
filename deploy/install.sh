@@ -29,6 +29,12 @@ say "host: $PRETTY_NAME"
 # ---- 2. Docker Engine and zstd from the bundle (offline) ----
 # packages/ in the bundle is a dnf or apt repository (scripts/fetch-packages.sh):
 # only what is missing is installed, with the dependencies this host needs.
+# A Docker that was here before keeps its settings when it holds anything: with
+# another data-root its containers would be gone after the restart below.
+IN_USE=
+if command -v docker >/dev/null 2>&1; then
+  [ -z "$(docker ps -aq 2>/dev/null; docker images -q 2>/dev/null)" ] || IN_USE=1
+fi
 PKGS=
 command -v docker >/dev/null 2>&1 || PKGS="docker-ce docker-ce-cli containerd.io docker-compose-plugin"
 command -v zstd >/dev/null 2>&1 || PKGS="$PKGS zstd"
@@ -53,7 +59,9 @@ if [ -n "$PKGS" ]; then
 fi
 install -d -m 0711 "$APP/docker/data"
 install -d /etc/docker
-if [ ! -f /etc/docker/daemon.json ]; then
+if [ -n "$IN_USE" ]; then
+  say "Docker is in use on this server: its settings and containers stay as they are"
+elif [ ! -f /etc/docker/daemon.json ]; then
   # The storage driver and address pools are those of the Standards step
   # (internal/standards): with another storage driver, bootstrapping this host
   # would hide every image and container started here.

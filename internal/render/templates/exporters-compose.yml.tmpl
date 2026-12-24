@@ -12,7 +12,7 @@ services:
     user: "65534:65534"
     command:
       - --path.rootfs=/host
-      - --web.listen-address={{ .S.IP }}:9100
+      - --web.listen-address={{ .S.IP }}:{{ .P.NodeExporter }}
       - --web.config.file=/etc/exporter/web.yml
       - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run|var/lib/docker/.+)($|/)
     volumes:
@@ -32,7 +32,7 @@ services:
     network_mode: host
     user: "65534:65534"
     command:
-      - --web.listen-address={{ .S.IP }}:9187
+      - --web.listen-address={{ .S.IP }}:{{ .P.PostgresExporter }}
       - --web.config.file=/etc/exporter/web.yml
       - --collector.database_wraparound
       - --collector.stat_wal_receiver
@@ -56,7 +56,7 @@ services:
     network_mode: host
     user: "65534:65534"
     command:
-      - --web.listen-address={{ .S.IP }}:9127
+      - --web.listen-address={{ .S.IP }}:{{ .P.PgBouncerExporter }}
       - --web.config.file=/etc/exporter/web.yml
       - --pgBouncer.connectionString=postgres://pgfort_monitor:${MONITOR_PASSWORD}@{{ .S.IP }}:{{ .P.PgBouncer }}/pgbouncer?sslmode=require
     volumes:

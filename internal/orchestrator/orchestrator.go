@@ -472,6 +472,13 @@ func WriteFirewall(ctx context.Context, c *spec.Cluster, n Node, s spec.Server, 
 
 // loadFirewall loads the ruleset that is on the server and confirms it.
 func loadFirewall(ctx context.Context, n Node, c *spec.Cluster, s spec.Server, opt Options) error {
+	if c.FirewallOn(s) == spec.FirewallNone {
+		f, ok := n.(firewallDropper)
+		if !ok {
+			return errors.New("this node cannot leave the firewall alone")
+		}
+		return f.DropFirewall(ctx) // taking rules away shuts nobody out
+	}
 	seconds := opt.FirewallConfirmSeconds
 	if err := applyFirewall(ctx, n, c.FirewallOn(s), seconds); err != nil {
 		return err
@@ -498,6 +505,9 @@ func (r *Rollout) firewallOn(ctx context.Context, servers []spec.Server) error {
 		defer lockServer(s)()
 		if err := loadFirewall(ctx, r.Nodes[s.Name], r.Cluster, s, r.Options); err != nil {
 			return "", err
+		}
+		if r.Cluster.FirewallOn(s) == spec.FirewallNone {
+			return "PgFort leaves the firewall alone", nil
 		}
 		return "applied and confirmed", nil
 	})

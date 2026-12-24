@@ -25,8 +25,13 @@
 
   <section id="step1">
     <h2>Which servers?</h2>
-    <p class="help">List the servers of the new cluster, and include the server this panel runs on. PgFort logs in to each one, looks at its size and system, and proposes what should run where. The servers may be blank: Docker and the other tools that are missing are installed from the PgFort bundle after your review. Nothing is changed on the servers in this step.</p>
+    <p class="help">List the servers of the new cluster, and include the server this panel runs on. PgFort logs in to each one, looks at its size and system, and proposes what should run where. Nothing is changed on the servers in this step.</p>
     <p id="editedBox" class="secret" hidden>You changed the layout in the detailed wizard. Enter the login and check the servers to continue with your version. <button id="dropEdited">Use the proposal instead</button></p>
+    <fieldset class="choice" id="suKind">
+      <legend>What runs on these servers now?</legend>
+      <label><input type="radio" name="suKind" value="blank" checked> <b>Nothing, they are blank</b><span class="muted">PgFort installs Docker and the other tools that are missing, and sets the system and the firewall up for the database.</span></label>
+      <label><input type="radio" name="suKind" value="used"> <b>Other programs or a database, and they must go on</b><span class="muted">PgFort leaves Docker, its settings, the other containers, the system settings and the firewall as they are, and takes ports that are free. Choose this when the old database is on these servers.</span></label>
+    </fieldset>
     <div class="grid">
       <label for="suName">Cluster name</label>
       <input id="suName" placeholder="main" autocomplete="off">
@@ -78,6 +83,22 @@
       <input id="suClient" placeholder="10.50.0.0/16, 10.60.4.0/24" autocomplete="off">
       <span class="muted hint">Where the programs that use the database run. Only these networks and the servers' own network can connect to the database address; everything else gets no answer. Leave it empty if the applications run in the servers' network. It can be changed later under Configuration, Networks.</span>
     </div>
+    <div class="grid" id="fwBox">
+      <label for="suFirewall">Firewall of the servers</label>
+      <select id="suFirewall">
+        <option value="nftables">PgFort manages it</option>
+        <option value="firewalld">PgFort adds its rules to firewalld</option>
+        <option value="none">PgFort leaves it alone</option>
+      </select>
+      <span class="muted hint" data-fw="nftables">Every port that is not the cluster's is closed, except the ones Docker publishes. Other programs on these servers can lose their connections.</span>
+      <span class="muted hint" data-fw="firewalld">For servers that run firewalld already. Only the ports of the cluster are limited.</span>
+      <span class="muted hint" data-fw="none">No rule is added or removed. The servers must reach each other on the ports of the cluster; close those ports for everybody else yourself.</span>
+    </div>
+    <details id="portsBox">
+      <summary>Ports</summary>
+      <p class="help">An empty field takes the port shown in it. On servers in use, PgFort shows ports that are free on them. The programs that use the database need the first two.</p>
+      <div class="grid" id="suPorts"></div>
+    </details>
     <table id="layout"><thead><tr><th>Server</th><th>Address</th><th>Size</th><th>Runs</th><th>Setup installs</th></tr></thead><tbody></tbody></table>
     <h3>Why this layout</h3>
     <ul id="notes" class="findings"></ul>

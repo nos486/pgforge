@@ -23,7 +23,7 @@ type ServerHardware struct {
 func SetShm(servers []spec.Server) {
 	for i := range servers {
 		s := &servers[i]
-		if n := tune.ShmMB(s.RAMMB); s.Has(spec.RoleDB) && s.ShmMB == 0 && n > spec.DefaultShmMB {
+		if n := tune.ShmMB(s.OwnRAMMB()); s.Has(spec.RoleDB) && s.ShmMB == 0 && n > spec.DefaultShmMB {
 			s.ShmMB = n
 		}
 	}
@@ -202,7 +202,7 @@ func Recommend(c *spec.Cluster, hw map[string]tune.Hardware) (Changes, []string)
 		if h.CPUs > 0 && h.CPUs != s.CPUs {
 			fix.CPUs = h.CPUs
 		}
-		if n := tune.ShmMB(h.RAMMB); n > s.Shm() {
+		if n := tune.ShmMB(max(h.RAMMB-s.OtherRAMMB, 1024)); n > s.Shm() {
 			fix.ShmMB = n
 			notes = append(notes, fmt.Sprintf("The shared memory of the PostgreSQL container on %s (for parallel queries and VACUUM) grows from %s to %s with the rolling restart.", s.Name, tune.FormatBytes(int64(s.Shm())<<20), tune.FormatBytes(int64(n)<<20)))
 		}
@@ -210,6 +210,9 @@ func Recommend(c *spec.Cluster, hw map[string]tune.Hardware) (Changes, []string)
 			out.Hardware[s.Name] = fix
 		}
 		t := &target{server: s, hw: h, params: tune.ForServer(h)}
+		if c.ServersInUse && t.params["huge_pages"] == "on" {
+			t.params["huge_pages"] = "try" // none are reserved there
+		}
 		ts = append(ts, t)
 		if s.Promotable() && (base == nil || h.RAMMB < base.hw.RAMMB) {
 			base = t

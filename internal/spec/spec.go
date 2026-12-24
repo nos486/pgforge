@@ -49,7 +49,10 @@ type Server struct {
 	Interface string `yaml:"interface,omitempty" json:"interface,omitempty"`
 	Roles     []Role `yaml:"roles" json:"roles"`
 	RAMMB     int    `yaml:"ram_mb,omitempty" json:"ram_mb,omitempty"`
-	CPUs      int    `yaml:"cpus,omitempty" json:"cpus,omitempty"`
+	// OtherRAMMB is the part of RAMMB that stays for programs that are not
+	// PgFort's (servers_in_use).
+	OtherRAMMB int `yaml:"other_ram_mb,omitempty" json:"other_ram_mb,omitempty"`
+	CPUs       int `yaml:"cpus,omitempty" json:"cpus,omitempty"`
 	// ShmMB is the size of /dev/shm in the PostgreSQL container; 0 is
 	// DefaultShmMB. A change recreates the container, in a rolling restart.
 	ShmMB int `yaml:"shm_mb,omitempty" json:"shm_mb,omitempty"`
@@ -102,25 +105,25 @@ func (c *Cluster) PortsOn(s Server) []int {
 			}
 		}
 	}
-	add(p.Agent)
+	add(p.Agent, p.NodeExporter)
 	if s.Has(RoleDB) {
-		add(p.Postgres, p.PgBouncer, p.PatroniAPI, p.PgBackRest)
+		add(p.Postgres, p.PgBouncer, p.PatroniAPI, p.PgBackRest, p.PostgresExporter, p.PgBouncerExporter)
 	}
 	if s.Has(RoleEtcd) {
 		add(p.EtcdClient, p.EtcdPeer, p.EtcdMetrics)
 	}
 	if s.Has(RoleLB) {
-		add(p.HAStats)
-		if !s.Has(RoleDB) { // on colocated nodes HAProxy binds only the VIP address
-			add(p.RW, p.RO)
+		// HAProxy binds only the VIP, but a program that listens on every
+		// address, or a published container port, takes the VIP's port too.
+		add(p.HAStats, HAProxyHealthPort, p.RW, p.RO)
+		if c.Network.EnableRWDirect {
+			add(p.RWDirect)
 		}
 		if c.Entry.Enabled {
-			add(EntryPoolPort)
+			add(c.Entry.Port, EntryPoolPort)
 		}
-		if !s.Has(RoleDB) {
-			for _, o := range c.ReadServers() {
-				add(o.ReadServer.Port)
-			}
+		for _, o := range c.ReadServers() {
+			add(o.ReadServer.Port)
 		}
 	}
 	if s.Has(RoleRepo) {
@@ -151,13 +154,18 @@ type Ports struct {
 	HAStats     int `yaml:"haproxy_stats" json:"haproxy_stats"`
 	Agent       int `yaml:"agent" json:"agent"`
 	Registry    int `yaml:"registry" json:"registry"`
+	// The exporters the controller reads metrics from.
+	NodeExporter      int `yaml:"node_exporter" json:"node_exporter"`
+	PostgresExporter  int `yaml:"postgres_exporter" json:"postgres_exporter"`
+	PgBouncerExporter int `yaml:"pgbouncer_exporter" json:"pgbouncer_exporter"`
 }
 
 // DefaultPorts returns the port matrix of plan §6.2.
 func DefaultPorts() Ports {
 	return Ports{RW: 5432, RO: 5433, RWDirect: 5434, Postgres: 5432, PgBouncer: 6432,
 		PatroniAPI: 8008, EtcdClient: 2379, EtcdPeer: 2380, EtcdMetrics: 2381,
-		PgBackRest: 8432, HAStats: 7000, Agent: 9443, Registry: 5000}
+		PgBackRest: 8432, HAStats: 7000, Agent: 9443, Registry: 5000,
+		NodeExporter: 9100, PostgresExporter: 9187, PgBouncerExporter: 9127}
 }
 
 // Network describes the client/cluster/admin networks and the VIP.
@@ -186,8 +194,9 @@ type Network struct {
 	EnableRWDirect bool     `yaml:"enable_rw_direct" json:"enable_rw_direct"`
 	Ports          Ports    `yaml:"ports" json:"ports"`
 	// Firewall is the host firewall backend: "nftables" (default, the inet
-	// pgfort table) or "firewalld" (a pgfort policy next to the
-	// organization's zones, plan §5b.4).
+	// pgfort table), "firewalld" (a pgfort policy next to the
+	// organization's zones, plan §5b.4) or "none" (PgFort leaves the
+	// firewall alone).
 	Firewall string `yaml:"firewall,omitempty" json:"firewall,omitempty"`
 }
 
@@ -338,6 +347,9 @@ type Cluster struct {
 	DR DR `yaml:"dr,omitempty" json:"dr,omitzero"`
 	// Entry is the optional shared address for databases of several clusters (entry.go).
 	Entry Entry `yaml:"entry,omitempty" json:"entry,omitzero"`
+	// ServersInUse says that the servers already run other programs, for
+	// example the database that is about to move here (inuse.go).
+	ServersInUse bool `yaml:"servers_in_use,omitempty" json:"servers_in_use,omitempty"`
 }
 
 // User is an application role. A login role gets a generated password,
@@ -482,9 +494,7 @@ func (c *Cluster) ApplyDefaults() {
 	if c.WALLevel == "" {
 		c.WALLevel = "replica"
 	}
-	if c.Network.Ports == (Ports{}) {
-		c.Network.Ports = DefaultPorts()
-	}
+	c.Network.Ports.defaults()
 	if c.Network.VIPPrefix == 0 {
 		c.Network.VIPPrefix = 24
 	}
@@ -747,17 +757,21 @@ func (c *Cluster) Validate() []Finding {
 			add(Blocker, "server.roles", "server %q has no roles", s.Name)
 		}
 		switch s.Firewall {
-		case "", FirewallNftables, FirewallFirewalld:
+		case "", FirewallNftables, FirewallFirewalld, FirewallNone:
 		default:
-			add(Blocker, "server.firewall", "server %q: firewall must be %q or %q, got %q", s.Name, FirewallNftables, FirewallFirewalld, s.Firewall)
+			add(Blocker, "server.firewall", "server %q: firewall must be %q, %q or %q, got %q", s.Name, FirewallNftables, FirewallFirewalld, FirewallNone, s.Firewall)
 		}
 	}
 
 	switch c.Network.Firewall {
 	case "", FirewallNftables, FirewallFirewalld:
+	case FirewallNone:
+		add(Warning, "network.firewall", "PgFort leaves the firewall of the servers alone: limit who reaches the ports of the cluster with your own firewall")
 	default:
-		add(Blocker, "network.firewall", "network.firewall must be %q or %q, got %q", FirewallNftables, FirewallFirewalld, c.Network.Firewall)
+		add(Blocker, "network.firewall", "network.firewall must be %q, %q or %q, got %q", FirewallNftables, FirewallFirewalld, FirewallNone, c.Network.Firewall)
 	}
+	c.validatePorts(add)
+	c.validateInUse(add)
 
 	if c.Backup.OwnInstance && !instanceNameRE.MatchString(c.Name) {
 		add(Blocker, "backup.own_instance", "a cluster with its own backup instance needs a name of lower-case letters, digits, - and _; %q is used for its directory and container", c.Name)
@@ -1041,8 +1055,8 @@ func (c *Cluster) MinRAMMB() int {
 		if !s.Promotable() || s.RAMMB == 0 {
 			continue
 		}
-		if m == 0 || s.RAMMB < m {
-			m = s.RAMMB
+		if r := s.OwnRAMMB(); m == 0 || r < m {
+			m = r
 		}
 	}
 	return m

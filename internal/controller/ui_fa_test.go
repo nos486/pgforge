@@ -99,6 +99,11 @@ func TestPersianSetupNotes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	more, err := os.ReadFile("setupinuse.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src = append(src, more...)
 	notes := regexp.MustCompile(`\bnote\(("(?:[^"\\]|\\.)*")`).FindAllStringSubmatch(string(src), -1)
 	if len(notes) < 15 {
 		t.Fatalf("only %d notes found, setup.go changed", len(notes))

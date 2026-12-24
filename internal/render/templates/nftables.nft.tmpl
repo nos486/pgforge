@@ -52,7 +52,7 @@ table inet pgfort {
     tcp dport 22 ip saddr @admin_nets accept
 {{- end }}
     tcp dport {{ .P.Agent }} ip saddr @controller accept
-    tcp dport 9100 ip saddr @controller accept
+    tcp dport {{ .P.NodeExporter }} ip saddr @controller accept
 {{- if .S.Has "lb" }}
 
     # ---- the only client entry: HAProxy on the VIP ----
@@ -111,7 +111,7 @@ table inet pgfort {
 {{- if .Repo.IP }}
     tcp dport {{ .P.PgBackRest }} ip saddr @repo_nodes accept
 {{- end }}
-    tcp dport { 9187, 9127 } ip saddr @controller accept
+    tcp dport { {{ .P.PostgresExporter }}, {{ .P.PgBouncerExporter }} } ip saddr @controller accept
 {{- end }}
 {{- if .S.Has "etcd" }}
 

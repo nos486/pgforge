@@ -276,6 +276,9 @@ func hostMemory(k standards.Kernel) agent.HostMemoryRequest {
 // shared_buffers needs any more. Best effort: a larger reservation only
 // wastes memory.
 func (e *Executor) trimHostMemory(ctx context.Context) {
+	if e.Cluster.ServersInUse {
+		return // the pages belong to another program
+	}
 	cl, err := e.state(ctx)
 	if err != nil {
 		return

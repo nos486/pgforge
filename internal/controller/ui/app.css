@@ -246,6 +246,11 @@ main.setup { max-width: 980px; }
 main.setup .grid { max-width: 760px; margin-bottom: 1rem; }
 main.setup .grid textarea { min-height: 0; }
 main.setup .steps li { cursor: default; }
+fieldset.choice { border: 0; padding: 0; margin: 0 0 1.2rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: .7rem; }
+fieldset.choice legend { font-weight: 600; margin-bottom: .5rem; }
+fieldset.choice label { display: grid; grid-template-columns: auto 1fr; gap: .2rem .6rem; align-content: start; border: 1px solid var(--line); border-radius: 8px; padding: .7rem .9rem; cursor: pointer; }
+fieldset.choice label:has(:checked) { border-color: var(--accent); background: var(--sel); }
+fieldset.choice .muted { grid-column: 2; font-size: .9rem; }
 
 /* Shared monitoring parts (kit.js). */
 .pf-status { white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; }
