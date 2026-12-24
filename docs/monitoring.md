@@ -4,11 +4,11 @@
 
 Each server's agent collects, every 15 seconds, what the exporters cannot see: containers (running, restarts, health), Docker, firewall rules, the virtual IP, etcd alarms, MinIO and the state of PostgreSQL (transactions, locks, slots, archiving, WAL size). TimescaleDB jobs and dead rows follow every two minutes. The controller itself connects to every cluster like an application, through the virtual IP, HAProxy and PgBouncer, and commits a tiny write (`ClusterWriteFailed`, `ClusterReadFailed`, `ClusterSlowForClients`). VictoriaMetrics keeps these with the metrics of the node, PostgreSQL, PgBouncer, Patroni, etcd and HAProxy exporters, and vmalert evaluates over 115 rules every 15 seconds. Alerts about the controller itself come once, not once per cluster. Every alert links to its runbook in `docs/runbooks`.
 
-`monitoring.scrape_interval` (default `15s`) sets how often a cluster is read. `PGFORGE_IT_DOCKER=1 go test ./internal/render -run TestRulesIT` checks each rule on a real VictoriaMetrics.
+`monitoring.scrape_interval` (default `15s`) sets how often a cluster is read. `PGFORT_IT_DOCKER=1 go test ./internal/render -run TestRulesIT` checks each rule on a real VictoriaMetrics.
 
 Alerts are sent from the controller, so its loss would be silent. Two servers of each cluster (load balancers and the repository host first) therefore check it every 30 seconds through the registry port, and after 5 minutes send `ControllerUnreachable` themselves, straight to the webhook and e-mail receivers of the cluster. They do the same when VictoriaMetrics, vmalert or Alertmanager is down, and when these run but do no work: no metrics stored (a full disk), no rules evaluated, alerts that do not reach Alertmanager, or not one message delivered in 15 minutes. These two servers need network access to the receivers; they check it every hour (`AlertWatcherCannotSend`), and "Send a test alert" also sends one from each of them.
 
-Live connections are part of this: client connections to PgBouncer and sessions on PostgreSQL per database and user (`pgforge_client_sessions`, `pgforge_pg_sessions{state}`), their average and longest age, and the time sessions spend connected and active per database. At most 200 pairs of database and user are named per server; the rest is summed up. Single sessions are not metrics, the panel lists them live.
+Live connections are part of this: client connections to PgBouncer and sessions on PostgreSQL per database and user (`pgfort_client_sessions`, `pgfort_pg_sessions{state}`), their average and longest age, and the time sessions spend connected and active per database. At most 200 pairs of database and user are named per server; the rest is summed up. Single sessions are not metrics, the panel lists them live.
 
 ## Your own Prometheus or Grafana
 
@@ -16,13 +16,13 @@ VictoriaMetrics listens only on the controller itself. Each cluster offers its s
 
 ```yaml
 scrape_configs:
-  - job_name: pgforge-main
+  - job_name: pgfort-main
     scheme: https
     honor_labels: true
     metrics_path: /api/v1/clusters/main/prometheus/federate
     params: { "match[]": ['{__name__=~".+"}'] }
-    authorization: { credentials_file: /etc/prometheus/pgforge-token }
-    tls_config: { ca_file: /etc/prometheus/pgforge-ca.crt }
+    authorization: { credentials_file: /etc/prometheus/pgfort-token }
+    tls_config: { ca_file: /etc/prometheus/pgfort-ca.crt }
     static_configs: [{ targets: ["<controller>"] }]
 ```
 
@@ -44,7 +44,7 @@ monitoring:
     BackupAnyTooOld: { severity: critical }
 ```
 
-An alert can be silenced for up to 30 days from Monitoring, Services; it still shows in the panel. While a PGForge job runs on a cluster its warnings are silenced, critical alerts are not. The history of alerts comes from VictoriaMetrics and goes back as far as its retention.
+An alert can be silenced for up to 30 days from Monitoring, Services; it still shows in the panel. While a PgFort job runs on a cluster its warnings are silenced, critical alerts are not. The history of alerts comes from VictoriaMetrics and goes back as far as its retention.
 
 ## Central logs with Loki (optional)
 

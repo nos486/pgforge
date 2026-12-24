@@ -164,9 +164,9 @@ func (s *Server) listScheduled(w http.ResponseWriter, r *http.Request) {
 
 // cancelScheduled cancels a waiting operation.
 func (s *Server) cancelScheduled(w http.ResponseWriter, r *http.Request) {
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	if reason == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		writeErr(w, http.StatusBadRequest, errors.New("X-PgFort-Reason is required"))
 		return
 	}
 	ops, err := s.Store.Scheduled(r.Context(), r.PathValue("name"), true)

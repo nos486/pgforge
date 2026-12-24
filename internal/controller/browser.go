@@ -296,9 +296,9 @@ func browserBody(w http.ResponseWriter, r *http.Request, v any) bool {
 }
 
 func browserReason(w http.ResponseWriter, r *http.Request) (string, bool) {
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	if reason == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		writeErr(w, http.StatusBadRequest, errors.New("X-PgFort-Reason is required"))
 	}
 	return reason, reason != ""
 }

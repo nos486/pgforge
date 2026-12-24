@@ -15,7 +15,7 @@ function mgSay(msg, cls) { $("mgMsg").textContent = msg; $("mgMsg").className = 
 async function mgJob(path, body, label) {
   try {
     const name = cluster.name;
-    const r = await api("POST", base(path), body, { "X-PGForge-Reason": reason() });
+    const r = await api("POST", base(path), body, { "X-PgFort-Reason": reason() });
     followJob(r.job);
     mgSay(label + " is running...");
     for (;;) {
@@ -34,7 +34,7 @@ async function mgDelete(name) {
   try {
     const why = reason();
     if (!window.confirm("Remove the source " + name + " with its password and report?")) return;
-    await api("DELETE", base("/migration/" + name), undefined, { "X-PGForge-Reason": why });
+    await api("DELETE", base("/migration/" + name), undefined, { "X-PgFort-Reason": why });
     await loadMigration();
     mgSay("Source " + name + " removed.", "ok");
   } catch (e) { mgSay(e.message, "err"); }
@@ -54,7 +54,7 @@ async function mgSave() {
     await api("PUT", base("/migration/" + encodeURIComponent(name)), {
       host: $("mgHost").value.trim(), port: Number($("mgPort").value) || 5432, database: $("mgDB").value.trim(),
       user: $("mgUser").value.trim(), password: $("mgPass").value, sslmode: $("mgSSL").value,
-    }, { "X-PGForge-Reason": why });
+    }, { "X-PgFort-Reason": why });
     $("mgPass").value = "";
     $("mgEdit").open = false;
     await loadMigration();
@@ -179,7 +179,7 @@ function mgSource(s) {
 // mgCall changes the copy and shows the new state.
 async function mgCall(s, path, body, done) {
   try {
-    await api("POST", base("/migration/" + s.name + path), body, { "X-PGForge-Reason": reason() });
+    await api("POST", base("/migration/" + s.name + path), body, { "X-PgFort-Reason": reason() });
     await loadMigration();
     mgSay(done, "ok");
   } catch (e) { mgSay(e.message, "err"); }
@@ -201,11 +201,11 @@ function mgLogical(box, s, on) {
   const d = box.appendChild(el("details"));
   const level = s.report.source ? s.report.source.wal_level : "";
   d.append(el("summary", "When to use it, and what the source needs"),
-    el("p", "A plain table that changed is copied again during the switch, which takes long for a large one. With logical replication its changes arrive all the time and the switch only waits seconds. PGForge then creates a replication slot on the source, and the source keeps WAL while this cluster cannot be reached: watch its disk."),
+    el("p", "A plain table that changed is copied again during the switch, which takes long for a large one. With logical replication its changes arrive all the time and the switch only waits seconds. PgFort then creates a replication slot on the source, and the source keeps WAL while this cluster cannot be reached: watch its disk."),
     mgList(["wal_level = logical on the source" + (level ? " (now " + level + (level === "logical" ? ")" : "; changing it takes a restart)") : ""),
       "A user with the REPLICATION attribute: ALTER ROLE " + s.user + " REPLICATION; and a pg_hba.conf that lets it in",
       "A publication with the tables to keep in sync, created in that database by a superuser:"]),
-    mgSQL(s.publication_sql || "CREATE PUBLICATION pgforge_migration FOR TABLE ...;"));
+    mgSQL(s.publication_sql || "CREATE PUBLICATION pgfort_migration FOR TABLE ...;"));
   return i;
 }
 
@@ -275,7 +275,7 @@ function mgProgress(r) {
       tsTable(["Changed since its last copy", "To copy", "Measured time"], st.pauses.map((p) => tsRow([p.table, bytes(p.bytes), mgTime(p.seconds)]))));
   }
   if (st.phase === "switched" && st.running) {
-    box.appendChild(el("p", "The application can work here. PGForge is still checking the foreign keys and refreshing large materialized views.", "muted"));
+    box.appendChild(el("p", "The application can work here. PgFort is still checking the foreign keys and refreshing large materialized views.", "muted"));
   }
   if (st.waiting) box.appendChild(el("p", "Waiting: " + st.waiting + ".", "err"));
   const err = st.error || r.run.error;
@@ -290,7 +290,7 @@ function mgProgress(r) {
   const sw = st.switch;
   if (st.phase === "switching" && !st.running) {
     box.appendChild(el("p", "The switch stopped after its last copy" + (sw && sw.error ? ": " + sw.error : "") + ". Every row is here, but the database is not open yet. Leave the source closed and press Continue to finish the switch. " +
-      "If you must go back, open the source with the SQL below and then press Continue: PGForge sees that and goes on copying from the source instead.", "err"));
+      "If you must go back, open the source with the SQL below and then press Continue: PgFort sees that and goes on copying from the source instead.", "err"));
   } else if (sw) {
     box.appendChild(sw.finished
       ? el("p", sw.ok ? "The switch took " + mgTime(sw.seconds) + " and copied " + sw.pieces + " pieces." : "The switch did not happen: " + sw.error + ". Nothing changed; give the source back to its application or try again.", sw.ok ? "ok" : "err")
@@ -322,7 +322,7 @@ function mgActions(s, r) {
       }));
       ol.appendChild(el("li", "Point the application at this cluster."));
       if (st.connected && st.connected.length) {
-        d.appendChild(el("p", "Connected to the source at the last look, besides PGForge. The switch needs all of them gone, also monitoring and scheduled jobs:"));
+        d.appendChild(el("p", "Connected to the source at the last look, besides PgFort. The switch needs all of them gone, also monitoring and scheduled jobs:"));
         d.appendChild(mgList(st.connected));
       }
       const back = d.appendChild(el("p", "To give the source back, before the application has written here:"));

@@ -24,4 +24,4 @@ Every new connection and every small query of the applications is slow too.
 
 ## Prevent
 
-- Watch the trend of `pgforge_probe_duration_seconds`.
+- Watch the trend of `pgfort_probe_duration_seconds`.

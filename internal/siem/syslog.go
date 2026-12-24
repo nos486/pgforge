@@ -26,7 +26,7 @@ type SyslogConfig struct {
 	CAFile, CertFile, KeyFile, ServerName string
 	// Facility name (default authpriv). Entries are sent with severity notice.
 	Facility string
-	// Hostname and AppName of the HEADER (default os.Hostname, "pgforge").
+	// Hostname and AppName of the HEADER (default os.Hostname, "pgfort").
 	Hostname, AppName string
 	// MaxUDP caps one UDP datagram (default 8192 bytes); longer details are
 	// cut and marked truncated="1". Stream transports send whole entries.
@@ -122,7 +122,7 @@ func NewSyslog(cfg SyslogConfig) (*Syslog, error) {
 		s.cfg.Hostname, _ = os.Hostname()
 	}
 	if s.cfg.AppName == "" {
-		s.cfg.AppName = "pgforge"
+		s.cfg.AppName = "pgfort"
 	}
 	if s.cfg.MaxUDP <= 0 {
 		s.cfg.MaxUDP = 8192

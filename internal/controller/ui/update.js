@@ -50,7 +50,7 @@ async function uploadBundle(file, existing) {
     }
   }
   updProgress(0, 0);
-  await api("POST", "/api/v1/bundles/" + st.id + "/verify", undefined, { "X-PGForge-Reason": reason() });
+  await api("POST", "/api/v1/bundles/" + st.id + "/verify", undefined, { "X-PgFort-Reason": reason() });
   updMsg(st.kind === "image" ? "Uploaded and read; push it to place its images under unverified/." : "Uploaded; verifying the signature and every checksum.", "ok");
   pollBundles();
 }
@@ -106,10 +106,10 @@ async function loadBundles() {
         await uploadBundle(f, b);
       });
     }
-    if (b.status === "rejected") act("Verify again", async () => { await api("POST", "/api/v1/bundles/" + b.id + "/verify", undefined, { "X-PGForge-Reason": reason() }); pollBundles(); });
+    if (b.status === "rejected") act("Verify again", async () => { await api("POST", "/api/v1/bundles/" + b.id + "/verify", undefined, { "X-PgFort-Reason": reason() }); pollBundles(); });
     if (b.status === "verified" || b.status === "push-failed") {
       act("Push to registry", async () => {
-        await api("POST", "/api/v1/bundles/" + b.id + "/push", undefined, { "X-PGForge-Reason": reason() });
+        await api("POST", "/api/v1/bundles/" + b.id + "/push", undefined, { "X-PgFort-Reason": reason() });
         updMsg("Pushing the images.", "ok");
         pollBundles();
         if (typeof loadRegistry === "function") setTimeout(loadRegistry, 3000);
@@ -121,7 +121,7 @@ async function loadBundles() {
       act("Delete", async () => {
         const r = reason();
         if (!window.confirm("Delete " + b.file_name + " from the controller? Images already in the registry stay.")) return;
-        await api("DELETE", "/api/v1/bundles/" + b.id, undefined, { "X-PGForge-Reason": r });
+        await api("DELETE", "/api/v1/bundles/" + b.id, undefined, { "X-PgFort-Reason": r });
         loadBundles();
       });
     }
@@ -169,8 +169,8 @@ async function planUpdate(query, body, title) {
   out.appendChild(actionButton("Start the rolling update", async () => {
     try {
       const r = reason();
-      if (!window.confirm(title + (body.agents_only ? "? Only the PGForge agents restart." : "? Services restart one at a time; a switchover moves the primary."))) return;
-      const res = await api("POST", base("/update"), Object.assign({ ack_collation: ack }, body), { "X-PGForge-Reason": r });
+      if (!window.confirm(title + (body.agents_only ? "? Only the PgFort agents restart." : "? Services restart one at a time; a switchover moves the primary."))) return;
+      const res = await api("POST", base("/update"), Object.assign({ ack_collation: ack }, body), { "X-PgFort-Reason": r });
       updMsg("The update runs in the Job section. It saves the new version once every server has its images.", "ok");
       out.replaceChildren();
       followJob(res.job);
@@ -291,7 +291,7 @@ function initUpdates() {
       const r = reason();
       if (!window.confirm("Point of no return: after ALTER EXTENSION ... UPDATE the previous images cannot be rolled back (TimescaleDB has no downgrade). A restore point is created first. Continue?")) return;
       const body = $("updRP").value.trim() ? { restore_point: $("updRP").value.trim() } : {};
-      const res = await api("POST", base("/update/extensions"), body, { "X-PGForge-Reason": r });
+      const res = await api("POST", base("/update/extensions"), body, { "X-PgFort-Reason": r });
       followJob(res.job);
     } catch (e) {
       updMsg(e.message, "err");

@@ -272,13 +272,13 @@ func upgradeServer(t *testing.T) (*pitrWorld, *upgWorld, *Server, string) {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	body, _ := os.ReadFile("../../examples/standard.yaml")
-	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"})
+	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"})
 	return w, u, s, ts.URL
 }
 
 func rehearse(t *testing.T, url, to string) {
 	t.Helper()
-	resp, out := req(t, "POST", url+"/api/v1/clusters/main/upgrade/rehearse", []byte(`{"to":`+to+`}`), map[string]string{"X-PGForge-Reason": "x"})
+	resp, out := req(t, "POST", url+"/api/v1/clusters/main/upgrade/rehearse", []byte(`{"to":`+to+`}`), map[string]string{"X-PgFort-Reason": "x"})
 	if resp.StatusCode != 202 {
 		t.Fatalf("rehearse: %d %v", resp.StatusCode, out)
 	}
@@ -291,16 +291,16 @@ func TestMajorUpgrade(t *testing.T) {
 	w, world, _, url := upgradeServer(t)
 	ts := struct{ URL string }{url}
 	u := ts.URL + "/api/v1/clusters/main"
-	why := map[string]string{"X-PGForge-Reason": "PostgreSQL 19"}
+	why := map[string]string{"X-PgFort-Reason": "PostgreSQL 19"}
 
 	plan := func() map[string]any {
 		_, out := req(t, "GET", u+"/upgrade?to=19", nil, nil)
 		return out["plan"].(map[string]any)
 	}
-	if p := plan(); p["blocked"] != true || p["bridge_image"] != "pgforge/postgres:18-to-19" {
+	if p := plan(); p["blocked"] != true || p["bridge_image"] != "pgfort/postgres:18-to-19" {
 		t.Fatalf("no rehearsal yet: %v", p)
 	}
-	if resp, out := req(t, "POST", u+"/upgrade", []byte(`{"to":19}`), map[string]string{"X-PGForge-Reason": "x", "If-Match": "1"}); resp.StatusCode != 422 {
+	if resp, out := req(t, "POST", u+"/upgrade", []byte(`{"to":19}`), map[string]string{"X-PgFort-Reason": "x", "If-Match": "1"}); resp.StatusCode != 422 {
 		t.Fatalf("ran without a rehearsal: %d %v", resp.StatusCode, out)
 	}
 
@@ -316,7 +316,7 @@ func TestMajorUpgrade(t *testing.T) {
 	}
 
 	w.calls = nil
-	resp, out = req(t, "POST", u+"/upgrade", []byte(`{"to":19}`), map[string]string{"X-PGForge-Reason": "PostgreSQL 19", "If-Match": "1"})
+	resp, out = req(t, "POST", u+"/upgrade", []byte(`{"to":19}`), map[string]string{"X-PgFort-Reason": "PostgreSQL 19", "If-Match": "1"})
 	if resp.StatusCode != 202 {
 		t.Fatalf("upgrade: %d %v", resp.StatusCode, out)
 	}
@@ -324,7 +324,7 @@ func TestMajorUpgrade(t *testing.T) {
 		t.Fatalf("upgrade job: %v\n%s", j, strings.Join(w.calls, " | "))
 	}
 	got := strings.Join(w.calls, " | ")
-	want := []string{"backup full", "restore-point pg-node2 pgforge_before_upgrade", "stop pg-node3", "stop pg-node2", "stop pg-node1",
+	want := []string{"backup full", "restore-point pg-node2 pgfort_before_upgrade", "stop pg-node3", "stop pg-node2", "stop pg-node1",
 		"pg_upgrade pg-node2 timescaledb", "dcs", "dcs-config 19", "up pg-node2", "commit pg-node2", "up repo", "backup stanza-upgrade", "backup full",
 		"stop pg-node3", "set-aside pg-node3", "up pg-node3"}
 	pos := 0
@@ -339,14 +339,14 @@ func TestMajorUpgrade(t *testing.T) {
 		t.Fatalf("the kept replica was started: %s", got)
 	}
 	_, cur := req(t, "GET", u, nil, nil)
-	if !strings.Contains(cur["spec"].(string), "pg_major: 19") || !strings.Contains(cur["spec"].(string), "pgforge/postgres:19") {
+	if !strings.Contains(cur["spec"].(string), "pg_major: 19") || !strings.Contains(cur["spec"].(string), "pgfort/postgres:19") {
 		t.Fatalf("stored spec: %v", cur["spec"])
 	}
 	_, out = req(t, "GET", u+"/upgrade", nil, nil)
 	if stt := out["state"].(map[string]any); stt["phase"] != "upgraded" || stt["kept_replica"] != "pg-node1" {
 		t.Fatalf("state: %v", stt)
 	}
-	if resp, _ := req(t, "POST", u+"/upgrade", []byte(`{"to":20}`), map[string]string{"X-PGForge-Reason": "x", "If-Match": "2"}); resp.StatusCode != 409 {
+	if resp, _ := req(t, "POST", u+"/upgrade", []byte(`{"to":20}`), map[string]string{"X-PgFort-Reason": "x", "If-Match": "2"}); resp.StatusCode != 409 {
 		t.Fatalf("a second upgrade before finalize: %d", resp.StatusCode)
 	}
 
@@ -370,7 +370,7 @@ func TestMajorUpgrade(t *testing.T) {
 	resp, out = req(t, "POST", u+"/upgrade/rehearse", []byte(`{"to":20}`), why)
 	waitJob(t, ts.URL, out["job"].(string))
 	world.failPGU, w.calls = true, nil
-	resp, out = req(t, "POST", u+"/upgrade", []byte(`{"to":20}`), map[string]string{"X-PGForge-Reason": "x", "If-Match": "2"})
+	resp, out = req(t, "POST", u+"/upgrade", []byte(`{"to":20}`), map[string]string{"X-PgFort-Reason": "x", "If-Match": "2"})
 	if resp.StatusCode != 202 {
 		t.Fatalf("%d %v", resp.StatusCode, out)
 	}

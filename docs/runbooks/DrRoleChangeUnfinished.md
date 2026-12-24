@@ -2,11 +2,11 @@
 
 > A role change between a primary site and its DR site stopped in between.
 
-**Severity:** critical · **Fires when:** `pgforge_dr_role_change_unfinished == 1` for 3m · **Plan:** §11.24
+**Severity:** critical · **Fires when:** `pgfort_dr_role_change_unfinished == 1` for 3m · **Plan:** §11.24
 
 ## What it means
 
-A planned switchover or a switchover drill did not get to its end, for example because the controller restarted or a site stopped answering. PGForge tries to end it by itself and did not manage to.
+A planned switchover or a switchover drill did not get to its end, for example because the controller restarted or a site stopped answering. PgFort tries to end it by itself and did not manage to.
 
 ## Impact
 
@@ -20,7 +20,7 @@ Maybe neither site takes writes. Other operations on both sites are refused unti
 
 ## Fix
 
-1. Bring back the servers that do not answer. PGForge tries again at least every 5 minutes, or press **End the role change now**.
+1. Bring back the servers that do not answer. PgFort tries again at least every 5 minutes, or press **End the role change now**.
 2. If the old primary site is lost, press **Promote** on the DR site.
 3. If this controller was restored from a backup, compare step 3 above with the page before you press the button.
 

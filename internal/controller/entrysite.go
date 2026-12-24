@@ -405,7 +405,7 @@ func (s *Server) followSite(ctx context.Context, sc *siteCtx, ev func(string, st
 	}
 	err := s.followEntry(ctx, sc.c.Name, func(e orchestrator.Event) { ev(e.Stage, e.Node, e.Status, "%s", e.Detail) })
 	if err != nil {
-		ev("shared-address", "", orchestrator.Skipped, "PGForge tries again by itself: %v", err)
+		ev("shared-address", "", orchestrator.Skipped, "PgFort tries again by itself: %v", err)
 	}
 	if c, v, err := s.loadDRSpec(ctx, sc.c.Name); err == nil {
 		sc.c, sc.version = c, v

@@ -1,4 +1,4 @@
-# pgforge/pgbouncer: PgBouncer from PGDG with the fixed UID 1002 (plan §4.3, §9.6).
+# pgfort/pgbouncer: PgBouncer from PGDG with the fixed UID 1002 (plan §4.3, §9.6).
 FROM debian:trixie-slim
 ARG PGBOUNCER_VERSION=1.26
 RUN set -eux; \

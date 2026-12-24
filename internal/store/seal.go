@@ -145,7 +145,7 @@ func writeSealed(dir string, k sealedKeys, passphrase string) error {
 	if _, err := io.ReadFull(rand.Reader, f.Nonce); err != nil {
 		return err
 	}
-	f.Ciphertext = gcm.Seal(nil, f.Nonce, plain, []byte("pgforge-keys-v1"))
+	f.Ciphertext = gcm.Seal(nil, f.Nonce, plain, []byte("pgfort-keys-v1"))
 	b, err := json.MarshalIndent(f, "", "  ")
 	if err != nil {
 		return err
@@ -178,7 +178,7 @@ func unseal(dir, passphrase string) (sealedKeys, error) {
 	if len(f.Nonce) != gcm.NonceSize() {
 		return k, fmt.Errorf("store: %s: invalid nonce", SealedFile)
 	}
-	plain, err := gcm.Open(nil, f.Nonce, f.Ciphertext, []byte("pgforge-keys-v1"))
+	plain, err := gcm.Open(nil, f.Nonce, f.Ciphertext, []byte("pgfort-keys-v1"))
 	if err != nil {
 		return k, ErrBadPassphrase
 	}

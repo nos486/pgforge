@@ -59,10 +59,10 @@ async function loadDR() {
     $("drReplaced").hidden = !old;
     if (old) {
       $("drReplacedText").textContent = old.by + " took the place of this site on " + when(old.at) + ". " +
-        (old.alone ? "This site runs a primary again and " + old.by + " runs none, so PGForge does not stop it. Release this site if it is to go on as the primary site, or run Promote on " + old.by + "."
+        (old.alone ? "This site runs a primary again and " + old.by + " runs none, so PgFort does not stop it. Release this site if it is to go on as the primary site, or run Promote on " + old.by + "."
           : dr ? "The failback has not ended. Run Failback again; it goes on where it stopped."
-          : old.running ? "This site runs a primary again, so there are two. " + (old.held ? "This controller's record may be old, so PGForge does not stop it by itself." : "PGForge is stopping it.")
-          : old.stopped ? "PGForge stopped it on " + when(old.stopped) + ". Run Failback to make it the DR site." : "It does not run a primary. PGForge stops it if it comes back with one. Run Failback to make it the DR site.") +
+          : old.running ? "This site runs a primary again, so there are two. " + (old.held ? "This controller's record may be old, so PgFort does not stop it by itself." : "PgFort is stopping it.")
+          : old.stopped ? "PgFort stopped it on " + when(old.stopped) + ". Run Failback to make it the DR site." : "It does not run a primary. PgFort stops it if it comes back with one. Run Failback to make it the DR site.") +
         (old.error ? " Last error: " + old.error : "");
       $("drReplacedText").className = old.running ? "err" : "warn";
       $("drStopOld").hidden = !old.running || old.alone;
@@ -72,7 +72,7 @@ async function loadDR() {
     $("drUnfinished").hidden = !open;
     if (open) {
       $("drUnfinishedText").textContent = "The role change from " + open.from + " to " + open.to + " (" + when(open.at) + ") stopped in between. Maybe neither site takes writes. " +
-        (open.held ? "This controller's record may be old, so PGForge does not end it by itself." : "PGForge ends it by itself: forward if " + open.to + " is already promoted, back if not.") +
+        (open.held ? "This controller's record may be old, so PgFort does not end it by itself." : "PgFort ends it by itself: forward if " + open.to + " is already promoted, back if not.") +
         (open.error ? " Last error: " + open.error : "");
     }
     $("drSyncRow").hidden = !dr;
@@ -123,7 +123,7 @@ async function downloadDrill(r) {
 
 async function drSync(body, what) {
   try {
-    const r = await api("POST", base("/dr/sync"), body, { "X-PGForge-Reason": reason() });
+    const r = await api("POST", base("/dr/sync"), body, { "X-PgFort-Reason": reason() });
     let m = what + " synced from the primary site.";
     if (r.parameters) m += " Changed: " + r.parameters.join(", ") + " (version " + r.version + ").";
     if (r.secrets_missing && r.secrets_missing.length) m += " Missing on the primary site: " + r.secrets_missing.join(", ") + ".";
@@ -150,8 +150,8 @@ function drProblems(e) {
 
 $("drPromoteCheck").addEventListener("click", async () => {
   try {
-    const r = await api("POST", base("/dr/promote?dry_run=1"), promoteBody(), { "X-PGForge-Reason": reason() });
-    drMsg("Checklist complete. " + (r.primary_running ? "The primary site still runs and will be fenced first. " : r.primary_reachable ? "The primary site runs no primary. " : "The primary site does not answer. It may still take writes in its own network; PGForge stops it as soon as it answers. ") +
+    const r = await api("POST", base("/dr/promote?dry_run=1"), promoteBody(), { "X-PgFort-Reason": reason() });
+    drMsg("Checklist complete. " + (r.primary_running ? "The primary site still runs and will be fenced first. " : r.primary_reachable ? "The primary site runs no primary. " : "The primary site does not answer. It may still take writes in its own network; PgFort stops it as soon as it answers. ") +
       (r.lag ? "Lag now " + fmtBytes(r.lag.bytes) + ". " : "") + "Steps: " + r.steps.join("; ") + ".", "ok");
   } catch (e) { drMsg(drProblems(e), "err"); }
 });
@@ -164,7 +164,7 @@ $("drPromote").addEventListener("click", () => {
 
 $("drSwitchover").addEventListener("click", async () => {
   try {
-    const r = await api("POST", base("/dr/switchover?dry_run=1"), { confirm: cluster.name }, { "X-PGForge-Reason": reason() });
+    const r = await api("POST", base("/dr/switchover?dry_run=1"), { confirm: cluster.name }, { "X-PgFort-Reason": reason() });
     if (!window.confirm("Planned switchover to " + cluster.name + "? Writes stop while the sites switch.\n\n" + r.steps.join("\n"))) return;
     run("POST", base("/dr/switchover"), "", { confirm: cluster.name });
   } catch (e) { drMsg(drProblems(e), "err"); }
@@ -210,9 +210,9 @@ const drOld = (action, ask) => run("POST", base("/dr/replaced"), ask, { action, 
 $("drStopOld").addEventListener("click", () => drOld("stop", "Stop PostgreSQL on every database server of " + cluster.name + "? Its data stays."));
 $("drFinish").addEventListener("click", () => run("POST", base("/dr/finish"), "End the unfinished role change now?", { confirm: cluster.name }));
 $("drRelease").addEventListener("click", async () => {
-  if (!window.confirm("Release " + cluster.name + "? PGForge no longer stops it, so two separate primaries may run. Their data does not come together again.")) return;
+  if (!window.confirm("Release " + cluster.name + "? PgFort no longer stops it, so two separate primaries may run. Their data does not come together again.")) return;
   try {
-    await api("POST", base("/dr/replaced"), { action: "release", confirm: cluster.name }, { "X-PGForge-Reason": reason() });
+    await api("POST", base("/dr/replaced"), { action: "release", confirm: cluster.name }, { "X-PgFort-Reason": reason() });
     drMsg("Released.", "ok");
     await loadDR();
   } catch (e) { drMsg(e.message, "err"); }
@@ -220,7 +220,7 @@ $("drRelease").addEventListener("click", async () => {
 
 $("drDrillCheck").addEventListener("click", async () => {
   try {
-    const r = await api("POST", base("/dr/drills"), { mode: "check" }, { "X-PGForge-Reason": reason() });
+    const r = await api("POST", base("/dr/drills"), { mode: "check" }, { "X-PgFort-Reason": reason() });
     drMsg("Drill " + (r.ok ? "passed" : "FAILED") + ": RPO " + r.rpo + ".", r.ok ? "ok" : "err");
     await loadDR();
   } catch (e) { drMsg(e.message, "err"); }

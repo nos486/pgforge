@@ -82,14 +82,14 @@ func (n poolerNode) ApplyObjects(_ context.Context, ops []agent.ObjectOp) error 
 func TestSharedAddressFollowsDR(t *testing.T) {
 	ts, s, _, _ := registryServer(t)
 	ctx := context.Background()
-	why := map[string]string{"X-PGForge-Reason": "test"}
+	why := map[string]string{"X-PgFort-Reason": "test"}
 	b, _ := os.ReadFile("../../examples/standard.yaml")
 	for i, name := range []string{"second", "maindr", "seconddr"} {
 		text := ownServers(string(b), name, i%2+1)
 		if i > 1 { // in a network of its own
 			text = strings.NewReplacer("10.10.0.5,", "10.10.0.5,", "10.10.0.1", "10.11.0.1", "10.10.0.2", "10.11.0.2", "10.50.0.10", "10.50.1.10").Replace(text)
 		}
-		if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/"+name, []byte(text), map[string]string{"If-Match": "0", "X-PGForge-Reason": "test"}); resp.StatusCode != 200 {
+		if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/"+name, []byte(text), map[string]string{"If-Match": "0", "X-PgFort-Reason": "test"}); resp.StatusCode != 200 {
 			t.Fatal(name, out["error"], out["findings"])
 		}
 	}

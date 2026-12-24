@@ -7,14 +7,14 @@ import (
 )
 
 func TestParseTrial(t *testing.T) {
-	ok := parseTrial("PGFORGE-TRIAL ok\nplpgsql 1.0\nhttp 1.7\n")
+	ok := parseTrial("PGFORT-TRIAL ok\nplpgsql 1.0\nhttp 1.7\n")
 	if !ok.OK || ok.Versions["http"] != "1.7" {
 		t.Fatalf("%+v", ok)
 	}
 	for out, want := range map[string]ExtensionTrialResult{
-		"PGFORGE-TRIAL create pg_squeeze\nERROR:  pg_squeeze must be loaded via shared_preload_libraries":    {Stage: "create", Extension: "pg_squeeze", NeedsPreload: true},
-		"PGFORGE-TRIAL create http\nERROR:  could not load library: libcurl.so.4: cannot open shared object": {Stage: "create", Extension: "http"},
-		"PGFORGE-TRIAL start\nFATAL:  could not access file \"x\" shared_preload_libraries":                  {Stage: "start"},
+		"PGFORT-TRIAL create pg_squeeze\nERROR:  pg_squeeze must be loaded via shared_preload_libraries":    {Stage: "create", Extension: "pg_squeeze", NeedsPreload: true},
+		"PGFORT-TRIAL create http\nERROR:  could not load library: libcurl.so.4: cannot open shared object": {Stage: "create", Extension: "http"},
+		"PGFORT-TRIAL start\nFATAL:  could not access file \"x\" shared_preload_libraries":                  {Stage: "start"},
 		"docker: no such image": {Stage: "unknown"},
 	} {
 		r := parseTrial(out)
@@ -26,7 +26,7 @@ func TestParseTrial(t *testing.T) {
 
 func TestExtensionTrialRefusesBadInput(t *testing.T) {
 	o := &Ops{}
-	good := ExtensionTrialRequest{Image: "registry:5000/pgforge/postgres:18.7", PGBin: "/usr/lib/postgresql/18/bin", Extensions: []string{"http"}}
+	good := ExtensionTrialRequest{Image: "registry:5000/pgfort/postgres:18.7", PGBin: "/usr/lib/postgresql/18/bin", Extensions: []string{"http"}}
 	for name, f := range map[string]func(*ExtensionTrialRequest){
 		"image":     func(r *ExtensionTrialRequest) { r.Image = "--privileged" },
 		"bin":       func(r *ExtensionTrialRequest) { r.PGBin = "/usr/lib/../../bin" },

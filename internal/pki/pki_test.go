@@ -59,7 +59,7 @@ func TestDBNodeCerts(t *testing.T) {
 		"/app/postgres/config/certs/server.crt", "/app/postgres/config/certs/patroni-api.key",
 		"/app/postgres/config/certs/etcd-client.crt", "/app/pgbouncer/config/certs/server.key",
 		"/app/pgbackrest/config/certs/client.crt", "/app/etcd/config/certs/peer.crt",
-		"/app/pgforge-agent/config/certs/agent.crt",
+		"/app/pgfort-agent/config/certs/agent.crt",
 	} {
 		f := get(files, p)
 		if f == nil {
@@ -113,7 +113,7 @@ func TestControllerAndRegistry(t *testing.T) {
 		t.Fatal(err)
 	}
 	reg := cert(t, get(files, "/app/registry/config/certs/registry.crt").Content)
-	if err := reg.VerifyHostname("registry.pgforge.local"); err != nil {
+	if err := reg.VerifyHostname("registry.pgfort.local"); err != nil {
 		t.Fatal(err)
 	}
 	l, err := Controller(root)

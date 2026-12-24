@@ -1,5 +1,5 @@
 #!/bin/sh
-# Liveness of the Patroni REST API. Informational only: PGForge never restarts
+# Liveness of the Patroni REST API. Informational only: PgFort never restarts
 # postgres from a health check; Patroni owns that decision (plan §9.2).
 set -eu
 HOST="${PATRONI_HOST:-127.0.0.1}"

@@ -91,7 +91,7 @@ func (s *Server) clusterWrites(ctx context.Context, c *spec.Cluster, rng string)
 		}
 		return nil
 	}
-	for n := range get(`pgforge_pg_in_recovery == 0`, "node") {
+	for n := range get(`pgfort_pg_in_recovery == 0`, "node") {
 		if out.Primary == "" || n < out.Primary {
 			out.Primary = n
 		}
@@ -100,10 +100,10 @@ func (s *Server) clusterWrites(ctx context.Context, c *spec.Cluster, rng string)
 		return out // monitoring does not answer
 	}
 	sizes := get(`max by (datname) (pg_database_size_bytes{datname!~"template.*"})`, "datname")
-	wal := `sum by (datname) (rate(pgforge_pg_database_wal_bytes_total[` + step + `]))`
+	wal := `sum by (datname) (rate(pgfort_pg_database_wal_bytes_total[` + step + `]))`
 	avg, peak := get(over("avg", wal), "datname"), get(over("max", wal), "datname")
 	rows := get(over("avg", `sum by (datname) (rate(pg_stat_database_tup_inserted[`+step+`]) + rate(pg_stat_database_tup_updated[`+step+`]) + rate(pg_stat_database_tup_deleted[`+step+`]))`), "datname")
-	if v := one(over("avg", `max(rate(pgforge_pg_wal_position_bytes[`+step+`]))`)); v != nil {
+	if v := one(over("avg", `max(rate(pgfort_pg_wal_position_bytes[`+step+`]))`)); v != nil {
 		out.WAL = *v
 	}
 	if out.Primary != "" {

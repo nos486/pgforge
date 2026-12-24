@@ -1,11 +1,11 @@
-# Rendered by PGForge (plan §1b.3): host network and PID namespace, /app at the
+# Rendered by PgFort (plan §1b.3): host network and PID namespace, /app at the
 # same path as on the host (so relative bind mounts in the compose projects it
 # starts resolve to host paths), the Docker socket and read-only host facts. Only the controller's client certificate is accepted.
-name: pgforge-agent
+name: pgfort-agent
 services:
-  pgforge-agent:
+  pgfort-agent:
     image: {{ .Image .C.Images.Agent }}
-    container_name: pgforge-agent
+    container_name: pgfort-agent
     restart: unless-stopped
     network_mode: host
     pid: host
@@ -13,7 +13,7 @@ services:
     # The agent drives Docker and the host firewall, so it is not confined by
     # SELinux (spc_t); every other container keeps container_t (plan §5b.3).
     security_opt: ["label=disable"]
-    command: ["-listen", "{{ .S.IP }}:{{ .P.Agent }}", "-host-root", "/host", "-certs", "/app/pgforge-agent/config/certs"]
+    command: ["-listen", "{{ .S.IP }}:{{ .P.Agent }}", "-host-root", "/host", "-certs", "/app/pgfort-agent/config/certs"]
     volumes:
       - /app:/app
       - /var/run/docker.sock:/var/run/docker.sock
@@ -21,7 +21,7 @@ services:
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
 {{- if eq (.C.FirewallOn .S) "firewalld" }}
-      # firewalld backend (plan §5b.4): the agent owns only policies/pgforge.xml
+      # firewalld backend (plan §5b.4): the agent owns only policies/pgfort.xml
       # and reloads firewalld over the system bus.
       - /etc/firewalld/policies:/host/etc/firewalld/policies
       - /run/dbus/system_bus_socket:/run/dbus/system_bus_socket

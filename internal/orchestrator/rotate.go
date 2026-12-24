@@ -50,7 +50,7 @@ type ManagedSecret struct {
 // monitoring first, replication and the superuser after the roles that
 // depend on nothing, the Patroni REST password and HAProxy stats last.
 var ManagedSecrets = []ManagedSecret{
-	{Name: "pg_monitor", Role: "pgforge_monitor", About: "Monitoring role (exporters, PgBouncer console)"},
+	{Name: "pg_monitor", Role: "pgfort_monitor", About: "Monitoring role (exporters, PgBouncer console)"},
 	{Name: "pgbouncer_auth", Role: "pgbouncer_auth", About: "PgBouncer auth_query user"},
 	{Name: "pg_rewind", Role: "rewind_user", About: "pg_rewind after a failover"},
 	{Name: "pg_replication", Role: "replicator", Replication: true, About: "Streaming replication"},
@@ -260,7 +260,7 @@ func (x *SecretRotation) lost(ctx context.Context, r *Rollout, name, primary str
 		return false
 	}
 	r.hold(name, WaitAgent, cause.Error())
-	r.emit("reach", name, Skipped, "does not answer any more. The change goes on without it, and PGForge finishes this server by itself when it is back")
+	r.emit("reach", name, Skipped, "does not answer any more. The change goes on without it, and PgFort finishes this server by itself when it is back")
 	return true
 }
 
@@ -290,7 +290,7 @@ func (x *SecretRotation) hung(ctx context.Context, r *Rollout, primary string) {
 		}
 		if err := r.patroniAnswers(ctx, s); err != nil && !errors.Is(err, syscall.ECONNREFUSED) {
 			r.hold(s.Name, WaitAgent, err.Error())
-			r.emit("reach", s.Name, Skipped, "PostgreSQL does not run there and Patroni does not answer: "+err.Error()+". The change goes on without it, and PGForge finishes this server by itself")
+			r.emit("reach", s.Name, Skipped, "PostgreSQL does not run there and Patroni does not answer: "+err.Error()+". The change goes on without it, and PgFort finishes this server by itself")
 		}
 	}
 }

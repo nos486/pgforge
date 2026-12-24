@@ -163,9 +163,9 @@ func (s *Server) pitrContextOf(ctx context.Context, name string) (*pitrCtx, int,
 }
 
 func requireReason(w http.ResponseWriter, r *http.Request) (string, bool) {
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	if reason == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		writeErr(w, http.StatusBadRequest, errors.New("X-PgFort-Reason is required"))
 		return "", false
 	}
 	return reason, true
@@ -710,7 +710,7 @@ func repoLabel(repo int) string {
 // dcsDeletePrefix removes every key under prefix. A variable for tests.
 var dcsDeletePrefix = func(ctx context.Context, conn *orchestrator.Conn, c *spec.Cluster, prefix string) error {
 	end := []byte(prefix)
-	end[len(end)-1]++ // "/pgforge/pgf-x/" -> "/pgforge/pgf-x0": the whole prefix
+	end[len(end)-1]++ // "/pgfort/pgf-x/" -> "/pgfort/pgf-x0": the whole prefix
 	if _, err := etcdCall(ctx, conn, c, "deleterange", map[string]string{
 		"key":       base64.StdEncoding.EncodeToString([]byte(prefix)),
 		"range_end": base64.StdEncoding.EncodeToString(end),
@@ -729,7 +729,7 @@ var dcsPutConfig = func(ctx context.Context, conn *orchestrator.Conn, c *spec.Cl
 		return err
 	}
 	if _, err := etcdCall(ctx, conn, c, "put", map[string]string{
-		"key":   base64.StdEncoding.EncodeToString([]byte("/pgforge/" + c.Scope() + "/config")),
+		"key":   base64.StdEncoding.EncodeToString([]byte("/pgfort/" + c.Scope() + "/config")),
 		"value": base64.StdEncoding.EncodeToString(cfg),
 	}); err != nil {
 		return fmt.Errorf("could not store the Patroni configuration in etcd: %w", err)
@@ -741,7 +741,7 @@ var dcsPutConfig = func(ctx context.Context, conn *orchestrator.Conn, c *spec.Cl
 // variable for tests.
 var dcsLeader = func(ctx context.Context, conn *orchestrator.Conn, c *spec.Cluster) (string, error) {
 	b, err := etcdCall(ctx, conn, c, "range", map[string]string{
-		"key": base64.StdEncoding.EncodeToString([]byte("/pgforge/" + c.Scope() + "/leader")),
+		"key": base64.StdEncoding.EncodeToString([]byte("/pgfort/" + c.Scope() + "/leader")),
 	})
 	if err != nil {
 		return "", fmt.Errorf("could not read the leader from etcd: %w", err)
@@ -763,7 +763,7 @@ var dcsLeader = func(ctx context.Context, conn *orchestrator.Conn, c *spec.Clust
 // dcsReset removes the cluster's state from etcd and leaves only the
 // configuration of next, the desired state it starts with again.
 func dcsReset(ctx context.Context, conn *orchestrator.Conn, next *spec.Cluster) error {
-	if err := dcsDeletePrefix(ctx, conn, next, "/pgforge/"+next.Scope()+"/"); err != nil {
+	if err := dcsDeletePrefix(ctx, conn, next, "/pgfort/"+next.Scope()+"/"); err != nil {
 		return err
 	}
 	return dcsPutConfig(ctx, conn, next)

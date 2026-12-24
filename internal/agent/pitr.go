@@ -105,9 +105,9 @@ func (t PITRTarget) Validate() (time.Time, error) {
 	return at, nil
 }
 
-// ownPointRE matches the restore points PGForge makes itself; they end in
+// ownPointRE matches the restore points PgFort makes itself; they end in
 // their time in UTC.
-var ownPointRE = regexp.MustCompile(`^(?:pgforge[A-Za-z0-9_.-]*|before_delete)[_-]([0-9]{8})[_-]([0-9]{6})$`)
+var ownPointRE = regexp.MustCompile(`^(?:pgfort[A-Za-z0-9_.-]*|before_delete)[_-]([0-9]{8})[_-]([0-9]{6})$`)
 
 // moment is when the target was, if that is known.
 func (t PITRTarget) moment() (time.Time, bool) {
@@ -228,7 +228,7 @@ type PITRCheck struct {
 	UndoUntil *time.Time `json:"undo_until,omitempty"`
 }
 
-// walSegSize is PostgreSQL's default WAL segment size; PGForge never
+// walSegSize is PostgreSQL's default WAL segment size; PgFort never
 // changes it at initdb, so 256 segments make one log file.
 const walSegSize = 16 << 20
 
@@ -780,9 +780,9 @@ type PITR struct {
 }
 
 const (
-	pitrContainer    = "pgforge-pitr"
-	pitrRecoverName  = "pgforge-pitr-recover"
-	pitrStatePath    = "/app/pgforge-agent/data/pitr-state.json"
+	pitrContainer    = "pgfort-pitr"
+	pitrRecoverName  = "pgfort-pitr-recover"
+	pitrStatePath    = "/app/pgfort-agent/data/pitr-state.json"
 	pgDataHost       = "/app/postgres/data/pgdata"
 	pgWALHost        = "/app/postgres/data/wal"
 	defaultPITRPort  = 5499

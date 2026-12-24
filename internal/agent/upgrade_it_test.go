@@ -13,14 +13,14 @@ import (
 // /usr/lib/postgresql/<old>/bin and <new>/bin, TimescaleDB in both, and
 // uid 999:
 //
-//	PGFORGE_IT_UPGRADE_IMAGE=pgforge-it/bridge:17-to-18 go test ./internal/agent -run TestUpgradeLive
+//	PGFORT_IT_UPGRADE_IMAGE=pgfort-it/bridge:17-to-18 go test ./internal/agent -run TestUpgradeLive
 //
 // It creates a PostgreSQL 17 cluster with a hypertable, upgrades it, reverts,
 // upgrades again, starts PostgreSQL 18 on it and finalizes.
 func TestUpgradeLive(t *testing.T) {
-	image := os.Getenv("PGFORGE_IT_UPGRADE_IMAGE")
+	image := os.Getenv("PGFORT_IT_UPGRADE_IMAGE")
 	if image == "" {
-		t.Skip("set PGFORGE_IT_UPGRADE_IMAGE to run pg_upgrade in Docker")
+		t.Skip("set PGFORT_IT_UPGRADE_IMAGE to run pg_upgrade in Docker")
 	}
 	ctx := context.Background()
 	x := OSExec{}
@@ -42,7 +42,7 @@ func TestUpgradeLive(t *testing.T) {
 		return out
 	}
 	mounts := []string{"--user", "999:999", "-v", data + ":/var/lib/postgresql/data", "-v", wal + ":/var/lib/postgresql/wal"}
-	const name = "pgforge-it-upgrade"
+	const name = "pgfort-it-upgrade"
 	start := func(major string) {
 		_, _ = x.Exec(ctx, "docker", "rm", "-f", name)
 		args := append([]string{"run", "-d", "--name", name, "--network", "none"}, mounts...)

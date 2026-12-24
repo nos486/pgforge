@@ -173,7 +173,7 @@ func (s *Server) entryFindings(ctx context.Context, c *spec.Cluster) []spec.Find
 		}
 	}
 	if l, err := s.entryLeft(ctx, c.Name); err == nil && l != nil {
-		add("these load balancers do not know the databases' new site yet: %s. PGForge tries again when they answer", strings.Join(l.Servers, ", "))
+		add("these load balancers do not know the databases' new site yet: %s. PgFort tries again when they answer", strings.Join(l.Servers, ", "))
 	}
 	return fs
 }

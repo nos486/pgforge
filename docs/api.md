@@ -6,38 +6,38 @@ The roles and permissions behind the routes are explained in [access.md](access.
 
 ## Command line and OpenAPI
 
-The OpenAPI document is kept next to the routes (`internal/controller/openapi.go`): a test fails when a registered route is not documented, and another when a route has no CLI command. Every panel action has a command: `pgforge routes` lists each route with its permission and command (`-gaps` lists only missing ones), the generic commands (`pgforge cluster status -cluster main`, `pgforge backup run -cluster main -kind full -reason ...`, `pgforge approval approve -id ...`) take their flags, query parameters, body (`-d JSON|@FILE` or `key=value` / `key:=JSON`), reason and If-Match handling from the route's documentation, and `pgforge api METHOD PATH` sends anything else. `pgforge login -user U` prints a session value for `PGFORGE_TOKEN`; long-lived scripts use an API token (`pgforge me token name=ci days:=90`).
+The OpenAPI document is kept next to the routes (`internal/controller/openapi.go`): a test fails when a registered route is not documented, and another when a route has no CLI command. Every panel action has a command: `pgfort routes` lists each route with its permission and command (`-gaps` lists only missing ones), the generic commands (`pgfort cluster status -cluster main`, `pgfort backup run -cluster main -kind full -reason ...`, `pgfort approval approve -id ...`) take their flags, query parameters, body (`-d JSON|@FILE` or `key=value` / `key:=JSON`), reason and If-Match handling from the route's documentation, and `pgfort api METHOD PATH` sends anything else. `pgfort login -user U` prints a session value for `PGFORT_TOKEN`; long-lived scripts use an API token (`pgfort me token name=ci days:=90`).
 
 ## Common commands
 
 ```sh
-make build                                   # bin/pgforge, bin/pgforge-agent, bin/pgforge-check
-bin/pgforge validate -f examples/standard.yaml
-bin/pgforge render   -f examples/standard.yaml -o rendered   # every /app file of every server
-bin/pgforge tune -ram-mb 65536
-bin/pgforge compat check -os rhel -os-version 9.4
-bin/pgforge-check -roles db,etcd -script prereq.sh   # prerequisites of this server
-bin/pgforge standards -f examples/standard.yaml -o standards -rhel -selinux
-bin/pgforge bootstrap -f cluster.yaml -ssh-key ~/.ssh/id_ed25519 -ssh-user pgforge   # all servers
+make build                                   # bin/pgfort, bin/pgfort-agent, bin/pgfort-check
+bin/pgfort validate -f examples/standard.yaml
+bin/pgfort render   -f examples/standard.yaml -o rendered   # every /app file of every server
+bin/pgfort tune -ram-mb 65536
+bin/pgfort compat check -os rhel -os-version 9.4
+bin/pgfort-check -roles db,etcd -script prereq.sh   # prerequisites of this server
+bin/pgfort standards -f examples/standard.yaml -o standards -rhel -selinux
+bin/pgfort bootstrap -f cluster.yaml -ssh-key ~/.ssh/id_ed25519 -ssh-user pgfort   # all servers
 
 # Controller (panel on https://localhost:8443; the admin token is printed once)
-bin/pgforge serve -listen :8443 -data ./data -compat compat.yaml -catalog catalog
+bin/pgfort serve -listen :8443 -data ./data -compat compat.yaml -catalog catalog
 
 # Protect the master key with a passphrase (Argon2id; the plain key files are removed).
-# Later starts need -unseal-passphrase-file, PGFORGE_UNSEAL_PASSPHRASE, or the unseal page.
-read -rs P && printf '%s\n' "$P" | bin/pgforge keys seal -data ./data
+# Later starts need -unseal-passphrase-file, PGFORT_UNSEAL_PASSPHRASE, or the unseal page.
+read -rs P && printf '%s\n' "$P" | bin/pgfort keys seal -data ./data
 
 # The controller and everything for servers without internet, in one file, see offline.md
 KIT=docker make offline                      # needs only Docker
-docker load -i pgforge-VERSION.tar.gz && docker compose up -d     # on the controller server
+docker load -i pgfort-VERSION.tar.gz && docker compose up -d     # on the controller server
 
 # Controller backup (nightly once data/recovery.pub exists) and recovery, see controller-recovery.md
-bin/pgforge backup-controller keygen -out recovery        # keep recovery.key offline
-bin/pgforge restore -data /app/pgforge/data -key recovery.key pgforge-controller-*.pgfbak
-bin/pgforge adopt -hosts 10.10.0.11 -ssh-key ~/.ssh/id_ed25519 -reason "controller lost" -dry-run
+bin/pgfort backup-controller keygen -out recovery        # keep recovery.key offline
+bin/pgfort restore -data /app/pgfort/data -key recovery.key pgfort-controller-*.pgfbak
+bin/pgfort adopt -hosts 10.10.0.11 -ssh-key ~/.ssh/id_ed25519 -reason "controller lost" -dry-run
 ```
 
-`pgforge bootstrap` prepares the servers of a `cluster.yaml` from the command line, as **Add a cluster** does in the panel.
+`pgfort bootstrap` prepares the servers of a `cluster.yaml` from the command line, as **Add a cluster** does in the panel.
 
 ## Sign-in, users and approvals
 
@@ -62,7 +62,7 @@ bin/pgforge adopt -hosts 10.10.0.11 -ssh-key ~/.ssh/id_ed25519 -reason "controll
 | `POST /api/v1/validate` | Check a spec (YAML/JSON): topology rules, parameters, memory bar |
 | `GET /api/v1/write-load?range=24h` | Write distribution: WAL, rows and size of every database per cluster, how busy each primary is (disk, CPU) and a conclusion. In the panel under Fleet when there are two or more clusters |
 | `POST /api/v1/preview` | Wizard review: validation, spec with defaults, YAML, rendered files per node, DCS patch and ports, without storing anything |
-| `PUT /api/v1/clusters/{name}` | Store a new desired-state version; `If-Match: <base version>` and `X-PGForge-Reason` are required. Clusters may share only their controller server, and no other role may be there for two of them, except `repo` with `backup.own_instance`: any other shared server, or a VIP in use by another cluster, is a blocker |
+| `PUT /api/v1/clusters/{name}` | Store a new desired-state version; `If-Match: <base version>` and `X-PgFort-Reason` are required. Clusters may share only their controller server, and no other role may be there for two of them, except `repo` with `backup.own_instance`: any other shared server, or a VIP in use by another cluster, is a blocker |
 | `GET /api/v1/clusters/{name}/plan` | Plan: rendered files per node (hash, owner, mode, required secrets) and the `PATCH /config` body |
 | `GET /api/v1/clusters/{name}/history` | Version history |
 | `GET /api/v1/clusters/{name}/remove`, `POST .../remove` | Admin: stop managing a cluster. GET shows what still needs it, whether it runs and what stays behind; POST (`{confirm, accept_running?}`) frees its name and servers and touches no server and no backup ([remove-cluster.md](remove-cluster.md)) |
@@ -82,13 +82,13 @@ bin/pgforge adopt -hosts 10.10.0.11 -ssh-key ~/.ssh/id_ed25519 -reason "controll
 | `GET /api/v1/clusters/{name}/logical`, `GET .../logical/catalog?database=`, `POST .../logical` | Backups of single tables and databases ([docs](backup-tables-databases.md)): stored backups, schedules and running operations of every storing server; databases and tables to choose from; start one `{level, database, tables, store, side, workers, test_limit_gb}`. Each is restored into a separate PostgreSQL and compared |
 | `POST /api/v1/clusters/{name}/logical/{server}/{id}/restore`, `POST .../test`, `DELETE .../{id}`, `POST .../logical/{server}/cancel` | Restore `{mode: copy\|replace, database, tables, overwrite, confirm}` next to the live data or in its place (`replace` and deleting are four-eyes); repeat the test; delete; cancel |
 | `PUT /api/v1/clusters/{name}/backups/repo2/credentials` | S3 access key of an external repo2 store (`{key, secret}`, reason required, `config.apply`) |
-| `GET /api/v1/clusters/{name}/pitr`, `POST .../pitr/check` | Point-in-time restore: side instance state and in-place requests waiting for approval; pre-check a target `{type: time\|name\|lsn\|latest, time?, name?, lsn?, set?, timeline?}` (backup set that covers it, restorable window, WAL chain gaps, timelines). After an earlier in-place restore, the check finds the timeline the target is on by itself, so that `pgforge_before_pitr_<time>` undoes that restore |
+| `GET /api/v1/clusters/{name}/pitr`, `POST .../pitr/check` | Point-in-time restore: side instance state and in-place requests waiting for approval; pre-check a target `{type: time\|name\|lsn\|latest, time?, name?, lsn?, set?, timeline?}` (backup set that covers it, restorable window, WAL chain gaps, timelines). After an earlier in-place restore, the check finds the timeline the target is on by itself, so that `pgfort_before_pitr_<time>` undoes that restore |
 | `POST /api/v1/clusters/{name}/pitr/side`, `DELETE .../pitr/side` | Restore `{target, port?}` into a side instance on the repository host (127.0.0.1 only, archiving off; production untouched) as a job; drop it |
 | `POST /api/v1/clusters/{name}/pitr/in-place`, `POST .../pitr/in-place/{id}/approve`, `POST .../pitr/in-place/{id}/continue`, `DELETE .../pitr/in-place/{id}` | In-place restore `{target, node, confirm}` (`confirm` repeats the cluster name): recorded for 24 hours until a different user approves it. When fewer than two users can approve, the requester approves it with `{confirm}` (the cluster name again), and the audit log says so; the job makes a restore point and waits until the repository has it (`no_undo` skips that), stops every member (replicas first), restores and promotes `node`, clears the DCS, starts it as the primary, rebuilds the other members and takes a full backup on every repository. When the newest backup is from after the target, an incremental backup to repo1 comes before the rebuild. The job survives a restart of the controller. After an error it waits: `continue` goes on from the step that failed, `DELETE` forgets it and leaves the servers as they are |
 | `POST /api/v1/clusters/{name}/restore-points` | `{name}`: `pg_create_restore_point` on the primary and a WAL switch |
 | `GET /api/v1/clusters/{name}/drift` | Last drift report (`?refresh=1` checks now): DCS edits, `ALTER SYSTEM`, edited files, `ALTER DATABASE/ROLE ... SET` outside the panel |
 | `POST /api/v1/clusters/{name}/drift/resolve` | `{"action": "revert"\|"adopt", "ids": [...]}`: put items back, or store their live values as a new version (`If-Match` for adopt) |
-| `GET /metrics` | Controller metrics: drift counts per cluster for the `ConfigDrift` alert, and the newest applied version, when it finished and how many series got worse in its before/after report (`pgforge_probe_up`, `pgforge_probe_duration_seconds`, `pgforge_job_running`, `pgforge_config_last_apply_ok`, `pgforge_config_applied_version`, `pgforge_config_applied_timestamp_seconds`, `pgforge_config_change_regressions`), the controller role and epoch and the last pull of every standby controller (`pgforge_controller_role`, `pgforge_controller_epoch`, `pgforge_controller_standby_last_sync_timestamp_seconds`); no names or values |
+| `GET /metrics` | Controller metrics: drift counts per cluster for the `ConfigDrift` alert, and the newest applied version, when it finished and how many series got worse in its before/after report (`pgfort_probe_up`, `pgfort_probe_duration_seconds`, `pgfort_job_running`, `pgfort_config_last_apply_ok`, `pgfort_config_applied_version`, `pgfort_config_applied_timestamp_seconds`, `pgfort_config_change_regressions`), the controller role and epoch and the last pull of every standby controller (`pgfort_controller_role`, `pgfort_controller_epoch`, `pgfort_controller_standby_last_sync_timestamp_seconds`); no names or values |
 | `GET /runbooks/`, `/runbooks/{alert}`, `/runbooks/{alert}.md`, `/runbooks/index.json` | Alert runbooks from `docs/runbooks` (viewer page, Markdown source, list); public, linked by the `runbook_url` of every vmalert rule |
 | `GET /api/v1/clusters/{name}/readiness` | Production readiness: verdict (`not_ready`, `not_verified`, `nearly_ready`, `ready`), score (0-100) and every check with its status, what was found, why it matters and the panel page that fixes it. A check that could not run is `unknown` and earns no points. Reused for 5 minutes; `?refresh=1` checks again |
 | `GET /api/v1/clusters/{name}/export` | The stored desired state as `cluster.yaml` (`?version=N`); secrets are not included. Import it with `PUT /api/v1/clusters/{name}` |
@@ -103,7 +103,7 @@ bin/pgforge adopt -hosts 10.10.0.11 -ssh-key ~/.ssh/id_ed25519 -reason "controll
 | `POST /api/v1/clusters/{name}/objects/drop` | `{kind: user\|database\|extension, name, database?, cascade?, confirm}`: drop an object that is not in the spec; `confirm` repeats the name |
 | `GET`/`POST /api/v1/clusters/{name}/extensions` | Extensions the cluster has and can have; POST (`{name, databases, package?, preload?, upgrade?}`, `?dry_run=1` for the plan) adds one: package, image, trial, rollout, preload and `CREATE EXTENSION` as needed ([extensions.md](extensions.md)) |
 | `POST /api/v1/clusters/{name}/extensions/remove` | `{name, databases, cascade?, purge?, confirm}`: drop it; `purge` also takes an added package out of the image |
-| `GET /api/v1/clusters/{name}/extensions/search`, `GET .../extensions/profile` | What the signed repositories offer (`?q=`); what the image has, for `pgforge extension fetch` |
+| `GET /api/v1/clusters/{name}/extensions/search`, `GET .../extensions/profile` | What the signed repositories offer (`?q=`); what the image has, for `pgfort extension fetch` |
 | `POST /api/v1/extensions/images`, `GET`/`PUT /api/v1/extensions/sources` | Add packages to an image without rolling it out; downloads on or off, proxy and mirrors |
 | `GET /api/v1/clusters/{name}/extensions/deps`, `POST .../extensions/update` | DROP EXTENSION dry run (`?database=&name=`); `ALTER EXTENSION ... UPDATE` once every node runs the new image |
 | `POST /api/v1/clusters/{name}/users/{user}/password` | Set a new generated password for a declared login user and return it once |
@@ -119,7 +119,7 @@ bin/pgforge adopt -hosts 10.10.0.11 -ssh-key ~/.ssh/id_ed25519 -reason "controll
 | `GET /api/v1/clusters/{name}/activity` | `pg_stat_activity` of one DB node (`?node=`, default the primary), the lock tree from `pg_blocking_pids` and the node's PgBouncer pools (`SHOW POOLS`) |
 | `POST /api/v1/clusters/{name}/activity/{pid}/{cancel\|terminate}?node=` | Cancel the query of, or terminate, one client session (reason required, audited with user, database and query; other backend types are refused) |
 | `GET /api/v1/clusters/{name}/wal` | Why `pg_wal` is big on one DB node: size, archive backlog and last archived WAL, archive failures, WAL kept by each replication slot, old prepared transactions, WAL disk usage, with findings and fixes |
-| `POST /api/v1/clusters/{name}/members/{member}/move-wal` | Moves `pg_wal` of a server from the data disk to the WAL disk (`/app/postgres/data/wal`), for servers cloned by an older PGForge. PostgreSQL there is stopped while the WAL is copied; the primary is refused while it has replicas |
+| `POST /api/v1/clusters/{name}/members/{member}/move-wal` | Moves `pg_wal` of a server from the data disk to the WAL disk (`/app/postgres/data/wal`), for servers cloned by an older PgFort. PostgreSQL there is stopped while the WAL is copied; the primary is refused while it has replicas |
 | `/api/v1/clusters/{name}/browser/...` | Database browser: databases, tables, rows, queries, row edits, table actions and compression; see [database-browser.md](database-browser.md) |
 | `GET\|PUT /api/v1/clusters/{name}/replication` | WAL limit and replicas on weak networks: how far each replica is behind, how long the limit lasts at the current write rate, whether it fits every disk. `PUT` takes `{wal_limit?, slot_ttl?, ro_max_lag?, archive_queue?, weak?: {server: bool}}` (`?dry_run=1` only checks; see [weak-network.md](weak-network.md)) |
 | `GET /api/v1/clusters/{name}/diskguard` | Disk guard state of every agent: guarded paths, engaged or not, paused jobs, problems |
@@ -147,7 +147,7 @@ bin/pgforge adopt -hosts 10.10.0.11 -ssh-key ~/.ssh/id_ed25519 -reason "controll
 | `POST /api/v1/clusters/{name}/secrets/{secret}/rotate`, `.../secrets/all/rotate` | Rotate one secret, or every automatic one in the safe order, as a job (reason required): new password in PostgreSQL on the primary (SCRAM verifier), files rolled out and reloaded replicas first and the primary last (Patroni reload, PgBouncer `RELOAD`, exporters recreated, HAProxy validated reload), the new value checked from every DB node (TLS login, a replication connection for `replicator`, replicas streaming again), and only then stored with the old value dropped. A failed step puts the old value back; if that fails too the rotation stays pending and the next run resumes it |
 | `GET /api/v1/clusters/{name}/certs` | Every certificate under `/app/*/config/certs` on every node (subject, serial, expiry, days left; warning under 30 days, critical under 7) and the internal CA (warning under 180 days) |
 | `POST /api/v1/clusters/{name}/certs/reissue` | `{nodes?: [...], all?: true, within_days?: 60}`: re-issue leaf certificates from the internal CA as a job, one server at a time (the etcd leader and the PostgreSQL primary last): etcd restarted with a health wait, Patroni/PostgreSQL reloaded, PgBouncer reloaded, pgBackRest restarted, HAProxy reloaded; the agent, exporters and VictoriaMetrics pick the new files up on the next connection. Serials are read back from each node |
-| `POST /api/v1/clusters/{name}/certs/rescue` | When certificates have already expired: reaches the agents, Patroni and etcd with a connection that accepts expired certificates as long as the internal CA signed them for that address, writes new certificates to every server, restarts every etcd member together, then reloads the other services. Refused (409) while nothing has expired. An agent that does not answer at all gets its certificates over SSH first with `pgforge bootstrap -server NAME -skip-standards` |
+| `POST /api/v1/clusters/{name}/certs/rescue` | When certificates have already expired: reaches the agents, Patroni and etcd with a connection that accepts expired certificates as long as the internal CA signed them for that address, writes new certificates to every server, restarts every etcd member together, then reloads the other services. Refused (409) while nothing has expired. An agent that does not answer at all gets its certificates over SSH first with `pgfort bootstrap -server NAME -skip-standards` |
 | `PUT /api/v1/clusters/{name}/maintenance` | `{windows: ["sat 03:00-05:00"]}`: set the maintenance windows (cluster time zone; empty removes them). Scheduled restarts and automatic certificate renewal wait for a window (the renewal until two weeks before a certificate expires). Controller-only: the new version needs no rollout. The first setup proposes `sat 03:00-05:00` |
 | `POST /api/v1/unseal`, `GET /api/v1/seal` | Only while the master key is sealed (no token): `{passphrase}` opens the store and starts the controller; wrong guesses are slowed down and logged. The panel shows an unseal page instead of the login |
 | `POST /api/v1/bundles` | `{"file_name", "size", "kind"}`: start a bundle upload (`kind` `image` takes a plain `docker save` archive, `.tar`/`.tar.gz`/`.tar.zst`, whose images are pushed under `unverified/`); `PUT /api/v1/bundles/{id}/data?offset=N` appends a chunk (a wrong offset answers 409 with `received`, so uploads resume) |
@@ -174,9 +174,9 @@ bin/pgforge adopt -hosts 10.10.0.11 -ssh-key ~/.ssh/id_ed25519 -reason "controll
 | `POST /api/v1/controller/standbys` | Register a standby controller from its `standby-registration.json` (name, public key, token hash; no secret); reason required, four-eyes |
 | `DELETE /api/v1/controller/standbys/{name}` | Remove a standby controller; its replication token stops working (reason required) |
 | `POST /api/v1/controller/replica` | Standby replication token only: an archive of the whole controller state encrypted to that standby's key |
-| `POST /api/v1/controller/demote` | Standby replication token only: fence this controller in favour of a higher epoch (used by `pgforge controller promote`) |
+| `POST /api/v1/controller/demote` | Standby replication token only: fence this controller in favour of a higher epoch (used by `pgfort controller promote`) |
 | `GET /api/v1/audit` | Audit log, newest first, filtered by `actor`, `action` (exact, or a prefix ending in `*`), `target`, `q` (detail substring), `since`/`until` (RFC 3339 or `YYYY-MM-DD`, UTC), paged with `before`/`limit` (`next_before` in the reply); with the whole hash chain verified (`verification`: ok, entries checked, newest hash, first broken entry), the actor and action lists and the SIEM export state. `&format=jsonl` downloads the matching entries |
 | `GET /api/v1/audit/export` | SIEM export per sink: last shipped entry, entries behind, last success, consecutive failures and last error, first entry shipped as `chain=broken` |
-| `GET /api/v1/openapi.json` | The OpenAPI 3.1 document of every route: parameters, bodies, the permission (`x-pgforge-permission`), four-eyes routes (`x-pgforge-four-eyes`, 202 answer), reason and If-Match headers. `pgforge openapi` prints the same document offline |
+| `GET /api/v1/openapi.json` | The OpenAPI 3.1 document of every route: parameters, bodies, the permission (`x-pgfort-permission`), four-eyes routes (`x-pgfort-four-eyes`, 202 answer), reason and If-Match headers. `pgfort openapi` prints the same document offline |
 | `POST /api/v1/gitops/plan` | `{files: [{path, content}], source?}`: plan cluster.yaml files against the stored desired state (new, changed, unchanged, blocked, invalid; spec diff, parameter plan with apply mode and restart, rendered-file changes, four-eyes on rollout, stored clusters without a file); `?format=markdown` for a merge request comment. Read only |
 | `GET /api/v1/gitops`, `POST /api/v1/gitops/poll` | The controller's git poller: repository, ref, mode, last commit, plan, what it stored and the last error; check now (`config.edit`) |

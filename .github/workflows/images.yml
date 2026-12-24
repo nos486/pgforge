@@ -1,4 +1,4 @@
-# Heavy workflow: builds pgforge/postgres, runs the extension smoke test and
+# Heavy workflow: builds pgfort/postgres, runs the extension smoke test and
 # regenerates the parameter catalog. Runs only on demand or on a version tag,
 # never on ordinary pushes.
 name: images
@@ -24,12 +24,12 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: images/postgres
-          tags: pgforge/postgres:18
+          tags: pgfort/postgres:18
           load: true
           cache-from: type=gha,scope=postgres
           cache-to: type=gha,mode=max,scope=postgres
       - name: extension smoke test
-        run: docker run --rm --network none pgforge/postgres:18 pgforge-smoke-test
+        run: docker run --rm --network none pgfort/postgres:18 pgfort-smoke-test
       - name: generate catalog
         run: make catalog
       - uses: actions/upload-artifact@v4

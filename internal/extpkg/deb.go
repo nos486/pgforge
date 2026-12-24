@@ -501,7 +501,7 @@ func parseControl(name string, b []byte) Extension {
 
 // ReadUpload turns an uploaded file into layers. It takes a .deb, an
 // archive (tar, tar.gz, tar.xz, tar.zst or zip) of .deb files, such as
-// `pgforge extension fetch` writes, or an archive with the extension's own files
+// `pgfort extension fetch` writes, or an archive with the extension's own files
 // (.control, .sql, .so), which need the PostgreSQL major they are for.
 func ReadUpload(file, name string, major int, dir string) ([]*Built, error) {
 	f, err := os.Open(file)
@@ -711,7 +711,7 @@ func readArchive(files entries, name string, major int, scratch, dir string) ([]
 
 // RequestedFile, in an archive of packages, names the packages someone
 // asked for; the others are their dependencies.
-const RequestedFile = "PGFORGE-REQUESTED"
+const RequestedFile = "PGFORT-REQUESTED"
 
 var errNeedMajor = errors.New("the archive holds plain extension files; say which PostgreSQL major they were built for (pg_major)")
 

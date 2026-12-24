@@ -6,7 +6,7 @@
 
 ## What it means
 
-Docker forwards published ports before the host's input rules apply. PGForge's own containers never publish ports.
+Docker forwards published ports before the host's input rules apply. PgFort's own containers never publish ports.
 
 ## Impact
 

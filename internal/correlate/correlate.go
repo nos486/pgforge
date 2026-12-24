@@ -53,7 +53,7 @@ type Series struct {
 
 // Catalog lists the series in display order. The metric names are those of
 // postgres_exporter (with --collector.stat_checkpointer for PostgreSQL 17+)
-// and pgbouncer_exporter as deployed by PGForge.
+// and pgbouncer_exporter as deployed by PgFort.
 var Catalog = []Series{
 	{Name: "latency", Title: "Mean query time (PgBouncer)", Unit: "ms", Better: Lower, Floor: 0.5,
 		Query: `1000 * sum(rate(pgbouncer_stats_queries_duration_seconds_total$C[5m])) / sum(rate(pgbouncer_stats_queries_pooled_total$C[5m]))`},
@@ -76,7 +76,7 @@ var Catalog = []Series{
 // (cluster="name") inside a selector that has other matchers.
 var Status = []Series{
 	{Name: "disk_data", Title: "Used space of the data disk", Unit: "ratio",
-		Query: `max(pgforge_diskguard_used_ratio{path="/app/postgres/data/pgdata",$L})`},
+		Query: `max(pgfort_diskguard_used_ratio{path="/app/postgres/data/pgdata",$L})`},
 }
 
 // Find returns a catalog or status series by name.

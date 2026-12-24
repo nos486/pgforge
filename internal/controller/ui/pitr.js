@@ -6,7 +6,7 @@
 // and of auth.js (me, can). Signed-in users act as themselves; only the
 // shared bootstrap token needs a typed name to tell the two people apart.
 
-const actorKey = "pgforge.actor";
+const actorKey = "pgfort.actor";
 let pitrWin = null;     // {from, to} of the restorable window, ms
 let pitrChecked = null; // last successful pre-check (its target)
 
@@ -215,11 +215,11 @@ function whoAmI() {
 }
 
 function pitrHeaders() {
-  const h = { "X-PGForge-Reason": reason() };
+  const h = { "X-PgFort-Reason": reason() };
   const who = me && me.kind === "bootstrap" ? $("pitrActor").value.trim() : "";
   if (who) {
     sessionStorage.setItem(actorKey, who);
-    h["X-PGForge-Actor"] = who;
+    h["X-PgFort-Actor"] = who;
   }
   return h;
 }

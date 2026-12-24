@@ -57,9 +57,9 @@ func (s *Server) getAlertSettings(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) putAlertSettings(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	if reason == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		writeErr(w, http.StatusBadRequest, errors.New("X-PgFort-Reason is required"))
 		return
 	}
 	var in struct {

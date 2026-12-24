@@ -270,7 +270,7 @@ func TestAddNodeRefusesMissingAgent(t *testing.T) {
 	m := newMembership(t, w, before, after, newFakeEtcd(w))
 	delete(m.Nodes, "pg-node4")
 	rep := m.Run(context.Background())
-	if !strings.Contains(rep.Error, "pgforge bootstrap -server pg-node4") {
+	if !strings.Contains(rep.Error, "pgfort bootstrap -server pg-node4") {
 		t.Fatalf("error: %q", rep.Error)
 	}
 	if w.index("files pg-node1") >= 0 {

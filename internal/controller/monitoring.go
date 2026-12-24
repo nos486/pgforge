@@ -142,12 +142,12 @@ func getJSON(ctx context.Context, u string, v any) error {
 // ClusterSessions are the live users of a cluster on the first page.
 type ClusterSessions struct {
 	Clients  int `json:"clients"`  // connections of applications to PgBouncer
-	Sessions int `json:"sessions"` // sessions on PostgreSQL without PGForge's own
+	Sessions int `json:"sessions"` // sessions on PostgreSQL without PgFort's own
 	Users    int `json:"users"`    // different database users among both
 }
 
-// ownRoles are PGForge's roles, as a regular expression for queries.
-const ownRoles = "postgres|replicator|rewind_user|pgbouncer_auth|pgforge_monitor|pgforge_move|pgforge_entry_.*"
+// ownRoles are PgFort's roles, as a regular expression for queries.
+const ownRoles = "postgres|replicator|rewind_user|pgbouncer_auth|pgfort_monitor|pgfort_move|pgfort_entry_.*"
 
 func (s *Server) clusterSessions(ctx context.Context, cluster string) *ClusterSessions {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -157,13 +157,13 @@ func (s *Server) clusterSessions(ctx context.Context, cluster string) *ClusterSe
 		v, ok := m[""]
 		return int(v), err == nil && ok
 	}
-	n, ok := one(`sum(pgforge_pg_sessions{usename!~"` + ownRoles + `"}) or (0 * count(pgforge_pg_answers))`)
+	n, ok := one(`sum(pgfort_pg_sessions{usename!~"` + ownRoles + `"}) or (0 * count(pgfort_pg_answers))`)
 	if !ok {
 		return nil // not collected yet, or no metrics at all
 	}
 	out := &ClusterSessions{Sessions: n}
 	out.Clients, _ = one(`sum(pgbouncer_pools_client_active_connections{database!="pgbouncer"}) + sum(pgbouncer_pools_client_waiting_connections{database!="pgbouncer"})`)
-	out.Users, _ = one(`count(count by (usename) ({__name__=~"pgforge_pg_sessions|pgforge_client_sessions",usename!~"` + ownRoles + `|\\(other\\)"}))`)
+	out.Users, _ = one(`count(count by (usename) ({__name__=~"pgfort_pg_sessions|pgfort_client_sessions",usename!~"` + ownRoles + `|\\(other\\)"}))`)
 	return out
 }
 
@@ -172,7 +172,7 @@ func (s *Server) clusterSessions(ctx context.Context, cluster string) *ClusterSe
 func (s *Server) openConversions(ctx context.Context, cluster string) int {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	m, err := s.instant(ctx, cluster, `count(count by (datname, table) (pgforge_convert_running))`, "")
+	m, err := s.instant(ctx, cluster, `count(count by (datname, table) (pgfort_convert_running))`, "")
 	if err != nil {
 		return 0
 	}

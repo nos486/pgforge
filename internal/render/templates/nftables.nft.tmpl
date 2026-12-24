@@ -1,8 +1,8 @@
-# Rendered by PGForge (plan §6.4). Validated with `nft -c -f` before loading. Only table inet pgforge is replaced atomically;
+# Rendered by PgFort (plan §6.4). Validated with `nft -c -f` before loading. Only table inet pgfort is replaced atomically;
 # never "flush ruleset" (that would remove Docker's rules).
-table inet pgforge
-delete table inet pgforge
-table inet pgforge {
+table inet pgfort
+delete table inet pgfort
+table inet pgfort {
   set cluster_nodes { type ipv4_addr; elements = { {{ ips .DB }} } }
 {{- if .LB }}
   set lb_nodes      { type ipv4_addr; elements = { {{ ips .LB }} } }
@@ -168,6 +168,6 @@ table inet pgforge {
 {{- end }}
 {{- end }}
 
-    limit rate 5/second log prefix "pgforge-drop: " level info
+    limit rate 5/second log prefix "pgfort-drop: " level info
   }
 }

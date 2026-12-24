@@ -2,9 +2,9 @@
 # Builds everything a site without internet needs (docs/offline.md). Runs on
 # Linux or a Mac with internet and needs only Docker, git and make; Go runs in
 # a container. Two folders with the same contents, for two ways to install:
-#   offline/pgforge-VERSION-docker  one image file and docker-compose.yml, for
+#   offline/pgfort-VERSION-docker  one image file and docker-compose.yml, for
 #                                   a server that has Docker
-#   offline/pgforge-VERSION         the signed bundle and install.sh, which
+#   offline/pgfort-VERSION         the signed bundle and install.sh, which
 #                                   also installs Docker
 #
 #   KIT=docker|bundle  only one of the two
@@ -18,11 +18,11 @@ SPLIT_MB=${SPLIT_MB:-3900}
 COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
 VERSION=${VERSION:-0.1.0-$(date +%Y%m%d).$COMMIT}
 ONLY=${KIT:-all}
-KEY=pgforge-signing
+KEY=pgfort-signing
 PG_MAJOR=${PG_MAJOR:-18}
-PG_IMAGE=${PG_IMAGE:-pgforge/postgres:$PG_MAJOR}
-KIT=$OUT/pgforge-$VERSION
-DKIT=$OUT/pgforge-$VERSION-docker
+PG_IMAGE=${PG_IMAGE:-pgfort/postgres:$PG_MAJOR}
+KIT=$OUT/pgfort-$VERSION
+DKIT=$OUT/pgfort-$VERSION-docker
 STAGE=$OUT/.stage
 TOOLS=$OUT/tools
 say() { printf '\n==> %s\n' "$*"; }
@@ -37,7 +37,7 @@ export DOCKER_DEFAULT_PLATFORM=linux/amd64
 export DOCKER_BUILDKIT=1
 mkdir -p "$OUT"
 
-say "1/7 the PGForge programs"
+say "1/7 the PgFort programs"
 case "$(uname -s)" in Darwin) HOST_OS=darwin ;; *) HOST_OS=linux ;; esac
 case "$(uname -m)" in arm64|aarch64) HOST_ARCH=arm64 ;; *) HOST_ARCH=amd64 ;; esac
 programs() { # platform, folder
@@ -46,12 +46,12 @@ programs() { # platform, folder
 }
 programs linux/amd64 "$TOOLS/server"
 programs "$HOST_OS/$HOST_ARCH" "$TOOLS/host"
-PGFORGE=$TOOLS/host/pgforge
-"$PGFORGE" version
+PGFORT=$TOOLS/host/pgfort
+"$PGFORT" version
 
 say "2/7 the PostgreSQL image and its parameter catalog"
 mk image-postgres
-"$PGFORGE" catalog gen -image "$PG_IMAGE" -o "catalog/pg$PG_MAJOR.json"
+"$PGFORT" catalog gen -image "$PG_IMAGE" -o "catalog/pg$PG_MAJOR.json"
 
 say "3/7 the other images"
 mk images-controller images-services images-app
@@ -65,12 +65,12 @@ for t in el8 el9 ubuntu22.04 ubuntu24.04; do
 done
 
 say "5/7 the signed bundle"
-[ -f "$KEY.key" ] || "$PGFORGE" bundle keygen -out "$KEY"
+[ -f "$KEY.key" ] || "$PGFORT" bundle keygen -out "$KEY"
 rm -rf "$KIT" "$DKIT" "$STAGE"
 mkdir -p "$KIT" "$STAGE/bundle"
-FILE=pgforge-bundle-$VERSION-amd64.tar.zst
-"$PGFORGE" bundle build -key "$KEY.key" -pg "$PG_MAJOR" -o "$KIT/$FILE" -stage "$STAGE/bundle" \
-  -bin "$TOOLS/server/pgforge,$TOOLS/server/pgforge-agent,$TOOLS/server/pgforge-check" \
+FILE=pgfort-bundle-$VERSION-amd64.tar.zst
+"$PGFORT" bundle build -key "$KEY.key" -pg "$PG_MAJOR" -o "$KIT/$FILE" -stage "$STAGE/bundle" \
+  -bin "$TOOLS/server/pgfort,$TOOLS/server/pgfort-agent,$TOOLS/server/pgfort-check" \
   -include deploy,docs,examples,packages -images "$(mk -s print-bundle-images)"
 
 say "6/7 the folder with the signed bundle"
@@ -80,18 +80,18 @@ else
   if [ "$(($(wc -c < "$KIT/$FILE") / 1048576))" -ge "$SPLIT_MB" ]; then
     (cd "$KIT" && split -b "${SPLIT_MB}m" "$FILE" "$FILE.part-" && rm "$FILE")
   fi
-  install -m 0755 "$TOOLS/server/pgforge" "$KIT/pgforge"
-  install -m 0644 "$KEY.pub" "$KIT/pgforge-signing.pub"
+  install -m 0755 "$TOOLS/server/pgfort" "$KIT/pgfort"
+  install -m 0644 "$KEY.pub" "$KIT/pgfort-signing.pub"
   install -m 0755 deploy/offline-install.sh "$KIT/install.sh"
   install -m 0644 docs/offline.md "$KIT/README.md"
-  (cd "$KIT" && sum pgforge pgforge-bundle-* pgforge-signing.pub install.sh README.md > SHA256SUMS)
+  (cd "$KIT" && sum pgfort pgfort-bundle-* pgfort-signing.pub install.sh README.md > SHA256SUMS)
   du -sh "$KIT"
 fi
 
 say "7/7 the folder with one image file"
 if [ "$ONLY" != bundle ]; then
   scripts/docker-kit.sh "$VERSION" "$STAGE" "$KEY.pub" "$DKIT"
-  if [ "$(($(wc -c < "$DKIT/pgforge-$VERSION.tar.gz") / 1048576))" -ge "$SPLIT_MB" ]; then
+  if [ "$(($(wc -c < "$DKIT/pgfort-$VERSION.tar.gz") / 1048576))" -ge "$SPLIT_MB" ]; then
     echo "note: the image file is larger than $SPLIT_MB MB; a FAT32 drive cannot hold it (use exFAT, or KIT=bundle)"
   fi
 fi
@@ -100,7 +100,7 @@ rm -rf "$STAGE"
 printf '\nReady:\n'
 [ "$ONLY" = bundle ] || cat <<END
   $DKIT
-      for a server with Docker:   docker load -i pgforge-$VERSION.tar.gz && docker compose up -d
+      for a server with Docker:   docker load -i pgfort-$VERSION.tar.gz && docker compose up -d
 END
 [ "$ONLY" = docker ] || cat <<END
   $KIT

@@ -63,9 +63,9 @@ func TestMigrationSourcesCheckAndTrial(t *testing.T) {
 		}}
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
-	why := map[string]string{"X-PGForge-Reason": "move"}
+	why := map[string]string{"X-PgFort-Reason": "move"}
 	base, _ := os.ReadFile("../../examples/standard.yaml")
-	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", base, map[string]string{"If-Match": "0", "X-PGForge-Reason": "x"}); resp.StatusCode != 200 {
+	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", base, map[string]string{"If-Match": "0", "X-PgFort-Reason": "x"}); resp.StatusCode != 200 {
 		t.Fatalf("put: %d %v", resp.StatusCode, out)
 	}
 	url := ts.URL + "/api/v1/clusters/main/migration"

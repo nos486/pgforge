@@ -38,7 +38,7 @@ func TestAgentsOnly(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			w, before := upWorld(t)
 			after := clone(t, before)
-			after.Images.Agent = "pgforge/pgforge-agent:2"
+			after.Images.Agent = "pgfort/pgfort-agent:2"
 			w.c = after
 			u, imgs := newUpdate(t, w, before, after, nil)
 			u.Update.AgentTimeout = 50 * time.Millisecond

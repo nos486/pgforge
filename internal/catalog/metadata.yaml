@@ -1,4 +1,4 @@
-# PGForge metadata layered over pg_settings (plan §8b.2).
+# PgFort metadata layered over pg_settings (plan §8b.2).
 # Parameters not listed here get scopes from their pg_settings context.
 work_mem:
   help: "Memory per sort/hash node; one query can use several multiples. Raise it per role for analytics, not cluster-wide."
@@ -30,7 +30,7 @@ shared_preload_libraries:
 synchronous_commit:
   help: "off cluster-wide loses recent commits on failover; set it per role or transaction instead."
   danger: four-eyes
-fsync: {danger: blocked, help: "fsync=off risks unrecoverable corruption. Blocked in PGForge."}
+fsync: {danger: blocked, help: "fsync=off risks unrecoverable corruption. Blocked in PgFort."}
 full_page_writes: {danger: blocked}
 data_sync_retry: {danger: four-eyes}
 zero_damaged_pages: {danger: four-eyes}
@@ -55,7 +55,7 @@ primary_conninfo: {managed: true}
 primary_slot_name: {managed: true}
 synchronous_standby_names: {managed: true}
 allow_alter_system:
-  help: "Always off: all settings are managed by PGForge (plan §8b)."
+  help: "Always off: all settings are managed by PgFort (plan §8b)."
   managed: true
 timescaledb.telemetry_level: {managed: true, help: "Always off in an offline installation."}
 timescaledb.max_background_workers:

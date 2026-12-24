@@ -34,7 +34,7 @@ type FileResult struct {
 type Files struct {
 	Root    string // usually "/" — tests use a temp dir
 	Allowed string // usually "/app/"
-	History string // /app/pgforge-agent/data/config-history
+	History string // /app/pgfort-agent/data/config-history
 	Chown   bool
 	Keep    int // versions kept per file
 }
@@ -152,7 +152,7 @@ func writeAtomic(target string, content []byte, mode fs.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(target), ".pgforge-*")
+	tmp, err := os.CreateTemp(filepath.Dir(target), ".pgfort-*")
 	if err != nil {
 		return err
 	}

@@ -21,8 +21,8 @@ entries), and nodes may not find newer images on the standby's registry.
 
 - Panel **Panel users and access → Controller standby**: last pull, its source address and error,
   and what the standby reported (its own last error and registry mirror state).
-- On the standby host: `pgforge controller status -data /app/pgforge/data` and the controller
-  container's log (`docker logs pgforge`).
+- On the standby host: `pgfort controller status -data /app/pgfort/data` and the controller
+  container's log (`docker logs pgfort`).
 - Typical causes: the standby is stopped; it cannot reach the panel port; the standby was removed
   and registered again with a new key (the old token no longer works); the archive does not verify
   with the standby's key; the registry certificate on the standby host is missing or not issued by
@@ -31,13 +31,13 @@ entries), and nodes may not find newer images on the standby's registry.
 ## Fix
 
 - Start the standby controller, or fix the network path to the active controller's panel port.
-- Run one pull by hand to see the error: `pgforge controller standby sync -data /app/pgforge/data -registry`.
-- If the standby's key or token was lost, run `pgforge controller standby init` again on it, remove
-  the old registration (`pgforge controller standby remove -name N`) and add the new
+- Run one pull by hand to see the error: `pgfort controller standby sync -data /app/pgfort/data -registry`.
+- If the standby's key or token was lost, run `pgfort controller standby init` again on it, remove
+  the old registration (`pgfort controller standby remove -name N`) and add the new
   `standby-registration.json`.
 
 ## Prevent
 
 - Keep the standby on a different host, rack and power feed than the active controller.
-- Check `pgforge controller status` after every controller upgrade; the standby must run the same
-  PGForge version.
+- Check `pgfort controller status` after every controller upgrade; the standby must run the same
+  PgFort version.

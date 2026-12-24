@@ -123,7 +123,7 @@ func (u *MinorUpdate) waitAgent(ctx context.Context, s spec.Server, image string
 		case away != nil:
 			return fmt.Errorf("this server does not answer since its agent was replaced (%w). When it is back, start the update again: it goes on with %s, or keeps the previous agent if the new one did not start", away, short)
 		default:
-			return fmt.Errorf("the agent went back to its previous image, because %s did not stay up (see /app/pgforge-agent/logs/update.log on the server)", short)
+			return fmt.Errorf("the agent went back to its previous image, because %s did not stay up (see /app/pgfort-agent/logs/update.log on the server)", short)
 		}
 		select {
 		case <-ctx.Done():

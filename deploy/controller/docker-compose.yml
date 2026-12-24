@@ -1,54 +1,54 @@
-# PGForge controller (plan §1b.3, §4.2). Installed to /app/pgforge by install.sh.
+# PgFort controller (plan §1b.3, §4.2). Installed to /app/pgfort by install.sh.
 # Every service binds to the controller's management IP or localhost; the
 # panel (443) is the only port meant for admin networks.
-name: pgforge
+name: pgfort
 services:
-  pgforge:
-    image: ${REGISTRY_LOCAL:-pgforge}/pgforge:${PGFORGE_VERSION}
-    container_name: pgforge
+  pgfort:
+    image: ${REGISTRY_LOCAL:-pgfort}/pgfort:${PGFORT_VERSION}
+    container_name: pgfort
     restart: unless-stopped
     user: "1010:1010"
     group_add: ["1003"] # reads the registry's tags for the controller backup
-    command: ["serve", "-listen", "${PANEL_BIND:-0.0.0.0}:443", "-data", "/app/pgforge/data",
-              "-compat", "/app/pgforge/config/compat.yaml", "-catalog", "/app/pgforge/config/catalog",
+    command: ["serve", "-listen", "${PANEL_BIND:-0.0.0.0}:443", "-data", "/app/pgfort/data",
+              "-compat", "/app/pgfort/config/compat.yaml", "-catalog", "/app/pgfort/config/catalog",
               # The registry gateway (plan §13b.1): TLS, identities, audit. Nodes are
               # recognised by source IP; the firewall opens it to the cluster
               # servers and to registered consumers only.
               "-registry-url", "http://127.0.0.1:5001", "-registry-listen", "${MGMT_IP:-127.0.0.1}:5000",
               "-registry-data", "/app/registry/data",
               # The bundle's host packages: the first setup installs them on new servers.
-              "-packages", "/app/pgforge/packages"]
+              "-packages", "/app/pgfort/packages"]
     # Host network: Docker sends the traffic of published ports past the host's
-    # input rules, so PGForge's firewall could not limit the panel and the
+    # input rules, so PgFort's firewall could not limit the panel and the
     # registry to the networks of the cluster file. install.sh lets a non-root
     # process listen on 443 (net.ipv4.ip_unprivileged_port_start).
     network_mode: host
     environment:
       # Addresses in the panel's certificate (comma-separated IPs or names).
-      PGFORGE_PANEL_HOSTS: ${PANEL_HOSTS:-${MGMT_IP:-}}
+      PGFORT_PANEL_HOSTS: ${PANEL_HOSTS:-${MGMT_IP:-}}
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     read_only: true
     # Controller backups are put together here (they hold the master key
     # until they are sealed, so in memory and not on disk).
     tmpfs: ["/tmp:uid=1010,gid=1010,mode=0700,size=1g"]
-    # No docker.sock here: self-update runs in the separate pgforge-updater (plan §1b.3).
+    # No docker.sock here: self-update runs in the separate pgfort-updater (plan §1b.3).
     volumes:
-      - /app/pgforge/data:/app/pgforge/data
-      - /app/pgforge/logs:/app/pgforge/logs
-      - /app/pgforge/backups:/app/pgforge/backups
+      - /app/pgfort/data:/app/pgfort/data
+      - /app/pgfort/logs:/app/pgfort/logs
+      - /app/pgfort/backups:/app/pgfort/backups
       - /app/registry/data:/app/registry/data:ro
-      - /app/pgforge/packages:/app/pgforge/packages:ro
+      - /app/pgfort/packages:/app/pgfort/packages:ro
     logging:
       driver: json-file
       options: { max-size: "50m", max-file: "5", compress: "true" }
 
   registry:
-    image: ${REGISTRY_LOCAL:-pgforge}/registry:2
+    image: ${REGISTRY_LOCAL:-pgfort}/registry:2
     container_name: registry
     restart: unless-stopped
     user: "1003:1003"
-    # Localhost only: clients go through the gateway in the pgforge container.
+    # Localhost only: clients go through the gateway in the pgfort container.
     network_mode: host
     environment:
       REGISTRY_HTTP_ADDR: "127.0.0.1:5001"
@@ -60,7 +60,7 @@ services:
     security_opt: ["no-new-privileges:true"]
 
   victoriametrics:
-    image: ${REGISTRY_LOCAL:-pgforge}/victoria-metrics:stable
+    image: ${REGISTRY_LOCAL:-pgfort}/victoria-metrics:stable
     container_name: victoriametrics
     restart: unless-stopped
     user: "1004:1004"
@@ -75,7 +75,7 @@ services:
     security_opt: ["no-new-privileges:true"]
 
   vmalert:
-    image: ${REGISTRY_LOCAL:-pgforge}/vmalert:stable
+    image: ${REGISTRY_LOCAL:-pgfort}/vmalert:stable
     container_name: vmalert
     restart: unless-stopped
     user: "1004:1004"
@@ -91,7 +91,7 @@ services:
     security_opt: ["no-new-privileges:true"]
 
   alertmanager:
-    image: ${REGISTRY_LOCAL:-pgforge}/alertmanager:latest
+    image: ${REGISTRY_LOCAL:-pgfort}/alertmanager:latest
     container_name: alertmanager
     restart: unless-stopped
     user: "1005:1005"

@@ -11,10 +11,10 @@ import (
 
 // AgentProject is the agent's own compose project. The compose endpoints do
 // not accept it: the agent cannot replace the container it runs in.
-const AgentProject = "pgforge-agent"
+const AgentProject = "pgfort-agent"
 
 // agentUpdateContainer replaces the agent's container from outside it.
-const agentUpdateContainer = "pgforge-agent-update"
+const agentUpdateContainer = "pgfort-agent-update"
 
 // ErrNoSelfUpdate means the node runs an agent from before self-update.
 var ErrNoSelfUpdate = errors.New("this agent is too old to update itself")
@@ -28,18 +28,18 @@ type AgentUpdateRequest struct {
 // image that runs now. The new agent has to stay up; otherwise the compose
 // file gets the previous image back and the previous agent starts again.
 const agentUpdateScript = `set -u
-dir=/app/pgforge-agent; old="$1"
+dir=/app/pgfort-agent; old="$1"
 exec >> "$dir/logs/update.log" 2>&1
 sleep 2 # let the running agent answer the request
 up() { docker compose --project-directory "$dir" -f "$dir/docker-compose.yml" up -d --remove-orphans; }
 steady() {
   sleep 8
-  [ "$(docker inspect -f '{{.State.Running}} {{.State.Restarting}} {{.RestartCount}}' pgforge-agent 2>/dev/null)" = "true false 0" ]
+  [ "$(docker inspect -f '{{.State.Running}} {{.State.Restarting}} {{.RestartCount}}' pgfort-agent 2>/dev/null)" = "true false 0" ]
 }
 echo "$(date -u +%FT%TZ) replacing $old"
 if up && steady; then echo "updated"; exit 0; fi
 echo "the new agent does not stay up; its last lines:"
-docker logs --tail 20 pgforge-agent
+docker logs --tail 20 pgfort-agent
 sed -i "s|^\( *image:\).*|\1 $old|" "$dir/docker-compose.yml"
 up
 echo "went back to $old"
@@ -70,7 +70,7 @@ func (o *Ops) UpdateAgent(ctx context.Context, r AgentUpdateRequest) error {
 		return err
 	}
 	_, err = o.X.Exec(ctx, "docker", "run", "-d", "--rm", "--name", agentUpdateContainer, "--network", "none",
-		"--security-opt", "label=disable", "-v", "/app/pgforge-agent:/app/pgforge-agent", "-v", "/var/run/docker.sock:/var/run/docker.sock",
+		"--security-opt", "label=disable", "-v", "/app/pgfort-agent:/app/pgfort-agent", "-v", "/var/run/docker.sock:/var/run/docker.sock",
 		"--entrypoint", "sh", r.Image, "-c", agentUpdateScript, "sh", old)
 	return err
 }

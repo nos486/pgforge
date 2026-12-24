@@ -246,7 +246,7 @@ func pitrServer(t *testing.T) (*pitrWorld, *Server, *httptest.Server) {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	body, _ := os.ReadFile("../../examples/standard.yaml")
-	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"})
+	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"})
 	return w, s, ts
 }
 
@@ -269,7 +269,7 @@ func TestPITR(t *testing.T) {
 	if resp, _ := req(t, "POST", u+"/pitr/side", []byte(`{"target":`+target+`}`), nil); resp.StatusCode != 400 {
 		t.Fatalf("no reason: %d", resp.StatusCode)
 	}
-	resp, out = req(t, "POST", u+"/pitr/side", []byte(`{"target":`+target+`}`), map[string]string{"X-PGForge-Reason": "find the deleted orders"})
+	resp, out = req(t, "POST", u+"/pitr/side", []byte(`{"target":`+target+`}`), map[string]string{"X-PgFort-Reason": "find the deleted orders"})
 	if resp.StatusCode != 202 {
 		t.Fatalf("%d %v", resp.StatusCode, out)
 	}
@@ -280,13 +280,13 @@ func TestPITR(t *testing.T) {
 	if side, _ := out["side"].(map[string]any); side == nil || side["status"] != "ready" {
 		t.Fatalf("%v", out)
 	}
-	if resp, _ := req(t, "DELETE", u+"/pitr/side", nil, map[string]string{"X-PGForge-Reason": "done"}); resp.StatusCode != 200 {
+	if resp, _ := req(t, "DELETE", u+"/pitr/side", nil, map[string]string{"X-PgFort-Reason": "done"}); resp.StatusCode != 200 {
 		t.Fatalf("drop: %d", resp.StatusCode)
 	}
 
 	// A failing pre-check blocks.
 	w.check.OK, w.check.Problems = false, []string{"gap"}
-	if resp, _ := req(t, "POST", u+"/pitr/side", []byte(`{"target":`+target+`}`), map[string]string{"X-PGForge-Reason": "x"}); resp.StatusCode != 422 {
+	if resp, _ := req(t, "POST", u+"/pitr/side", []byte(`{"target":`+target+`}`), map[string]string{"X-PgFort-Reason": "x"}); resp.StatusCode != 422 {
 		t.Fatalf("failed check: %d", resp.StatusCode)
 	}
 	w.check.OK, w.check.Problems = true, []string{}
@@ -295,7 +295,7 @@ func TestPITR(t *testing.T) {
 	ip := func(node, confirm string) []byte {
 		return []byte(`{"target":` + target + `,"node":"` + node + `","confirm":"` + confirm + `"}`)
 	}
-	alice := map[string]string{"X-PGForge-Reason": "bad migration", "X-PGForge-Actor": "alice"}
+	alice := map[string]string{"X-PgFort-Reason": "bad migration", "X-PgFort-Actor": "alice"}
 	if resp, _ := req(t, "POST", u+"/pitr/in-place", ip("pg-node1", "mian"), alice); resp.StatusCode != 400 {
 		t.Fatalf("confirm: %d", resp.StatusCode)
 	}
@@ -323,7 +323,7 @@ func TestPITR(t *testing.T) {
 	if l, _ := out["requests"].([]any); len(l) != 1 {
 		t.Fatalf("request not waiting: %v", out)
 	}
-	resp, out = req(t, "POST", u+"/pitr/in-place/"+id+"/approve", nil, map[string]string{"X-PGForge-Reason": "checked the target", "X-PGForge-Actor": "bob"})
+	resp, out = req(t, "POST", u+"/pitr/in-place/"+id+"/approve", nil, map[string]string{"X-PgFort-Reason": "checked the target", "X-PgFort-Actor": "bob"})
 	if resp.StatusCode != 202 {
 		t.Fatalf("%d %v", resp.StatusCode, out)
 	}
@@ -332,10 +332,10 @@ func TestPITR(t *testing.T) {
 		t.Fatalf("%v", j)
 	}
 	want := []string{
-		"restore-point pg-node2 pgforge_before_pitr",
+		"restore-point pg-node2 pgfort_before_pitr",
 		"stop pg-node1", "stop pg-node3", "stop pg-node2", // replicas first, the primary last
-		"restore pg-node1 20261220-010000F registry.pgforge.local:5000/pgforge/postgres:18",
-		"dcs /pgforge/pgf-main/", "dcs-config 18",
+		"restore pg-node1 20261220-010000F registry.pgfort.local:5000/pgfort/postgres:18",
+		"dcs /pgfort/pgf-main/", "dcs-config 18",
 		"up pg-node1",
 		// The newest backup leads to the target, so no replica waits for a new one.
 		"up pg-node2", "reinit https://10.10.0.12:8008",
@@ -348,7 +348,7 @@ func TestPITR(t *testing.T) {
 	if !strings.HasSuffix(got, strings.Join(want, "\n")) {
 		t.Fatalf("got\n%s\nwant\n%s", got, strings.Join(want, "\n"))
 	}
-	if resp, _ := req(t, "POST", u+"/pitr/in-place/"+id+"/approve", nil, map[string]string{"X-PGForge-Reason": "x", "X-PGForge-Actor": "carol"}); resp.StatusCode != 404 {
+	if resp, _ := req(t, "POST", u+"/pitr/in-place/"+id+"/approve", nil, map[string]string{"X-PgFort-Reason": "x", "X-PgFort-Actor": "carol"}); resp.StatusCode != 404 {
 		t.Fatalf("approved twice: %d", resp.StatusCode)
 	}
 
@@ -399,7 +399,7 @@ func TestPITR(t *testing.T) {
 	if msg, _ := j["error"].(string); !strings.Contains(msg, "pg-node2: no disk space") {
 		t.Fatalf("%v", j)
 	}
-	if got := calls(); got != "dcs /pgforge/pgf-main/, dcs-config 18, up pg-node1, backup incr, up pg-node2, up pg-node3, reinit https://10.10.0.13:8008" {
+	if got := calls(); got != "dcs /pgfort/pgf-main/, dcs-config 18, up pg-node1, backup incr, up pg-node2, up pg-node3, reinit https://10.10.0.13:8008" {
 		t.Fatalf("one server that fails does not keep the other away: %s", got)
 	}
 	// It waits for a person, who continues it: only what is left is done.
@@ -414,7 +414,7 @@ func TestPITR(t *testing.T) {
 	w.mu.Lock()
 	w.fail = ""
 	w.mu.Unlock()
-	resp, out = req(t, "POST", u+"/pitr/in-place/r1/continue", nil, map[string]string{"X-PGForge-Reason": "disk was full"})
+	resp, out = req(t, "POST", u+"/pitr/in-place/r1/continue", nil, map[string]string{"X-PgFort-Reason": "disk was full"})
 	if resp.StatusCode != 202 {
 		t.Fatalf("%d %v", resp.StatusCode, out)
 	}
@@ -452,7 +452,7 @@ func TestPITR(t *testing.T) {
 		w.mu.Lock()
 		w.calls = nil
 		w.mu.Unlock()
-		_, out = req(t, "POST", u+"/members/"+node+"/move-wal", nil, map[string]string{"X-PGForge-Reason": "wrong disk"})
+		_, out = req(t, "POST", u+"/members/"+node+"/move-wal", nil, map[string]string{"X-PgFort-Reason": "wrong disk"})
 		j := waitJob(t, ts.URL, out["job"].(string))
 		w.mu.Lock()
 		got := strings.Join(w.calls, ", ")
@@ -464,10 +464,10 @@ func TestPITR(t *testing.T) {
 	}
 
 	// Restore point on the primary.
-	if resp, _ := req(t, "POST", u+"/restore-points", []byte(`{"name":"a b"}`), map[string]string{"X-PGForge-Reason": "x"}); resp.StatusCode != 400 {
+	if resp, _ := req(t, "POST", u+"/restore-points", []byte(`{"name":"a b"}`), map[string]string{"X-PgFort-Reason": "x"}); resp.StatusCode != 400 {
 		t.Fatalf("bad name: %d", resp.StatusCode)
 	}
-	resp, out = req(t, "POST", u+"/restore-points", []byte(`{"name":"before_upgrade"}`), map[string]string{"X-PGForge-Reason": "upgrade"})
+	resp, out = req(t, "POST", u+"/restore-points", []byte(`{"name":"before_upgrade"}`), map[string]string{"X-PgFort-Reason": "upgrade"})
 	if resp.StatusCode != 200 || out["node"] != "pg-node1" || out["lsn"] != "1/2000090" {
 		t.Fatalf("%d %v", resp.StatusCode, out)
 	}
@@ -480,7 +480,7 @@ func TestPITROneOperator(t *testing.T) {
 	pitrUndoTimeout = 5 * time.Millisecond
 	t.Cleanup(func() { pitrUndoTimeout = saved })
 	u := ts.URL + "/api/v1/clusters/main"
-	alice := map[string]string{"X-PGForge-Reason": "bad migration", "X-PGForge-Actor": "alice"}
+	alice := map[string]string{"X-PgFort-Reason": "bad migration", "X-PgFort-Actor": "alice"}
 	w.lsnProblem = "the newest archived WAL is older"
 	ask := func(more string) string {
 		resp, out := req(t, "POST", u+"/pitr/in-place", []byte(`{"target":{"type":"time","time":"2026-12-21T09:00:00Z"},"node":"pg-node1","confirm":"main"`+more+`}`), alice)

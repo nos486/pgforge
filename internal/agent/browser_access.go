@@ -67,7 +67,7 @@ type SchemaAccess struct {
 // SchemaAccessSQL builds the grants. Rights the role had on the schema's
 // tables before are replaced.
 func SchemaAccessSQL(a SchemaAccess) (string, error) {
-	if a.Database == "" || !validName(a.Database) || a.Schema == "" || !validName(a.Schema) || strings.HasPrefix(a.Schema, "pg_") || strings.HasPrefix(a.Schema, "_timescaledb") || strings.HasPrefix(a.Schema, "pgforge") || a.Schema == "information_schema" {
+	if a.Database == "" || !validName(a.Database) || a.Schema == "" || !validName(a.Schema) || strings.HasPrefix(a.Schema, "pg_") || strings.HasPrefix(a.Schema, "_timescaledb") || strings.HasPrefix(a.Schema, "pgfort") || a.Schema == "information_schema" {
 		return "", errors.New("a database and one of its own schemas are required")
 	}
 	if err := roleOK(a.Role); err != nil {
@@ -118,5 +118,5 @@ func (o *Ops) StartSchemaAccess(ctx context.Context, a SchemaAccess) (*TableOpRu
 	if err != nil {
 		return nil, err
 	}
-	return o.startRun(a.Database, "SET client_min_messages = error;\nSET lock_timeout = '5s';\nSET search_path = pg_catalog;\nSET application_name = 'pgforge-browser';\n"+q, nil)
+	return o.startRun(a.Database, "SET client_min_messages = error;\nSET lock_timeout = '5s';\nSET search_path = pg_catalog;\nSET application_name = 'pgfort-browser';\n"+q, nil)
 }

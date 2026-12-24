@@ -301,7 +301,7 @@ func (s *Server) takeNewerCopy(w http.ResponseWriter, r *http.Request) {
 	need = slices.DeleteFunc(need, func(x string) bool { _, ok := have[x]; return ok })
 	if len(need) > 0 {
 		// New values would not match the ones the servers use.
-		writeErr(w, http.StatusConflict, fmt.Errorf("version %d uses %s, and the backup of this controller is older than that. Keep the version of this controller and make the change again, or bring the cluster in with \"pgforge adopt\" on a controller that does not know it: it reads the passwords from the servers",
+		writeErr(w, http.StatusConflict, fmt.Errorf("version %d uses %s, and the backup of this controller is older than that. Keep the version of this controller and make the change again, or bring the cluster in with \"pgfort adopt\" on a controller that does not know it: it reads the passwords from the servers",
 			n.Version, strings.Join(need, ", ")))
 		return
 	}
@@ -444,11 +444,11 @@ func (s *Server) getControllerBackups(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// runControllerBackup writes an archive now. It needs X-PGForge-Reason and is audited.
+// runControllerBackup writes an archive now. It needs X-PgFort-Reason and is audited.
 func (s *Server) runControllerBackup(w http.ResponseWriter, r *http.Request) {
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	if reason == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		writeErr(w, http.StatusBadRequest, errors.New("X-PgFort-Reason is required"))
 		return
 	}
 	if s.CtlBackup == nil {

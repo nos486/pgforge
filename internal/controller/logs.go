@@ -74,7 +74,7 @@ func (q logQuery) selectors(cluster string, ids []string) []string {
 // containerNames maps the container ids of a cluster in a time range to names.
 func (s *Server) containerNames(ctx context.Context, cluster string, start, end time.Time) map[string]string {
 	secs := int(end.Sub(start).Seconds()) + 300
-	q := url.Values{"query": {fmt.Sprintf("last_over_time(pgforge_container_info[%ds])", secs)}, "time": {strconv.FormatInt(end.Unix(), 10)}, "extra_label": {"cluster=" + cluster}}
+	q := url.Values{"query": {fmt.Sprintf("last_over_time(pgfort_container_info[%ds])", secs)}, "time": {strconv.FormatInt(end.Unix(), 10)}, "extra_label": {"cluster=" + cluster}}
 	var res struct {
 		Data struct {
 			Result []struct {
@@ -249,9 +249,9 @@ func (s *Server) getLogs(w http.ResponseWriter, r *http.Request) {
 // the log shippers needs certificates and containers, so an Apply does that.
 func (s *Server) putLogSettings(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	if reason == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		writeErr(w, http.StatusBadRequest, errors.New("X-PgFort-Reason is required"))
 		return
 	}
 	var in struct {

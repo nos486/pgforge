@@ -194,7 +194,7 @@ func browserServer(t *testing.T) (*Server, *browseDB, string) {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	body, _ := os.ReadFile("../../examples/standard.yaml")
-	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"})
+	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"})
 	return s, db, ts.URL + "/api/v1/clusters/main/browser"
 }
 
@@ -211,7 +211,7 @@ func auditText(t *testing.T, s *Server) string {
 	return b.String()
 }
 
-var why = map[string]string{"X-PGForge-Reason": "ticket 7", "X-PGForge-Actor": "dana"}
+var why = map[string]string{"X-PgFort-Reason": "ticket 7", "X-PgFort-Actor": "dana"}
 
 func TestBrowserQueries(t *testing.T) {
 	s, db, u := browserServer(t)

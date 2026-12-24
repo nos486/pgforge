@@ -403,7 +403,7 @@ SELECT coalesce((SELECT quote_ident(n.nspname) FROM pg_extension e JOIN pg_names
 SELECT json_build_object('kind', c.relkind, 'owner', pg_get_userbyid(c.relowner), 'hypertable', `+hyper+`, 'extension', `+quoteLiteral(ext)+`,
   'found', `+found+`, 'constraint', `+constraint+`, 'comment', coalesce(obj_description(c.oid, 'pg_class'), ''))
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-WHERE c.oid = to_regclass(`+quoteLiteral(rel)+`) AND n.nspname !~ '^(pg_|_timescaledb_|timescaledb_|information_schema$|pgforge$)';`)
+WHERE c.oid = to_regclass(`+quoteLiteral(rel)+`) AND n.nspname !~ '^(pg_|_timescaledb_|timescaledb_|information_schema$|pgfort$)';`)
 	if err != nil {
 		return t, err
 	}
@@ -436,7 +436,7 @@ func (o *Ops) StartTableOp(ctx context.Context, op TableOp) (*TableOpRun, error)
 	if strings.Contains(stmt, " CONCURRENTLY ") {
 		wait = "0"
 	}
-	script := "SET lock_timeout = '" + wait + "';\nSET search_path = pg_catalog;\nSET application_name = 'pgforge-browser';\n"
+	script := "SET lock_timeout = '" + wait + "';\nSET search_path = pg_catalog;\nSET application_name = 'pgfort-browser';\n"
 	switch op.Op {
 	case "compress_chunk", "create_index", "reindex":
 		script += awaitSync

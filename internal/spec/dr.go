@@ -31,14 +31,14 @@ type DR struct {
 
 	// ArchiveGaps are timelines on which another site was the primary one.
 	// This site's own archive has nothing of them, or WAL that it wrote after
-	// it had been replaced: no standby may replay that. PGForge writes them at
+	// it had been replaced: no standby may replay that. PgFort writes them at
 	// a promotion.
 	ArchiveGaps []TimelineRange `yaml:"archive_gaps,omitempty" json:"archive_gaps,omitempty"`
 
 	// DR-site side.
 
 	// OwnTimeline is the last timeline on which this site was the primary one,
-	// 0 when that is not known or it never was. PGForge writes it.
+	// 0 when that is not known or it never was. PgFort writes it.
 	OwnTimeline int `yaml:"own_timeline,omitempty" json:"own_timeline,omitempty"`
 	// StandbyOf makes this cluster a standby cluster of the primary site.
 	StandbyOf *StandbyOf `yaml:"standby_of,omitempty" json:"standby_of,omitempty"`

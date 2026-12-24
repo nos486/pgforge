@@ -131,7 +131,7 @@ function brForm(o) {
       ok.disabled = true;
       err.textContent = "";
       try {
-        await o.run(v, { "X-PGForge-Reason": v._reason });
+        await o.run(v, { "X-PgFort-Reason": v._reason });
         dlg.close();
       } catch (x) { err.textContent = x.message; } finally { ok.disabled = false; }
     });
@@ -581,7 +581,7 @@ function brTableMenu(t) {
       { label: "Compress...", need, off: no, fn: withDetail(brCompress) },
       { label: "Decompress...", need, off: no, fn: withDetail(brDecompress) },
       { label: "Chunk interval...", need, off: hyper ? "" : "Only hypertables have chunks", fn: withDetail(brInterval) },
-      { label: t.old_copy || /^Replaced by a PGForge conversion/.test(t.comment || "") ? "Delete old copy..." : hyper ? "Convert to a plain table..." : "Convert to a hypertable...", need, fn: withDetail(brConvert) },
+      { label: t.old_copy || /^Replaced by a PgFort conversion/.test(t.comment || "") ? "Delete old copy..." : hyper ? "Convert to a plain table..." : "Convert to a hypertable...", need, fn: withDetail(brConvert) },
       null] : []),
     ...(data ? [{ label: "New index...", need, fn: withDetail(brNewIndex) }] : []),
     { label: "Permissions", fn: () => brOpen(t, "access") },
@@ -607,7 +607,7 @@ async function brConvert(t) {
   const rel = { database: br.db, schema: t.schema, table: t.name };
   const plan = (v) => api("POST", brURL("convert/plan"), Object.assign({}, rel, v));
   const send = async (body, h) => { const r = await api("POST", brURL("convert"), Object.assign({}, rel, body), h); brWatch(r.job, body.action !== "cancel"); };
-  if ((t.comment || "").startsWith("Replaced by a PGForge conversion")) {
+  if ((t.comment || "").startsWith("Replaced by a PgFort conversion")) {
     brOp(t, "drop_old", { title: "Delete the old copy " + brName(t), warn: "This deletes the table and its rows for good. Check the converted table first.", fields: [{ key: "confirm", label: "Type " + t.name, required: true }], submit: "Delete" });
     return;
   }
@@ -913,7 +913,7 @@ function brLevel(role, x, tables) {
 async function brWho() {
   const db = br.db, r = (await api("GET", brURL("access", { db }))).access;
   if (br.view !== "who" || br.db !== db || !brActive()) return;
-  const own = new Set(["postgres", "replicator", "rewind_user", "pgbouncer_auth", "pgforge_monitor", "pgforge_browse_read", "pgforge_browse_write"]);
+  const own = new Set(["postgres", "replicator", "rewind_user", "pgbouncer_auth", "pgfort_monitor", "pgfort_browse_read", "pgfort_browse_write"]);
   const roles = r.roles.filter((x) => !own.has(x.name)), schemas = r.schemas;
   const change = (role) => brForm({ title: "Permissions of " + (role ? role.name : "a user") + " in " + br.db,
     help: "Applies to every table of the schema, and to tables that its present owners and the owner of the database create later.",

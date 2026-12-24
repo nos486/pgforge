@@ -41,7 +41,7 @@ first failed segment.
    renew certificates, free space on the repo disk).
 2. Stanza mismatch after a major upgrade: run `pgbackrest stanza-upgrade` on the primary.
 3. Once `check` passes, the asynchronous archiver catches up on its own. Watch the `.ready` count go down.
-4. If WAL was dropped (queue max reached), PGForge takes a backup by itself when archiving works again.
+4. If WAL was dropped (queue max reached), PgFort takes a backup by itself when archiving works again.
    [WalArchiveGap](WalArchiveGap.md) fires until it is finished.
 
 **Never delete files from `pg_wal` by hand.** That corrupts the cluster or breaks the replicas.

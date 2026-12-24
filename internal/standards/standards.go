@@ -27,7 +27,7 @@ type Host struct {
 	Server  spec.Server
 	SwapMB  int  // from the Prerequisites Doctor
 	RHEL    bool // rpm family: SELinux labels, tuned, dnf-automatic
-	SELinux bool // enforcing: label /app, load the PGForge module, Docker selinux-enabled
+	SELinux bool // enforcing: label /app, load the PgFort module, Docker selinux-enabled
 	// CAPEM is the internal CA; when set, Docker trusts the local registry with it.
 	CAPEM []byte
 	// Docker is set when the host's Docker already holds images or containers
@@ -127,7 +127,7 @@ func Files(c *spec.Cluster, h Host) ([]render.File, Kernel, error) {
 
 	// sysctl
 	var b strings.Builder
-	b.WriteString("# Rendered by PGForge (plan §5.2). Manual edits are reported as drift.\n")
+	b.WriteString("# Rendered by PgFort (plan §5.2). Manual edits are reported as drift.\n")
 	b.WriteString("# ---- memory ----\nvm.swappiness = 1\n")
 	if k.OvercommitMemory == 2 {
 		fmt.Fprintf(&b, "vm.overcommit_memory = 2\nvm.overcommit_ratio = %d\n", k.OvercommitRatio)
@@ -142,11 +142,11 @@ func Files(c *spec.Cluster, h Host) ([]render.File, Kernel, error) {
 		b.WriteString("net.ipv4.ip_nonlocal_bind = 1\n")
 	}
 	b.WriteString("net.ipv4.conf.all.rp_filter = 1\n# ---- files / kernel ----\nfs.file-max = 2097152\nfs.aio-max-nr = 1048576\nkernel.panic = 10\nkernel.panic_on_oops = 1\n")
-	add("/etc/sysctl.d/90-pgforge.conf", 0o644, b.String())
+	add("/etc/sysctl.d/90-pgfort.conf", 0o644, b.String())
 
-	add("/etc/systemd/system/pgforge-thp.service", 0o644, `# Rendered by PGForge (plan §5.2): disable Transparent Huge Pages at boot.
+	add("/etc/systemd/system/pgfort-thp.service", 0o644, `# Rendered by PgFort (plan §5.2): disable Transparent Huge Pages at boot.
 [Unit]
-Description=PGForge: disable Transparent Huge Pages
+Description=PgFort: disable Transparent Huge Pages
 DefaultDependencies=no
 After=sysinit.target local-fs.target
 Before=docker.service
@@ -160,7 +160,7 @@ RemainAfterExit=yes
 WantedBy=basic.target
 `)
 
-	add("/etc/security/limits.d/90-pgforge.conf", 0o644, "# Rendered by PGForge (plan §5.2).\n*    soft    nofile    1048576\n*    hard    nofile    1048576\n*    soft    nproc     65536\n*    hard    nproc     65536\n*    soft    memlock   unlimited\n*    hard    memlock   unlimited\n*    soft    core      0\n")
+	add("/etc/security/limits.d/90-pgfort.conf", 0o644, "# Rendered by PgFort (plan §5.2).\n*    soft    nofile    1048576\n*    hard    nofile    1048576\n*    soft    nproc     65536\n*    hard    nproc     65536\n*    soft    memlock   unlimited\n*    hard    memlock   unlimited\n*    soft    core      0\n")
 
 	mods := []string{"overlay", "br_netfilter"}
 	if s.Has(spec.RoleDB) && c.Replication.Watchdog != "off" {
@@ -168,9 +168,9 @@ WantedBy=basic.target
 		// Ubuntu puts softdog on the blacklist, so modules-load.d skips it at
 		// boot; without /dev/watchdog Docker does not start postgres. An
 		// explicit modprobe is not subject to the blacklist.
-		add("/etc/systemd/system/pgforge-watchdog.service", 0o644, `# Rendered by PGForge (plan §5.2): the watchdog device before Docker starts postgres.
+		add("/etc/systemd/system/pgfort-watchdog.service", 0o644, `# Rendered by PgFort (plan §5.2): the watchdog device before Docker starts postgres.
 [Unit]
-Description=PGForge: watchdog device for Patroni
+Description=PgFort: watchdog device for Patroni
 DefaultDependencies=no
 After=systemd-udevd.service systemd-modules-load.service
 Before=docker.service
@@ -183,11 +183,11 @@ RemainAfterExit=yes
 [Install]
 WantedBy=basic.target
 `)
-		add("/etc/udev/rules.d/90-pgforge-watchdog.rules", 0o644, "# Rendered by PGForge (plan §5.2): Patroni (uid 999) owns the watchdog.\nKERNEL==\"watchdog\", OWNER=\"999\", GROUP=\"999\", MODE=\"0660\"\n")
+		add("/etc/udev/rules.d/90-pgfort-watchdog.rules", 0o644, "# Rendered by PgFort (plan §5.2): Patroni (uid 999) owns the watchdog.\nKERNEL==\"watchdog\", OWNER=\"999\", GROUP=\"999\", MODE=\"0660\"\n")
 	}
-	add("/etc/modules-load.d/pgforge.conf", 0o644, "# Rendered by PGForge (plan §5.2).\n"+strings.Join(mods, "\n")+"\n")
+	add("/etc/modules-load.d/pgfort.conf", 0o644, "# Rendered by PgFort (plan §5.2).\n"+strings.Join(mods, "\n")+"\n")
 
-	add("/etc/systemd/journald.conf.d/90-pgforge.conf", 0o644, "# Rendered by PGForge (plan §5.2).\n[Journal]\nSystemMaxUse=1G\nMaxRetentionSec=14day\n")
+	add("/etc/systemd/journald.conf.d/90-pgfort.conf", 0o644, "# Rendered by PgFort (plan §5.2).\n[Journal]\nSystemMaxUse=1G\nMaxRetentionSec=14day\n")
 
 	daemon := map[string]any{
 		"data-root":                dockerRoot,
@@ -234,7 +234,7 @@ WantedBy=basic.target
 		add("/etc/docker/certs.d/"+c.Images.Registry+"/ca.crt", 0o644, string(h.CAPEM))
 	}
 
-	add("/etc/logrotate.d/pgforge", 0o644, `# Rendered by PGForge (plan §5.2). PostgreSQL rotates its own logs.
+	add("/etc/logrotate.d/pgfort", 0o644, `# Rendered by PgFort (plan §5.2). PostgreSQL rotates its own logs.
 /app/*/logs/*.log /app/*/logs/*/*.log {
     daily
     rotate 7
@@ -252,7 +252,7 @@ WantedBy=basic.target
 
 func chrony(c *spec.Cluster, s spec.Server) string {
 	var b strings.Builder
-	b.WriteString("# Rendered by PGForge (plan §5.2): the controller is the time source; nodes peer\n# with each other and stay in sync (orphan mode) if the controller is down.\n")
+	b.WriteString("# Rendered by PgFort (plan §5.2): the controller is the time source; nodes peer\n# with each other and stay in sync (orphan mode) if the controller is down.\n")
 	ctrl := c.With(spec.RoleController)
 	allow := "allow " + c.Network.ClusterCIDR + "\n"
 	for _, x := range c.OutsideServers() {
@@ -280,7 +280,7 @@ func chrony(c *spec.Cluster, s spec.Server) string {
 // HostsBlock is the managed /etc/hosts block (between the markers).
 func HostsBlock(c *spec.Cluster) string {
 	var b strings.Builder
-	b.WriteString("# BEGIN PGFORGE\n")
+	b.WriteString("# BEGIN PGFORT\n")
 	names := append([]spec.Server(nil), c.Servers...)
 	sort.Slice(names, func(i, j int) bool { return names[i].Name < names[j].Name })
 	for _, s := range names {
@@ -298,7 +298,7 @@ func HostsBlock(c *spec.Cluster) string {
 	for _, ip := range c.Network.StandbyControllers {
 		fmt.Fprintf(&b, "%-15s %s\n", ip, reg)
 	}
-	b.WriteString("# END PGFORGE\n")
+	b.WriteString("# END PGFORT\n")
 	return b.String()
 }
 
@@ -313,9 +313,9 @@ func appDirs(c *spec.Cluster, s spec.Server) []dirSpec {
 	d := []dirSpec{
 		{"/app", 0, "0755"},
 		{"/app/docker/data", 0, "0711"},
-		{"/app/pgforge-agent/config/certs", 0, "0700"},
-		{"/app/pgforge-agent/data/config-history", 0, "0700"},
-		{"/app/pgforge-agent/logs", 0, "0750"},
+		{"/app/pgfort-agent/config/certs", 0, "0700"},
+		{"/app/pgfort-agent/data/config-history", 0, "0700"},
+		{"/app/pgfort-agent/logs", 0, "0750"},
 	}
 	if s.Has(spec.RoleDB) {
 		d = append(d,
@@ -393,18 +393,18 @@ func DirScript(c *spec.Cluster, s spec.Server) string {
 func ApplyScript(c *spec.Cluster, h Host) string {
 	s := h.Server
 	var b strings.Builder
-	b.WriteString("#!/bin/sh\n# PGForge Standards step (plan §5.2) for " + s.Name + ". Idempotent; run as root.\nset -eu\n\n")
+	b.WriteString("#!/bin/sh\n# PgFort Standards step (plan §5.2) for " + s.Name + ". Idempotent; run as root.\nset -eu\n\n")
 
 	b.WriteString(DirScript(c, s))
 
 	b.WriteString("\n# ---- /etc/hosts managed block ----\n")
-	b.WriteString("sed -i '/^# BEGIN PGFORGE$/,/^# END PGFORGE$/d' /etc/hosts\ncat >> /etc/hosts <<'HOSTS'\n" + HostsBlock(c) + "HOSTS\n")
+	b.WriteString("sed -i '/^# BEGIN PGFORT$/,/^# END PGFORT$/d' /etc/hosts\ncat >> /etc/hosts <<'HOSTS'\n" + HostsBlock(c) + "HOSTS\n")
 
 	b.WriteString("\n# ---- kernel, limits, journald, THP ----\n")
-	b.WriteString("modprobe -a $(grep -v '^#' /etc/modules-load.d/pgforge.conf)\n")
+	b.WriteString("modprobe -a $(grep -v '^#' /etc/modules-load.d/pgfort.conf)\n")
 	b.WriteString("sysctl --system >/dev/null\n")
-	b.WriteString("systemctl daemon-reload\nsystemctl enable --now pgforge-thp.service\n")
-	b.WriteString("[ ! -f /etc/systemd/system/pgforge-watchdog.service ] || systemctl enable --now pgforge-watchdog.service\n")
+	b.WriteString("systemctl daemon-reload\nsystemctl enable --now pgfort-thp.service\n")
+	b.WriteString("[ ! -f /etc/systemd/system/pgfort-watchdog.service ] || systemctl enable --now pgfort-watchdog.service\n")
 	b.WriteString("udevadm control --reload-rules && udevadm trigger --subsystem-match=misc || true\n")
 	b.WriteString("systemctl restart systemd-journald\n")
 

@@ -19,7 +19,7 @@ func TestVersionDiffAndHBASimulate(t *testing.T) {
 	base, _ := os.ReadFile("../../examples/standard.yaml")
 	put := func(body []byte, ver string) {
 		t.Helper()
-		resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": ver, "X-PGForge-Reason": "test"})
+		resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": ver, "X-PgFort-Reason": "test"})
 		if resp.StatusCode != 200 {
 			t.Fatalf("put: %d %v", resp.StatusCode, out)
 		}
@@ -95,7 +95,7 @@ func TestVersionDiffAndHBASimulate(t *testing.T) {
 func TestSpecJSONRoundTrip(t *testing.T) {
 	ts := newServer(t)
 	base, _ := os.ReadFile("../../examples/standard.yaml")
-	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", base, map[string]string{"If-Match": "0", "X-PGForge-Reason": "t"}); resp.StatusCode != 200 {
+	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", base, map[string]string{"If-Match": "0", "X-PgFort-Reason": "t"}); resp.StatusCode != 200 {
 		t.Fatalf("put: %v", out)
 	}
 	_, got := req(t, "GET", ts.URL+"/api/v1/clusters/main", nil, nil)
@@ -103,7 +103,7 @@ func TestSpecJSONRoundTrip(t *testing.T) {
 	sj["pgbouncer"].(map[string]any)["max_client_conn"] = 7000
 	sj["extra_hba"] = []string{"hostssl app app 10.50.1.0/24 scram-sha-256"}
 	body, _ := json.Marshal(sj)
-	resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "1", "X-PGForge-Reason": "edit"})
+	resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "1", "X-PgFort-Reason": "edit"})
 	if resp.StatusCode != 200 || out["version"] != float64(2) {
 		t.Fatalf("json put: %d %v", resp.StatusCode, out)
 	}
@@ -125,7 +125,7 @@ func TestSpecJSONRoundTrip(t *testing.T) {
 func TestDiffFromApplied(t *testing.T) {
 	ts, s := newServerWith(t)
 	body, _ := os.ReadFile("../../examples/standard.yaml")
-	hdr := func(v string) map[string]string { return map[string]string{"If-Match": v, "X-PGForge-Reason": "t"} }
+	hdr := func(v string) map[string]string { return map[string]string{"If-Match": v, "X-PgFort-Reason": "t"} }
 	text := string(body)
 	for i := 0; i < 3; i++ {
 		if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", []byte(text), hdr(strconv.Itoa(i))); resp.StatusCode != 200 {

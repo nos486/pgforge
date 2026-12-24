@@ -41,7 +41,7 @@ type FileEntry struct {
 
 // Image is a container image shipped in the bundle.
 type Image struct {
-	Ref    string `json:"ref"`    // e.g. pgforge/postgres:18.7-ts2.30-b1
+	Ref    string `json:"ref"`    // e.g. pgfort/postgres:18.7-ts2.30-b1
 	Digest string `json:"digest"` // image ID / manifest digest
 	File   string `json:"file"`   // images/<name>.tar.zst
 }

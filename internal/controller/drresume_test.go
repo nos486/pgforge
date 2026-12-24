@@ -89,7 +89,7 @@ func newDRCalls(t *testing.T) *drCalls {
 // post returns the refusal, or the job's error.
 func (c *drCalls) post(path, body string) (code int, msg string) {
 	c.t.Helper()
-	resp, out := req(c.t, "POST", c.base+"/api/v1/clusters/"+path, []byte(body), map[string]string{"X-PGForge-Reason": "t"})
+	resp, out := req(c.t, "POST", c.base+"/api/v1/clusters/"+path, []byte(body), map[string]string{"X-PgFort-Reason": "t"})
 	if resp.StatusCode != 202 {
 		return resp.StatusCode, stringify(out)
 	}
@@ -434,7 +434,7 @@ func TestPromotionsRecordTheGapsOfTheArchive(t *testing.T) {
 	x, v, _ := c.s.loadDRSpec(ctx, "main")
 	x.DR.ArchiveGaps = nil
 	text, _ := yaml.Marshal(x)
-	if resp, out := req(t, "PUT", c.base+"/api/v1/clusters/main", text, map[string]string{"If-Match": strconv.Itoa(v), "X-PGForge-Reason": "t"}); resp.StatusCode != 200 {
+	if resp, out := req(t, "PUT", c.base+"/api/v1/clusters/main", text, map[string]string{"If-Match": strconv.Itoa(v), "X-PgFort-Reason": "t"}); resp.StatusCode != 200 {
 		t.Fatal(resp.StatusCode, out)
 	}
 	if g := dr("main").ArchiveGaps; len(g) != 1 {

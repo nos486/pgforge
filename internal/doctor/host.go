@@ -1,6 +1,6 @@
 // Package doctor is the Prerequisites Doctor of plan §5c and the read-only
 // checks of the Standards step (§5.1, §5b.5). It runs against a Host, which is
-// the local machine for pgforge-check and the agent, and an SSH session during
+// the local machine for pgfort-check and the agent, and an SSH session during
 // bootstrap, so the same checks give the same answers everywhere.
 package doctor
 

@@ -23,7 +23,7 @@ Without Alertmanager no message is sent; without Loki logs are not collected.
 
 ## Fix
 
-1. `docker compose -f /app/pgforge/docker-compose.yml up -d` starts them; Loki has its own project in `/app/loki`.
+1. `docker compose -f /app/pgfort/docker-compose.yml up -d` starts them; Loki has its own project in `/app/loki`.
 
 ## Prevent
 

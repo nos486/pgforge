@@ -4,7 +4,7 @@ The page **Database browser** of a cluster shows its databases, tables, rows,
 indexes, permissions and live connections, and runs SQL. Right-click a table
 (or use **Table actions**) for its menu: compress and decompress, chunk
 interval, indexes, permissions, rename, owner, comment, table settings,
-ANALYZE and VACUUM. `pgforge browser ...` does the same from the command line.
+ANALYZE and VACUUM. `pgfort browser ...` does the same from the command line.
 
 ## Who may do what
 
@@ -36,9 +36,9 @@ without compression and tables without a primary key.
 Statements typed in the page never run as a superuser. The agent signs in to
 PostgreSQL as one of two roles it creates for this purpose:
 
-- `pgforge_browse_read` is a member of `pg_read_all_data` and
+- `pgfort_browse_read` is a member of `pg_read_all_data` and
   `pg_read_all_stats`. Its transactions are read only.
-- `pgforge_browse_write` can also write. It is used only for the row editor
+- `pgfort_browse_write` can also write. It is used only for the row editor
   and while **Allow changes** is on, and only on the primary.
 
 Their passwords are made by the controller, kept in memory and replaced every
@@ -136,5 +136,5 @@ Good to know:
 - Columns and indexes must not change while a conversion runs. The lifetime and
   the TimescaleDB jobs of the table cannot be changed meanwhile.
 - If the table is dropped during its conversion, the copy appears in the list
-  as `pgforge_new_...`. Its menu entry **Convert** deletes it.
+  as `pgfort_new_...`. Its menu entry **Convert** deletes it.
 - The TimescaleDB wizard opens this same conversion.

@@ -150,7 +150,7 @@ func (s *Scheduler) ConfirmKey(fingerprint string) error {
 var ErrRunning = errors.New("a controller backup is already running")
 
 // ErrNoKey is returned when there is no recovery key yet.
-var ErrNoKey = errors.New("controller backups are off: there is no recovery key yet (create it in the panel, or with pgforge backup-controller keygen)")
+var ErrNoKey = errors.New("controller backups are off: there is no recovery key yet (create it in the panel, or with pgfort backup-controller keygen)")
 
 // RunOnce writes one archive now.
 func (s *Scheduler) RunOnce(ctx context.Context, actor, reason string) (*RunResult, error) {
@@ -172,7 +172,7 @@ func (s *Scheduler) RunOnce(ctx context.Context, actor, reason string) (*RunResu
 	}()
 
 	start := s.now().UTC()
-	res := &RunResult{Name: "pgforge-controller-" + start.Format("20060102T150405Z") + Ext, Actor: actor,
+	res := &RunResult{Name: "pgfort-controller-" + start.Format("20060102T150405Z") + Ext, Actor: actor,
 		StartedAt: start.Format(time.RFC3339), Recipient: key.Fingerprint()}
 	err := s.run(ctx, res, key)
 	res.FinishedAt = s.now().UTC().Format(time.RFC3339)

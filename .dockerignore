@@ -5,4 +5,4 @@
 /offline
 /packages
 *.tar.zst
-pgforge-signing.*
+*-signing.*

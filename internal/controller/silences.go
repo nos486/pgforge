@@ -176,9 +176,9 @@ func (s *Server) postSilence(w http.ResponseWriter, r *http.Request) {
 		writeStoreErr(w, err)
 		return
 	}
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	if reason == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		writeErr(w, http.StatusBadRequest, errors.New("X-PgFort-Reason is required"))
 		return
 	}
 	var in struct {
@@ -361,7 +361,7 @@ const jobSilenceFor = 15 * time.Minute
 // jobSilence mutes the expected noise of a job (restarts, short lag). Critical
 // alerts are still sent. The returned function ends it.
 func (s *Server) jobSilence(cluster, kind, who string) func() {
-	x := Silence{Severity: "warning|info", By: who, Reason: "PGForge job: " + kind}
+	x := Silence{Severity: "warning|info", By: who, Reason: "PgFort job: " + kind}
 	done := make(chan struct{})
 	go func() {
 		t := time.NewTicker(jobSilenceFor / 3)

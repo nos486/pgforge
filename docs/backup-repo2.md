@@ -1,10 +1,10 @@
 # Second backup repository (repo2)
 
-PGForge always backs up to **repo1**, the pgBackRest repository host (`repo` role, TLS server,
+PgFort always backs up to **repo1**, the pgBackRest repository host (`repo` role, TLS server,
 data in `/app/pgbackrest/data/repo`). `backup.repo2` adds an optional second repository on an
 S3 store (plan §2, §11.9, §11.18):
 
-- **MinIO** (`type: minio`): PGForge runs MinIO in `/app/minio` on the server with the `minio`
+- **MinIO** (`type: minio`): PgFort runs MinIO in `/app/minio` on the server with the `minio`
   role, with a certificate from the internal CA and generated keys.
 - **External S3** (`type: s3`): any S3-compatible store you already run; you supply the keys.
 
@@ -20,7 +20,7 @@ S3 store (plan §2, §11.9, §11.18):
 | Encryption | With `backup.cipher: true` repo2 is encrypted too, with its own passphrase (`pgbackrest_cipher_repo2`). |
 | Restore test | Stays on repo1 (the local, network-less restore). Restore repo2 through PITR into a side instance to test it. |
 | PITR | The restore wizard has a **Repository** choice. The pre-check, the side instance and the in-place restore read the repository you pick (`target.repo: 1 | 2` in the API); with repo2 configured an unset repo means repo1, never both mixed. |
-| Alerts | Backup alerts carry `repo="1"` or `repo="2"`; `BackupFullTooOld` also fires when repo2 has no full backup yet. `RepoDiskUsage`, `RepoDiskUsageCritical` and `RepoDiskWillFill` watch the filesystem of repo1 and of MinIO's data. The quota of an external S3 store is not visible to PGForge: watch it at the provider. |
+| Alerts | Backup alerts carry `repo="1"` or `repo="2"`; `BackupFullTooOld` also fires when repo2 has no full backup yet. `RepoDiskUsage`, `RepoDiskUsageCritical` and `RepoDiskWillFill` watch the filesystem of repo1 and of MinIO's data. The quota of an external S3 store is not visible to PgFort: watch it at the provider. |
 
 ## MinIO
 
@@ -44,7 +44,7 @@ backup:
 - MinIO's root user and password are generated per cluster (`repo2_s3_key`,
   `repo2_s3_key_secret`) and used by pgBackRest. They sit in `/app/minio/.env` and
   `/app/pgbackrest/config/pgbackrest.conf` (both 0600).
-- The image is `pgforge/minio`, built from the upstream source tag (`images/minio`, `make images`),
+- The image is `pgfort/minio`, built from the upstream source tag (`images/minio`, `make images`),
   because upstream no longer publishes container images.
 
 ## External S3
@@ -65,7 +65,7 @@ backup:
 2. Set the access key (needs `config.apply`; never generated, never shown again):
    ```sh
    curl -X PUT https://<controller>/api/v1/clusters/main/backups/repo2/credentials \
-     -H "Authorization: Bearer $TOKEN" -H "X-PGForge-Reason: repo2 keys" \
+     -H "Authorization: Bearer $TOKEN" -H "X-PgFort-Reason: repo2 keys" \
      -d '{"key":"AKIA...","secret":"..."}'
    ```
    or in the panel under **Backups**. Until they are set, Apply stops with a message that says so.

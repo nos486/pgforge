@@ -1,21 +1,21 @@
-// Command pgforge is the PGForge controller and operator CLI.
+// Command pgfort is the PgFort controller and operator CLI.
 //
-//	pgforge serve            run the controller (UI/API)
-//	pgforge validate         check a cluster spec against the plan's hard rules
-//	pgforge render           render every /app file of a cluster spec
-//	pgforge tune             RAM-based PostgreSQL starting values (plan §10)
-//	pgforge compat check     validate compat.yaml / a host OS
-//	pgforge keys seal        seal the master key with a passphrase
-//	pgforge ca init|issue    internal certificate authority
-//	pgforge catalog gen|build  parameter catalog from pg_settings
-//	pgforge bundle keygen|build|verify  signed offline bundle (plan §13)
-//	pgforge node|etcd         node and etcd membership changes (plan §11.25)
-//	pgforge backup-controller|restore   controller backup and restore (plan §11.15)
-//	pgforge adopt            rebuild a cluster's desired state from its nodes
-//	pgforge update            rolling image update from a bundle (plan §11.22)
-//	pgforge controller standby|promote|demote|status  warm standby controller (plan §11.15)
-//	pgforge gitops plan|apply  cluster.yaml files from git (plan §17 item 7)
-//	pgforge routes|api|openapi  the public API; every route has a command
+//	pgfort serve            run the controller (UI/API)
+//	pgfort validate         check a cluster spec against the plan's hard rules
+//	pgfort render           render every /app file of a cluster spec
+//	pgfort tune             RAM-based PostgreSQL starting values (plan §10)
+//	pgfort compat check     validate compat.yaml / a host OS
+//	pgfort keys seal        seal the master key with a passphrase
+//	pgfort ca init|issue    internal certificate authority
+//	pgfort catalog gen|build  parameter catalog from pg_settings
+//	pgfort bundle keygen|build|verify  signed offline bundle (plan §13)
+//	pgfort node|etcd         node and etcd membership changes (plan §11.25)
+//	pgfort backup-controller|restore   controller backup and restore (plan §11.15)
+//	pgfort adopt            rebuild a cluster's desired state from its nodes
+//	pgfort update            rolling image update from a bundle (plan §11.22)
+//	pgfort controller standby|promote|demote|status  warm standby controller (plan §11.15)
+//	pgfort gitops plan|apply  cluster.yaml files from git (plan §17 item 7)
+//	pgfort routes|api|openapi  the public API; every route has a command
 package main
 
 import (
@@ -138,7 +138,7 @@ func main() {
 	case "openapi":
 		err = cmdOpenAPI(args)
 	case "version", "--version", "-v":
-		fmt.Printf("pgforge %s (%s)\n", version.Version, version.Commit)
+		fmt.Printf("pgfort %s (%s)\n", version.Version, version.Commit)
 	case "help", "-h", "--help":
 		usage()
 	default:
@@ -153,9 +153,9 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprint(os.Stderr, `PGForge: offline PostgreSQL HA platform
+	fmt.Fprint(os.Stderr, `PgFort: offline PostgreSQL HA platform
 
-Usage: pgforge <command> [flags]
+Usage: pgfort <command> [flags]
 
 Commands:
   serve                     run the controller API and UI
@@ -189,7 +189,7 @@ Commands:
   admin users|user|bootstrap-token -data DIR
                             on the controller host: list users; create or change a
                             user (-name N -role R [-disable] [-reset-totp]; password
-                            from stdin or PGFORGE_PASSWORD); bootstrap-token on|off
+                            from stdin or PGFORT_PASSWORD); bootstrap-token on|off
   template list
   template save NAME -cluster C -reason TEXT [-description D] [-replace VERSION]
   template export NAME [-o FILE]          signed YAML
@@ -200,7 +200,7 @@ Commands:
   restart -cluster NAME -reason TEXT [-all] [-primary-first]
                             rolling restart of members with a pending restart
                             (apply, config and restart talk to the controller:
-                            -server URL -token T -cacert FILE, or PGFORGE_SERVER/TOKEN/CACERT)
+                            -server URL -token T -cacert FILE, or PGFORT_SERVER/TOKEN/CACERT)
   compat check [-f compat.yaml] [-os ID -os-version V -arch A]
   keys status|seal|change-passphrase -data DIR
                             seal the master key with a passphrase (unseal at start)
@@ -255,8 +255,8 @@ Commands:
                             plan or store and roll out the cluster.yaml / *.cluster.yaml
                             files of a git checkout; the plan suits a merge request comment
   gitops status|poll        the controller's own poller of a local git repository
-  login -user U [-code N]   sign in; prints a session value for PGFORGE_TOKEN
-                            (password from stdin or PGFORGE_PASSWORD)
+  login -user U [-code N]   sign in; prints a session value for PGFORT_TOKEN
+                            (password from stdin or PGFORT_PASSWORD)
   routes [-gaps]            every API route with its permission and CLI command
   api METHOD PATH [key=value ...] [-d JSON|@FILE] [-reason R] [-if-match N]
                             any API request
@@ -288,15 +288,15 @@ Commands:
 func cmdServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	listen := fs.String("listen", ":8443", "listen address")
-	dataDir := fs.String("data", "/app/pgforge/data", "state directory (SQLite, CA, bundles)")
-	compatPath := fs.String("compat", "/app/pgforge/config/compat.yaml", "compat.yaml path")
-	catalogDir := fs.String("catalog", "/app/pgforge/config/catalog", "directory of pg<major>.json catalogs")
+	dataDir := fs.String("data", "/app/pgfort/data", "state directory (SQLite, CA, bundles)")
+	compatPath := fs.String("compat", "/app/pgfort/config/compat.yaml", "compat.yaml path")
+	catalogDir := fs.String("catalog", "/app/pgfort/config/catalog", "directory of pg<major>.json catalogs")
 	tlsCert := fs.String("tls-cert", "", "TLS certificate (default: issued from the internal CA)")
 	tlsKey := fs.String("tls-key", "", "TLS key")
 	certRenewEvery := fs.Duration("cert-renew-interval", 6*time.Hour, "how often certificates are checked; due ones (past two thirds of their life) are renewed in the maintenance window (0 disables)")
 	driftEvery := fs.Duration("drift-interval", 5*time.Minute, "how often every cluster is checked for configuration drift (0 disables)")
 	cbf := ctlBackupFlags(fs)
-	unsealFile := fs.String("unseal-passphrase-file", "", "passphrase of sealed keys (default $PGFORGE_UNSEAL_PASSPHRASE; without either, a sealed controller waits for an unseal in the panel)")
+	unsealFile := fs.String("unseal-passphrase-file", "", "passphrase of sealed keys (default $PGFORT_UNSEAL_PASSPHRASE; without either, a sealed controller waits for an unseal in the panel)")
 	gitopsRepo := fs.String("gitops-repo", "", "poll the cluster.yaml files of this local git repository (bare or a checkout; never fetched from a remote)")
 	gitopsRef := fs.String("gitops-ref", "main", "branch, tag or commit the poller reads")
 	gitopsEvery := fs.Duration("gitops-interval", time.Minute, "how often the git repository is checked")
@@ -350,7 +350,7 @@ func cmdServe(args []string) error {
 	if c, err := store.CopyBeforeUpdate(context.Background(), *dataDir, version.Version, time.Now()); err != nil {
 		return err
 	} else if c != nil {
-		log.Info("another version used this state; the database was copied first (way back: pgforge undo-update)", "previous", c.Version, "version", version.Version, "copy", c.Path)
+		log.Info("another version used this state; the database was copied first (way back: pgfort undo-update)", "previous", c.Version, "version", version.Version, "copy", c.Path)
 	}
 	ip, names, err := serverAddress(*addressFile)
 	if err != nil {
@@ -361,7 +361,7 @@ func cmdServe(args []string) error {
 	if err != nil {
 		return err
 	}
-	panelHosts := append(names, split(os.Getenv("PGFORGE_PANEL_HOSTS"))...)
+	panelHosts := append(names, split(os.Getenv("PGFORT_PANEL_HOSTS"))...)
 	panelCert := &ownCert{log: log, name: "panel", files: func() (string, string, error) { return serverCert(*dataDir, *tlsCert, *tlsKey, panelHosts) }}
 	if err := panelCert.renew(); err != nil {
 		return err
@@ -501,7 +501,7 @@ func cmdServe(args []string) error {
 		defer cancel()
 		_ = hs.Shutdown(sctx)
 	}()
-	log.Info("pgforge controller listening", "addr", *listen, "version", version.Version, "catalogs", len(cats))
+	log.Info("pgfort controller listening", "addr", *listen, "version", version.Version, "catalogs", len(cats))
 	if err := hs.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
@@ -527,7 +527,7 @@ func bootstrapToken(dir string, log *slog.Logger) (string, error) {
 		return "", err
 	}
 	log.Warn("generated bootstrap admin token; store it safely", "file", p)
-	fmt.Fprintf(os.Stderr, "\n  PGForge admin token: %s\n\n", tok)
+	fmt.Fprintf(os.Stderr, "\n  PgFort admin token: %s\n\n", tok)
 	return tok, nil
 }
 
@@ -538,7 +538,7 @@ func serverCert(dir, cert, key string, hosts []string) (string, string, error) {
 		return cert, key, nil
 	}
 	host, _ := os.Hostname()
-	req := ca.Request{CommonName: "pgforge-panel", DNSNames: []string{host, "localhost"}, IPs: []string{"127.0.0.1"}, Usage: ca.Server}
+	req := ca.Request{CommonName: "pgfort-panel", DNSNames: []string{host, "localhost"}, IPs: []string{"127.0.0.1"}, Usage: ca.Server}
 	// In a container the host name is the container's: the addresses that
 	// people open come from the installer (deploy/install.sh, deploy/docker).
 	for _, h := range hosts {
@@ -722,7 +722,7 @@ func cmdTune(args []string) error {
 
 func cmdCompat(args []string) error {
 	if len(args) == 0 || args[0] != "check" {
-		return errors.New("usage: pgforge compat check [-f compat.yaml] [-pg 18] [-os ID -os-version V -arch A]")
+		return errors.New("usage: pgfort compat check [-f compat.yaml] [-pg 18] [-os ID -os-version V -arch A]")
 	}
 	fs := flag.NewFlagSet("compat check", flag.ExitOnError)
 	f := fs.String("f", "compat.yaml", "compat.yaml")
@@ -752,13 +752,13 @@ func cmdCompat(args []string) error {
 
 func cmdCA(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: pgforge ca init|issue ...")
+		return errors.New("usage: pgfort ca init|issue ...")
 	}
 	switch args[0] {
 	case "init":
 		fs := flag.NewFlagSet("ca init", flag.ExitOnError)
 		dir := fs.String("dir", "ca", "CA directory")
-		cn := fs.String("cn", "PGForge Internal CA", "CA common name")
+		cn := fs.String("cn", "PgFort Internal CA", "CA common name")
 		fs.Parse(args[1:])
 		if _, err := os.Stat(filepath.Join(*dir, "ca.key")); err == nil {
 			return fmt.Errorf("%s already contains a CA", *dir)

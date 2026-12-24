@@ -30,7 +30,7 @@ func monitoringServer(t *testing.T, u MonitoringURLs) *httptest.Server {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	body, _ := os.ReadFile("../../examples/standard.yaml")
-	if resp, _ := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"}); resp.StatusCode != 200 {
+	if resp, _ := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"}); resp.StatusCode != 200 {
 		t.Fatal(resp.StatusCode)
 	}
 	return ts
@@ -104,10 +104,10 @@ func TestAlertsAPI(t *testing.T) {
 
 // TestPrometheusProxyIT checks on a real VictoriaMetrics that a cluster's
 // address never shows another cluster, and the numbers of the first page.
-// Opt-in: PGFORGE_IT_DOCKER=1 (needs Docker).
+// Opt-in: PGFORT_IT_DOCKER=1 (needs Docker).
 func TestPrometheusProxyIT(t *testing.T) {
-	if os.Getenv("PGFORGE_IT_DOCKER") != "1" {
-		t.Skip("set PGFORGE_IT_DOCKER=1 to run against Docker")
+	if os.Getenv("PGFORT_IT_DOCKER") != "1" {
+		t.Skip("set PGFORT_IT_DOCKER=1 to run against Docker")
 	}
 	out, err := exec.Command("docker", "run", "-d", "--rm", "-p", "127.0.0.1::8428", "victoriametrics/victoria-metrics:v1.159.0", "-search.latencyOffset=0s").Output()
 	if err != nil {
@@ -136,23 +136,23 @@ func TestPrometheusProxyIT(t *testing.T) {
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
-	post(fmt.Sprintf("/api/v1/import/prometheus?timestamp=%d", time.Now().Add(-20*time.Second).UnixMilli()), `pgforge_pg_answers{cluster="main",node="a"} 1
-pgforge_pg_sessions{cluster="main",node="a",datname="app",usename="web",state="active"} 3
-pgforge_pg_sessions{cluster="main",node="b",datname="app",usename="web",state="idle"} 4
-pgforge_pg_sessions{cluster="main",node="a",datname="app",usename="pgforge_monitor",state="idle"} 5
-pgforge_client_sessions{cluster="main",node="a",datname="app",usename="job"} 9
+	post(fmt.Sprintf("/api/v1/import/prometheus?timestamp=%d", time.Now().Add(-20*time.Second).UnixMilli()), `pgfort_pg_answers{cluster="main",node="a"} 1
+pgfort_pg_sessions{cluster="main",node="a",datname="app",usename="web",state="active"} 3
+pgfort_pg_sessions{cluster="main",node="b",datname="app",usename="web",state="idle"} 4
+pgfort_pg_sessions{cluster="main",node="a",datname="app",usename="pgfort_monitor",state="idle"} 5
+pgfort_client_sessions{cluster="main",node="a",datname="app",usename="job"} 9
 pgbouncer_pools_client_active_connections{cluster="main",node="a",database="app",user="web"} 20
 pgbouncer_pools_client_waiting_connections{cluster="main",node="a",database="app",user="web"} 2
 pgbouncer_pools_client_active_connections{cluster="main",node="a",database="pgbouncer",user="pgbouncer"} 1
-pgforge_pg_sessions{cluster="other",node="x",datname="secret",usename="boss",state="active"} 7
+pgfort_pg_sessions{cluster="other",node="x",datname="secret",usename="boss",state="active"} 7
 `)
 	post("/internal/force_flush", "")
 	ts := monitoringServer(t, MonitoringURLs{Metrics: vm})
 	now := time.Now().Unix()
 	for _, p := range []string{
-		"api/v1/query?query=pgforge_pg_sessions", `api/v1/query?query=pgforge_pg_sessions{cluster="other"}`,
-		`api/v1/query?query={cluster="main" or cluster="other"}`, `api/v1/query?query=label_replace(pgforge_pg_sessions{cluster=~".*"},"a","$1","datname","(.*)")`,
-		"api/v1/series?match[]=pgforge_pg_sessions&start=" + time.Unix(now-600, 0).UTC().Format(time.RFC3339),
+		"api/v1/query?query=pgfort_pg_sessions", `api/v1/query?query=pgfort_pg_sessions{cluster="other"}`,
+		`api/v1/query?query={cluster="main" or cluster="other"}`, `api/v1/query?query=label_replace(pgfort_pg_sessions{cluster=~".*"},"a","$1","datname","(.*)")`,
+		"api/v1/series?match[]=pgfort_pg_sessions&start=" + time.Unix(now-600, 0).UTC().Format(time.RFC3339),
 		"api/v1/label/datname/values", "api/v1/label/cluster/values", `federate?match[]={__name__=~".%2B"}`,
 		`federate?match[]={cluster="other"}`,
 	} {

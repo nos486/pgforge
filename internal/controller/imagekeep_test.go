@@ -145,7 +145,7 @@ func TestUpdateChecksLocales(t *testing.T) {
 	old := e.base
 	db := func(l ...string) { e.databases(agent.PGDatabase{Name: "app", Locales: l}) }
 	files := timescaleImage(e, "2.24.0", "2.41-12", "76.1-4")
-	files["usr/share/pgforge/locales"] = "C\nC.utf8\nPOSIX\nde_DE.utf8\n"
+	files["usr/share/pgfort/locales"] = "C\nC.utf8\nPOSIX\nde_DE.utf8\n"
 	db("C.UTF-8")
 	e.ok(t, "clusters/main/update", `{"bundle":"`+e.releaseOf(t, "18.9", files)+`"}`)
 	db("de_DE.UTF-8", "C.UTF-8")
@@ -168,13 +168,13 @@ func TestUpdateStoresAfterThePull(t *testing.T) {
 	e := extensionServer(t)
 	e.databases(agent.PGDatabase{Name: "app"})
 	before := e.spec(t).Images
-	id := e.releaseOf(t, "18.9", timescaleImage(e, "2.24.0", "2.41-12", "76.1-4"), bundle.Image{Ref: "pgforge/pgforge-agent:9.9", File: "images/agent.tar"})
+	id := e.releaseOf(t, "18.9", timescaleImage(e, "2.24.0", "2.41-12", "76.1-4"), bundle.Image{Ref: "pgfort/pgfort-agent:9.9", File: "images/agent.tar"})
 	pgPull := func(fail bool) {
 		e.w.mu.Lock()
 		defer e.w.mu.Unlock()
 		e.w.noPull = ""
 		if fail {
-			e.w.noPull = "pgforge/postgres:18.9"
+			e.w.noPull = "pgfort/postgres:18.9"
 		}
 	}
 	run := `{"ack_collation":true,"bundle":"` + id + `"}`
@@ -184,7 +184,7 @@ func TestUpdateStoresAfterThePull(t *testing.T) {
 		t.Fatalf("%v", j["error"])
 	}
 	now := e.spec(t).Images
-	if now.Postgres != before.Postgres || !strings.Contains(now.Agent, "pgforge-agent:9.9") || e.count("up ") != 0 {
+	if now.Postgres != before.Postgres || !strings.Contains(now.Agent, "pgfort-agent:9.9") || e.count("up ") != 0 {
 		t.Fatalf("%+v", now)
 	}
 	pgPull(false)

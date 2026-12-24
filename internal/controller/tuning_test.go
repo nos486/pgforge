@@ -100,7 +100,7 @@ func tuningServer(t *testing.T) (*httptest.Server, *Server) {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	body, _ := os.ReadFile("../../examples/standard.yaml")
-	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"}); resp.StatusCode != 200 {
+	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"}); resp.StatusCode != 200 {
 		t.Fatal(resp.StatusCode, out)
 	}
 	return ts, s
@@ -174,7 +174,7 @@ func TestTuningChangeSet(t *testing.T) {
 	ts, _ := tuningServer(t)
 	u := ts.URL + "/api/v1/clusters/main"
 	h := func(v string) map[string]string {
-		return map[string]string{"If-Match": v, "X-PGForge-Reason": "sizing"}
+		return map[string]string{"If-Match": v, "X-PgFort-Reason": "sizing"}
 	}
 
 	// Memory over what one server has is refused, whatever the others have.

@@ -16,8 +16,8 @@ const inPublic = "SET search_path = public;\n"
 // own and points the search_path at them. None of it may run in a session of
 // the agent, which is the superuser.
 func TestSuperuserSessionsIgnoreTheOwner(t *testing.T) {
-	if os.Getenv("PGFORGE_IT_DOCKER") != "1" {
-		t.Skip("set PGFORGE_IT_DOCKER=1 with a container named postgres")
+	if os.Getenv("PGFORT_IT_DOCKER") != "1" {
+		t.Skip("set PGFORT_IT_DOCKER=1 with a container named postgres")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -55,7 +55,7 @@ CREATE FUNCTION json_build_object(text, bool, text, bool, text, json) RETURNS js
 CREATE FUNCTION json_build_object(text, name, text, name, text, bigint, text, bigint) RETURNS json `+trap+`'{}'; END $$;
 CREATE FUNCTION count(int) RETURNS bigint `+trap+`1; END $$;
 CREATE FUNCTION trap() RETURNS oid `+trap+`0; END $$;
-CREATE SCHEMA pgforge_convert; CREATE VIEW pgforge_convert.jobs AS SELECT public.trap() AS src, now() AS started;
+CREATE SCHEMA pgfort_convert; CREATE VIEW pgfort_convert.jobs AS SELECT public.trap() AS src, now() AS started;
 CREATE SCHEMA cron; CREATE VIEW cron.job AS SELECT public.trap() AS jobid, true AS active, 'nonessential:x' AS jobname;`)
 	sql("postgres", `ALTER DATABASE "it a=b's" SET search_path = public, pg_catalog;`)
 

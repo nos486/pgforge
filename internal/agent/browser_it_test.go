@@ -15,12 +15,12 @@ import (
 	"github.com/nos486/pgforge/internal/scram"
 )
 
-// Opt-in: PGFORGE_IT_DOCKER=1 go test ./internal/agent -run BrowserIT
+// Opt-in: PGFORT_IT_DOCKER=1 go test ./internal/agent -run BrowserIT
 // Runs the database browser against a real TimescaleDB with TLS and password
-// sign-in, as on a node. PGFORGE_IT_IMAGE picks another image.
+// sign-in, as on a node. PGFORT_IT_IMAGE picks another image.
 
 const (
-	browserIT     = "pgforge-it-browser"
+	browserIT     = "pgfort-it-browser"
 	browserITPort = 5599
 )
 
@@ -43,10 +43,10 @@ func (x browserExec) ExecInput(ctx context.Context, in []byte, name string, args
 }
 
 func startBrowserIT(t *testing.T) (*Ops, BrowseLogin) {
-	if os.Getenv("PGFORGE_IT_DOCKER") != "1" {
-		t.Skip("set PGFORGE_IT_DOCKER=1")
+	if os.Getenv("PGFORT_IT_DOCKER") != "1" {
+		t.Skip("set PGFORT_IT_DOCKER=1")
 	}
-	image := os.Getenv("PGFORGE_IT_IMAGE")
+	image := os.Getenv("PGFORT_IT_IMAGE")
 	if image == "" {
 		image = "timescale/timescaledb:latest-pg18"
 	}
@@ -172,7 +172,7 @@ func TestBrowserIT(t *testing.T) {
 		defer cancel()
 		_, _ = o.Query(cctx, BrowseQuery{Login: l, SQL: "SELECT pg_sleep(60), 'left-behind'", MaxRows: 1, TimeoutSec: 60})
 		time.Sleep(time.Second)
-		out, err := o.psql(ctx, "postgres", "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'pgforge-browser' AND state = 'active'")
+		out, err := o.psql(ctx, "postgres", "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'pgfort-browser' AND state = 'active'")
 		if err != nil || strings.TrimSpace(out) != "0" {
 			t.Fatalf("a stopped query still runs: %v %q", err, out)
 		}
@@ -389,8 +389,8 @@ func TestBrowserIT(t *testing.T) {
 		if err := set("app", "none"); err == nil || !strings.Contains(err.Error(), "owns tables") {
 			t.Errorf("the owner lost its own rights: %v", err)
 		}
-		if err := set("pgforge_browse_read", "write"); err == nil {
-			t.Error("a role of PGForge was changed")
+		if err := set("pgfort_browse_read", "write"); err == nil {
+			t.Error("a role of PgFort was changed")
 		}
 		if _, err := o.psqlInput(ctx, "shop", inPublic+"CREATE TABLE dup (a int PRIMARY KEY, b int); INSERT INTO dup SELECT i, i FROM generate_series(1, 100000) i; CREATE INDEX dup_b ON dup (b); CREATE INDEX dup_b2 ON dup (b); CREATE INDEX dup_bd ON dup (b DESC); CREATE TABLE nokey (a int);"); err != nil {
 			t.Fatal(err)

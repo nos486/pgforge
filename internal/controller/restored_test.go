@@ -28,7 +28,7 @@ func TestHoldOperations(t *testing.T) {
 	w, s, ts := pitrServer(t)
 	u := ts.URL + "/api/v1/clusters/main"
 	ctx := context.Background()
-	why := map[string]string{"X-PGForge-Reason": "looked at the servers"}
+	why := map[string]string{"X-PgFort-Reason": "looked at the servers"}
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -170,8 +170,8 @@ func TestNewerVersionOnTheServers(t *testing.T) {
 	t.Cleanup(ts.Close)
 	u := ts.URL + "/api/v1/clusters/main"
 	raw, _ := os.ReadFile("../../examples/standard.yaml")
-	why := map[string]string{"X-PGForge-Reason": "restored"}
-	req(t, "PUT", u, raw, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"})
+	why := map[string]string{"X-PgFort-Reason": "restored"}
+	req(t, "PUT", u, raw, map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"})
 	ctx := context.Background()
 
 	at := func(d time.Duration) string { return time.Now().Add(d).UTC().Format(time.RFC3339Nano) }

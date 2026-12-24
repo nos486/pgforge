@@ -155,7 +155,7 @@ func (r *Repo) ServeHTTP(w http.ResponseWriter, q *http.Request) {
 	_, _ = w.Write(b)
 }
 
-// ImageFiles are the files PGForge reads from a PostgreSQL image.
+// ImageFiles are the files PgFort reads from a PostgreSQL image.
 func ImageFiles(major int, key []byte, installed map[string]string) map[string]string {
 	var st strings.Builder
 	names := make([]string, 0, len(installed))
@@ -196,7 +196,7 @@ func SaveArchive(t testing.TB, ref string, major int, files map[string]string) [
 		_, _ = tw.Write(b)
 	}
 	add("blobs/sha256/l1", lb.Bytes())
-	add("blobs/sha256/c1", []byte(fmt.Sprintf(`{"architecture":"amd64","os":"linux","config":{"Labels":{"io.pgforge.pg-major":"%d"}},"rootfs":{"type":"layers","diff_ids":["sha256:%x"]}}`, major, sha256.Sum256(lb.Bytes()))))
+	add("blobs/sha256/c1", []byte(fmt.Sprintf(`{"architecture":"amd64","os":"linux","config":{"Labels":{"io.pgfort.pg-major":"%d"}},"rootfs":{"type":"layers","diff_ids":["sha256:%x"]}}`, major, sha256.Sum256(lb.Bytes()))))
 	add("manifest.json", []byte(fmt.Sprintf(`[{"Config":"blobs/sha256/c1","RepoTags":[%q],"Layers":["blobs/sha256/l1"]}]`, ref)))
 	tw.Close()
 	return buf.Bytes()

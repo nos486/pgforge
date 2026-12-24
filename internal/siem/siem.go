@@ -266,7 +266,7 @@ func (s *Shipper) ShipOnce(ctx context.Context, k Sink) (bool, error) {
 				broken = e.ID
 			}
 		}
-		recs[i] = Record{AuditEntry: e, Source: "pgforge", Host: s.Host, Chain: chain}
+		recs[i] = Record{AuditEntry: e, Source: "pgfort", Host: s.Host, Chain: chain}
 	}
 	if broken != 0 {
 		s.Log.Error("audit chain broken while exporting; entries are shipped marked chain=broken", "sink", name, "entry", broken)

@@ -1,4 +1,4 @@
-# Rendered by PGForge (plan §6.2, §12): metrics exporters. Each listens on the
+# Rendered by PgFort (plan §6.2, §12): metrics exporters. Each listens on the
 # node's internal IP only, with TLS and a required client certificate
 # (only the controller's VictoriaMetrics scrapes them; nftables agrees).
 name: exporters
@@ -39,7 +39,7 @@ services:
       - --collector.stat_checkpointer
     environment:
       DATA_SOURCE_URI: "{{ .S.IP }}:{{ .P.Postgres }}/postgres?sslmode=require"
-      DATA_SOURCE_USER: pgforge_monitor
+      DATA_SOURCE_USER: pgfort_monitor
       DATA_SOURCE_PASS: ${MONITOR_PASSWORD}
     volumes:
       - ./config:/etc/exporter:ro
@@ -58,7 +58,7 @@ services:
     command:
       - --web.listen-address={{ .S.IP }}:9127
       - --web.config.file=/etc/exporter/web.yml
-      - --pgBouncer.connectionString=postgres://pgforge_monitor:${MONITOR_PASSWORD}@{{ .S.IP }}:{{ .P.PgBouncer }}/pgbouncer?sslmode=require
+      - --pgBouncer.connectionString=postgres://pgfort_monitor:${MONITOR_PASSWORD}@{{ .S.IP }}:{{ .P.PgBouncer }}/pgbouncer?sslmode=require
     volumes:
       - ./config:/etc/exporter:ro
     cap_drop: [ALL]

@@ -41,7 +41,7 @@ func TestLogsAPI(t *testing.T) {
 			t.Errorf("%s: %d", q, resp.StatusCode)
 		}
 	}
-	why := map[string]string{"X-PGForge-Reason": "logs"}
+	why := map[string]string{"X-PgFort-Reason": "logs"}
 	if resp, m := req(t, "PUT", u+"/settings", []byte(`{"enabled":true,"retention_days":9999}`), why); resp.StatusCode != 422 {
 		t.Errorf("retention: %d %v", resp.StatusCode, m)
 	}
@@ -54,10 +54,10 @@ func TestLogsAPI(t *testing.T) {
 	}
 }
 
-// TestLogsIT searches a real Loki: PGFORGE_DOCKER_IT=1.
+// TestLogsIT searches a real Loki: PGFORT_DOCKER_IT=1.
 func TestLogsIT(t *testing.T) {
-	if os.Getenv("PGFORGE_DOCKER_IT") == "" {
-		t.Skip("PGFORGE_DOCKER_IT is not set")
+	if os.Getenv("PGFORT_DOCKER_IT") == "" {
+		t.Skip("PGFORT_DOCKER_IT is not set")
 	}
 	out, err := exec.Command("docker", "run", "-d", "--rm", "-p", "127.0.0.1:13100:3100", "grafana/loki:3.7.0").CombinedOutput()
 	if err != nil {
@@ -106,7 +106,7 @@ func TestLogsIT(t *testing.T) {
 	defer vm.Close()
 	ts := monitoringServer(t, MonitoringURLs{Logs: loki, Metrics: vm.URL})
 	u := ts.URL + "/api/v1/clusters/main/logs"
-	if resp, _ := req(t, "PUT", u+"/settings", []byte(`{"enabled":true}`), map[string]string{"X-PGForge-Reason": "logs"}); resp.StatusCode != 200 {
+	if resp, _ := req(t, "PUT", u+"/settings", []byte(`{"enabled":true}`), map[string]string{"X-PgFort-Reason": "logs"}); resp.StatusCode != 200 {
 		t.Fatal(resp.StatusCode)
 	}
 	for q, want := range map[string]string{

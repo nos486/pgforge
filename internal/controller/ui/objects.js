@@ -47,7 +47,7 @@ async function rotatePassword(user) {
   try {
     const why = reason();
     if (!window.confirm("Set a new password for " + user + " and show it once?\n\nA user that was just created has a password nobody has seen, so this is how you get one for the application. If an application already uses the current password, it stops connecting until it gets the new one.")) return;
-    const r = await api("POST", base("/users/" + encodeURIComponent(user) + "/password"), undefined, { "X-PGForge-Reason": why });
+    const r = await api("POST", base("/users/" + encodeURIComponent(user) + "/password"), undefined, { "X-PgFort-Reason": why });
     $("objSecret").hidden = false;
     $("objSecret").dataset.cluster = cluster.name;
     $("objSecret").textContent = "New password of " + r.user + " (shown once, copy it now): " + r.password;
@@ -75,7 +75,7 @@ async function dropObject(it) {
     }
     const typed = window.prompt(warn + "Drop " + it.kind + " " + it.name + (it.database ? " in " + it.database : "") + "? This cannot be undone. Type the name to confirm:");
     if (typed === null) return;
-    const r = await api("POST", base("/objects/drop"), { kind: it.kind, name: it.name, database: it.database || "", cascade, confirm: typed }, { "X-PGForge-Reason": why });
+    const r = await api("POST", base("/objects/drop"), { kind: it.kind, name: it.name, database: it.database || "", cascade, confirm: typed }, { "X-PgFort-Reason": why });
     followJob(r.job);
     setTimeout(loadObjects, 1500);
   } catch (e) { objMsg(e.message, "err"); }
@@ -148,7 +148,7 @@ async function saveObjects() {
   const out = $("objFindings");
   try {
     const why = reason();
-    await api("PUT", base(""), objectDraft(), { "If-Match": String(cluster.version), "X-PGForge-Reason": why });
+    await api("PUT", base(""), objectDraft(), { "If-Match": String(cluster.version), "X-PgFort-Reason": why });
     await selectCluster(cluster.name);
     $("objEdit").open = true;
     out.replaceChildren(el("li", "Stored as version " + cluster.version + ". Press Sync now (or Apply version) to create the objects. A new user gets a password nobody has seen: press New password in its row afterwards to get one for the application.", "ok"));

@@ -2,7 +2,7 @@
 
 > A transaction has been open for over an hour.
 
-**Severity:** critical · **Fires when:** a client transaction has been active for over 1 hour; PGForge's own table backups, migrations and conversions count only after a day · **Plan:** §11.21
+**Severity:** critical · **Fires when:** a client transaction has been active for over 1 hour; PgFort's own table backups, migrations and conversions count only after a day · **Plan:** §11.21
 
 ## What it means
 

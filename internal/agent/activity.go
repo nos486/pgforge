@@ -240,7 +240,7 @@ func (o *Ops) SignalBackend(ctx context.Context, r SignalRequest) (*SignalResult
 const pgbouncerShowScript = `set -eu
 IFS= read -r PGPASSWORD
 export PGPASSWORD
-exec psql -X -q -A -F "$(printf '\t')" -P footer=off "host=$1 port=$2 dbname=pgbouncer user=pgforge_monitor sslmode=require connect_timeout=5" -c "$3"`
+exec psql -X -q -A -F "$(printf '\t')" -P footer=off "host=$1 port=$2 dbname=pgbouncer user=pgfort_monitor sslmode=require connect_timeout=5" -c "$3"`
 
 // PgBouncerPools returns SHOW POOLS as rows keyed by column name (the
 // columns differ between PgBouncer versions).

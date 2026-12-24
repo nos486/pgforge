@@ -36,7 +36,7 @@ type ExtensionTrialResult struct {
 const extensionTrialScript = `set -u
 bin="$1"; dir="$2"; shift 2
 d="$dir/data"
-say() { echo "PGFORGE-TRIAL $*"; }
+say() { echo "PGFORT-TRIAL $*"; }
 if ! "$bin/initdb" -D "$d" -A trust -U postgres --no-sync >"$dir/initdb.log" 2>&1; then
   say initdb; tail -n 20 "$dir/initdb.log"; exit 1
 fi
@@ -75,7 +75,7 @@ func parseTrial(out string) ExtensionTrialResult {
 	r := ExtensionTrialResult{Stage: "unknown"}
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	for i, l := range lines {
-		rest, ok := strings.CutPrefix(l, "PGFORGE-TRIAL ")
+		rest, ok := strings.CutPrefix(l, "PGFORT-TRIAL ")
 		if !ok {
 			continue
 		}

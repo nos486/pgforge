@@ -85,7 +85,7 @@ func TestStandbyPullAndPromote(t *testing.T) {
 	ctx := context.Background()
 	a := newActive(t)
 	spec, _ := os.ReadFile("../../examples/standard.yaml")
-	if code, b := a.call(t, "PUT", "/api/v1/clusters/main", "t0ken", spec, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"}); code != 201 && code != 200 {
+	if code, b := a.call(t, "PUT", "/api/v1/clusters/main", "t0ken", spec, map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"}); code != 201 && code != 200 {
 		t.Fatalf("put cluster: %d %s", code, b)
 	}
 
@@ -118,11 +118,11 @@ func TestStandbyPullAndPromote(t *testing.T) {
 	if code, b := a.call(t, "POST", "/api/v1/controller/standbys", "t0ken", reg, nil); code != 400 {
 		t.Fatalf("no reason: %d %s", code, b)
 	}
-	code, b := a.call(t, "POST", "/api/v1/controller/standbys", "t0ken", reg, map[string]string{"X-PGForge-Reason": "DR controller"})
+	code, b := a.call(t, "POST", "/api/v1/controller/standbys", "t0ken", reg, map[string]string{"X-PgFort-Reason": "DR controller"})
 	if code != 200 || strings.Contains(string(b), token) || strings.Contains(string(b), "token_sha256\":\"") {
 		t.Fatalf("add: %d %s", code, b)
 	}
-	if code, _ := a.call(t, "POST", "/api/v1/controller/standbys", "t0ken", reg, map[string]string{"X-PGForge-Reason": "again"}); code != 409 {
+	if code, _ := a.call(t, "POST", "/api/v1/controller/standbys", "t0ken", reg, map[string]string{"X-PgFort-Reason": "again"}); code != 409 {
 		t.Fatalf("duplicate: %d", code)
 	}
 
@@ -130,7 +130,7 @@ func TestStandbyPullAndPromote(t *testing.T) {
 	if code, _ := a.call(t, "GET", "/api/v1/clusters", token, nil, nil); code != 403 {
 		t.Fatalf("standby token read clusters: %d", code)
 	}
-	if code, _ := a.call(t, "PUT", "/api/v1/clusters/main", token, spec, map[string]string{"If-Match": "1", "X-PGForge-Reason": "x"}); code != 403 {
+	if code, _ := a.call(t, "PUT", "/api/v1/clusters/main", token, spec, map[string]string{"If-Match": "1", "X-PgFort-Reason": "x"}); code != 403 {
 		t.Fatalf("standby token wrote: %d", code)
 	}
 	other, _ := json.Marshal(ctlha.ReplicaRequest{Standby: "ctl3"})
@@ -168,7 +168,7 @@ func TestStandbyPullAndPromote(t *testing.T) {
 	resp, _ := a.ts.Client().Get(a.ts.URL + "/metrics")
 	mb, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if !strings.Contains(string(mb), `pgforge_controller_standby_last_sync_timestamp_seconds{standby="ctl2"}`) || !strings.Contains(string(mb), `pgforge_controller_role{role="active"} 1`) {
+	if !strings.Contains(string(mb), `pgfort_controller_standby_last_sync_timestamp_seconds{standby="ctl2"}`) || !strings.Contains(string(mb), `pgfort_controller_role{role="active"} 1`) {
 		t.Fatalf("metrics:\n%s", mb)
 	}
 
@@ -181,12 +181,12 @@ func TestStandbyPullAndPromote(t *testing.T) {
 	if err != nil || dry.Epoch != 2 || a.fenced {
 		t.Fatalf("dry run %+v %v (fenced %t)", dry, err, a.fenced)
 	}
-	if _, err := os.Stat(filepath.Join(sdir, "pgforge.db")); err == nil {
+	if _, err := os.Stat(filepath.Join(sdir, "pgfort.db")); err == nil {
 		t.Fatal("dry run restored")
 	}
 
 	// A change made just before the promotion survives it (demote, then final archive).
-	if code, b := a.call(t, "PUT", "/api/v1/clusters/main", "t0ken", spec, map[string]string{"If-Match": "1", "X-PGForge-Reason": "late change"}); code != 200 && code != 201 {
+	if code, b := a.call(t, "PUT", "/api/v1/clusters/main", "t0ken", spec, map[string]string{"If-Match": "1", "X-PgFort-Reason": "late change"}); code != 200 && code != 201 {
 		t.Fatalf("late change: %d %s", code, b)
 	}
 	pr, err := sb.Promote(ctx, ctlha.PromoteOptions{Checklist: all, Reason: "site A lost", Actor: "ops"})
@@ -204,7 +204,7 @@ func TestStandbyPullAndPromote(t *testing.T) {
 	if code, _ := a.call(t, "GET", "/api/v1/clusters/main", "t0ken", nil, nil); code != 200 {
 		t.Fatalf("read on fenced: %d", code)
 	}
-	if code, b := a.call(t, "PUT", "/api/v1/clusters/main", "t0ken", spec, map[string]string{"If-Match": "2", "X-PGForge-Reason": "x"}); code != 503 {
+	if code, b := a.call(t, "PUT", "/api/v1/clusters/main", "t0ken", spec, map[string]string{"If-Match": "2", "X-PgFort-Reason": "x"}); code != 503 {
 		t.Fatalf("write on fenced: %d %s", code, b)
 	}
 	if r, _ := ctlha.LoadRole(a.dir); r.Role != ctlha.RoleFenced || r.FencedBy != 2 {
@@ -270,7 +270,7 @@ func TestFenceAndInitRules(t *testing.T) {
 	}
 	// An active controller with a database cannot become a standby by mistake.
 	act := t.TempDir()
-	os.WriteFile(filepath.Join(act, "pgforge.db"), []byte("x"), 0o600)
+	os.WriteFile(filepath.Join(act, "pgfort.db"), []byte("x"), 0o600)
 	if _, err := ctlha.Init(ctlha.InitOptions{DataDir: act, Name: "ctl1", Primary: "https://x", CACert: []byte("x"), Force: true}); err == nil {
 		t.Fatal("bad CA accepted")
 	}
@@ -293,7 +293,7 @@ func newStandby(t *testing.T, a *active) (*ctlha.Standby, string) {
 		t.Fatal(err)
 	}
 	reg, _ := os.ReadFile(filepath.Join(dir, ctlha.RegistrationFile))
-	if code, b := a.call(t, "POST", "/api/v1/controller/standbys", "t0ken", reg, map[string]string{"X-PGForge-Reason": "test"}); code != 200 {
+	if code, b := a.call(t, "POST", "/api/v1/controller/standbys", "t0ken", reg, map[string]string{"X-PgFort-Reason": "test"}); code != 200 {
 		t.Fatalf("add: %d %s", code, b)
 	}
 	sb, err := ctlha.Open(dir, "test", nil)

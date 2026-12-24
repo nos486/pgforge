@@ -12,7 +12,7 @@ func stage(t *testing.T) string {
 	dir := t.TempDir()
 	for name, content := range map[string]string{
 		"compat.yaml":             "release: x\n",
-		"bin/pgforge":             "binary",
+		"bin/pgfort":              "binary",
 		"catalog/pg18.json":       "{}",
 		"images/postgres.tar.zst": strings.Repeat("x", 4096),
 	} {
@@ -28,7 +28,7 @@ func stage(t *testing.T) string {
 func TestSealPackVerify(t *testing.T) {
 	pub, priv, _ := GenerateKey()
 	dir := stage(t)
-	m, err := Seal(dir, Manifest{Name: "pgforge-bundle", Version: "1.0.0", Arch: "amd64"}, priv)
+	m, err := Seal(dir, Manifest{Name: "pgfort-bundle", Version: "1.0.0", Arch: "amd64"}, priv)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestSealPackVerify(t *testing.T) {
 	if got.Version != "1.0.0" || got.KeyID != KeyID(pub) {
 		t.Fatalf("manifest: %+v", got)
 	}
-	b, err := os.ReadFile(filepath.Join(dest, "bin/pgforge"))
+	b, err := os.ReadFile(filepath.Join(dest, "bin/pgfort"))
 	if err != nil || string(b) != "binary" {
 		t.Fatalf("extract: %q %v", b, err)
 	}
@@ -64,7 +64,7 @@ func TestTamperDetected(t *testing.T) {
 	if _, err := Seal(dir, Manifest{Name: "b", Version: "1"}, priv); err != nil {
 		t.Fatal(err)
 	}
-	os.WriteFile(filepath.Join(dir, "bin/pgforge"), []byte("evil!!"), 0o644)
+	os.WriteFile(filepath.Join(dir, "bin/pgfort"), []byte("evil!!"), 0o644)
 	out := filepath.Join(t.TempDir(), "b.tar.zst")
 	if err := Pack(dir, out); err != nil {
 		t.Fatal(err)

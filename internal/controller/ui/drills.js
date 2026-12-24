@@ -99,7 +99,7 @@ async function drillCheck() {
     const name = window.prompt("This injects a real fault on " + p.target + ". Type the cluster name to start:");
     if (name !== cluster.name) { drillMsg("Not started: the name did not match.", "warn"); return; }
     try {
-      const r = await api("POST", base("/drills"), body, { "X-PGForge-Reason": reason() });
+      const r = await api("POST", base("/drills"), body, { "X-PgFort-Reason": reason() });
       out.replaceChildren();
       drillMsg("Drill " + r.drill + " running; Stop takes the fault back at once.", "ok");
       followJob(r.job);

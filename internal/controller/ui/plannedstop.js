@@ -76,7 +76,7 @@ async function psStart() {
   if (!$("psAcceptBox").hidden && !$("psAccept").checked) { psSay("Confirm the risks first.", "err"); return; }
   const name = cluster.name;
   try {
-    const r = await api("POST", base("/planned-stop"), Object.assign({ accept: $("psAccept").checked }, psChecked), { "X-PGForge-Reason": reason() });
+    const r = await api("POST", base("/planned-stop"), Object.assign({ accept: $("psAccept").checked }, psChecked), { "X-PgFort-Reason": reason() });
     $("psForm").hidden = true;
     psSay(psPreparing);
     followJob(r.job);
@@ -93,7 +93,7 @@ async function psStart() {
 
 async function psEnd() {
   try {
-    await api("DELETE", base("/planned-stop"), undefined, { "X-PGForge-Reason": reason() });
+    await api("DELETE", base("/planned-stop"), undefined, { "X-PgFort-Reason": reason() });
     await loadPlannedStop();
   } catch (e) { psSay(e.message, "err"); }
 }
@@ -112,8 +112,8 @@ function psDraw() {
     return;
   }
   const text = {
-    ready: ["You can turn " + who + " off now.", "Planned until " + until + ". Turn it on again when the work is done; PGForge notices that by itself."],
-    off: [who + " is off.", "Planned until " + until + ". When it is on again, PGForge checks that it catches up."],
+    ready: ["You can turn " + who + " off now.", "Planned until " + until + ". Turn it on again when the work is done; PgFort notices that by itself."],
+    off: [who + " is off.", "Planned until " + until + ". When it is on again, PgFort checks that it catches up."],
     "catching-up": [who + " is back and not in order yet.", "This ends by itself when it is. Leave the other servers on until then."],
   }[st.phase];
   const parts = [el("p"), el("p", text[1])];
@@ -124,11 +124,11 @@ function psDraw() {
     ul.append(...st.lacking.map((x) => el("li", x)));
     parts.push(ul);
   }
-  if (st.quiet_error) parts.push(el("p", "The alerts are not quiet yet; PGForge tries again. " + st.quiet_error, "warn"));
+  if (st.quiet_error) parts.push(el("p", "The alerts are not quiet yet; PgFort tries again. " + st.quiet_error, "warn"));
   if (can("ops")) {
     const row = el("div", null, "row");
     row.append(actionButton("Set a new end", () => psShowForm(st.servers)), actionButton("End now", psEnd));
-    row.lastChild.title = "Alerts are sent again at once, and PGForge stops looking whether the server caught up";
+    row.lastChild.title = "Alerts are sent again at once, and PgFort stops looking whether the server caught up";
     parts.push(row);
   }
   box.replaceChildren(...parts);

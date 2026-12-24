@@ -1,4 +1,4 @@
-// Command pgforge-check runs the Prerequisites Doctor on the local server
+// Command pgfort-check runs the Prerequisites Doctor on the local server
 // without the controller and without SSH (plan §5c.4). Its JSON output can be
 // uploaded to the panel; -script writes prereq-<hostname>.sh for this server.
 package main
@@ -34,7 +34,7 @@ func main() {
 	ports := flag.String("ports", "", "comma-separated ports that must be free (default: from the roles)")
 	asJSON := flag.Bool("json", false, "print the report as JSON")
 	script := flag.String("script", "", "write the prerequisites script to this file (e.g. prereq-$(hostname).sh)")
-	bundleDir := flag.String("bundle", "/opt/pgforge-bundle", "bundle location used by the generated script")
+	bundleDir := flag.String("bundle", "/opt/pgfort-bundle", "bundle location used by the generated script")
 	compatPath := flag.String("compat", "", "compat.yaml (default: the one built into this binary)")
 	pg := flag.Int("pg", 18, "PostgreSQL major")
 	prod := flag.Bool("production", false, "apply production resource recommendations")
@@ -42,7 +42,7 @@ func main() {
 	showVersion := flag.Bool("version", false, "print version")
 	flag.Parse()
 	if *showVersion {
-		fmt.Printf("pgforge-check %s (%s)\n", version.Version, version.Commit)
+		fmt.Printf("pgfort-check %s (%s)\n", version.Version, version.Commit)
 		return
 	}
 
@@ -51,7 +51,7 @@ func main() {
 	if *compatPath != "" {
 		cf, err = compat.Load(*compatPath)
 	} else {
-		cf, err = compat.Parse(pgforge.CompatYAML)
+		cf, err = compat.Parse(pgfort.CompatYAML)
 	}
 	if err != nil {
 		fail(err)

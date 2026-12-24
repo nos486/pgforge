@@ -70,9 +70,9 @@ const (
 	ChaosMinUndoAfter  = 10 * time.Second
 	ChaosDefaultRatio  = 0.92
 	ChaosMaxRatio      = 0.97
-	chaosBalloonName   = "pgforge-chaos-balloon"
-	chaosDefaultTable  = "pgforge_chaos"
-	chaosStateFile     = "/app/pgforge-agent/data/chaos-state.json"
+	chaosBalloonName   = "pgfort-chaos-balloon"
+	chaosDefaultTable  = "pgfort_chaos"
+	chaosStateFile     = "/app/pgfort-agent/data/chaos-state.json"
 	chaosPostgresPGDat = "/var/lib/postgresql/data/pgdata" // inside the postgres container
 	chaosUndoRetry     = 30 * time.Second
 )
@@ -390,10 +390,10 @@ func (c *Chaos) WriteMetrics(w io.Writer) {
 	if st.UndoError != "" {
 		failed = 1
 	}
-	fmt.Fprintf(w, "# HELP pgforge_chaos_fault_active 1 while a failover drill fault is active on the node.\n# TYPE pgforge_chaos_fault_active gauge\npgforge_chaos_fault_active %d\n", active)
-	fmt.Fprintf(w, "# HELP pgforge_chaos_undo_failed 1 if the last undo of a drill fault failed.\n# TYPE pgforge_chaos_undo_failed gauge\npgforge_chaos_undo_failed %d\n", failed)
+	fmt.Fprintf(w, "# HELP pgfort_chaos_fault_active 1 while a failover drill fault is active on the node.\n# TYPE pgfort_chaos_fault_active gauge\npgfort_chaos_fault_active %d\n", active)
+	fmt.Fprintf(w, "# HELP pgfort_chaos_undo_failed 1 if the last undo of a drill fault failed.\n# TYPE pgfort_chaos_undo_failed gauge\npgfort_chaos_undo_failed %d\n", failed)
 	if st.Active && st.Since != nil {
-		fmt.Fprintf(w, "# HELP pgforge_chaos_fault_since_timestamp_seconds Start of the active drill fault.\n# TYPE pgforge_chaos_fault_since_timestamp_seconds gauge\npgforge_chaos_fault_since_timestamp_seconds %d\n", st.Since.Unix())
+		fmt.Fprintf(w, "# HELP pgfort_chaos_fault_since_timestamp_seconds Start of the active drill fault.\n# TYPE pgfort_chaos_fault_since_timestamp_seconds gauge\npgfort_chaos_fault_since_timestamp_seconds %d\n", st.Since.Unix())
 	}
 }
 

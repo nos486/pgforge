@@ -39,7 +39,7 @@ func TestClientGroups(t *testing.T) {
 	}
 	got := clientGroups([]map[string]string{
 		row("app", "web", "2026-12-22 12:59:00 UTC"), row("app", "web", "2026-12-22 12:57:00 UTC"),
-		row("app", "job", "2026-12-22 13:00:05 UTC"), row("pgbouncer", "pgforge_monitor", "2026-12-22 12:00:00 UTC"),
+		row("app", "job", "2026-12-22 13:00:05 UTC"), row("pgbouncer", "pgfort_monitor", "2026-12-22 12:00:00 UTC"),
 	}, now)
 	if len(got) != 2 || got[0] != (sessionGroup{DB: "app", User: "web", N: 2, Oldest: 180, Sum: 240}) || got[1].N != 1 || got[1].Oldest != 0 {
 		t.Fatalf("%+v", got)

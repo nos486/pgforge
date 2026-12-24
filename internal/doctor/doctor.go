@@ -36,7 +36,7 @@ type Check struct {
 	Detail   string `json:"detail"`
 	// Fix is the exact command for this OS (copyable), when one exists.
 	Fix string `json:"fix,omitempty"`
-	// AutoFix means PGForge can install/fix it itself after approval in the Plan.
+	// AutoFix means PgFort can install/fix it itself after approval in the Plan.
 	AutoFix bool `json:"auto_fix"`
 	// Packages that the fix installs or removes (for the per-server script).
 	Install []string `json:"install,omitempty"`
@@ -128,7 +128,7 @@ func TooSmall(roles []spec.Role, cpus, memMB int) string {
 // xfsMagic is the statfs f_type of XFS.
 const xfsMagic = 0x58465342
 
-// Fixed UIDs of plan §4.3 and the names PGForge creates for them.
+// Fixed UIDs of plan §4.3 and the names PgFort creates for them.
 var fixedUIDs = map[int]string{999: "postgres", 1001: "etcd", 1002: "pgbouncer", 99: "haproxy"}
 
 func has(roles []spec.Role, r spec.Role) bool {
@@ -206,7 +206,7 @@ func (c *collector) pkgInstalled(name string) bool {
 
 func (c *collector) installCmd(pkgs ...string) string {
 	if c.rpm() {
-		return "dnf install -y --disablerepo='*' --enablerepo=pgforge-" + c.r.OS.EL + " " + strings.Join(pkgs, " ")
+		return "dnf install -y --disablerepo='*' --enablerepo=pgfort-" + c.r.OS.EL + " " + strings.Join(pkgs, " ")
 	}
 	return "apt-get install -y " + strings.Join(pkgs, " ")
 }
@@ -458,7 +458,7 @@ func (c *collector) kernelChecks() {
 		ch.Status, ch.Detail = Pass, strings.Join(mods, ", ")
 	} else {
 		ch.Status, ch.Detail = Fail, "not loaded: "+strings.Join(missing, ", ")
-		ch.Fix = "modprobe -a " + strings.Join(missing, " ") + " && printf '%s\\n' " + strings.Join(missing, " ") + " > /etc/modules-load.d/pgforge.conf"
+		ch.Fix = "modprobe -a " + strings.Join(missing, " ") + " && printf '%s\\n' " + strings.Join(missing, " ") + " > /etc/modules-load.d/pgfort.conf"
 	}
 	c.add(ch)
 
@@ -477,7 +477,7 @@ func (c *collector) kernelChecks() {
 		if strings.Contains(string(b), "[never]") {
 			thp.Status, thp.Detail = Pass, "never"
 		} else {
-			thp.Status, thp.Detail = Warn, strings.TrimSpace(string(b))+" (Standards step installs pgforge-thp.service)"
+			thp.Status, thp.Detail = Warn, strings.TrimSpace(string(b))+" (Standards step installs pgfort-thp.service)"
 		}
 	} else {
 		thp.Status = Skip
@@ -546,9 +546,9 @@ func (c *collector) filesystemChecks() {
 	}
 }
 
-// managed reports whether PGForge is already installed on the server.
+// managed reports whether PgFort is already installed on the server.
 func (c *collector) managed() bool {
-	for _, p := range []string{"pgforge-agent", "pgforge"} {
+	for _, p := range []string{"pgfort-agent", "pgfort"} {
 		if _, err := c.h.Stat(c.o.AppPath + "/" + p + "/docker-compose.yml"); err == nil {
 			return true
 		}
@@ -593,7 +593,7 @@ func (c *collector) conflictChecks() {
 			ch.Status, ch.Detail = Pass, "free"
 		} else if c.managed() {
 			// The controller host after install.sh, or a server that is bootstrapped again.
-			ch.Status, ch.Detail = Warn, "in use: "+strings.Join(busy, ", ")+" (PGForge already runs on this server)"
+			ch.Status, ch.Detail = Warn, "in use: "+strings.Join(busy, ", ")+" (PgFort already runs on this server)"
 		} else {
 			ch.Status, ch.Detail = Fail, "in use: "+strings.Join(busy, ", ")
 		}
@@ -614,10 +614,10 @@ func (c *collector) conflictChecks() {
 	}
 	c.add(pg)
 
-	app := Check{ID: "conflict.app", Category: "conflicts", Title: "/app is empty or owned by PGForge", Required: true}
+	app := Check{ID: "conflict.app", Category: "conflicts", Title: "/app is empty or owned by PgFort", Required: true}
 	ents, err := c.h.ReadDir(c.o.AppPath)
 	var foreign []string
-	known := map[string]bool{"postgres": true, "pgbackrest": true, "etcd": true, "pgbouncer": true, "haproxy": true, "keepalived": true, "exporters": true, "pgforge-agent": true, "docker": true, "pgforge": true, "registry": true, "chrony": true, "victoriametrics": true, "vmalert": true, "alertmanager": true, "grafana": true, "loki": true, "alloy": true, "minio": true, spec.EntryProject: true, "lost+found": true}
+	known := map[string]bool{"postgres": true, "pgbackrest": true, "etcd": true, "pgbouncer": true, "haproxy": true, "keepalived": true, "exporters": true, "pgfort-agent": true, "docker": true, "pgfort": true, "registry": true, "chrony": true, "victoriametrics": true, "vmalert": true, "alertmanager": true, "grafana": true, "loki": true, "alloy": true, "minio": true, spec.EntryProject: true, "lost+found": true}
 	if err == nil {
 		for _, e := range ents {
 			if !known[e.Name()] && !strings.HasPrefix(e.Name(), "pgbackrest-repo-") {

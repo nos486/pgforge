@@ -20,13 +20,13 @@ import (
 // cmdNode adds, removes, replaces and lists nodes through the controller
 // (plan §11.25):
 //
-//	pgforge node list -cluster main
-//	pgforge node add -cluster main -name pg-node4 -ip 10.10.0.14 -roles db -reason "..." [-ssh-key KEY]
-//	pgforge node remove -cluster main -name pg-node4 -reason "..." [-wipe]
-//	pgforge node replace -cluster main -name pg-node2 [-ip NEW] -reason "..." [-ssh-key KEY]
+//	pgfort node list -cluster main
+//	pgfort node add -cluster main -name pg-node4 -ip 10.10.0.14 -roles db -reason "..." [-ssh-key KEY]
+//	pgfort node remove -cluster main -name pg-node4 -reason "..." [-wipe]
+//	pgfort node replace -cluster main -name pg-node2 [-ip NEW] -reason "..." [-ssh-key KEY]
 func cmdNode(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: pgforge node list|add|remove|replace -cluster NAME ...")
+		return errors.New("usage: pgfort node list|add|remove|replace -cluster NAME ...")
 	}
 	sub := args[0]
 	fs := flag.NewFlagSet("node "+sub, flag.ExitOnError)
@@ -111,10 +111,10 @@ func cmdNode(args []string) error {
 
 // cmdEtcd sets the etcd members (3 or 5), one member at a time, adding before removing:
 //
-//	pgforge etcd set -cluster main -members pg-node1,pg-node2,pg-node3,pg-node4,pg-node5 -reason "..."
+//	pgfort etcd set -cluster main -members pg-node1,pg-node2,pg-node3,pg-node4,pg-node5 -reason "..."
 func cmdEtcd(args []string) error {
 	if len(args) == 0 || args[0] != "set" {
-		return errors.New("usage: pgforge etcd set -cluster NAME -members a,b,c -reason TEXT [-dry-run]")
+		return errors.New("usage: pgfort etcd set -cluster NAME -members a,b,c -reason TEXT [-dry-run]")
 	}
 	fs := flag.NewFlagSet("etcd set", flag.ExitOnError)
 	api := newAPIFlags(fs)
@@ -145,7 +145,7 @@ func membershipCall(api *apiClient, method, path string, q url.Values, reason st
 	}
 	hdr := map[string]string{}
 	if reason != "" {
-		hdr["X-PGForge-Reason"] = reason
+		hdr["X-PgFort-Reason"] = reason
 	}
 	if dry {
 		var plan controller.MembershipPlan
@@ -258,7 +258,7 @@ func bootstrapNew(api *apiClient, cluster string, sv spec.Server, key, user, caD
 	if err != nil {
 		return err
 	}
-	dir, err := os.MkdirTemp("", "pgforge-node-")
+	dir, err := os.MkdirTemp("", "pgfort-node-")
 	if err != nil {
 		return err
 	}

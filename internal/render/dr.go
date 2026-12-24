@@ -48,7 +48,7 @@ func skipGaps(gaps []spec.TimelineRange) string {
 
 // skipAfterOwn is skipGaps for a gap that has no end yet: this site follows
 // another one now. When it came back after it had been replaced, its servers may
-// have elected a primary before PGForge stopped them. That one took the number of
+// have elected a primary before PgFort stopped them. That one took the number of
 // the other site's timeline, and its WAL is in this site's archive.
 func skipAfterOwn(c *spec.Cluster) string {
 	if !c.IsStandbyCluster() || c.DR.OwnTimeline == 0 {

@@ -10,12 +10,12 @@ import (
 )
 
 // WatchJobPath is where an agent reads that it watches the controller.
-const WatchJobPath = "/app/pgforge-agent/config/watch.json"
+const WatchJobPath = "/app/pgfort-agent/config/watch.json"
 
 // Credentials of the receivers, next to the job on the servers that watch.
 const (
-	WatchSMTPPasswordPath  = "/app/pgforge-agent/config/watch.smtp-password"
-	WatchTelegramTokenPath = "/app/pgforge-agent/config/watch.telegram-token"
+	WatchSMTPPasswordPath  = "/app/pgfort-agent/config/watch.smtp-password"
+	WatchTelegramTokenPath = "/app/pgfort-agent/config/watch.telegram-token"
 )
 
 // watchers is how many servers of a cluster watch the controller: a second

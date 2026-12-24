@@ -50,7 +50,7 @@ func TestLeftover(t *testing.T) {
 		not     string
 	}{
 		"another controller's":              {"data db\nstate shop\n", "10.10.0.99", []string{"a PostgreSQL database of cluster shop, which"}, "take shop back"},
-		"nobody's":                          {"data db\n", "10.10.0.99", []string{"of a cluster that PGForge does not manage"}, "back ("},
+		"nobody's":                          {"data db\n", "10.10.0.99", []string{"of a cluster that PgFort does not manage"}, "back ("},
 		"a database on the repository's":    {"data db\nstate shop\n", "10.10.0.6", []string{"a PostgreSQL database of cluster shop"}, "etcd"},
 		"a role that main has not on there": {"data db\ndata etcd\nstate shop\n", "10.10.0.6", []string{"a PostgreSQL database and the data of etcd of cluster shop"}, "main"},
 	} {
@@ -94,7 +94,7 @@ func TestLeftover(t *testing.T) {
 	}
 	// Also when a new cluster on other servers has the name.
 	b, _ := os.ReadFile("../../examples/standard.yaml")
-	if resp, out := req(t, "PUT", api+"/clusters/main", []byte(ownServers(string(b), "main", 1)), map[string]string{"If-Match": "0", "X-PGForge-Reason": "again"}); resp.StatusCode != 200 {
+	if resp, out := req(t, "PUT", api+"/clusters/main", []byte(ownServers(string(b), "main", 1)), map[string]string{"If-Match": "0", "X-PgFort-Reason": "again"}); resp.StatusCode != 200 {
 		t.Fatal(resp.StatusCode, out)
 	}
 	if ch := check(mine, "10.10.0.11"); ch == nil || !strings.Contains(ch.Detail, "take main back") {
@@ -130,13 +130,13 @@ func TestLeftoverCommands(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		for _, p := range []string{"postgres", "etcd", "pgforge", "pgforge-agent", "pgbouncer"} {
+		for _, p := range []string{"postgres", "etcd", "pgfort", "pgfort-agent", "pgbouncer"} {
 			write(filepath.Join(app, p, "docker-compose.yml"), "x", 0o644)
 		}
 		write(filepath.Join(app, "postgres/data/pgdata/PG_VERSION"), "18", 0o644)
 		write(filepath.Join(app, "postgres/data/wal/000000010000000000000001"), "x", 0o644)
 		write(filepath.Join(app, "etcd/data/member/snap/db"), "x", 0o644)
-		v := agent.ControllerVault{Dir: filepath.Join(app, "pgforge-agent/data/controller")}
+		v := agent.ControllerVault{Dir: filepath.Join(app, "pgfort-agent/data/controller")}
 		if err := v.PutState(agent.ControllerState{Cluster: "main", Version: 12, UpdatedAt: "2026-12-23T07:25:00.5Z", Spec: "name: main\n  \"version\": 7,\n"}); err != nil {
 			t.Fatal(err)
 		}
@@ -182,7 +182,7 @@ func TestLeftoverCommands(t *testing.T) {
 			}
 		}
 		log, _ := os.ReadFile(filepath.Join(root, "log"))
-		if stopped := strings.Contains(string(log), "/app/pgforge/ down") || strings.Contains(string(log), "/app/pgforge-agent/ down"); stopped == controller {
+		if stopped := strings.Contains(string(log), "/app/pgfort/ down") || strings.Contains(string(log), "/app/pgfort-agent/ down"); stopped == controller {
 			t.Errorf("controller %v: %s", controller, log)
 		}
 		if !strings.Contains(string(log), "/app/postgres/ down") || !strings.Contains(string(log), "/app/etcd/ down") {

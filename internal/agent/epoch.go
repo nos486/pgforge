@@ -21,17 +21,17 @@ import (
 // though it still holds the controller certificate.
 
 // EpochHeader carries the calling controller's epoch.
-const EpochHeader = "X-PGForge-Controller-Epoch"
+const EpochHeader = "X-PgFort-Controller-Epoch"
 
 // FencedHeader is set on a refused call: the epoch the agent follows.
-const FencedHeader = "X-PGForge-Fenced-By"
+const FencedHeader = "X-PgFort-Fenced-By"
 
 // ErrFenced means the agent follows a newer controller.
 var ErrFenced = errors.New("this controller is fenced: the agent follows a newer controller")
 
 // EpochGuard keeps the highest controller epoch on disk.
 type EpochGuard struct {
-	// Path of the epoch file (for example /app/pgforge-agent/data/controller/epoch).
+	// Path of the epoch file (for example /app/pgfort-agent/data/controller/epoch).
 	Path string
 
 	mu     sync.Mutex

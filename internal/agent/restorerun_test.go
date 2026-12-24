@@ -13,14 +13,14 @@ import (
 
 func restoreFakes() map[string]string {
 	return map[string]string{
-		"docker inspect -f {{.State.Running}} {{.State.ExitCode}}":                                                                                "false 0\n",
-		"docker exec pgforge-pitr-recover /usr/lib/postgresql/18/bin/psql -h /tmp -U postgres -d postgres -X -A -t -c SELECT pg_is_in_recovery()": "f\n",
+		"docker inspect -f {{.State.Running}} {{.State.ExitCode}}":                                                                               "false 0\n",
+		"docker exec pgfort-pitr-recover /usr/lib/postgresql/18/bin/psql -h /tmp -U postgres -d postgres -X -A -t -c SELECT pg_is_in_recovery()": "f\n",
 	}
 }
 
 // An agent that restarts finds the restore it started, in every step.
 func TestRestoreSurvivesAgentRestart(t *testing.T) {
-	req := PITRRestoreRequest{Target: PITRTarget{Type: TargetLatest}, Set: "20261220-010000F", Stanza: "pgf-main", Image: "r:5000/pgforge/postgres:18", PGMajor: 18}
+	req := PITRRestoreRequest{Target: PITRTarget{Type: TargetLatest}, Set: "20261220-010000F", Stanza: "pgf-main", Image: "r:5000/pgfort/postgres:18", PGMajor: 18}
 	for step, runs := range map[string]int{restoreFiles: 1, restoreRecover: 0, restoreStop: 0} { // containers started
 		x := &fakeExec{out: restoreFakes()}
 		b := &Backup{X: x, Root: t.TempDir()}
@@ -40,7 +40,7 @@ func TestRestoreSurvivesAgentRestart(t *testing.T) {
 			t.Fatalf("%s: %+v", step, st)
 		}
 		all := strings.Join(x.lines(), "\n")
-		if strings.Contains(all, " restore\n") || strings.Count(all, "docker run -d") != runs || !strings.Contains(all, "docker stop -t 1800 pgforge-pitr-recover") {
+		if strings.Contains(all, " restore\n") || strings.Count(all, "docker run -d") != runs || !strings.Contains(all, "docker stop -t 1800 pgfort-pitr-recover") {
 			t.Fatalf("%s:\n%s", step, all)
 		}
 	}
@@ -51,7 +51,7 @@ func TestRestoreSurvivesAgentRestart(t *testing.T) {
 func TestRestoreGoesOnWithReplay(t *testing.T) {
 	x := &fakeExec{out: restoreFakes()}
 	p := &PITR{B: &Backup{X: x, Root: t.TempDir()}}
-	req := PITRRestoreRequest{Target: PITRTarget{Type: TargetLatest}, Set: "20261220-010000F", Stanza: "pgf-main", Image: "r:5000/pgforge/postgres:18", PGMajor: 18}
+	req := PITRRestoreRequest{Target: PITRTarget{Type: TargetLatest}, Set: "20261220-010000F", Stanza: "pgf-main", Image: "r:5000/pgfort/postgres:18", PGMajor: 18}
 	data := filepath.Join(p.B.Root, pgDataHost)
 	_ = os.MkdirAll(data, 0o755)
 	_ = os.WriteFile(filepath.Join(data, "recovery.signal"), nil, 0o600)

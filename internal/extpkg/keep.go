@@ -20,11 +20,11 @@ import (
 // versionedRE finds the libraries of one TimescaleDB version.
 var versionedRE = regexp.MustCompile(`^usr/lib/postgresql/(\d+)/lib/timescaledb-(tsl-)?([0-9][A-Za-z0-9.+-]*)\.so$`)
 
-// KeptPrefix starts the names of packages that PGForge makes itself from the
+// KeptPrefix starts the names of packages that PgFort makes itself from the
 // libraries of an earlier image.
-const KeptPrefix = "pgforge-kept-"
+const KeptPrefix = "pgfort-kept-"
 
-// Kept reports whether PGForge made the package from an earlier image.
+// Kept reports whether PgFort made the package from an earlier image.
 func (p Package) Kept() bool { return strings.HasPrefix(p.Name, KeptPrefix) }
 
 // timescaleVersions lists the TimescaleDB versions a set of files can serve.

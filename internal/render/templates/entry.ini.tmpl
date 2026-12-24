@@ -1,4 +1,4 @@
-; Rendered by PGForge: the shared address (entry.enabled). It sends each
+; Rendered by PgFort: the shared address (entry.enabled). It sends each
 ; database to the VIP of its cluster and asks that cluster for the password
 ; verifier of the user, so no application password is stored here. The pool
 ; modes are those of the clusters: session stays session.
@@ -22,7 +22,7 @@ listen_port = {{ .EntryPoolPort }}
 unix_socket_dir =
 auth_type = scram-sha-256
 auth_file = /etc/pgbouncer/userlist.txt
-auth_query = SELECT usename, passwd FROM pgforge.user_lookup($1)
+auth_query = SELECT usename, passwd FROM pgfort.user_lookup($1)
 pool_mode = {{ .C.PgBouncer.PoolMode }}
 max_client_conn = {{ .C.Entry.MaxClientConn }}
 default_pool_size = {{ .C.PgBouncer.DefaultPoolSize }}
@@ -48,4 +48,4 @@ server_tls_ca_file = /etc/pgbouncer/certs/ca.crt
 ignore_startup_parameters = extra_float_digits,options
 ; the agent pauses a database here while it moves to another cluster
 admin_users = {{ entryRole .C.Name }}
-stats_users = pgforge_monitor
+stats_users = pgfort_monitor

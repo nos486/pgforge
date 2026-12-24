@@ -12,7 +12,7 @@ import (
 type ComposeDownRequest struct {
 	Project string `json:"project"`
 	// RemoveData empties the project's data directory after the stop. Only
-	// postgres and etcd have one PGForge may remove, and only so the node
+	// postgres and etcd have one PgFort may remove, and only so the node
 	// cannot rejoin with a stale identity.
 	RemoveData bool `json:"remove_data,omitempty"`
 }
@@ -28,11 +28,11 @@ var dataDirs = map[string]string{
 // files go in the background).
 func (o *Ops) ComposeDown(ctx context.Context, r ComposeDownRequest) error {
 	if !ManagedProject(r.Project) {
-		return fmt.Errorf("project %q is not managed by PGForge", r.Project)
+		return fmt.Errorf("project %q is not managed by PgFort", r.Project)
 	}
 	dir, wipable := dataDirs[r.Project]
 	if r.RemoveData && !wipable {
-		return fmt.Errorf("project %q has no data PGForge may remove", r.Project)
+		return fmt.Errorf("project %q has no data PgFort may remove", r.Project)
 	}
 	done, err := o.alone(ctx, r.Project)
 	if err != nil {

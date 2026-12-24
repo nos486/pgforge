@@ -44,7 +44,7 @@ $("suggestBtn").addEventListener("click", loadSuggestions);
 
 // ---- effective value (plan §8b.5) ------------------------------------------
 
-const layerNames = { "postgres-default": "PostgreSQL default", "pgforge-default": "PGForge default", cluster: "cluster",
+const layerNames = { "postgres-default": "PostgreSQL default", "pgfort-default": "PgFort default", cluster: "cluster",
   node: "node override", database: "database", role: "role", "role-in-database": "role in database" };
 
 function layerText(l) {

@@ -169,7 +169,7 @@ func probe(ctx context.Context, addr, password string, roots *x509.CertPool, wri
 		return err
 	}
 	// Nothing may come from PG* variables of the controller's environment.
-	cfg.Host, cfg.Port, cfg.User, cfg.Password, cfg.Database = host, uint16(p), "pgforge_monitor", password, "postgres"
+	cfg.Host, cfg.Port, cfg.User, cfg.Password, cfg.Database = host, uint16(p), "pgfort_monitor", password, "postgres"
 	cfg.Fallbacks, cfg.RuntimeParams, cfg.ConnectTimeout = nil, map[string]string{}, probeTimeout
 	cfg.TLSConfig = &tls.Config{
 		MinVersion: tls.VersionTLS12,
@@ -196,7 +196,7 @@ func probe(ctx context.Context, addr, password string, roots *x509.CertPool, wri
 	}()
 	sql := "SELECT 1"
 	if write {
-		sql = "SELECT pg_logical_emit_message(true, 'pgforge', 'probe')"
+		sql = "SELECT pg_logical_emit_message(true, 'pgfort', 'probe')"
 	}
 	_, err = conn.Exec(ctx, sql).ReadAll()
 	return err
@@ -212,10 +212,10 @@ func (s *Server) probeMetrics(w io.Writer) {
 			fmt.Fprintf(w, "%s{cluster=%q,service=%q} %g\n", name, r.Cluster, r.Service, v(r))
 		}
 	}
-	series("pgforge_probe_up", "1 if a client can use the cluster through the virtual IP (rw: a committed write, ro: a read).",
+	series("pgfort_probe_up", "1 if a client can use the cluster through the virtual IP (rw: a committed write, ro: a read).",
 		func(r probeResult) float64 { return float64(b2i(r.Up)) })
-	series("pgforge_probe_duration_seconds", "Time to connect, log in and run one transaction.",
+	series("pgfort_probe_duration_seconds", "Time to connect, log in and run one transaction.",
 		func(r probeResult) float64 { return r.Took.Seconds() })
-	series("pgforge_probe_timestamp_seconds", "When the last probe ended.",
+	series("pgfort_probe_timestamp_seconds", "When the last probe ended.",
 		func(r probeResult) float64 { return float64(r.At.Unix()) })
 }

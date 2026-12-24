@@ -31,8 +31,8 @@ func TestOtherData(t *testing.T) {
 		{name: "a member that runs", major: 17, id: 7586, control: "pg_control", ready: "0", free: 5000},
 		{name: "a copy that is not complete", major: 17, free: 5000},
 		{name: "empty", free: 5000},
-		{name: "another cluster runs", major: 18, id: 7587, control: "pg_control", ready: "0", free: 5000, want: "PGForge does not stop it"},
-		{name: "it starts", major: 18, id: 7587, control: "pg_control", ready: "1", free: 5000, want: "PGForge does not stop it"},
+		{name: "another cluster runs", major: 18, id: 7587, control: "pg_control", ready: "0", free: 5000, want: "PgFort does not stop it"},
+		{name: "it starts", major: 18, id: 7587, control: "pg_control", ready: "1", free: 5000, want: "PgFort does not stop it"},
 		{name: "no room", major: 18, id: 7587, control: "pg_control", free: 1050, want: "no room"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

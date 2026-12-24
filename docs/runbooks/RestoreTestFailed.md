@@ -2,11 +2,11 @@
 
 > The last restore test failed.
 
-**Severity:** warning · **Fires when:** `pgforge_backup_last_run_ok == 0` for kind restore-test; not on a DR standby site · **Plan:** §11.17
+**Severity:** warning · **Fires when:** `pgfort_backup_last_run_ok == 0` for kind restore-test; not on a DR standby site · **Plan:** §11.17
 
 ## What it means
 
-PGForge restored the newest backup on the repository host, away from the cluster, and that did not work. Either
+PgFort restored the newest backup on the repository host, away from the cluster, and that did not work. Either
 the test itself could not run (no space, an interrupted run), or the backup cannot be restored.
 
 ## Impact
@@ -21,8 +21,8 @@ None on the cluster. Until a test succeeds, treat the backups as unproven.
 3. On the repository host:
    ```sh
    df -h /app/pgbackrest
-   docker ps -a --filter name=pgforge-restore-test
-   docker logs --since 24h pgforge-agent | grep -i restore
+   docker ps -a --filter name=pgfort-restore-test
+   docker logs --since 24h pgfort-agent | grep -i restore
    ```
 
 ## Fix

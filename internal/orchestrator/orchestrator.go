@@ -914,7 +914,7 @@ func (r *Rollout) checkLater(s spec.Server, changed map[string]map[string]bool) 
 		return ""
 	}
 	r.hold(s.Name, WaitBackup, "")
-	return "; PGForge checks the changed settings when it is done"
+	return "; PgFort checks the changed settings when it is done"
 }
 
 // monitoring starts the exporters everywhere and makes the controller's

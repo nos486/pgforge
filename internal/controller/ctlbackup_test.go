@@ -82,7 +82,7 @@ func TestControllerBackupAPI(t *testing.T) {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	body, _ := os.ReadFile("../../examples/standard.yaml")
-	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"})
+	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"})
 
 	ctx := context.Background()
 	s.SyncDesiredState(ctx)
@@ -104,13 +104,13 @@ func TestControllerBackupAPI(t *testing.T) {
 	if resp, _ := req(t, "POST", u, nil, nil); resp.StatusCode != 400 {
 		t.Fatalf("no reason: %d", resp.StatusCode)
 	}
-	if resp, _ := req(t, "POST", u, nil, map[string]string{"X-PGForge-Reason": "x"}); resp.StatusCode != 409 {
+	if resp, _ := req(t, "POST", u, nil, map[string]string{"X-PgFort-Reason": "x"}); resp.StatusCode != 409 {
 		t.Fatalf("not configured: %d", resp.StatusCode)
 	}
 
 	k, _ := ctlbackup.GenerateRecoveryKey()
 	s.CtlBackup = &ctlbackup.Scheduler{Store: st, DataDir: t.TempDir(), Dir: t.TempDir(), Recipient: k.Public(), At: "02:30", Keep: 3, Ship: s.ShipControllerBackup, Log: s.Log}
-	resp, out := req(t, "POST", u, nil, map[string]string{"X-PGForge-Reason": "before upgrade", "X-PGForge-Actor": "ops"})
+	resp, out := req(t, "POST", u, nil, map[string]string{"X-PgFort-Reason": "before upgrade", "X-PgFort-Actor": "ops"})
 	if resp.StatusCode != 200 || out["clusters"].(float64) != 1 {
 		t.Fatalf("%d %v", resp.StatusCode, out)
 	}

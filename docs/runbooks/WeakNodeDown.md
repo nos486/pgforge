@@ -21,7 +21,7 @@ replica catches up from the backup repository, or needs a new copy if there is n
 
 ## Fix
 
-1. The link: nothing to do in PGForge. The replica continues by itself when it is back.
+1. The link: nothing to do in PgFort. The replica continues by itself when it is back.
 2. The server: as in [NodeDown](NodeDown.md).
 3. A planned outage: mute the server's alerts on the **Monitoring** page.
 

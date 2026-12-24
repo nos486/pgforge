@@ -18,7 +18,7 @@ const (
 
 // inClusterFile explains a setting that has no form in the panel yet.
 func inClusterFile(setting string) string {
-	return "On the Templates tab, export cluster.yaml and set " + setting + " in it. Store it with: pgforge api PUT /api/v1/clusters/NAME -d @cluster.yaml -if-match VERSION -reason TEXT. Then press Apply version on the Overview page."
+	return "On the Templates tab, export cluster.yaml and set " + setting + " in it. Store it with: pgfort api PUT /api/v1/clusters/NAME -d @cluster.yaml -if-match VERSION -reason TEXT. Then press Apply version on the Overview page."
 }
 
 func init() {
@@ -170,7 +170,7 @@ func walGap(e *Evidence, g *agent.ArchiveGap, where string) Result {
 	if g.Until != nil {
 		until = fmt.Sprintf(" A restore works up to %s, and not to a later moment.", ago(e.Now, *g.Until))
 	}
-	return fail("%d change log files are missing on %s since the last backup, because it was away for too long.%s The next backup closes the gap; PGForge takes one by itself when the server is back.", g.Missing, where, until)
+	return fail("%d change log files are missing on %s since the last backup, because it was away for too long.%s The next backup closes the gap; PgFort takes one by itself when the server is back.", g.Missing, where, until)
 }
 
 func secondCopy(e *Evidence) Result {

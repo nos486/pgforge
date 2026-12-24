@@ -1,4 +1,4 @@
-# pgforge/etcd: upstream etcd binaries with the fixed UID 1001 (plan §4.3, §9.7).
+# pgfort/etcd: upstream etcd binaries with the fixed UID 1001 (plan §4.3, §9.7).
 ARG ETCD_VERSION=v3.6.6
 FROM gcr.io/etcd-development/etcd:${ETCD_VERSION} AS upstream
 FROM debian:trixie-slim

@@ -14,10 +14,10 @@ import (
 	"time"
 )
 
-// TestSilencesIT runs a real Alertmanager: PGFORGE_DOCKER_IT=1.
+// TestSilencesIT runs a real Alertmanager: PGFORT_DOCKER_IT=1.
 func TestSilencesIT(t *testing.T) {
-	if os.Getenv("PGFORGE_DOCKER_IT") == "" {
-		t.Skip("PGFORGE_DOCKER_IT is not set")
+	if os.Getenv("PGFORT_DOCKER_IT") == "" {
+		t.Skip("PGFORT_DOCKER_IT is not set")
 	}
 	got := make(chan string, 20)
 	hook := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
@@ -53,7 +53,7 @@ func TestSilencesIT(t *testing.T) {
 	}
 	ts := monitoringServer(t, MonitoringURLs{Alerts: am})
 	base := ts.URL + "/api/v1/clusters/main"
-	why := map[string]string{"X-PGForge-Reason": "maintenance"}
+	why := map[string]string{"X-PgFort-Reason": "maintenance"}
 
 	resp, b := req(t, "POST", base+"/silences", []byte(`{"alert":"NodeCpuHigh","node":"pg-node1","minutes":10}`), why)
 	if resp.StatusCode != 201 {

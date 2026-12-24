@@ -1,6 +1,6 @@
 # AgentDown
 
-> PGForge has lost sight of one server.
+> PgFort has lost sight of one server.
 
 **Severity:** warning · **Fires when:** the agent's metrics cannot be read for 5m while the server is up · **Plan:** §11.15
 
@@ -16,13 +16,13 @@ The database is not affected. Containers, VIP and PostgreSQL details of this ser
 
 1. On the server:
    ```sh
-   docker ps -a --filter name=pgforge-agent
-   docker logs --since 15m pgforge-agent | tail -30
+   docker ps -a --filter name=pgfort-agent
+   docker logs --since 15m pgfort-agent | tail -30
    ```
 
 ## Fix
 
-1. Start it: `docker compose -f /app/pgforge-agent/docker-compose.yml up -d`.
+1. Start it: `docker compose -f /app/pgfort-agent/docker-compose.yml up -d`.
 2. An expired certificate: issue it again in the panel, section credentials and certificates.
 
 ## Prevent

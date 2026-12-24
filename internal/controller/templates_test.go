@@ -28,11 +28,11 @@ func TestTemplatesExportImport(t *testing.T) {
 	a, b := newServer(t), newServer(t) // two controllers with their own keys
 	spec, _ := os.ReadFile("../../examples/standard.yaml")
 	for _, ts := range []string{a.URL, b.URL} {
-		if resp, out := req(t, "PUT", ts+"/api/v1/clusters/main", spec, map[string]string{"If-Match": "0", "X-PGForge-Reason": "init"}); resp.StatusCode != 200 {
+		if resp, out := req(t, "PUT", ts+"/api/v1/clusters/main", spec, map[string]string{"If-Match": "0", "X-PgFort-Reason": "init"}); resp.StatusCode != 200 {
 			t.Fatal(out)
 		}
 	}
-	why := map[string]string{"If-Match": "0", "X-PGForge-Reason": "tuned profile"}
+	why := map[string]string{"If-Match": "0", "X-PgFort-Reason": "tuned profile"}
 
 	// Validation: managed parameters and unknown majors are refused.
 	if resp, out := req(t, "PUT", a.URL+"/api/v1/templates/bad", []byte(`{"pg_major":18,"parameters":{"archive_mode":"off"}}`), why); resp.StatusCode != 422 {
@@ -70,7 +70,7 @@ func TestTemplatesExportImport(t *testing.T) {
 
 	// Export from a, import into b: foreign signature needs allow_foreign.
 	code, doc := raw(t, "GET", a.URL+"/api/v1/templates/ts-64g/export", "", nil)
-	if code != 200 || !strings.Contains(doc, "kind: pgforge/parameter-template") || !strings.Contains(doc, "fingerprint: SHA256:") {
+	if code != 200 || !strings.Contains(doc, "kind: pgfort/parameter-template") || !strings.Contains(doc, "fingerprint: SHA256:") {
 		t.Fatalf("export: %d %s", code, doc)
 	}
 	if code, body := raw(t, "POST", b.URL+"/api/v1/templates/import", doc, why); code != 422 || !strings.Contains(body, "another controller") {
@@ -94,17 +94,17 @@ func TestTemplatesExportImport(t *testing.T) {
 
 	// Cluster export round-trips through PUT.
 	code, y := raw(t, "GET", a.URL+"/api/v1/clusters/main/export", "", nil)
-	if code != 200 || !strings.HasPrefix(y, "# PGForge desired state of cluster main, version 1") {
+	if code != 200 || !strings.HasPrefix(y, "# PgFort desired state of cluster main, version 1") {
 		t.Fatalf("cluster export: %d %.80s", code, y)
 	}
-	if code, body := raw(t, "PUT", b.URL+"/api/v1/clusters/main", y, map[string]string{"If-Match": "1", "X-PGForge-Reason": "import"}); code != 200 {
+	if code, body := raw(t, "PUT", b.URL+"/api/v1/clusters/main", y, map[string]string{"If-Match": "1", "X-PgFort-Reason": "import"}); code != 200 {
 		t.Fatalf("cluster import: %d %s", code, body)
 	}
 
 	if code, _ := raw(t, "DELETE", a.URL+"/api/v1/templates/ts-copy", "", nil); code != 400 {
 		t.Fatalf("delete without reason: %d", code)
 	}
-	if code, _ := raw(t, "DELETE", a.URL+"/api/v1/templates/ts-copy", "", map[string]string{"X-PGForge-Reason": "cleanup"}); code != 204 {
+	if code, _ := raw(t, "DELETE", a.URL+"/api/v1/templates/ts-copy", "", map[string]string{"X-PgFort-Reason": "cleanup"}); code != 204 {
 		t.Fatalf("delete: %d", code)
 	}
 	_, list := raw(t, "GET", a.URL+"/api/v1/templates", "", nil)

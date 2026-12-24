@@ -37,11 +37,11 @@ problems, and the panel, scheduled jobs and image pulls are not available.
    | the firing alerts do not reach Alertmanager | `docker logs vmalert`, `docker logs alertmanager` |
    | Alertmanager could not deliver a single message | the way from the controller to the webhook, mail server or bot, see [AlertDeliveryFailing](AlertDeliveryFailing.md). The server that wrote to you has a way that works |
 
-4. Both report it without a service name: the host, its network or the `pgforge` container is down.
+4. Both report it without a service name: the host, its network or the `pgfort` container is down.
 
 ## Fix
 
-1. Start what is stopped: `docker compose -f /app/pgforge/docker-compose.yml up -d`.
+1. Start what is stopped: `docker compose -f /app/pgfort/docker-compose.yml up -d`.
 2. A full disk: free space or extend it, then start the services again.
 3. The host is lost: promote the standby controller, see `docs/controller-standby.md`.
 4. Until it is back, watch the clusters by hand: `patronictl list` on a database node.

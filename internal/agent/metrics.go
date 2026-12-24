@@ -25,7 +25,7 @@ func (s *Server) WriteMetrics(w io.Writer, root string, now time.Time) {
 
 // writeMetrics leaves the backups out when they are another cluster's.
 func (s *Server) writeMetrics(w io.Writer, root string, now time.Time, backups bool) {
-	fmt.Fprintf(w, "# HELP pgforge_agent_info Agent build information.\n# TYPE pgforge_agent_info gauge\npgforge_agent_info{version=%q} 1\n", s.Version)
+	fmt.Fprintf(w, "# HELP pgfort_agent_info Agent build information.\n# TYPE pgfort_agent_info gauge\npgfort_agent_info{version=%q} 1\n", s.Version)
 
 	if s.Backup != nil && backups {
 		st := s.Backup.Status(now)
@@ -49,28 +49,28 @@ func (s *Server) writeMetrics(w io.Writer, root string, now time.Time, backups b
 				all = append(all, series{k, m.repo, m.runs[k]})
 			}
 		}
-		fmt.Fprint(w, "# HELP pgforge_backup_last_run_timestamp_seconds Start of the last run per operation and repository.\n# TYPE pgforge_backup_last_run_timestamp_seconds gauge\n")
+		fmt.Fprint(w, "# HELP pgfort_backup_last_run_timestamp_seconds Start of the last run per operation and repository.\n# TYPE pgfort_backup_last_run_timestamp_seconds gauge\n")
 		for _, x := range all {
-			fmt.Fprintf(w, "pgforge_backup_last_run_timestamp_seconds{kind=%q,repo=%q} %d\n", x.kind, x.repo, x.run.Started.Unix())
+			fmt.Fprintf(w, "pgfort_backup_last_run_timestamp_seconds{kind=%q,repo=%q} %d\n", x.kind, x.repo, x.run.Started.Unix())
 		}
-		fmt.Fprint(w, "# HELP pgforge_backup_last_run_ok 1 if the last run per operation and repository succeeded.\n# TYPE pgforge_backup_last_run_ok gauge\n")
+		fmt.Fprint(w, "# HELP pgfort_backup_last_run_ok 1 if the last run per operation and repository succeeded.\n# TYPE pgfort_backup_last_run_ok gauge\n")
 		for _, x := range all {
 			ok := 0
 			if x.run.OK {
 				ok = 1
 			}
-			fmt.Fprintf(w, "pgforge_backup_last_run_ok{kind=%q,repo=%q} %d\n", x.kind, x.repo, ok)
+			fmt.Fprintf(w, "pgfort_backup_last_run_ok{kind=%q,repo=%q} %d\n", x.kind, x.repo, ok)
 		}
-		fmt.Fprint(w, "# HELP pgforge_backup_last_success_timestamp_seconds End of the last successful run per operation and repository.\n# TYPE pgforge_backup_last_success_timestamp_seconds gauge\n")
+		fmt.Fprint(w, "# HELP pgfort_backup_last_success_timestamp_seconds End of the last successful run per operation and repository.\n# TYPE pgfort_backup_last_success_timestamp_seconds gauge\n")
 		for _, k := range slices.Sorted(maps.Keys(st.Success)) {
 			repo, kind, _ := strings.Cut(k, "/")
-			fmt.Fprintf(w, "pgforge_backup_last_success_timestamp_seconds{kind=%q,repo=%q} %d\n", kind, repo, st.Success[k].Unix())
+			fmt.Fprintf(w, "pgfort_backup_last_success_timestamp_seconds{kind=%q,repo=%q} %d\n", kind, repo, st.Success[k].Unix())
 		}
 		running := 0
 		if st.Running != "" || st.RunningRepo2 != "" {
 			running = 1
 		}
-		fmt.Fprintf(w, "# HELP pgforge_backup_running 1 while a pgBackRest operation runs.\n# TYPE pgforge_backup_running gauge\npgforge_backup_running %d\n", running)
+		fmt.Fprintf(w, "# HELP pgfort_backup_running 1 while a pgBackRest operation runs.\n# TYPE pgfort_backup_running gauge\npgfort_backup_running %d\n", running)
 		s.Backup.writeArchiveGap(w)
 	}
 	if s.Logical != nil && backups {
@@ -95,7 +95,7 @@ func (s *Server) writeMetrics(w io.Writer, root string, now time.Time, backups b
 		s.Chaos.WriteMetrics(w)
 	}
 
-	fmt.Fprint(w, "# HELP pgforge_cert_expiry_timestamp_seconds NotAfter of each certificate file.\n# TYPE pgforge_cert_expiry_timestamp_seconds gauge\n")
+	fmt.Fprint(w, "# HELP pgfort_cert_expiry_timestamp_seconds NotAfter of each certificate file.\n# TYPE pgfort_cert_expiry_timestamp_seconds gauge\n")
 	var files []string
 	for _, pat := range []string{"app/*/config/certs/*.crt", "app/*/config/certs/*.pem"} {
 		m, _ := filepath.Glob(filepath.Join(root, pat))
@@ -107,11 +107,11 @@ func (s *Server) writeMetrics(w io.Writer, root string, now time.Time, backups b
 			continue // the CA is reported once, below
 		}
 		if t, ok := certExpiry(f); ok {
-			fmt.Fprintf(w, "pgforge_cert_expiry_timestamp_seconds{path=%q} %d\n", "/"+strings.TrimPrefix(strings.TrimPrefix(f, root), "/"), t.Unix())
+			fmt.Fprintf(w, "pgfort_cert_expiry_timestamp_seconds{path=%q} %d\n", "/"+strings.TrimPrefix(strings.TrimPrefix(f, root), "/"), t.Unix())
 		}
 	}
-	if t, ok := certExpiry(filepath.Join(root, "app/pgforge-agent/config/certs/ca.crt")); ok {
-		fmt.Fprintf(w, "pgforge_cert_expiry_timestamp_seconds{path=%q} %d\n", "/app/pgforge-agent/config/certs/ca.crt", t.Unix())
+	if t, ok := certExpiry(filepath.Join(root, "app/pgfort-agent/config/certs/ca.crt")); ok {
+		fmt.Fprintf(w, "pgfort_cert_expiry_timestamp_seconds{path=%q} %d\n", "/app/pgfort-agent/config/certs/ca.crt", t.Unix())
 	}
 }
 
@@ -178,12 +178,12 @@ func writeRepoFS(w io.Writer, root, repo1 string, stat func(string) (FSUsage, er
 	if len(rows) == 0 {
 		return
 	}
-	fmt.Fprint(w, "# HELP pgforge_repo_fs_size_bytes Size of the filesystem holding a backup repository.\n# TYPE pgforge_repo_fs_size_bytes gauge\n")
+	fmt.Fprint(w, "# HELP pgfort_repo_fs_size_bytes Size of the filesystem holding a backup repository.\n# TYPE pgfort_repo_fs_size_bytes gauge\n")
 	for _, r := range rows {
-		fmt.Fprintf(w, "pgforge_repo_fs_size_bytes{repo=%q} %d\n", r.repo, r.u.SizeBytes)
+		fmt.Fprintf(w, "pgfort_repo_fs_size_bytes{repo=%q} %d\n", r.repo, r.u.SizeBytes)
 	}
-	fmt.Fprint(w, "# HELP pgforge_repo_fs_avail_bytes Free space for the repository on its filesystem.\n# TYPE pgforge_repo_fs_avail_bytes gauge\n")
+	fmt.Fprint(w, "# HELP pgfort_repo_fs_avail_bytes Free space for the repository on its filesystem.\n# TYPE pgfort_repo_fs_avail_bytes gauge\n")
 	for _, r := range rows {
-		fmt.Fprintf(w, "pgforge_repo_fs_avail_bytes{repo=%q} %d\n", r.repo, r.u.AvailBytes)
+		fmt.Fprintf(w, "pgfort_repo_fs_avail_bytes{repo=%q} %d\n", r.repo, r.u.AvailBytes)
 	}
 }

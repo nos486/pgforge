@@ -1,6 +1,6 @@
-# PGForge compatibility matrix (plan §1b.1, §1b.4).
-# Versions with ".x" are pinned to an exact version/digest at `pgforge bundle build`.
-release: pgforge-1.0
+# PgFort compatibility matrix (plan §1b.1, §1b.4).
+# Versions with ".x" are pinned to an exact version/digest at `pgfort bundle build`.
+release: pgfort-1.0
 matrix:
   - id: pg18-ts230
     postgres: "18.7"

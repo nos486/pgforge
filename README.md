@@ -1,7 +1,7 @@
-# PGForge
+# PgFort
 
-PGForge installs and runs highly available PostgreSQL on your own servers, also where there is no internet.
-Name a few Linux servers in the web panel; PGForge checks them, proposes what runs where, and builds the cluster.
+PgFort installs and runs highly available PostgreSQL on your own servers, also where there is no internet.
+Name a few Linux servers in the web panel; PgFort checks them, proposes what runs where, and builds the cluster.
 After that it backs it up, watches it, updates it and helps you when something breaks.
 
 It is built on tools you can trust and inspect: PostgreSQL 18, Patroni, etcd, HAProxy, keepalived, PgBouncer and
@@ -42,7 +42,7 @@ The screenshots show sample data.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.svg">
-  <img alt="PGForge architecture: the controller manages a highly available PostgreSQL cluster, its backups and a second site" src="docs/images/architecture-light.svg">
+  <img alt="PgFort architecture: the controller manages a highly available PostgreSQL cluster, its backups and a second site" src="docs/images/architecture-light.svg">
 </picture>
 
 More in [docs/architecture.md](docs/architecture.md).
@@ -54,17 +54,17 @@ Servers run RHEL, Rocky or Alma 9 or 8.10, or Ubuntu 22.04 or 24.04, on x86_64.
 1. On a machine with internet and Docker, build the one file that holds everything:
 
    ```sh
-   git clone https://github.com/nos486/pgforge && cd pgforge
+   git clone https://github.com/nos486/pgforge pgfort && cd pgfort
    KIT=docker make offline
    ```
 
-2. Copy the folder `offline/pgforge-VERSION-docker/` to the server that will run the panel, and start it there:
+2. Copy the folder `offline/pgfort-VERSION-docker/` to the server that will run the panel, and start it there:
 
    ```sh
-   cd pgforge-VERSION-docker
-   sudo docker load -i pgforge-VERSION.tar.gz
+   cd pgfort-VERSION-docker
+   sudo docker load -i pgfort-VERSION.tar.gz
    sudo docker compose up -d
-   sudo cat /app/pgforge/data/admin.token
+   sudo cat /app/pgfort/data/admin.token
    ```
 
 3. Open `https://SERVER/`, sign in with the token, create the recovery key, and choose **Add a cluster**.

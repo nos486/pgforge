@@ -2,7 +2,7 @@
 
 > This controller is fenced: a standby was promoted, so it is read-only and runs no jobs.
 
-**Severity:** warning · **Fires when:** `pgforge_controller_role{role="fenced"} == 1` for 5m · **Plan:** §11.15
+**Severity:** warning · **Fires when:** `pgfort_controller_role{role="fenced"} == 1` for 5m · **Plan:** §11.15
 
 ## What it means
 
@@ -19,7 +19,7 @@ a registry that no longer gets new bundles.
 
 ## Diagnose
 
-- `pgforge controller status -data /app/pgforge/data` on this host shows when and by which epoch it
+- `pgfort controller status -data /app/pgfort/data` on this host shows when and by which epoch it
   was fenced.
 - On the new controller, **Controller standby** lists every agent and the epoch it follows.
 - If nobody promoted a standby on purpose, check the audit log of the new controller for
@@ -27,19 +27,19 @@ a registry that no longer gets new bundles.
 
 ## Fix
 
-- Move the controller name/address (panel URL, `registry.pgforge.local`, NTP source) to the new
+- Move the controller name/address (panel URL, `registry.pgfort.local`, NTP source) to the new
   active controller if that is not done.
 - For failback, make this host the standby of the new controller:
-  `pgforge controller standby init -force -data /app/pgforge/data -name <name> -primary <new URL> -cacert ca.crt`,
+  `pgfort controller standby init -force -data /app/pgfort/data -name <name> -primary <new URL> -cacert ca.crt`,
   register it on the new controller, start it, wait for a verified pull, then promote it again
   (a planned switchover: the promotion demotes the other side first and takes a final archive, so
   nothing is lost).
 - If the controller that superseded this one is gone for good, make this one active again:
-  `pgforge controller activate -data /app/pgforge/data -reason "..." -confirm-other-stopped`, then
+  `pgfort controller activate -data /app/pgfort/data -reason "..." -confirm-other-stopped`, then
   restart it. It gets a higher epoch, so every agent follows it.
 - Or decommission this host.
 
 ## Prevent
 
-Promote only with the checklist (`pgforge controller promote`). Never start a fenced controller's
+Promote only with the checklist (`pgfort controller promote`). Never start a fenced controller's
 state as active by editing `controller-role.json`: the agents would refuse it anyway.

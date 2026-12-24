@@ -32,7 +32,7 @@ type HostMemory struct {
 // brings back a reservation that did not work.
 const hostMemoryScript = `set -eu
 want="$1"; ratio="$2"
-vm=/proc/sys/vm; conf=/host/sysctl.d/90-pgforge.conf
+vm=/proc/sys/vm; conf=/host/sysctl.d/90-pgfort.conf
 old="$(cat $vm/nr_hugepages)"
 echo "$want" > $vm/nr_hugepages
 got="$(cat $vm/nr_hugepages)"
@@ -43,7 +43,7 @@ if [ "$got" -lt "$want" ]; then
 fi
 if [ "$got" -lt "$want" ]; then
   echo "$old" > $vm/nr_hugepages
-  echo "PGFORGE-HUGEPAGES short $got"; exit 0
+  echo "PGFORT-HUGEPAGES short $got"; exit 0
 fi
 keep() {
   touch "$conf"
@@ -54,7 +54,7 @@ if [ "$ratio" -gt 0 ] && [ "$(cat $vm/overcommit_memory)" = 2 ]; then
   echo "$ratio" > $vm/overcommit_ratio
   keep vm.overcommit_ratio "$ratio"
 fi
-echo "PGFORGE-HUGEPAGES ok $got"
+echo "PGFORT-HUGEPAGES ok $got"
 `
 
 // SetHostMemory reserves huge pages on the host. The agent's own container
@@ -67,7 +67,7 @@ func (o *Ops) SetHostMemory(ctx context.Context, r HostMemoryRequest) (*HostMemo
 	if r.OvercommitRatio != 0 && (r.OvercommitRatio < 50 || r.OvercommitRatio > 95) {
 		return nil, fmt.Errorf("overcommit_ratio %d is out of range", r.OvercommitRatio)
 	}
-	image, err := o.X.Exec(ctx, "docker", "inspect", "-f", "{{.Image}}", "pgforge-agent")
+	image, err := o.X.Exec(ctx, "docker", "inspect", "-f", "{{.Image}}", "pgfort-agent")
 	if err != nil {
 		return nil, fmt.Errorf("find the agent's image: %w", err)
 	}
@@ -77,7 +77,7 @@ func (o *Ops) SetHostMemory(ctx context.Context, r HostMemoryRequest) (*HostMemo
 	if err != nil {
 		return nil, err
 	}
-	_, res, ok := strings.Cut(out, "PGFORGE-HUGEPAGES ")
+	_, res, ok := strings.Cut(out, "PGFORT-HUGEPAGES ")
 	f := strings.Fields(res)
 	if !ok || len(f) < 2 {
 		return nil, errors.New("unexpected output while reserving huge pages: " + strings.TrimSpace(out))

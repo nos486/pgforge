@@ -165,9 +165,9 @@ func (s *Server) syncObjects(ctx context.Context, c *spec.Cluster, emit func(orc
 
 // objectsSync runs syncObjects for the current version as a job.
 func (s *Server) objectsSync(w http.ResponseWriter, r *http.Request) {
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	if reason == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		writeErr(w, http.StatusBadRequest, errors.New("X-PgFort-Reason is required"))
 		return
 	}
 	c, version, err := s.currentSpec(r)
@@ -242,7 +242,7 @@ func (s *Server) onlyObjectsPending(ctx context.Context, c *spec.Cluster, versio
 // objectsDrop drops one unmanaged role, database or extension: the body
 // must repeat the name in "confirm".
 func (s *Server) objectsDrop(w http.ResponseWriter, r *http.Request) {
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	var req struct {
 		Kind     string `json:"kind"`
 		Name     string `json:"name"`
@@ -305,7 +305,7 @@ func (s *Server) objectsDrop(w http.ResponseWriter, r *http.Request) {
 // extensionUpdate runs ALTER EXTENSION ... UPDATE on the primary, after the
 // image (and its .so) is the same on every node (plan §7.2).
 func (s *Server) extensionUpdate(w http.ResponseWriter, r *http.Request) {
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	var req struct {
 		Database string `json:"database"`
 		Name     string `json:"name"`
@@ -316,7 +316,7 @@ func (s *Server) extensionUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if reason == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		writeErr(w, http.StatusBadRequest, errors.New("X-PgFort-Reason is required"))
 		return
 	}
 	op := agent.ObjectOp{Op: "update_extension", Name: req.Name, Database: req.Database, Version: req.Version}
@@ -377,9 +377,9 @@ func (s *Server) extensionDeps(w http.ResponseWriter, r *http.Request) {
 // rotatePassword sets a new generated password for a declared login user
 // and returns it once; the controller keeps it encrypted.
 func (s *Server) rotatePassword(w http.ResponseWriter, r *http.Request) {
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	if reason == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		writeErr(w, http.StatusBadRequest, errors.New("X-PgFort-Reason is required"))
 		return
 	}
 	c, _, err := s.currentSpec(r)

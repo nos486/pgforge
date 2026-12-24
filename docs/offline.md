@@ -1,6 +1,6 @@
 # Servers without internet
 
-PGForge installs from one file: load it into Docker, start it, and the panel comes up with every image
+PgFort installs from one file: load it into Docker, start it, and the panel comes up with every image
 the clusters need. The other servers get everything from there.
 
 ## 1. Build the file (with internet)
@@ -9,14 +9,14 @@ A Mac or a Linux machine with Docker, git and make, and about 40 GB of free disk
 x86_64 (amd64) servers, also when the Mac has Apple silicon.
 
 ```sh
-git clone https://github.com/nos486/pgforge && cd pgforge
+git clone https://github.com/nos486/pgforge pgfort && cd pgfort
 KIT=docker make offline
 ```
 
-The result is the folder `offline/pgforge-VERSION-docker/`, about 2 GB: `pgforge-VERSION.tar.gz` and
+The result is the folder `offline/pgfort-VERSION-docker/`, about 2 GB: `pgfort-VERSION.tar.gz` and
 `docker-compose.yml`. If a download fails, run it again and it continues.
 
-The first run also creates `pgforge-signing.key`. **Keep this file safe and private**: the panel accepts
+The first run also creates `pgfort-signing.key`. **Keep this file safe and private**: the panel accepts
 bundles and extensions that are signed with it.
 
 ## 2. Install
@@ -25,11 +25,11 @@ Copy the folder to the server that will run the panel. It needs Docker with the 
 and 20 GB of free disk. (No Docker there? See [Servers without Docker](#servers-without-docker).)
 
 ```sh
-cd pgforge-VERSION-docker
+cd pgfort-VERSION-docker
 sha256sum -c SHA256SUMS
-sudo docker load -i pgforge-VERSION.tar.gz
+sudo docker load -i pgfort-VERSION.tar.gz
 sudo docker compose up -d
-sudo cat /app/pgforge/data/admin.token
+sudo cat /app/pgfort/data/admin.token
 ```
 
 `up` prepares the server, fills the internal registry and starts the panel; that takes a few minutes. If
@@ -44,7 +44,7 @@ Open `https://SERVER/`, choose **Sign in with a token** and enter the token. The
 
 If the server has several addresses, name the one in the cluster network the first time:
 `sudo MGMT_IP=10.0.0.5 docker compose up -d`. Other names of the panel for its certificate:
-`PANEL_HOSTS=pgforge.example.com`. Both are remembered.
+`PANEL_HOSTS=pgfort.example.com`. Both are remembered.
 
 If a firewall is active on the server, open port 443 for your own network; `sudo docker compose logs
 setup` shows the command for firewalld. The setup of a cluster that includes this server then manages
@@ -62,23 +62,23 @@ network wide enough. The networks are changed later under Configuration, Network
 ### Locked out
 
 If nobody can reach the panel or SSH any more, log in on the console of the server (or from a machine
-in the servers' own network) and take PGForge's rules away on that server:
+in the servers' own network) and take PgFort's rules away on that server:
 
-    sudo nft delete table inet pgforge
+    sudo nft delete table inet pgfort
 
-On a server that uses firewalld instead: `sudo rm /etc/firewalld/policies/pgforge.xml && sudo firewall-cmd --reload`.
+On a server that uses firewalld instead: `sudo rm /etc/firewalld/policies/pgfort.xml && sudo firewall-cmd --reload`.
 
 The server is open to its network until the next Apply, which loads the rules again. So first open the
 panel, correct "People who manage" under Configuration, Networks, save, and then press Apply version.
 
 ## Update
 
-1. With internet: `git pull && KIT=docker make offline`, with the same `pgforge-signing.key`.
+1. With internet: `git pull && KIT=docker make offline`, with the same `pgfort-signing.key`.
 2. On the controller server, in the new folder: `docker load` and `docker compose up -d`, as above. Only
    the controller changes; it keeps its clusters, users and settings. The databases are not touched, and
    the agents on the servers keep working with the new controller.
 3. In the panel, for every cluster, open **Updates**. The new bundle is already listed.
-   - **Update agents only** updates PGForge's agents. PostgreSQL keeps running. Do this first: new
+   - **Update agents only** updates PgFort's agents. PostgreSQL keeps running. Do this first: new
      features of the panel need the new agents.
    - **Plan update** then shows what else changes (PostgreSQL, etcd, HAProxy and so on) and rolls it out
      one server at a time, with a switchover. Choose a quiet hour for it. A service whose image is the
@@ -101,28 +101,28 @@ registry are never replaced: a new PostgreSQL image gets a new tag, so a cluster
 update it, and can go back.
 
 The kit's key is trusted the first time you install from it, and must stay the same after that. If the kit
-came to you over a way you do not trust, compare `sha256sum pgforge-signing.pub` with the same file where it
+came to you over a way you do not trust, compare `sha256sum pgfort-signing.pub` with the same file where it
 was built, before you run `install.sh`. Uploads need free space of about 2.5
 times their size on the controller server; delete old bundles in the panel.
 
-On the command line, as root on the controller server: `pgforge update plan -cluster NAME -bundle ID
--agents-only`, then `run` with a `-reason`; `pgforge bundle list` shows the IDs.
+On the command line, as root on the controller server: `pgfort update plan -cluster NAME -bundle ID
+-agents-only`, then `run` with a `-reason`; `pgfort bundle list` shows the IDs.
 
 ### Way back
 
 The images of the previous version stay on the server. Start them again:
 
 ```sh
-ls /app/pgforge/compose
-sudo docker compose -f /app/pgforge/compose/OLD_VERSION.yml up -d
+ls /app/pgfort/compose
+sudo docker compose -f /app/pgfort/compose/OLD_VERSION.yml up -d
 ```
 
 This keeps everything done since the update. If the old version cannot work with the present database,
-put the old database back too. PGForge copies it before every update and keeps three copies:
+put the old database back too. PgFort copies it before every update and keeps three copies:
 
 ```sh
-sudo pgforge undo-update        # shows what it would do
-sudo pgforge undo-update -yes
+sudo pgfort undo-update        # shows what it would do
+sudo pgfort undo-update -yes
 ```
 
 What was changed in the panel after the update is then forgotten, passwords included.
@@ -136,10 +136,10 @@ Agents installed before this version cannot update themselves; the job says so. 
 of those servers, as root, with the version of the new controller:
 
 ```sh
-IMG=registry.pgforge.local:5000/pgforge/pgforge-agent:VERSION
+IMG=registry.pgfort.local:5000/pgfort/pgfort-agent:VERSION
 docker pull $IMG
-sed -i "s|image: .*|image: $IMG|" /app/pgforge-agent/docker-compose.yml
-docker compose -f /app/pgforge-agent/docker-compose.yml up -d
+sed -i "s|image: .*|image: $IMG|" /app/pgfort-agent/docker-compose.yml
+docker compose -f /app/pgfort-agent/docker-compose.yml up -d
 ```
 
 ## When the controller is down
@@ -161,19 +161,19 @@ A second controller is therefore not needed to keep the databases up. A backup a
 enough to have the controller back in some minutes. When even that is too long, for monitoring above
 all, a warm standby takes over faster: [controller-standby.md](controller-standby.md).
 
-Everything the controller knows is in `/app/pgforge/data`: the database `pgforge.db`, the keys and the
-certificate authority. Its nightly backups are in `/app/pgforge/backups`, with copies on two servers of
+Everything the controller knows is in `/app/pgfort/data`: the database `pgfort.db`, the keys and the
+certificate authority. Its nightly backups are in `/app/pgfort/backups`, with copies on two servers of
 every cluster. The images are in `/app/registry/data`, the monitoring data in `/app/victoriametrics/data`.
 
 ## The controller server is lost
 
 You need the recovery key, and the newest backup from the panel's download or from
-`/app/pgforge-agent/data/controller/backups/` on the repository server or a database server.
+`/app/pgfort-agent/data/controller/backups/` on the repository server or a database server.
 
 1. Take a new server and **give it the address of the old one**: the firewalls of the clusters admit only
    that address. (With another address, see
    [controller-recovery.md](controller-recovery.md#another-address).)
-2. Install PGForge on it from the same file as before, with `docker load` and `docker compose up -d`.
+2. Install PgFort on it from the same file as before, with `docker load` and `docker compose up -d`.
 3. Open the panel, sign in with the new token, choose **Or bring back a controller that was lost**, and
    give it the backup file and the recovery key.
 4. After ten seconds open the panel again and sign in as on the old controller. All clusters are there.
@@ -184,7 +184,7 @@ If the old server comes back later, the agents refuse it and it turns read-only.
 
 ## Servers without Docker
 
-`KIT=bundle make offline` builds the folder `offline/pgforge-VERSION/` instead, with a script that also
+`KIT=bundle make offline` builds the folder `offline/pgfort-VERSION/` instead, with a script that also
 installs Docker, on Ubuntu 22.04 and 24.04 and RHEL, Rocky or Alma 8.10 and 9. `make offline` alone builds
 both folders. Files over 3.9 GB are split, because FAT32 drives cannot hold larger ones;
 `SPLIT_MB=1000` makes smaller pieces. Nothing has to be joined by hand.
@@ -192,7 +192,7 @@ both folders. Files over 3.9 GB are split, because FAT32 drives cannot hold larg
 Copy the whole folder to the controller server and run there:
 
 ```sh
-cd pgforge-VERSION
+cd pgfort-VERSION
 sh install.sh check      # every file arrived undamaged
 sudo sh install.sh       # or: sudo MGMT_IP=10.0.0.5 sh install.sh
 ```
@@ -204,13 +204,13 @@ The same command with a newer folder updates the controller. Everything else on 
 ## Add a PostgreSQL extension
 
 The image already holds the common ones: TimescaleDB, PostGIS, pgvector, pg_cron, pgaudit and more. For
-another one, make a small file instead of a new bundle. `pgforge` for your own machine is in
+another one, make a small file instead of a new bundle. `pgfort` for your own machine is in
 `offline/tools/host/`.
 
 ```sh
-pgforge extension profile -cluster main -o image.json          # on the controller server
-pgforge extension fetch -profile image.json -o ext.tar http    # with internet
-pgforge extension upload -reason "add http" ext.tar            # on the controller server
+pgfort extension profile -cluster main -o image.json          # on the controller server
+pgfort extension fetch -profile image.json -o ext.tar http    # with internet
+pgfort extension upload -reason "add http" ext.tar            # on the controller server
 ```
 
 Then press **Add** on the cluster's Extensions page. Details: [extensions.md](extensions.md).
@@ -221,7 +221,7 @@ Then press **Add** on the cluster's Extensions page. Details: [extensions.md](ex
 | --- | --- |
 | `port 443 is in use` | Stop the other program on that port; the panel needs it |
 | `is not an address of this server` | `MGMT_IP` must be one of the addresses in the message |
-| `No such image: pgforge/...` | `docker load` was not run, or the compose file belongs to another version |
+| `No such image: pgfort/...` | `docker load` was not run, or the compose file belongs to another version |
 | `files are missing or damaged` | Copy the named file again |
 | `the bundle was not accepted` | The update was signed with another key. If you built it yourself and lost the old key, run `sudo NEW_KEY=1 sh install.sh` |
 | `12 GB are needed` | Free some space, or `sudo WORK=/bigdisk/bundle MIN_FREE_GB=6 sh install.sh` to unpack on another disk |

@@ -2,7 +2,7 @@
 
 > A server that should report a dead controller reaches no alert receiver.
 
-**Severity:** warning · **Fires when:** `pgforge_alert_watch_receiver_ok` is 0 for every receiver of the server, for 30m · **Plan:** §11.15
+**Severity:** warning · **Fires when:** `pgfort_alert_watch_receiver_ok` is 0 for every receiver of the server, for 30m · **Plan:** §11.15
 
 ## What it means
 
@@ -20,7 +20,7 @@ tell you.
 1. **Monitoring → Alert settings → Send a test alert** shows the reason per server.
 2. On the server:
    ```sh
-   docker logs --since 2h pgforge-agent 2>&1 | grep 'controller watch'
+   docker logs --since 2h pgfort-agent 2>&1 | grep 'controller watch'
    ```
 
 ## Fix

@@ -21,7 +21,7 @@ import (
 
 // DefaultVaultDir is where the agent keeps what the controller leaves with it
 // for its own recovery (plan §11.15).
-const DefaultVaultDir = "/app/pgforge-agent/data/controller"
+const DefaultVaultDir = "/app/pgfort-agent/data/controller"
 
 // MaxControllerBackup bounds one controller archive.
 const MaxControllerBackup = 512 << 20
@@ -52,7 +52,7 @@ type VaultFile struct {
 }
 
 var (
-	ctlBackupName = regexp.MustCompile(`^pgforge-controller-[0-9]{8}T[0-9]{6}Z\.pgfbak$`)
+	ctlBackupName = regexp.MustCompile(`^pgfort-controller-[0-9]{8}T[0-9]{6}Z\.pgfbak$`)
 	clusterName   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`) // what a spec accepts
 )
 
@@ -77,7 +77,7 @@ func (v *ControllerVault) PutBackup(name string, r io.Reader) (VaultFile, error)
 		return VaultFile{}, errors.New("controller backup is too large")
 	}
 	if !bytes.HasPrefix(b, []byte("PGFBAK1\n")) {
-		return VaultFile{}, errors.New("not a PGForge controller backup")
+		return VaultFile{}, errors.New("not a PgFort controller backup")
 	}
 	d := v.dir("backups")
 	if err := os.MkdirAll(d, 0o700); err != nil {
@@ -203,7 +203,7 @@ func (v *ControllerVault) PutBlob(digest string, r io.Reader) error {
 	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(target), ".pgforge-*")
+	tmp, err := os.CreateTemp(filepath.Dir(target), ".pgfort-*")
 	if err != nil {
 		return err
 	}

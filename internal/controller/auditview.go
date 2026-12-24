@@ -83,7 +83,7 @@ func (s *Server) audit(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Query().Get("format") == "jsonl" {
 		w.Header().Set("Content-Type", "application/x-ndjson")
-		w.Header().Set("Content-Disposition", `attachment; filename="pgforge-audit.jsonl"`)
+		w.Header().Set("Content-Disposition", `attachment; filename="pgfort-audit.jsonl"`)
 		enc := json.NewEncoder(w)
 		enc.SetEscapeHTML(false)
 		for _, e := range entries {
@@ -149,24 +149,24 @@ func (s *Server) auditExportMetrics(w http.ResponseWriter, r *http.Request) {
 	if len(sts) == 0 {
 		return
 	}
-	fmt.Fprint(w, "# HELP pgforge_audit_export_lag_entries Audit entries not shipped to the sink yet.\n# TYPE pgforge_audit_export_lag_entries gauge\n")
+	fmt.Fprint(w, "# HELP pgfort_audit_export_lag_entries Audit entries not shipped to the sink yet.\n# TYPE pgfort_audit_export_lag_entries gauge\n")
 	for _, st := range sts {
-		fmt.Fprintf(w, "pgforge_audit_export_lag_entries{sink=%q,target=%q} %d\n", st.Name, st.Target, st.Lag)
+		fmt.Fprintf(w, "pgfort_audit_export_lag_entries{sink=%q,target=%q} %d\n", st.Name, st.Target, st.Lag)
 	}
-	fmt.Fprint(w, "# HELP pgforge_audit_export_failures Consecutive failed export attempts.\n# TYPE pgforge_audit_export_failures gauge\n")
+	fmt.Fprint(w, "# HELP pgfort_audit_export_failures Consecutive failed export attempts.\n# TYPE pgfort_audit_export_failures gauge\n")
 	for _, st := range sts {
-		fmt.Fprintf(w, "pgforge_audit_export_failures{sink=%q,target=%q} %d\n", st.Name, st.Target, st.Failures)
+		fmt.Fprintf(w, "pgfort_audit_export_failures{sink=%q,target=%q} %d\n", st.Name, st.Target, st.Failures)
 	}
-	fmt.Fprint(w, "# HELP pgforge_audit_export_last_shipped_timestamp_seconds Time of the last successful export (0 before the first).\n# TYPE pgforge_audit_export_last_shipped_timestamp_seconds gauge\n")
+	fmt.Fprint(w, "# HELP pgfort_audit_export_last_shipped_timestamp_seconds Time of the last successful export (0 before the first).\n# TYPE pgfort_audit_export_last_shipped_timestamp_seconds gauge\n")
 	for _, st := range sts {
 		var ts int64
 		if !st.LastShippedAt.IsZero() {
 			ts = st.LastShippedAt.Unix()
 		}
-		fmt.Fprintf(w, "pgforge_audit_export_last_shipped_timestamp_seconds{sink=%q,target=%q} %d\n", st.Name, st.Target, ts)
+		fmt.Fprintf(w, "pgfort_audit_export_last_shipped_timestamp_seconds{sink=%q,target=%q} %d\n", st.Name, st.Target, ts)
 	}
-	fmt.Fprint(w, "# HELP pgforge_audit_export_chain_broken_entry First entry shipped with chain=broken (0 when none).\n# TYPE pgforge_audit_export_chain_broken_entry gauge\n")
+	fmt.Fprint(w, "# HELP pgfort_audit_export_chain_broken_entry First entry shipped with chain=broken (0 when none).\n# TYPE pgfort_audit_export_chain_broken_entry gauge\n")
 	for _, st := range sts {
-		fmt.Fprintf(w, "pgforge_audit_export_chain_broken_entry{sink=%q,target=%q} %d\n", st.Name, st.Target, st.ChainBrokenAt)
+		fmt.Fprintf(w, "pgfort_audit_export_chain_broken_entry{sink=%q,target=%q} %d\n", st.Name, st.Target, st.ChainBrokenAt)
 	}
 }

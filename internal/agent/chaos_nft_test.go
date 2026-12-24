@@ -16,7 +16,7 @@ func TestRealChaosCut(t *testing.T) {
 	ctx := context.Background()
 	x := OSExec{}
 	// The managed table and a foreign one must survive the cut and its undo.
-	if _, err := x.ExecInput(ctx, []byte("table inet pgforge { chain input { type filter hook input priority 0; policy accept; }; }\ntable inet docker_like { chain c { type filter hook forward priority 0; }; }\n"), "nft", "-f", "-"); err != nil {
+	if _, err := x.ExecInput(ctx, []byte("table inet pgfort { chain input { type filter hook input priority 0; policy accept; }; }\ntable inet docker_like { chain c { type filter hook forward priority 0; }; }\n"), "nft", "-f", "-"); err != nil {
 		t.Fatal(err)
 	}
 	list := func() string {
@@ -32,7 +32,7 @@ func TestRealChaosCut(t *testing.T) {
 		t.Fatal(err)
 	}
 	rs := list()
-	for _, want := range []string{"table inet pgforge_chaos", "ip saddr 10.0.0.2 drop", "ip6 daddr fd00::2 drop", "table inet pgforge {", "docker_like"} {
+	for _, want := range []string{"table inet pgfort_chaos", "ip saddr 10.0.0.2 drop", "ip6 daddr fd00::2 drop", "table inet pgfort {", "docker_like"} {
 		if !strings.Contains(rs, want) {
 			t.Errorf("ruleset lacks %q:\n%s", want, rs)
 		}

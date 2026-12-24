@@ -15,18 +15,18 @@ import (
 )
 
 // firewalld backend (plan §5b.4). On RHEL the organization usually owns
-// firewalld, so PGForge never stops it and never touches its zones. The agent
-// owns exactly one file, /etc/firewalld/policies/pgforge.xml: a policy from
-// ANY zone to the HOST that accepts PGForge's sources and drops the rest on
-// PGForge's own ports. Applying it has the same safety as nftables: the
+// firewalld, so PgFort never stops it and never touches its zones. The agent
+// owns exactly one file, /etc/firewalld/policies/pgfort.xml: a policy from
+// ANY zone to the HOST that accepts PgFort's sources and drops the rest on
+// PgFort's own ports. Applying it has the same safety as nftables: the
 // previous file is kept, and unless the controller confirms over a new
 // connection within the window, the previous state comes back.
 
 const (
 	firewalldBus  = "org.fedoraproject.FirewallD1"
 	firewalldPath = "/org/fedoraproject/FirewallD1"
-	// FirewalldPolicyName is the only firewalld object PGForge manages.
-	FirewalldPolicyName = "pgforge"
+	// FirewalldPolicyName is the only firewalld object PgFort manages.
+	FirewalldPolicyName = "pgfort"
 )
 
 // ErrNoFirewalldPolicy means the rendered policy has not been written yet.

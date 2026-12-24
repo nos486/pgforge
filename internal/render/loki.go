@@ -41,7 +41,7 @@ func (d data) LokiClusters() []*spec.Cluster {
 // LogDirs are the log directories of a server's roles that Alloy reads
 // (plan §4.1, §11.10), plus the containers' json-file logs.
 func LogDirs(c *spec.Cluster, s spec.Server) []string {
-	d := []string{"/app/pgforge-agent/logs"}
+	d := []string{"/app/pgfort-agent/logs"}
 	if s.Has(spec.RoleDB) {
 		d = append(d, "/app/postgres/logs", "/app/pgbouncer/logs")
 	}
@@ -58,7 +58,7 @@ func LogDirs(c *spec.Cluster, s spec.Server) []string {
 		d = append(d, "/app/haproxy/logs", "/app/keepalived/logs")
 	}
 	if s.Has(spec.RoleController) {
-		d = append(d, "/app/pgforge/logs")
+		d = append(d, "/app/pgfort/logs")
 	}
 	return append(d, "/app/docker/data/containers")
 }

@@ -59,7 +59,7 @@ func (s *Store) SnapshotBytes(ctx context.Context) (db []byte, auditID int64, au
 }
 
 func (s *Store) snapshotViaFile(ctx context.Context) ([]byte, int64, string, error) {
-	tmp, err := os.MkdirTemp("", "pgforge-snapshot-")
+	tmp, err := os.MkdirTemp("", "pgfort-snapshot-")
 	if err != nil {
 		return nil, 0, "", err
 	}

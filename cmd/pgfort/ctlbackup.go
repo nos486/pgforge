@@ -28,7 +28,7 @@ type ctlBackupConf struct {
 
 func ctlBackupFlags(fs *flag.FlagSet) *ctlBackupConf {
 	c := &ctlBackupConf{}
-	fs.StringVar(&c.dir, "controller-backup-dir", "/app/pgforge/backups", "directory of the nightly controller backups")
+	fs.StringVar(&c.dir, "controller-backup-dir", "/app/pgfort/backups", "directory of the nightly controller backups")
 	fs.StringVar(&c.at, "controller-backup-at", "02:30", `daily time (HH:MM, local) of the controller backup, or "off"`)
 	fs.IntVar(&c.keep, "controller-backup-keep", 14, "controller backups kept locally")
 	fs.StringVar(&c.recipient, "recovery-pub", "", "public recovery key the backups are encrypted to (default: DATA/recovery.pub)")
@@ -51,7 +51,7 @@ func (c *ctlBackupConf) scheduler(st *store.Store, dataDir, configDir string, sr
 	}
 	key, err := ctlbackup.LoadRecoveryKey(p)
 	if errors.Is(err, os.ErrNotExist) && c.recipient == "" {
-		log.Warn("controller backups are off: no recovery key; create it in the panel, or with pgforge backup-controller keygen and put the .pub file here", "file", p)
+		log.Warn("controller backups are off: no recovery key; create it in the panel, or with pgfort backup-controller keygen and put the .pub file here", "file", p)
 		key, err = nil, nil
 	}
 	if err != nil {
@@ -92,21 +92,21 @@ func cmdBackupController(args []string) error {
 		if err := os.WriteFile(*out+".pub", k.MarshalPublic(), 0o644); err != nil {
 			return err
 		}
-		fmt.Printf("recovery key %s\n  %s.pub  copy to the controller as /app/pgforge/data/recovery.pub\n  %s.key  keep OFFLINE (two copies); it is the only way to open the backups\n", k.Fingerprint(), *out, *out)
+		fmt.Printf("recovery key %s\n  %s.pub  copy to the controller as /app/pgfort/data/recovery.pub\n  %s.key  keep OFFLINE (two copies); it is the only way to open the backups\n", k.Fingerprint(), *out, *out)
 		return nil
 	case "create":
 		fs := flag.NewFlagSet("backup-controller", flag.ExitOnError)
-		data := fs.String("data", "/app/pgforge/data", "controller state directory")
-		cfg := fs.String("config", "/app/pgforge/config", "controller config directory (empty skips it)")
+		data := fs.String("data", "/app/pgfort/data", "controller state directory")
+		cfg := fs.String("config", "/app/pgfort/config", "controller config directory (empty skips it)")
 		reg := fs.String("registry-data", "/app/registry/data", "registry data directory (tag links only; empty skips it)")
 		recip := fs.String("recipient", "", "public recovery key (default: DATA/recovery.pub)")
 		passFile := fs.String("passphrase-file", "", "encrypt with a passphrase from this file instead of the recovery key")
-		out := fs.String("o", "", "output file (default: pgforge-controller-<time>.pgfbak)")
+		out := fs.String("o", "", "output file (default: pgfort-controller-<time>.pgfbak)")
 		unseal := fs.String("unseal-passphrase-file", "", "file with the passphrase of a sealed master key")
 		fs.Parse(args)
 		defer keepOwner(*data)()
-		if _, err := os.Stat(filepath.Join(*data, "pgforge.db")); err != nil {
-			return fmt.Errorf("%s has no controller state (pgforge.db)", *data)
+		if _, err := os.Stat(filepath.Join(*data, "pgfort.db")); err != nil {
+			return fmt.Errorf("%s has no controller state (pgfort.db)", *data)
 		}
 		var key ctlbackup.Key
 		if *passFile != "" {
@@ -122,7 +122,7 @@ func cmdBackupController(args []string) error {
 			}
 			k, err := ctlbackup.LoadRecoveryKey(p)
 			if err != nil {
-				return fmt.Errorf("recovery key: %w (create one with pgforge backup-controller keygen, or use -passphrase-file)", err)
+				return fmt.Errorf("recovery key: %w (create one with pgfort backup-controller keygen, or use -passphrase-file)", err)
 			}
 			key.Recovery = k.Public()
 		}
@@ -141,7 +141,7 @@ func cmdBackupController(args []string) error {
 			return err
 		}
 		if *out == "" {
-			*out = "pgforge-controller-" + time.Now().UTC().Format("20060102T150405Z") + ctlbackup.Ext
+			*out = "pgfort-controller-" + time.Now().UTC().Format("20060102T150405Z") + ctlbackup.Ext
 		}
 		if err := os.WriteFile(*out, sealed, 0o600); err != nil {
 			return err
@@ -155,7 +155,7 @@ func cmdBackupController(args []string) error {
 		return nil
 	case "list":
 		fs := flag.NewFlagSet("backup-controller list", flag.ExitOnError)
-		dir := fs.String("dir", "/app/pgforge/backups", "backup directory")
+		dir := fs.String("dir", "/app/pgfort/backups", "backup directory")
 		fs.Parse(args)
 		files, err := ctlbackup.List(*dir)
 		if err != nil {
@@ -171,7 +171,7 @@ func cmdBackupController(args []string) error {
 		passFile := fs.String("passphrase-file", "", "passphrase file")
 		fs.Parse(args)
 		if fs.NArg() != 1 {
-			return errors.New("usage: pgforge backup-controller verify -key FILE|-passphrase-file FILE ARCHIVE")
+			return errors.New("usage: pgfort backup-controller verify -key FILE|-passphrase-file FILE ARCHIVE")
 		}
 		key, sealed, err := openArgs(*keyFile, *passFile, fs.Arg(0))
 		if err != nil {
@@ -182,7 +182,7 @@ func cmdBackupController(args []string) error {
 			return err
 		}
 		m := c.Manifest
-		fmt.Printf("%s: ok\n  created %s on %s by pgforge %s\n  %d files, audit head %d\n", fs.Arg(0), m.CreatedAt, m.Host, m.Version, len(m.Files), m.AuditID)
+		fmt.Printf("%s: ok\n  created %s on %s by pgfort %s\n  %d files, audit head %d\n", fs.Arg(0), m.CreatedAt, m.Host, m.Version, len(m.Files), m.AuditID)
 		for _, cl := range m.Clusters {
 			fmt.Printf("  cluster %s version %d\n", cl.Name, cl.Version)
 		}
@@ -196,15 +196,15 @@ func cmdBackupController(args []string) error {
 
 func cmdRestore(args []string) error {
 	fs := flag.NewFlagSet("restore", flag.ExitOnError)
-	data := fs.String("data", "/app/pgforge/data", "controller state directory to restore into")
-	cfg := fs.String("config", "", "also restore the archived config directory here (e.g. /app/pgforge/config)")
+	data := fs.String("data", "/app/pgfort/data", "controller state directory to restore into")
+	cfg := fs.String("config", "", "also restore the archived config directory here (e.g. /app/pgfort/config)")
 	keyFile := fs.String("key", "", "private recovery key")
 	passFile := fs.String("passphrase-file", "", "passphrase file (for passphrase archives)")
 	force := fs.Bool("force", false, "move an existing state directory aside (DATA.pre-restore-<time>)")
 	fs.Parse(args)
 	defer keepOwner(*data)()
 	if fs.NArg() != 1 {
-		return errors.New("usage: pgforge restore [-data DIR] -key FILE|-passphrase-file FILE [-force] ARCHIVE (stop the controller first)")
+		return errors.New("usage: pgfort restore [-data DIR] -key FILE|-passphrase-file FILE [-force] ARCHIVE (stop the controller first)")
 	}
 	key, sealed, err := openArgs(*keyFile, *passFile, fs.Arg(0))
 	if err != nil {
@@ -219,7 +219,7 @@ func cmdRestore(args []string) error {
 		return fmt.Errorf("the state is restored, but its role file is not readable: %w", err)
 	}
 	m := res.Manifest
-	fmt.Printf("restored %d files into %s from the archive of %s (host %s, pgforge %s)\n", res.Files, *data, m.CreatedAt, m.Host, m.Version)
+	fmt.Printf("restored %d files into %s from the archive of %s (host %s, pgfort %s)\n", res.Files, *data, m.CreatedAt, m.Host, m.Version)
 	if res.Config > 0 {
 		fmt.Printf("restored %d config files into %s\n", res.Config, *cfg)
 	}
@@ -232,7 +232,7 @@ func cmdRestore(args []string) error {
 	if role.Role == ctlha.RoleActive {
 		fmt.Printf("this controller has epoch %d now: every agent refuses the old one, should it come back\n", role.Epoch)
 	} else {
-		fmt.Printf("this controller is %s; to work with it: pgforge controller activate -data %s -reason ... -confirm-other-stopped\n", role.Role, *data)
+		fmt.Printf("this controller is %s; to work with it: pgfort controller activate -data %s -reason ... -confirm-other-stopped\n", role.Role, *data)
 	}
 	for _, c := range m.Clusters {
 		fmt.Printf("  cluster %s version %d\n", c.Name, c.Version)

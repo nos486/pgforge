@@ -49,12 +49,12 @@ const (
 
 // Variables so that two live tests can run next to each other.
 var (
-	logicalContainer = "pgforge-logical"
-	logicalScratch   = "pgforge-logical-scratch"
+	logicalContainer = "pgfort-logical"
+	logicalScratch   = "pgfort-logical-scratch"
 )
 
 const (
-	logicalStatePath = "/app/pgforge-agent/data/logical-state.json"
+	logicalStatePath = "/app/pgfort-agent/data/logical-state.json"
 	// logicalMaxUsed stops an operation before it fills the disk, which on a
 	// database server PostgreSQL shares.
 	logicalMaxUsed = 0.90
@@ -989,7 +989,7 @@ func (o *op) startClient(ctx context.Context) error {
 func (o *op) runClient(ctx context.Context, name string) error {
 	args := []string{"run", "-d", "--name", name, "--user", "999:999", "--restart", "no",
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
-		"-v", o.l.B.path(o.l.work()) + ":/work", "-e", "PGUSER=postgres", "-e", "PGAPPNAME=pgforge-backup", "-e", "PGTZ=UTC", "-e", "PGOPTIONS=" + textOptions}
+		"-v", o.l.B.path(o.l.work()) + ":/work", "-e", "PGUSER=postgres", "-e", "PGAPPNAME=pgfort-backup", "-e", "PGTZ=UTC", "-e", "PGOPTIONS=" + textOptions}
 	if o.conn.Side {
 		if _, err := o.l.dockerRun(ctx, "inspect", pitrContainer); err != nil {
 			return errors.New("there is no side instance; start a point-in-time side restore first")
@@ -1004,7 +1004,7 @@ func (o *op) runClient(ctx context.Context, name string) error {
 		if err := o.workFile("pgpass", []byte("*:*:*:postgres:"+pass+"\n")); err != nil {
 			return err
 		}
-		ca, err := os.ReadFile(o.l.B.path("/app/pgforge-agent/config/certs/ca.crt"))
+		ca, err := os.ReadFile(o.l.B.path("/app/pgfort-agent/config/certs/ca.crt"))
 		if err != nil {
 			return err
 		}

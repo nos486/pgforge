@@ -92,20 +92,20 @@ func (l *Logical) WriteMetrics(w io.Writer, now time.Time) {
 	if len(names) == 0 {
 		return
 	}
-	fmt.Fprint(w, "# HELP pgforge_logical_backup_last_run_ok 1 if the last table or database backup of a schedule succeeded and passed its restore test.\n# TYPE pgforge_logical_backup_last_run_ok gauge\n")
+	fmt.Fprint(w, "# HELP pgfort_logical_backup_last_run_ok 1 if the last table or database backup of a schedule succeeded and passed its restore test.\n# TYPE pgfort_logical_backup_last_run_ok gauge\n")
 	for _, n := range names {
 		if s := st.Schedules[n]; s != nil {
 			ok := 0
 			if s.OK {
 				ok = 1
 			}
-			fmt.Fprintf(w, "pgforge_logical_backup_last_run_ok{schedule=%q} %d\n", n, ok)
+			fmt.Fprintf(w, "pgfort_logical_backup_last_run_ok{schedule=%q} %d\n", n, ok)
 		}
 	}
-	fmt.Fprint(w, "# HELP pgforge_logical_backup_last_success_timestamp_seconds End of the last successful table or database backup of a schedule.\n# TYPE pgforge_logical_backup_last_success_timestamp_seconds gauge\n")
+	fmt.Fprint(w, "# HELP pgfort_logical_backup_last_success_timestamp_seconds End of the last successful table or database backup of a schedule.\n# TYPE pgfort_logical_backup_last_success_timestamp_seconds gauge\n")
 	for _, n := range names {
 		if s := st.Schedules[n]; s != nil && s.LastSuccess != nil {
-			fmt.Fprintf(w, "pgforge_logical_backup_last_success_timestamp_seconds{schedule=%q} %d\n", n, s.LastSuccess.Unix())
+			fmt.Fprintf(w, "pgfort_logical_backup_last_success_timestamp_seconds{schedule=%q} %d\n", n, s.LastSuccess.Unix())
 		}
 	}
 }

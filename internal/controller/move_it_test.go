@@ -26,7 +26,7 @@ import (
 
 // TestMoveLive moves a database between two real PostgreSQL servers behind a
 // real PgBouncer while clients write, and back. It needs root, PostgreSQL in
-// PGFORGE_IT_PGBIN (its bin directory), pgbouncer and openssl, writes under
+// PGFORT_IT_PGBIN (its bin directory), pgbouncer and openssl, writes under
 // /app/pgbouncer-entry, and puts a fake docker command first in the PATH.
 // Everything listens on 127.0.1.x and 127.0.2.x.
 
@@ -41,7 +41,7 @@ func (l *moveLab) sh(script string) string {
 	l.t.Helper()
 	cmd := exec.Command("bash", "-ec", script)
 	cmd.Dir = l.dir
-	cmd.Env = append(os.Environ(), "PATH="+os.Getenv("PGFORGE_IT_PGBIN")+":"+os.Getenv("PATH"))
+	cmd.Env = append(os.Environ(), "PATH="+os.Getenv("PGFORT_IT_PGBIN")+":"+os.Getenv("PATH"))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		l.t.Fatalf("%s\n%v: %s", script, err, out)
@@ -214,10 +214,10 @@ func (n labNode) ApplyObjects(ctx context.Context, ops []agent.ObjectOp) error {
 }
 
 func TestMoveLive(t *testing.T) {
-	if os.Getenv("PGFORGE_IT_PGBIN") == "" {
-		t.Skip("PGFORGE_IT_PGBIN is not set")
+	if os.Getenv("PGFORT_IT_PGBIN") == "" {
+		t.Skip("PGFORT_IT_PGBIN is not set")
 	}
-	dir, err := os.MkdirTemp("/tmp", "pgforge-move")
+	dir, err := os.MkdirTemp("/tmp", "pgfort-move")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,13 +261,13 @@ ssl=on
 ssl_cert_file='%[3]s/server.crt'
 ssl_key_file='%[3]s/server.key'
 X`, name, n, dir))
-		lab.start("pg-"+name, os.Getenv("PGFORGE_IT_PGBIN")+"/postgres", "-D", dir+"/"+name+"/data")
+		lab.start("pg-"+name, os.Getenv("PGFORT_IT_PGBIN")+"/postgres", "-D", dir+"/"+name+"/data")
 		lab.sh("for i in $(seq 50); do pg_isready -q -h " + dir + "/" + name + " && exit 0; sleep .2; done; exit 1")
-		lab.sql(name, "postgres", `CREATE ROLE pgbouncer_auth LOGIN PASSWORD 'pa'; CREATE ROLE pgforge_monitor LOGIN;
-CREATE SCHEMA pgforge;
-CREATE FUNCTION pgforge.user_lookup(i_username text, OUT usename text, OUT passwd text) RETURNS record LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog AS $$ SELECT rolname, rolpassword FROM pg_authid WHERE rolname = i_username AND rolcanlogin $$;
-REVOKE ALL ON FUNCTION pgforge.user_lookup(text) FROM PUBLIC;
-GRANT USAGE ON SCHEMA pgforge TO pgbouncer_auth; GRANT EXECUTE ON FUNCTION pgforge.user_lookup(text) TO pgbouncer_auth;`)
+		lab.sql(name, "postgres", `CREATE ROLE pgbouncer_auth LOGIN PASSWORD 'pa'; CREATE ROLE pgfort_monitor LOGIN;
+CREATE SCHEMA pgfort;
+CREATE FUNCTION pgfort.user_lookup(i_username text, OUT usename text, OUT passwd text) RETURNS record LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog AS $$ SELECT rolname, rolpassword FROM pg_authid WHERE rolname = i_username AND rolcanlogin $$;
+REVOKE ALL ON FUNCTION pgfort.user_lookup(text) FROM PUBLIC;
+GRANT USAGE ON SCHEMA pgfort TO pgbouncer_auth; GRANT EXECUTE ON FUNCTION pgfort.user_lookup(text) TO pgbouncer_auth;`)
 		// The cluster's own PgBouncer, on the virtual IP in place of HAProxy.
 		_ = os.WriteFile(dir+"/"+name+".ini", fmt.Appendf(nil, `[databases]
 * = host=%[1]s/%[2]s auth_user=pgbouncer_auth auth_dbname=postgres
@@ -277,7 +277,7 @@ listen_port=5432
 unix_socket_dir=
 auth_type=scram-sha-256
 auth_file=%[1]s/users.txt
-auth_query=SELECT usename, passwd FROM pgforge.user_lookup($1)
+auth_query=SELECT usename, passwd FROM pgfort.user_lookup($1)
 pool_mode=transaction
 client_tls_sslmode=require
 client_tls_cert_file=%[1]s/server.crt
@@ -301,7 +301,7 @@ CREATE MATERIALIZED VIEW extra.totals AS SELECT customer, count(*) FROM extra.or
 GRANT SELECT ON extra.orders TO readers;`)
 
 	ts, s, _, _ := registryServer(t)
-	t.Setenv("PATH", dir+"/bin-second:"+os.Getenv("PGFORGE_IT_PGBIN")+":"+os.Getenv("PATH"))
+	t.Setenv("PATH", dir+"/bin-second:"+os.Getenv("PGFORT_IT_PGBIN")+":"+os.Getenv("PATH"))
 	setTarget := func(name string) { // the engine runs its own docker commands on the target
 		t.Setenv("PATH", dir+"/bin-"+name+":"+strings.SplitN(os.Getenv("PATH"), ":", 2)[1])
 	}
@@ -322,7 +322,7 @@ GRANT SELECT ON extra.orders TO readers;`)
 		if !ok {
 			b, _ = json.Marshal(body)
 		}
-		resp, out := req(t, method, ts.URL+"/api/v1/clusters/"+path, b, map[string]string{"X-PGForge-Reason": "live test", "If-Match": "0"})
+		resp, out := req(t, method, ts.URL+"/api/v1/clusters/"+path, b, map[string]string{"X-PgFort-Reason": "live test", "If-Match": "0"})
 		if resp.StatusCode != want {
 			t.Fatalf("%s %s: %d %v", method, path, resp.StatusCode, out)
 		}
@@ -345,7 +345,7 @@ GRANT SELECT ON extra.orders TO readers;`)
 			time.Sleep(50 * time.Millisecond)
 		}
 	}
-	resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", []byte(specs["main"]), map[string]string{"X-PGForge-Reason": "lab", "If-Match": "1"})
+	resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", []byte(specs["main"]), map[string]string{"X-PgFort-Reason": "lab", "If-Match": "1"})
 	if resp.StatusCode != 200 {
 		t.Fatal(out)
 	}
@@ -428,7 +428,7 @@ GRANT SELECT ON extra.orders TO readers;`)
 		if v := lab.sql(from, "postgres", "SELECT datallowconn FROM pg_database WHERE datname = 'shop'"); v != "f" {
 			t.Errorf("the old copy is open: %s", v)
 		}
-		if v := lab.sql(from, "postgres", "SELECT count(*) FROM pg_roles WHERE rolname = 'pgforge_move'") + lab.sql(from, "postgres", "SELECT count(*) FROM pg_replication_slots"); v != "00" {
+		if v := lab.sql(from, "postgres", "SELECT count(*) FROM pg_roles WHERE rolname = 'pgfort_move'") + lab.sql(from, "postgres", "SELECT count(*) FROM pg_replication_slots"); v != "00" {
 			t.Errorf("left on the source: %s", v)
 		}
 	}

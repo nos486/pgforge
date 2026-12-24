@@ -163,7 +163,7 @@ func TestCLIAgainstController(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(md)
-	for _, want := range []string{"PGForge plan for mr !3", "| main | `main/cluster.yaml` | :pencil2: changed | 1 |", "| second |", "`cron.timezone`"} {
+	for _, want := range []string{"PgFort plan for mr !3", "| main | `main/cluster.yaml` | :pencil2: changed | 1 |", "| second |", "`cron.timezone`"} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("plan lacks %q:\n%s", want, b)
 		}

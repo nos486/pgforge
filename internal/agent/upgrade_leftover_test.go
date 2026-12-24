@@ -37,7 +37,7 @@ func TestUpgradeAfterRollback(t *testing.T) {
 	put(aside, "17", "stale")
 
 	// A failed data step must leave the live data, not the stale copy.
-	if _, err := u.StartData(ctx, UpgradeRequest{Image: "pgforge/postgres:18", OldMajor: 17, NewMajor: 18, Preload: "timescaledb"}, stopped); err != nil {
+	if _, err := u.StartData(ctx, UpgradeRequest{Image: "pgfort/postgres:18", OldMajor: 17, NewMajor: 18, Preload: "timescaledb"}, stopped); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 200 && u.Status().Status == PITRRunning; i++ {

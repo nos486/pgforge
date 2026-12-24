@@ -103,14 +103,14 @@ func (l *serversLab) cluster() string { return l.url + "/api/v1/clusters/main" }
 func (l *serversLab) put(t *testing.T, version int) {
 	t.Helper()
 	body, _ := os.ReadFile("../../examples/standard.yaml")
-	if resp, out := req(t, "PUT", l.cluster(), body, map[string]string{"If-Match": strconv.Itoa(version), "X-PGForge-Reason": "test"}); resp.StatusCode != 200 {
+	if resp, out := req(t, "PUT", l.cluster(), body, map[string]string{"If-Match": strconv.Itoa(version), "X-PgFort-Reason": "test"}); resp.StatusCode != 200 {
 		t.Fatalf("put: %d %v", resp.StatusCode, out)
 	}
 }
 
 func (l *serversLab) job(t *testing.T, method, path string, body []byte) map[string]any {
 	t.Helper()
-	resp, out := req(t, method, l.cluster()+path, body, map[string]string{"X-PGForge-Reason": "test"})
+	resp, out := req(t, method, l.cluster()+path, body, map[string]string{"X-PgFort-Reason": "test"})
 	if resp.StatusCode != 202 {
 		t.Fatalf("%s %s: %d %v", method, path, resp.StatusCode, out)
 	}
@@ -166,7 +166,7 @@ func TestUnfinishedServerChange(t *testing.T) {
 	s.jobs.mu.Lock()
 	s.jobs.active["main"] = "other"
 	s.jobs.mu.Unlock()
-	if resp, _ := req(t, "POST", u+"/nodes", addNode4, map[string]string{"X-PGForge-Reason": "test"}); resp.StatusCode != 409 {
+	if resp, _ := req(t, "POST", u+"/nodes", addNode4, map[string]string{"X-PgFort-Reason": "test"}); resp.StatusCode != 409 {
 		t.Fatalf("busy: %d", resp.StatusCode)
 	}
 	if row, _ := s.Store.GetCluster(t.Context(), "main"); row.Version != 3 {
@@ -206,7 +206,7 @@ func TestTakeBackThatFails(t *testing.T) {
 	if x, err := s.serverChangeTo(t.Context(), "main", c); err != nil || !slices.Equal(x.change.Add, []string{"pg-node4"}) {
 		t.Fatalf("%+v %v", x, err)
 	}
-	// PGForge does not bring a server to either version by itself.
+	// PgFort does not bring a server to either version by itself.
 	if err := s.setLate(t.Context(), "main", &lateServers{Version: 2, Applied: 2, Servers: map[string]orchestrator.Left{"pg-node3": {Wait: orchestrator.WaitAgent}}}); err != nil {
 		t.Fatal(err)
 	}

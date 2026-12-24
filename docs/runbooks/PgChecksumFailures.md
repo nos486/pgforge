@@ -41,6 +41,6 @@ silently if the node stays primary and writes based on bad data.
 
 ## Prevent
 
-- Data checksums are always on in PGForge; pgBackRest verifies page checksums during backup.
+- Data checksums are always on in PgFort; pgBackRest verifies page checksums during backup.
 - Scheduled `pg_amcheck`, ideally on a replica.
 - Server-grade storage with ECC memory.

@@ -100,7 +100,7 @@ func byUser(in []sessionGroup) []sessionGroup {
 func (m *Monitor) sessions(ctx context.Context, p *promText) {
 	out, err := m.O.psql(ctx, "postgres", sessionsSQL)
 	if err != nil {
-		return // pgforge_pg_answers tells
+		return // pgfort_pg_answers tells
 	}
 	var s struct {
 		Sessions  []sessionGroup `json:"sessions"`
@@ -127,21 +127,21 @@ func (m *Monitor) sessions(ctx context.Context, p *promText) {
 	}
 	groups := limitSessions(s.Sessions, maxSessionGroups)
 	for _, g := range groups {
-		p.gauge("pgforge_pg_sessions", "Client sessions on PostgreSQL.", g.N, "datname", g.DB, "usename", g.User, "state", g.State)
+		p.gauge("pgfort_pg_sessions", "Client sessions on PostgreSQL.", g.N, "datname", g.DB, "usename", g.User, "state", g.State)
 	}
 	for _, g := range byUser(groups) {
 		l := []string{"datname", g.DB, "usename", g.User}
-		p.gauge("pgforge_pg_session_age_max_seconds", "Age of the oldest session.", g.Oldest, l...)
-		p.gauge("pgforge_pg_session_age_avg_seconds", "Average age of the sessions.", g.Sum/g.N, l...)
+		p.gauge("pgfort_pg_session_age_max_seconds", "Age of the oldest session.", g.Oldest, l...)
+		p.gauge("pgfort_pg_session_age_avg_seconds", "Average age of the sessions.", g.Sum/g.N, l...)
 	}
 	for _, d := range s.Databases {
 		l := []string{"datname", d.DB}
-		p.gauge("pgforge_pg_connected_users", "Different users with a session in the database.", float64(len(users[d.DB])), l...)
-		p.counter("pgforge_pg_database_sessions_total", "Sessions opened in the database.", d.Sessions, l...)
-		p.counter("pgforge_pg_database_session_seconds_total", "Time spent by sessions in the database.", d.Time, l...)
-		p.counter("pgforge_pg_database_active_seconds_total", "Time spent running statements in the database.", d.Active, l...)
+		p.gauge("pgfort_pg_connected_users", "Different users with a session in the database.", float64(len(users[d.DB])), l...)
+		p.counter("pgfort_pg_database_sessions_total", "Sessions opened in the database.", d.Sessions, l...)
+		p.counter("pgfort_pg_database_session_seconds_total", "Time spent by sessions in the database.", d.Time, l...)
+		p.counter("pgfort_pg_database_active_seconds_total", "Time spent running statements in the database.", d.Active, l...)
 		for reason, v := range map[string]float64{"abandoned": d.Abandoned, "fatal": d.Fatal, "killed": d.Killed} {
-			p.counter("pgforge_pg_database_sessions_lost_total", "Sessions that did not end by the client's wish.", v, "datname", d.DB, "reason", reason)
+			p.counter("pgfort_pg_database_sessions_lost_total", "Sessions that did not end by the client's wish.", v, "datname", d.DB, "reason", reason)
 		}
 	}
 }
@@ -156,9 +156,9 @@ func (m *Monitor) clients(ctx context.Context, p *promText) {
 	}
 	for _, g := range clientGroups(rows, time.Now()) {
 		l := []string{"datname", g.DB, "usename", g.User}
-		p.gauge("pgforge_client_sessions", "Client connections to PgBouncer.", g.N, l...)
-		p.gauge("pgforge_client_session_age_max_seconds", "Age of the oldest client connection.", g.Oldest, l...)
-		p.gauge("pgforge_client_session_age_avg_seconds", "Average age of the client connections.", g.Sum/g.N, l...)
+		p.gauge("pgfort_client_sessions", "Client connections to PgBouncer.", g.N, l...)
+		p.gauge("pgfort_client_session_age_max_seconds", "Age of the oldest client connection.", g.Oldest, l...)
+		p.gauge("pgfort_client_session_age_avg_seconds", "Average age of the client connections.", g.Sum/g.N, l...)
 	}
 }
 

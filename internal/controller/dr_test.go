@@ -335,7 +335,7 @@ func drServer(t *testing.T) (*Server, *drWorld, *httptest.Server) {
 	t.Cleanup(ts.Close)
 	api := ts.URL + "/api/v1/clusters/"
 	put := func(name string, body []byte, base string) (*http.Response, map[string]any) {
-		return req(t, "PUT", api+name, body, map[string]string{"If-Match": base, "X-PGForge-Reason": "dr test"})
+		return req(t, "PUT", api+name, body, map[string]string{"If-Match": base, "X-PgFort-Reason": "dr test"})
 	}
 	if resp, out := put("main", drMainSpec(t), "0"); resp.StatusCode != 200 {
 		t.Fatalf("main: %d %v", resp.StatusCode, out)
@@ -350,9 +350,9 @@ func TestDRSite(t *testing.T) {
 	s, w, ts := drServer(t)
 	st, ctx := s.Store, context.Background()
 	api := ts.URL + "/api/v1/clusters/"
-	reason := map[string]string{"X-PGForge-Reason": "dr test"}
+	reason := map[string]string{"X-PgFort-Reason": "dr test"}
 	put := func(name string, body []byte, base string) (*http.Response, map[string]any) {
-		return req(t, "PUT", api+name, body, map[string]string{"If-Match": base, "X-PGForge-Reason": "dr test"})
+		return req(t, "PUT", api+name, body, map[string]string{"If-Match": base, "X-PgFort-Reason": "dr test"})
 	}
 
 	// standby_of is resolved from the primary site; the shared secrets are the primary's.
@@ -460,7 +460,7 @@ func TestDRSite(t *testing.T) {
 	if !mainSpec.IsStandbyCluster() || mainSpec.DR.StandbyOf.Host != "10.60.0.100" {
 		t.Fatalf("main not a DR site of dr: %+v", mainSpec.DR)
 	}
-	assertOrder(t, w.calls, []string{"stop pg-node1", "set-aside pg-node1", "dcs /pgforge/pgf-main/", "dcs standby=true", "up pg-node1", "up pg-node2"})
+	assertOrder(t, w.calls, []string{"stop pg-node1", "set-aside pg-node1", "dcs /pgfort/pgf-main/", "dcs standby=true", "up pg-node1", "up pg-node2"})
 
 	// A move that needs one of the sites is finished first.
 	if err := s.putMove(ctx, "main", "app", &dbMove{Database: "app", From: "dr", To: "main", Phase: moveCopy}); err != nil {
@@ -516,7 +516,7 @@ func TestPromoteWithoutPrimarySite(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/dr/dr/promote", []byte(`{"confirm":"dr","primary_site_down":true,"accept_unknown_loss":true,"clients_redirect_planned":true}`), map[string]string{"X-PGForge-Reason": "t"})
+	resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/dr/dr/promote", []byte(`{"confirm":"dr","primary_site_down":true,"accept_unknown_loss":true,"clients_redirect_planned":true}`), map[string]string{"X-PgFort-Reason": "t"})
 	if resp.StatusCode != 202 {
 		t.Fatalf("%d %v", resp.StatusCode, out)
 	}
@@ -562,7 +562,7 @@ func TestPromoteWithoutPrimarySite(t *testing.T) {
 	}
 	var b strings.Builder
 	s.supersededMetrics(ctx, &b)
-	if !strings.Contains(b.String(), `pgforge_dr_replaced_site_running{cluster="main"} 1`) {
+	if !strings.Contains(b.String(), `pgfort_dr_replaced_site_running{cluster="main"} 1`) {
 		t.Error(b.String())
 	}
 	w.sites["10.30."].down = false
@@ -584,7 +584,7 @@ func TestPromoteWithoutPrimarySite(t *testing.T) {
 	if running() {
 		t.Error("still running")
 	}
-	if resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/main/dr/replaced", []byte(`{"action":"release","confirm":"main"}`), map[string]string{"X-PGForge-Reason": "t"}); resp.StatusCode != 200 {
+	if resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/main/dr/replaced", []byte(`{"action":"release","confirm":"main"}`), map[string]string{"X-PgFort-Reason": "t"}); resp.StatusCode != 200 {
 		t.Fatal(out)
 	}
 	if x, _ := s.supersededBy(ctx, "main"); x != nil {
@@ -597,7 +597,7 @@ func TestPromoteWithoutPrimarySite(t *testing.T) {
 func TestFailbackRewindAndSpace(t *testing.T) {
 	s, w, ts := drServer(t)
 	w.sites["10.10."].history = "00000001.history" // it never came back
-	reason := map[string]string{"X-PGForge-Reason": "dr test"}
+	reason := map[string]string{"X-PgFort-Reason": "dr test"}
 	u := ts.URL + "/api/v1/clusters/main/dr/failback"
 	ctx := context.Background()
 	dr, v, _ := s.loadDRSpec(ctx, "dr")
@@ -618,7 +618,7 @@ func TestFailbackRewindAndSpace(t *testing.T) {
 	if j := waitJob(t, ts.URL, out["job"].(string)); j["error"] != nil {
 		t.Fatalf("%v", j)
 	}
-	assertOrder(t, w.calls, []string{"stop pg-node1", "dcs /pgforge/pgf-main/", "dcs standby=true", "up pg-node1", "discard pg-node2", "up pg-node2"})
+	assertOrder(t, w.calls, []string{"stop pg-node1", "dcs /pgfort/pgf-main/", "dcs standby=true", "up pg-node1", "discard pg-node2", "up pg-node2"})
 	if slices.Contains(w.calls, "discard pg-node1") || slices.Contains(w.calls, "set-aside pg-node1") {
 		t.Fatal("the server to rewind lost its data")
 	}
@@ -647,7 +647,7 @@ func TestRewindRefusesTheSameTimeline(t *testing.T) {
 // may be the last copy.
 func TestRebuildNeedsItsSource(t *testing.T) {
 	s, w, ts := drServer(t)
-	reason := map[string]string{"X-PGForge-Reason": "dr test"}
+	reason := map[string]string{"X-PgFort-Reason": "dr test"}
 	u := ts.URL + "/api/v1/clusters/dr/dr/rebuild"
 	body := []byte(`{"confirm":"dr","discard_old_data":true}`)
 	w.sites["10.10."].down = true
@@ -691,7 +691,7 @@ func TestFailbackAdoptsFollower(t *testing.T) {
 	}
 	w.sites["10.30."].role, w.sites["10.10."].role = "leader", "standby_leader"
 	w.free = 0
-	resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/main/dr/failback", []byte(`{"confirm":"main","primary":"dr"}`), map[string]string{"X-PGForge-Reason": "x"})
+	resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/main/dr/failback", []byte(`{"confirm":"main","primary":"dr"}`), map[string]string{"X-PgFort-Reason": "x"})
 	if resp.StatusCode != 202 {
 		t.Fatalf("%d %v", resp.StatusCode, out)
 	}
@@ -710,7 +710,7 @@ func TestRotationReachesDRSite(t *testing.T) {
 	now := time.Now()
 	s.Clock = func() time.Time { return now }
 	ctx := context.Background()
-	reason := map[string]string{"X-PGForge-Reason": "quarterly"}
+	reason := map[string]string{"X-PgFort-Reason": "quarterly"}
 	u := ts.URL + "/api/v1/clusters/"
 	same := func() bool {
 		ps, _ := s.Store.Secrets(ctx, "main")
@@ -762,7 +762,7 @@ func TestRotationReachesDRSite(t *testing.T) {
 // A switchover that stops in between leaves neither stored role wrong for
 // long: it is ended forward after the promotion and back before it.
 func TestInterruptedSwitchover(t *testing.T) {
-	reason := map[string]string{"X-PGForge-Reason": "dr test"}
+	reason := map[string]string{"X-PgFort-Reason": "dr test"}
 	setup := func(t *testing.T) (*Server, *drWorld, string) {
 		s, w, ts := drServer(t)
 		w.sites["10.30."].lsn = w.sites["10.10."].lsn

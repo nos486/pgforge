@@ -14,18 +14,18 @@ import (
 
 // cmdUpgrade drives a PostgreSQL major upgrade (plan §11.23b):
 //
-//	pgforge upgrade plan|rehearse|run -cluster main -to 19 [-reason TEXT]
-//	pgforge upgrade continue|undo|finalize|rollback|drop -cluster main [-without NODE,...] -reason TEXT
+//	pgfort upgrade plan|rehearse|run -cluster main -to 19 [-reason TEXT]
+//	pgfort upgrade continue|undo|finalize|rollback|drop -cluster main [-without NODE,...] -reason TEXT
 func cmdUpgrade(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: pgforge upgrade plan|rehearse|run|continue|undo|finalize|rollback|drop -cluster NAME [-to MAJOR] [-without NODE,...] [-reason TEXT]")
+		return errors.New("usage: pgfort upgrade plan|rehearse|run|continue|undo|finalize|rollback|drop -cluster NAME [-to MAJOR] [-without NODE,...] [-reason TEXT]")
 	}
 	fs := flag.NewFlagSet("upgrade "+args[0], flag.ExitOnError)
 	api := newAPIFlags(fs)
 	cluster := fs.String("cluster", "", "cluster name")
 	to := fs.Int("to", 0, "target PostgreSQL major")
-	bridge := fs.String("bridge-image", "", "image with both majors (default pgforge/postgres:<old>-to-<new>)")
-	image := fs.String("image", "", "the new major's image (default pgforge/postgres:<new>)")
+	bridge := fs.String("bridge-image", "", "image with both majors (default pgfort/postgres:<old>-to-<new>)")
+	image := fs.String("image", "", "the new major's image (default pgfort/postgres:<new>)")
 	keep := fs.String("keep-replica", "", "replica kept on the old major until finalize (default: the first replica that may lead; none: no way back)")
 	ack := fs.Bool("ack-collation", false, "the reindex plan is ready: the order of text changes with the new image")
 	without := fs.String("without", "", "dead servers to go on without, separated by commas (continue, undo, rollback)")
@@ -68,7 +68,7 @@ func cmdUpgrade(args []string) error {
 	if *reason == "" {
 		return errors.New("-reason is required")
 	}
-	hdr := map[string]string{"X-PGForge-Reason": *reason}
+	hdr := map[string]string{"X-PgFort-Reason": *reason}
 	if args[0] == "drop" {
 		return api.call(http.MethodDelete, clusterPath(*cluster, "/upgrade"), hdr, nil, nil)
 	}

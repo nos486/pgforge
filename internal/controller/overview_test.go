@@ -88,7 +88,7 @@ func TestOverview(t *testing.T) {
 		if i > 0 {
 			b = ownServers(b, n, i)
 		}
-		if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/"+n, []byte(b), map[string]string{"If-Match": "0", "X-PGForge-Reason": "init"}); resp.StatusCode != 200 {
+		if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/"+n, []byte(b), map[string]string{"If-Match": "0", "X-PgFort-Reason": "init"}); resp.StatusCode != 200 {
 			t.Fatal(out)
 		}
 	}

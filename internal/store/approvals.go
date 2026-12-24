@@ -148,7 +148,7 @@ func (s *Store) ReopenApproval(ctx context.Context, id, result string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrConflict
 	}
-	return s.Audit(ctx, "pgforge", "approval.reopened", id, result)
+	return s.Audit(ctx, "pgfort", "approval.reopened", id, result)
 }
 
 // SetApprovalResult records what the approved request returned.

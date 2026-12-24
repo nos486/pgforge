@@ -19,7 +19,7 @@ still writes every change to a log, so that the conversion can continue.
 1. Panel, **Database browser**: the table is marked **converting**.
 2. **Jobs and versions**: the last `table.convert` job says why it stopped, for example too little
    free space or a replica that is too far behind.
-3. The metric `pgforge_convert_log_bytes` is the size of the log.
+3. The metric `pgfort_convert_log_bytes` is the size of the log.
 
 ## Fix
 

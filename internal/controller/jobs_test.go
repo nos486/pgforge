@@ -121,7 +121,7 @@ func TestStopAJob(t *testing.T) {
 	t.Cleanup(func() { st.Close() })
 	storeNames(t, st, "main", "other")
 	s, url := jobServer(t, st)
-	why := map[string]string{"X-PGForge-Reason": "wrong version"}
+	why := map[string]string{"X-PgFort-Reason": "wrong version"}
 	wait := func(ctx context.Context, _ func(orchestrator.Event)) (string, error) {
 		<-ctx.Done()
 		return "", ctx.Err()
@@ -244,7 +244,7 @@ func TestTakeoverWaitsForARunningJob(t *testing.T) {
 	reg, _ := os.ReadFile(filepath.Join(dir, ctlha.RegistrationFile))
 	r, _ := http.NewRequest("POST", ts.URL+"/api/v1/controller/standbys", bytes.NewReader(reg))
 	r.Header.Set("Authorization", "Bearer t0ken")
-	r.Header.Set("X-PGForge-Reason", "x")
+	r.Header.Set("X-PgFort-Reason", "x")
 	if resp, err := ts.Client().Do(r); err != nil || resp.StatusCode != 200 {
 		t.Fatal(resp, err)
 	}

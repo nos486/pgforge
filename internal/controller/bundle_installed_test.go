@@ -18,9 +18,9 @@ import (
 func TestPushInstalled(t *testing.T) {
 	_, priv, _ := bundle.GenerateKey()
 	dir := t.TempDir()
-	imageArchive(t, filepath.Join(dir, "images", "pg.tar.zst"), "pgforge/postgres:18", "pg")
-	if _, err := bundle.Seal(dir, bundle.Manifest{Name: "pgforge-bundle", Version: "1.1", Arch: "amd64",
-		Images: []bundle.Image{{Ref: "pgforge/postgres:18", File: "images/pg.tar.zst"}}}, priv); err != nil {
+	imageArchive(t, filepath.Join(dir, "images", "pg.tar.zst"), "pgfort/postgres:18", "pg")
+	if _, err := bundle.Seal(dir, bundle.Manifest{Name: "pgfort-bundle", Version: "1.1", Arch: "amd64",
+		Images: []bundle.Image{{Ref: "pgfort/postgres:18", File: "images/pg.tar.zst"}}}, priv); err != nil {
 		t.Fatal(err)
 	}
 	rs := httptest.NewServer(registry.NewMemory())
@@ -53,9 +53,9 @@ func TestPlanAgentsOnlyAndNewestImages(t *testing.T) {
 	st := &BundleState{ID: "00000000000000aa", Status: BundlePushed, Installed: true,
 		Manifest: &bundle.Manifest{Arch: "amd64", Components: map[string]string{"postgres": "18.9", "base_image": "x"}},
 		Images: []BundleImage{
-			{Image: bundle.Image{Ref: "pgforge/postgres:18"}, Pushed: ref("pgforge/postgres", "18-2")},
-			{Image: bundle.Image{Ref: "pgforge/etcd:3.6"}, Pushed: ref("pgforge/etcd", "3.6")},
-			{Image: bundle.Image{Ref: "pgforge/pgforge-agent:2"}, Pushed: ref("pgforge/pgforge-agent", "2")},
+			{Image: bundle.Image{Ref: "pgfort/postgres:18"}, Pushed: ref("pgfort/postgres", "18-2")},
+			{Image: bundle.Image{Ref: "pgfort/etcd:3.6"}, Pushed: ref("pgfort/etcd", "3.6")},
+			{Image: bundle.Image{Ref: "pgfort/pgfort-agent:2"}, Pushed: ref("pgfort/pgfort-agent", "2")},
 		}}
 	if err := os.MkdirAll(b.path(st.ID), 0o700); err != nil {
 		t.Fatal(err)
@@ -67,7 +67,7 @@ func TestPlanAgentsOnlyAndNewestImages(t *testing.T) {
 	c := &spec.Cluster{PGMajor: 18}
 	c.ApplyDefaults()
 	(&Server{Bundles: b}).newestImages(c)
-	if c.Images.Postgres != st.Images[0].Pushed.Ref() || c.Images.Etcd != "pgforge/etcd:3.6" {
+	if c.Images.Postgres != st.Images[0].Pushed.Ref() || c.Images.Etcd != "pgfort/etcd:3.6" {
 		t.Fatalf("a new cluster starts with %s and %s", c.Images.Postgres, c.Images.Etcd)
 	}
 

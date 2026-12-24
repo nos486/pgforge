@@ -40,12 +40,12 @@ const SandboxScript = `set -u
 bin="$1"; dir="$2"; shift 2
 d="$dir/data"
 if ! "$bin/initdb" -D "$d" -A trust -U postgres --no-sync >"$dir/initdb.log" 2>&1; then
-  echo "PGFORGE-SANDBOX initdb"; cat "$dir/initdb.log"; exit 2
+  echo "PGFORT-SANDBOX initdb"; cat "$dir/initdb.log"; exit 2
 fi
 if ! "$bin/postgres" -D "$d" -C server_version "$@" >"$dir/check.log" 2>&1; then
-  echo "PGFORGE-SANDBOX check"; cat "$dir/check.log"; exit 1
+  echo "PGFORT-SANDBOX check"; cat "$dir/check.log"; exit 1
 fi
-if [ "${PGFORGE_START:-0}" != 1 ]; then echo "PGFORGE-SANDBOX ok"; exit 0; fi
+if [ "${PGFORT_START:-0}" != 1 ]; then echo "PGFORT-SANDBOX ok"; exit 0; fi
 "$bin/postgres" -D "$d" "$@" -c listen_addresses= -c unix_socket_directories="$dir" -c port=5432 \
   -c logging_collector=off -c log_destination=stderr >"$dir/start.log" 2>&1 &
 pid=$!
@@ -54,14 +54,14 @@ while [ $i -lt 120 ]; do
   if "$bin/pg_isready" -q -h "$dir" -p 5432; then
     kill -INT $pid; wait $pid
     if grep -E "WARNING: +invalid value|WARNING: +unrecognized configuration" "$dir/start.log" >/dev/null; then
-      echo "PGFORGE-SANDBOX start"; cat "$dir/start.log"; exit 1
+      echo "PGFORT-SANDBOX start"; cat "$dir/start.log"; exit 1
     fi
-    echo "PGFORGE-SANDBOX ok"; exit 0
+    echo "PGFORT-SANDBOX ok"; exit 0
   fi
-  if ! kill -0 $pid 2>/dev/null; then echo "PGFORGE-SANDBOX start"; cat "$dir/start.log"; exit 1; fi
+  if ! kill -0 $pid 2>/dev/null; then echo "PGFORT-SANDBOX start"; cat "$dir/start.log"; exit 1; fi
   sleep 0.5; i=$((i+1))
 done
-kill -KILL $pid; echo "PGFORGE-SANDBOX start (timed out)"; cat "$dir/start.log"; exit 1
+kill -KILL $pid; echo "PGFORT-SANDBOX start (timed out)"; cat "$dir/start.log"; exit 1
 `
 
 // SandboxArgs turns parameters into sorted "-c name=value" arguments.
@@ -89,7 +89,7 @@ func ParseSandbox(out string) SandboxResult {
 	r := SandboxResult{Stage: "unknown", Errors: []string{}}
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	for i, l := range lines {
-		if rest, ok := strings.CutPrefix(l, "PGFORGE-SANDBOX "); ok {
+		if rest, ok := strings.CutPrefix(l, "PGFORT-SANDBOX "); ok {
 			r.Stage = strings.Fields(rest)[0]
 			r.OK = r.Stage == "ok"
 			body := lines[i+1:]
@@ -129,7 +129,7 @@ func (o *Ops) Sandbox(ctx context.Context, req SandboxRequest) (*SandboxResult, 
 		start = "1"
 	}
 	args := []string{"run", "--rm", "--network", "none", "--memory", "1g", "--pids-limit", "512",
-		"--user", "999:999", "--tmpfs", "/sbx:rw,exec,size=512m,mode=1777", "-e", "PGFORGE_START=" + start,
+		"--user", "999:999", "--tmpfs", "/sbx:rw,exec,size=512m,mode=1777", "-e", "PGFORT_START=" + start,
 		"--entrypoint", "sh", req.Image, "-c", SandboxScript, "sandbox", req.PGBin, "/sbx"}
 	args = append(args, params...)
 	t0 := time.Now()

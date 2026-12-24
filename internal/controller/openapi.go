@@ -32,7 +32,7 @@ type routeDoc struct {
 	In      any      // request body schema (a Go value), optional
 	YAML    bool     // the body is a cluster spec in YAML (or JSON)
 	Out     any      // 200 response schema (a Go value), optional
-	Reason  bool     // X-PGForge-Reason is required
+	Reason  bool     // X-PgFort-Reason is required
 	IfMatch bool     // If-Match: <base version> is required
 	Job     bool     // answers {job, version}; follow GET /api/v1/jobs/{id}
 	DryRun  bool     // accepts ?dry_run=1
@@ -98,11 +98,11 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/v1/clusters/{name}":        {Tag: "clusters", Summary: "The stored desired state (YAML and parsed)"},
 	"PUT /api/v1/clusters/{name}": {Tag: "clusters", Summary: "Store a new desired-state version", YAML: true, Reason: true, IfMatch: true,
 		Desc: "`If-Match` is the base version (0 creates). A blocked spec answers 422 with the validation report; a stale base answers 409."},
-	"GET /api/v1/clusters/{name}/remove": {Tag: "clusters", Summary: "What a removal of the cluster from PGForge finds: who still needs it, whether it runs, and what stays behind", Out: ClusterRemoval{},
+	"GET /api/v1/clusters/{name}/remove": {Tag: "clusters", Summary: "What a removal of the cluster from PgFort finds: who still needs it, whether it runs, and what stays behind", Out: ClusterRemoval{},
 		Desc: "Asks every server of the cluster, which takes up to 15 seconds when some do not answer. Changes nothing."},
 	"POST /api/v1/clusters/{name}/remove": {Tag: "clusters", Summary: "Stop managing a cluster: its name and servers are free again, no server and no backup is touched", In: removeBody{}, Reason: true,
 		Desc: "Refused with 409 and `blockers` while an operation, a move, a DR pair, a shared address or a GitOps file uses the cluster, and with `running: true` when it may run and `accept_running` is not set. Settings, versions and secrets are kept in a record, see `GET /api/v1/removed-clusters`."},
-	"GET /api/v1/removed-clusters":                 {Tag: "clusters", Summary: "Clusters that were removed from PGForge", Out: []RemovedView{}},
+	"GET /api/v1/removed-clusters":                 {Tag: "clusters", Summary: "Clusters that were removed from PgFort", Out: []RemovedView{}},
 	"POST /api/v1/removed-clusters/{id}/take-back": {Tag: "clusters", Summary: "Manage a removed cluster again, with the settings, versions and secrets it had", Reason: true},
 	"GET /api/v1/clusters/{name}/history":          {Tag: "clusters", Summary: "Version history", Out: []store.Version{}},
 	"GET /api/v1/clusters/{name}/plan": {Tag: "clusters", Summary: "Rendered files per node (hash, owner, mode, required secrets) and the Patroni DCS patch",
@@ -228,7 +228,7 @@ var routeDocs = map[string]routeDoc{
 		In: ExtensionRemoveRequest{}, Reason: true, Job: true},
 	"GET /api/v1/clusters/{name}/extensions/search": {Tag: "objects", Summary: "Extension packages that can be added: uploads and the signed APT repositories",
 		Query: []string{"q: part of the name or description"}},
-	"GET /api/v1/clusters/{name}/extensions/profile": {Tag: "objects", Summary: "What the PostgreSQL image has installed; input of `pgforge extension fetch` on a machine with internet"},
+	"GET /api/v1/clusters/{name}/extensions/profile": {Tag: "objects", Summary: "What the PostgreSQL image has installed; input of `pgfort extension fetch` on a machine with internet"},
 	"POST /api/v1/extensions/images": {Tag: "objects", Summary: "Add packages to a PostgreSQL image without rolling it out (for a major upgrade)",
 		In: ExtensionImageRequest{}, Reason: true, Job: true},
 	"GET /api/v1/extensions/sources":              {Tag: "objects", Summary: "APT repositories extensions are downloaded from"},
@@ -333,12 +333,12 @@ func OpenAPI(version string) map[string]any {
 	return map[string]any{
 		"openapi": "3.1.0",
 		"info": map[string]any{
-			"title":   "PGForge controller API",
+			"title":   "PgFort controller API",
 			"version": version,
 			"description": "Every /api route except POST /api/v1/login needs `Authorization: Bearer <value>` (a session, an API token or the bootstrap token). " +
-				"`x-pgforge-permission` is the permission a route needs and `x-pgforge-scope` where it must hold: on the cluster in the path (`cluster`), on every cluster (`all-clusters`), or on some cluster (`any-cluster`; `filtered` leaves out what belongs to clusters the caller may not see). A cluster the caller may not read answers 404. " +
-				"routes with `x-pgforge-four-eyes` may answer 202 and wait for a second approver. " +
-				"Changes need `X-PGForge-Reason`; optimistic locking uses `If-Match: <base version>`.",
+				"`x-pgfort-permission` is the permission a route needs and `x-pgfort-scope` where it must hold: on the cluster in the path (`cluster`), on every cluster (`all-clusters`), or on some cluster (`any-cluster`; `filtered` leaves out what belongs to clusters the caller may not see). A cluster the caller may not read answers 404. " +
+				"routes with `x-pgfort-four-eyes` may answer 202 and wait for a second approver. " +
+				"Changes need `X-PgFort-Reason`; optimistic locking uses `If-Match: <base version>`.",
 		},
 		"servers":    []map[string]string{{"url": "/"}},
 		"tags":       tagList,
@@ -374,7 +374,7 @@ func (d routeDoc) operation(pattern, method, path string, comps schemaSet) map[s
 			"schema": map[string]string{"type": "string"}})
 	}
 	if method != http.MethodGet && !d.Public {
-		params = append(params, map[string]any{"name": "X-PGForge-Reason", "in": "header", "required": d.Reason,
+		params = append(params, map[string]any{"name": "X-PgFort-Reason", "in": "header", "required": d.Reason,
 			"description": "Why; written to the audit log", "schema": map[string]string{"type": "string"}})
 	}
 	if d.IfMatch {
@@ -417,11 +417,11 @@ func (d routeDoc) operation(pattern, method, path string, comps schemaSet) map[s
 	} else {
 		resp["401"] = map[string]any{"description": "No or an invalid bearer value", "content": errRef}
 		resp["403"] = map[string]any{"description": "The caller lacks the permission", "content": errRef}
-		op["x-pgforge-permission"] = RoutePermission(pattern)
-		op["x-pgforge-scope"] = scopeOf(pattern).String()
+		op["x-pgfort-permission"] = RoutePermission(pattern)
+		op["x-pgfort-scope"] = scopeOf(pattern).String()
 	}
 	if _, ok := fourEyesRules[pattern]; ok {
-		op["x-pgforge-four-eyes"] = true
+		op["x-pgfort-four-eyes"] = true
 		resp["202"] = map[string]any{"description": "Held for a second approver", "content": map[string]any{"application/json": map[string]any{"schema": map[string]string{"$ref": "#/components/schemas/Held"}}}}
 	}
 	if d.IfMatch {

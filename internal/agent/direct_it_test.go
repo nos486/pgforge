@@ -15,9 +15,9 @@ import (
 // pgBackRest and PostgreSQL (see TestInPlaceLive for what it needs). repo2 is a
 // directory here instead of S3.
 func TestDirectLive(t *testing.T) {
-	image := os.Getenv("PGFORGE_IT_PGBR_IMAGE")
+	image := os.Getenv("PGFORT_IT_PGBR_IMAGE")
 	if image == "" {
-		t.Skip("PGFORGE_IT_PGBR_IMAGE is not set")
+		t.Skip("PGFORT_IT_PGBR_IMAGE is not set")
 	}
 	sh := func(script string) string {
 		t.Helper()
@@ -28,7 +28,7 @@ func TestDirectLive(t *testing.T) {
 		return strings.TrimSpace(string(out))
 	}
 	if exec.Command("docker", "inspect", pgContainer).Run() == nil {
-		t.Fatal("a container named postgres exists: this looks like a PGForge server")
+		t.Fatal("a container named postgres exists: this looks like a PgFort server")
 	}
 	root := t.TempDir()
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", pgContainer).Run() })

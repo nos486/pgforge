@@ -15,13 +15,13 @@ func TestTemplateSync(t *testing.T) {
 			b = ownServers(b, name, 1)
 		}
 		b = strings.Replace(b, "parameters:\n", "parameters:\n"+extra, 1)
-		if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/"+name, []byte(b), map[string]string{"If-Match": "0", "X-PGForge-Reason": "init"}); resp.StatusCode != 200 {
+		if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/"+name, []byte(b), map[string]string{"If-Match": "0", "X-PgFort-Reason": "init"}); resp.StatusCode != 200 {
 			t.Fatal(out)
 		}
 	}
 	put("main", "  work_mem: 48MB\n")
 	put("edge", "")
-	why := map[string]string{"If-Match": "0", "X-PGForge-Reason": "fleet profile"}
+	why := map[string]string{"If-Match": "0", "X-PgFort-Reason": "fleet profile"}
 	if resp, out := req(t, "PUT", ts.URL+"/api/v1/templates/fleet", []byte(`{"pg_major":18,"parameters":{"work_mem":"48MB"}}`), why); resp.StatusCode != 200 {
 		t.Fatal(out)
 	}

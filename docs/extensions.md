@@ -4,7 +4,7 @@ One action adds an extension, wherever it comes from. In the panel open the clus
 page and press **Add**; on the command line:
 
 ```sh
-pgforge extension add -cluster main -db app -reason "HTTP calls from triggers" http
+pgfort extension add -cluster main -db app -reason "HTTP calls from triggers" http
 ```
 
 It prints the plan, then does what is needed and nothing more:
@@ -15,8 +15,8 @@ It prints the plan, then does what is needed and nothing more:
 | needs a library in `shared_preload_libraries` | the library is added to the list, then as above | rolling |
 | is not in the image | the package is found and checked, added to the image, tried, rolled out, then as above | rolling |
 
-`-dry-run` only shows the plan. `pgforge extension list` shows what the cluster has and can turn on at
-once, `pgforge extension search -cluster main [TEXT]` what the repositories offer.
+`-dry-run` only shows the plan. `pgfort extension list` shows what the cluster has and can turn on at
+once, `pgfort extension search -cluster main [TEXT]` what the repositories offer.
 
 ## How a package gets to every server
 
@@ -39,9 +39,9 @@ restore and a rollback all use the same files.
 On a machine that can reach the controller, then on one with internet, then back:
 
 ```sh
-pgforge extension profile -cluster main -o image.json
-pgforge extension fetch -profile image.json -o ext.tar http pg_hint_plan
-pgforge extension upload -reason "offline packages" ext.tar
+pgfort extension profile -cluster main -o image.json
+pgfort extension fetch -profile image.json -o ext.tar http pg_hint_plan
+pgfort extension upload -reason "offline packages" ext.tar
 ```
 
 `image.json` lists what the image has, so the archive holds only what is missing. `upload` also takes
@@ -49,7 +49,7 @@ one `.deb`, a `.zip` or `.tar` of them, and the plain files of your own extensio
 `x--1.0.sql`, `x.so`; add `-pg 18`). Uploads have no repository signature and their code runs inside
 PostgreSQL, so only an admin can upload.
 
-`pgforge extension sources` shows and changes where downloads come from: `-proxy URL`,
+`pgfort extension sources` shows and changes where downloads come from: `-proxy URL`,
 `-mirror pgdg=URL,debian=URL`, `-off`, `-on`. The controller connects to them directly; a mirror must
 serve the original signed files.
 
@@ -62,20 +62,20 @@ serve the original signed files.
   names what stays, and what leaves the image because nothing uses it. On a DR site everything added
   stays, because its databases cannot be asked.
 - **TimescaleDB** keeps a library for each version, and a database needs the one of its own version until
-  `ALTER EXTENSION UPDATE` runs in it. When the new image lacks it, PGForge moves the library over from the
+  `ALTER EXTENSION UPDATE` runs in it. When the new image lacks it, PgFort moves the library over from the
   running image, and drops it at the next image change once no database needs it. The plan says so. The same
   happens on the way back to an older image.
 - **A lost controller.** The added packages are in no bundle, so the backup server and one database
   server keep a copy of them. A controller whose registry lacks the image puts it back by itself, once
   the bundle with the PostgreSQL image is imported again. Uploads and downloads that are in no
   cluster's current image are not copied.
-- **A newer package:** `pgforge extension add -upgrade ... http`, then **Update** on the page
+- **A newer package:** `pgfort extension add -upgrade ... http`, then **Update** on the page
   (`ALTER EXTENSION UPDATE`).
 - **Major upgrades** are blocked while the bridge or target image lacks an added extension. Build
-  images that have it: `pgforge extension build -base IMAGE -pg 19 -reason TEXT http`.
+  images that have it: `pgfort extension build -base IMAGE -pg 19 -reason TEXT http`.
 - **DR sites** have their own image. The plan warns when a site lacks the package; add it there without
   `-db`.
-- **Remove:** `pgforge extension remove -cluster main -db app -reason TEXT http`. `-purge` also takes the
+- **Remove:** `pgfort extension remove -cluster main -db app -reason TEXT http`. `-purge` also takes the
   package out of the image, once no database uses it. `-cascade` drops what depends on it.
 
 With four-eyes on, additions that restart servers and removals with `-cascade` or `-purge` need a second
@@ -92,5 +92,5 @@ person. Plans never do.
 | `can be put back once the bundle ... is imported again` | The registry is new: push the bundle the cluster runs under Updates; the rest follows within a minute |
 | `the cluster's PostgreSQL image is not in the internal registry` | Push the bundle the cluster runs under Updates |
 
-`PGFORGE_IT_EXT_IMAGE=pgforge/postgres:<tag> go test ./internal/controller -run TestExtensionsWithRealImage -v`
+`PGFORT_IT_EXT_IMAGE=pgfort/postgres:<tag> go test ./internal/controller -run TestExtensionsWithRealImage -v`
 checks the whole path up to the trial against the real repositories.

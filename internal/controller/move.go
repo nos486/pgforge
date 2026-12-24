@@ -972,7 +972,7 @@ func (r *moveRun) route(ctx context.Context, start time.Time) error {
 		h, want, secrets, err = r.storeRoute(ctx)
 	}
 	if err != nil {
-		return fmt.Errorf("the database is on cluster %s now, but its route could not be saved: %w. PGForge tries again by itself", m.To, err)
+		return fmt.Errorf("the database is on cluster %s now, but its route could not be saved: %w. PgFort tries again by itself", m.To, err)
 	}
 	push := func(ctx context.Context, sv spec.Server, n orchestrator.Node, x moveNode) error {
 		if err := orchestrator.WriteEntry(ctx, h, n, sv, secrets); err != nil {
@@ -993,7 +993,7 @@ func (r *moveRun) route(ctx context.Context, start time.Time) error {
 		r.event(orchestrator.Failed, "route", "%v", err)
 	}
 	if err != nil {
-		return fmt.Errorf("the database is on cluster %s now, but a load balancer does not send it there yet: %w. PGForge tries again by itself", m.To, err)
+		return fmt.Errorf("the database is on cluster %s now, but a load balancer does not send it there yet: %w. PgFort tries again by itself", m.To, err)
 	}
 	now := time.Now().UTC()
 	m.Switched = &now

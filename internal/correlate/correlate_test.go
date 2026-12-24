@@ -26,7 +26,7 @@ func TestQueryAndCheck(t *testing.T) {
 			t.Fatalf("%s: %q %v", s.Name, q, err)
 		}
 	}
-	if q, _ := Query("disk_data", "c1"); q != `max(pgforge_diskguard_used_ratio{path="/app/postgres/data/pgdata",cluster="c1"})` {
+	if q, _ := Query("disk_data", "c1"); q != `max(pgfort_diskguard_used_ratio{path="/app/postgres/data/pgdata",cluster="c1"})` {
 		t.Fatalf("%q", q)
 	}
 	ok := Request{Series: "tps", Cluster: "main", Start: 1000, End: 4600, Step: 60}

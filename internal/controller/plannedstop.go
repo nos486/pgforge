@@ -19,7 +19,7 @@ import (
 	"github.com/nos486/pgforge/internal/tune"
 )
 
-// A planned stop: a person turns servers off for some hours. PGForge checks
+// A planned stop: a person turns servers off for some hours. PgFort checks
 // first what that does to the cluster (plannedstopcheck.go), moves the primary
 // role away, keeps the expected alerts quiet, and watches until the servers are
 // back and have caught up. It never turns a machine off or on itself.
@@ -212,7 +212,7 @@ func (s *Server) startPlannedStop(w http.ResponseWriter, r *http.Request) {
 			return primary, err
 		}
 		if st.QuietError != "" {
-			emit(orchestrator.Event{Stage: "alerts", Status: orchestrator.Skipped, Detail: "the alerts are not quiet yet, PGForge tries again: " + st.QuietError})
+			emit(orchestrator.Event{Stage: "alerts", Status: orchestrator.Skipped, Detail: "the alerts are not quiet yet, PgFort tries again: " + st.QuietError})
 		} else {
 			emit(orchestrator.Event{Stage: "alerts", Status: orchestrator.OK, Detail: "the alerts that this stop causes are quiet until " + st.Until.Format("2006-01-02 15:04 UTC")})
 		}
@@ -242,7 +242,7 @@ func (s *Server) endPlannedStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.endQuiet(r.Context(), st.Quiet, 0)
-	st.finish(s.now(), false, "Ended by "+actor(r)+". PGForge did not check that "+st.who()+" caught up.")
+	st.finish(s.now(), false, "Ended by "+actor(r)+". PgFort did not check that "+st.who()+" caught up.")
 	if err := s.setPlannedStop(r.Context(), name, st); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -362,7 +362,7 @@ func (s *Server) watchStop(ctx context.Context, name string) error {
 		return err
 	}
 	if event != "" {
-		_ = s.Store.Audit(ctx, "pgforge", "planned-stop."+st.Phase, name, event)
+		_ = s.Store.Audit(ctx, "pgfort", "planned-stop."+st.Phase, name, event)
 	}
 	return nil
 }

@@ -97,7 +97,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if _, _, ok := r.BasicAuth(); ok {
 			audit("registry.denied", r.Method+" from "+r.RemoteAddr+": unknown credentials")
 		}
-		w.Header().Set("WWW-Authenticate", `Basic realm="PGForge registry"`)
+		w.Header().Set("WWW-Authenticate", `Basic realm="PgFort registry"`)
 		regError(w, http.StatusUnauthorized, "UNAUTHORIZED", "authentication required")
 		return
 	}

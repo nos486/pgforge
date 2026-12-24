@@ -93,7 +93,7 @@ func TestReplicationAPI(t *testing.T) {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	body, _ := os.ReadFile("../../examples/standard.yaml")
-	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"})
+	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"})
 	if err := st.AddApply(t.Context(), store.Apply{Job: "a", Cluster: "main", Version: 1, Kind: "apply", Started: time.Now(), Finished: time.Now(), OK: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestReplicationAPI(t *testing.T) {
 	if resp.StatusCode != 200 || out["blocked"] != true {
 		t.Fatalf("%d %v", resp.StatusCode, out)
 	}
-	hdr := map[string]string{"If-Match": "1", "X-PGForge-Reason": "longer cuts"}
+	hdr := map[string]string{"If-Match": "1", "X-PgFort-Reason": "longer cuts"}
 	resp, out = req(t, "PUT", u, []byte(`{"wal_limit":"300GB"}`), hdr)
 	if resp.StatusCode != 422 || !strings.Contains(out["error"].(string), "lower the WAL limit to") {
 		t.Fatalf("%d %v", resp.StatusCode, out)

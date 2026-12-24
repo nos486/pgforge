@@ -10,7 +10,7 @@ server: they are in force while it is a replica and while it is the primary.
 
 | Layer | Applies to | In the cluster file |
 | --- | --- | --- |
-| PGForge default | every server; sized for the smallest server that can become primary | - |
+| PgFort default | every server; sized for the smallest server that can become primary | - |
 | Cluster value | every server | `parameters`, `pgbouncer` |
 | Server value | one server, wins over the cluster value | `servers[].overrides`, `servers[].pgbouncer` |
 
@@ -63,7 +63,7 @@ memory segment`. New database servers get an eighth of their memory (2 GB at
 least), stored as `servers[].shm_mb`. It is an upper limit and reserves
 nothing.
 
-Clusters created before this setting existed keep 2 GB, and updating PGForge
+Clusters created before this setting existed keep 2 GB, and updating PgFort
 does not restart them. "Use recommended values" includes the larger size. The
 rolling restart then recreates the container: replicas first, and the primary
 after a switchover. Until then the plan is stored and nothing restarts. The
@@ -74,7 +74,7 @@ agents must be updated first, because they report the size in use.
 1. Lower PgBouncer limits are written first, higher ones after PostgreSQL runs
    the new values. Higher limits that count on a higher `max_connections` need
    a rolling restart in the same step.
-2. If `shared_buffers` grows, PGForge reserves the huge pages on that server
+2. If `shared_buffers` grows, PgFort reserves the huge pages on that server
    before the restart. If the kernel cannot reserve them, nothing is changed.
    Free memory or reboot the server and try again, or set `huge_pages` to `try`.
 3. The rolling restart follows the order PostgreSQL needs: replicas first when

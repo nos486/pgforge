@@ -51,7 +51,7 @@ type DiskGuard struct {
 // CronNonEssentialPrefix marks pg_cron jobs the disk guard may pause.
 const CronNonEssentialPrefix = "nonessential:"
 
-const diskGuardStatePath = "/app/pgforge-agent/data/diskguard-state.json"
+const diskGuardStatePath = "/app/pgfort-agent/data/diskguard-state.json"
 
 // DefaultGuardPaths are the data directories of plan §11.11.
 var DefaultGuardPaths = []string{
@@ -360,7 +360,7 @@ func (g *DiskGuard) timescaleDBs(ctx context.Context) []string {
 
 // pausedSetting keeps the list of paused jobs in the postgres database: it
 // follows the primary, and comes back with a restore.
-const pausedSetting = "pgforge.paused_jobs"
+const pausedSetting = "pgfort.paused_jobs"
 
 // paused reads the list from the database. Older agents kept it in the state
 // file of the server that was the primary then; those jobs join the list.
@@ -579,18 +579,18 @@ func (g *DiskGuard) WriteMetrics(w io.Writer) {
 	if st.Engaged {
 		b = 1
 	}
-	fmt.Fprintf(w, "# HELP pgforge_diskguard_engaged 1 while the disk guard pauses non-essential jobs.\n# TYPE pgforge_diskguard_engaged gauge\npgforge_diskguard_engaged %d\n", b)
-	fmt.Fprintf(w, "# HELP pgforge_diskguard_paused_jobs Jobs the disk guard has paused.\n# TYPE pgforge_diskguard_paused_jobs gauge\npgforge_diskguard_paused_jobs %d\n", len(st.Paused))
-	fmt.Fprintf(w, "# HELP pgforge_diskguard_check_errors Problems in the last disk guard check.\n# TYPE pgforge_diskguard_check_errors gauge\npgforge_diskguard_check_errors %d\n", len(st.Errors))
+	fmt.Fprintf(w, "# HELP pgfort_diskguard_engaged 1 while the disk guard pauses non-essential jobs.\n# TYPE pgfort_diskguard_engaged gauge\npgfort_diskguard_engaged %d\n", b)
+	fmt.Fprintf(w, "# HELP pgfort_diskguard_paused_jobs Jobs the disk guard has paused.\n# TYPE pgfort_diskguard_paused_jobs gauge\npgfort_diskguard_paused_jobs %d\n", len(st.Paused))
+	fmt.Fprintf(w, "# HELP pgfort_diskguard_check_errors Problems in the last disk guard check.\n# TYPE pgfort_diskguard_check_errors gauge\npgfort_diskguard_check_errors %d\n", len(st.Errors))
 	if !st.CheckedAt.IsZero() {
-		fmt.Fprintf(w, "# HELP pgforge_diskguard_checked_timestamp_seconds Time of the last disk guard check.\n# TYPE pgforge_diskguard_checked_timestamp_seconds gauge\npgforge_diskguard_checked_timestamp_seconds %d\n", st.CheckedAt.Unix())
+		fmt.Fprintf(w, "# HELP pgfort_diskguard_checked_timestamp_seconds Time of the last disk guard check.\n# TYPE pgfort_diskguard_checked_timestamp_seconds gauge\npgfort_diskguard_checked_timestamp_seconds %d\n", st.CheckedAt.Unix())
 	}
-	fmt.Fprint(w, "# HELP pgforge_diskguard_used_ratio Used space of each guarded filesystem.\n# TYPE pgforge_diskguard_used_ratio gauge\n")
+	fmt.Fprint(w, "# HELP pgfort_diskguard_used_ratio Used space of each guarded filesystem.\n# TYPE pgfort_diskguard_used_ratio gauge\n")
 	for _, p := range st.Paths {
-		fmt.Fprintf(w, "pgforge_diskguard_used_ratio{path=%q} %g\n", p.Path, p.UsedRatio)
+		fmt.Fprintf(w, "pgfort_diskguard_used_ratio{path=%q} %g\n", p.Path, p.UsedRatio)
 	}
-	fmt.Fprint(w, "# HELP pgforge_diskguard_inodes_used_ratio Used inodes of each guarded filesystem.\n# TYPE pgforge_diskguard_inodes_used_ratio gauge\n")
+	fmt.Fprint(w, "# HELP pgfort_diskguard_inodes_used_ratio Used inodes of each guarded filesystem.\n# TYPE pgfort_diskguard_inodes_used_ratio gauge\n")
 	for _, p := range st.Paths {
-		fmt.Fprintf(w, "pgforge_diskguard_inodes_used_ratio{path=%q} %g\n", p.Path, p.InodesUsedRatio)
+		fmt.Fprintf(w, "pgfort_diskguard_inodes_used_ratio{path=%q} %g\n", p.Path, p.InodesUsedRatio)
 	}
 }

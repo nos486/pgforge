@@ -38,7 +38,7 @@ async function signal(node, s, action) {
     const q = (s.query || "").slice(0, 120);
     const what = action === "cancel" ? "Cancel the running query of" : "Terminate the connection of";
     if (!window.confirm(what + " pid " + s.pid + " (" + s.usename + "@" + s.datname + ") on " + node + "?\n\n" + q)) return;
-    const r = await api("POST", base("/activity/" + s.pid + "/" + action + "?node=" + encodeURIComponent(node)), undefined, { "X-PGForge-Reason": why });
+    const r = await api("POST", base("/activity/" + s.pid + "/" + action + "?node=" + encodeURIComponent(node)), undefined, { "X-PgFort-Reason": why });
     actMsg((action === "cancel" ? "Cancelled" : "Terminated") + " pid " + s.pid + " on " + r.node + ". Recorded in the audit log.", "ok");
     setTimeout(loadActivity, 700);
   } catch (e) { actMsg(e.message, "err"); }
@@ -226,7 +226,7 @@ async function freeReserve(node, bytes) {
     const why = reason();
     if (!window.confirm("Remove the WAL reserve of " + node + "?\n\nIt gives " + size(bytes) + " back to the WAL disk, enough for PostgreSQL to start again. " +
       "Then fix what fills the disk. The reserve comes back by itself when the disk has room.")) return;
-    const r = await api("DELETE", base("/wal/reserve?node=" + encodeURIComponent(node)), undefined, { "X-PGForge-Reason": why });
+    const r = await api("DELETE", base("/wal/reserve?node=" + encodeURIComponent(node)), undefined, { "X-PgFort-Reason": why });
     actMsg(size(r.freed_bytes) + " freed on " + r.node + ". Recorded in the audit log.", "ok");
     loadDiskGuard();
   } catch (e) { actMsg(e.message, "err"); }

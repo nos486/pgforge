@@ -1,5 +1,5 @@
 "use strict";
-// Remove a cluster from PGForge, and take a removed one back
+// Remove a cluster from PgFort, and take a removed one back
 // (docs/remove-cluster.md). Uses the helpers of app.js, auth.js and
 // overview.js ($, el, api, base, reason, msg, stamp, actionButton).
 
@@ -50,7 +50,7 @@ function rmReady() {
 async function removeThis() {
   const name = rmView.cluster;
   try {
-    const h = { "X-PGForge-Reason": reason() };
+    const h = { "X-PgFort-Reason": reason() };
     await api("POST", "/api/v1/clusters/" + encodeURIComponent(name) + "/remove", { confirm: $("rmConfirm").value.trim(), accept_running: $("rmRunning").checked }, h);
   } catch (e) {
     // The cluster may look different by now: started again, or in use.
@@ -62,7 +62,7 @@ async function removeThis() {
   $("rmBox").open = false;
   cluster = null;
   location.hash = "#/clusters";
-  toast(name + " is removed from PGForge. Its servers and backups are as before.", "ok");
+  toast(name + " is removed from PgFort. Its servers and backups are as before.", "ok");
   await loadClusters();
   loadOverview();
 }
@@ -90,7 +90,7 @@ async function loadRemoved() {
 async function takeBackCluster(c) {
   let r;
   try {
-    r = await api("POST", "/api/v1/removed-clusters/" + c.id + "/take-back", {}, { "X-PGForge-Reason": reason() });
+    r = await api("POST", "/api/v1/removed-clusters/" + c.id + "/take-back", {}, { "X-PgFort-Reason": reason() });
   } catch (e) { msg("rmdMsg", e.message, "err"); return; }
   await loadClusters();
   loadOverview();

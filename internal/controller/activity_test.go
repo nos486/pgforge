@@ -80,7 +80,7 @@ func TestActivityAPI(t *testing.T) {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	body, _ := os.ReadFile("../../examples/standard.yaml")
-	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"})
+	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"})
 	u := ts.URL + "/api/v1/clusters/main"
 
 	// Default node: the Patroni leader.
@@ -100,17 +100,17 @@ func TestActivityAPI(t *testing.T) {
 	if resp, _ := req(t, "POST", u+"/activity/42/cancel?node=pg-node2", nil, nil); resp.StatusCode != 400 {
 		t.Fatalf("no reason: %d", resp.StatusCode)
 	}
-	if resp, _ := req(t, "POST", u+"/activity/42/cancel", nil, map[string]string{"X-PGForge-Reason": "x"}); resp.StatusCode != 400 {
+	if resp, _ := req(t, "POST", u+"/activity/42/cancel", nil, map[string]string{"X-PgFort-Reason": "x"}); resp.StatusCode != 400 {
 		t.Fatalf("no node: %d", resp.StatusCode)
 	}
-	if resp, _ := req(t, "POST", u+"/activity/42/kill?node=pg-node2", nil, map[string]string{"X-PGForge-Reason": "x"}); resp.StatusCode != 400 {
+	if resp, _ := req(t, "POST", u+"/activity/42/kill?node=pg-node2", nil, map[string]string{"X-PgFort-Reason": "x"}); resp.StatusCode != 400 {
 		t.Fatalf("bad action: %d", resp.StatusCode)
 	}
-	resp, out = req(t, "POST", u+"/activity/42/terminate?node=pg-node2", nil, map[string]string{"X-PGForge-Reason": "runaway report", "X-PGForge-Actor": "ops"})
+	resp, out = req(t, "POST", u+"/activity/42/terminate?node=pg-node2", nil, map[string]string{"X-PgFort-Reason": "runaway report", "X-PgFort-Actor": "ops"})
 	if resp.StatusCode != 200 || out["result"].(map[string]any)["signaled"] != true {
 		t.Fatalf("%d %v", resp.StatusCode, out)
 	}
-	if resp, _ := req(t, "POST", u+"/activity/7/cancel?node=pg-node1", nil, map[string]string{"X-PGForge-Reason": "x"}); resp.StatusCode != 422 {
+	if resp, _ := req(t, "POST", u+"/activity/7/cancel?node=pg-node1", nil, map[string]string{"X-PgFort-Reason": "x"}); resp.StatusCode != 422 {
 		t.Fatalf("refused signal: %d", resp.StatusCode)
 	}
 	if strings.Join(signals, ",") != "pg-node2 terminate,pg-node1 cancel" {
@@ -136,7 +136,7 @@ func TestActivityAPI(t *testing.T) {
 	}
 
 	// The WAL reserve is removed on a named server only, with a reason.
-	why := map[string]string{"X-PGForge-Reason": "WAL disk is full"}
+	why := map[string]string{"X-PgFort-Reason": "WAL disk is full"}
 	for path, h := range map[string]map[string]string{"/wal/reserve?node=pg-node3": nil, "/wal/reserve": why} {
 		if resp, _ := req(t, "DELETE", u+path, nil, h); resp.StatusCode != 400 {
 			t.Fatalf("%s: %d", path, resp.StatusCode)

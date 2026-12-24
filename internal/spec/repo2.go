@@ -46,7 +46,7 @@ func (r Repo2) Enabled() bool { return r.Type != "" }
 
 // Secrets holding the S3 credentials of repo2. For type minio they are
 // generated (MinIO's root user); for type s3 an operator sets them through
-// PUT /api/v1/clusters/{name}/backups/repo2/credentials, and PGForge never
+// PUT /api/v1/clusters/{name}/backups/repo2/credentials, and PgFort never
 // invents a value for them.
 const (
 	SecretRepo2Key       = "repo2_s3_key"
@@ -91,7 +91,7 @@ func (c *Cluster) repo2Defaults() {
 	setStr(&r.Region, "us-east-1")
 	if r.Type == Repo2MinIO {
 		setStr(&r.URIStyle, "path")
-		setStr(&c.Images.MinIO, "pgforge/minio:RELEASE.2025-10-15T17-29-55Z")
+		setStr(&c.Images.MinIO, "pgfort/minio:RELEASE.2025-10-15T17-29-55Z")
 	}
 	setStr(&r.URIStyle, "host")
 	setStr(&r.Path, "/"+c.Backup.Stanza)
@@ -168,7 +168,7 @@ func (c *Cluster) validateRepo2() []Finding {
 		add(Blocker, "retention_diff must be between 1 and 999")
 	}
 	if r.Type == Repo2S3 {
-		add(Info, "PGForge watches the disk of repo1 and of MinIO, not the quota of an external S3 store; watch it at the provider")
+		add(Info, "PgFort watches the disk of repo1 and of MinIO, not the quota of an external S3 store; watch it at the provider")
 	}
 	return fs
 }

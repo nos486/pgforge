@@ -1,8 +1,8 @@
 # PgUnexpectedRestart
 
-> PostgreSQL restarted and PGForge did not ask for it.
+> PostgreSQL restarted and PgFort did not ask for it.
 
-**Severity:** warning · **Fires when:** PostgreSQL's start time changed and no PGForge job ran in the last 15m · **Plan:** §11.4
+**Severity:** warning · **Fires when:** PostgreSQL's start time changed and no PgFort job ran in the last 15m · **Plan:** §11.4
 
 ## What it means
 

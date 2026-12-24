@@ -14,10 +14,10 @@ import (
 )
 
 // TestPushToRealRegistry pushes a `docker save` archive into registry:2 and
-// pulls and runs it with Docker. Opt-in: PGFORGE_IT_DOCKER=1.
+// pulls and runs it with Docker. Opt-in: PGFORT_IT_DOCKER=1.
 func TestPushToRealRegistry(t *testing.T) {
-	if os.Getenv("PGFORGE_IT_DOCKER") != "1" {
-		t.Skip("set PGFORGE_IT_DOCKER=1 to run against Docker")
+	if os.Getenv("PGFORT_IT_DOCKER") != "1" {
+		t.Skip("set PGFORT_IT_DOCKER=1 to run against Docker")
 	}
 	run := func(args ...string) string {
 		t.Helper()
@@ -39,7 +39,7 @@ func TestPushToRealRegistry(t *testing.T) {
 	}
 	port := l.Addr().(*net.TCPAddr).Port
 	l.Close()
-	name := fmt.Sprintf("pgforge-it-registry-%d", port)
+	name := fmt.Sprintf("pgfort-it-registry-%d", port)
 	run("run", "-d", "--rm", "--name", name, "-p", fmt.Sprintf("127.0.0.1:%d:5000", port), "registry:2")
 	defer exec.Command("docker", "rm", "-f", name).Run()
 	base := fmt.Sprintf("http://127.0.0.1:%d", port)
@@ -60,7 +60,7 @@ func TestPushToRealRegistry(t *testing.T) {
 	}
 	defer a.Close()
 	c := &Client{Base: base}
-	p, err := c.Push(context.Background(), a, src, "pgforge/busybox", "it")
+	p, err := c.Push(context.Background(), a, src, "pgfort/busybox", "it")
 	if err != nil {
 		t.Fatal(err)
 	}

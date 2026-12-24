@@ -164,8 +164,8 @@ func TestPITRSide(t *testing.T) {
 	x := &fakeExec{out: map[string]string{
 		"docker inspect -f {{.State.Running}} {{.State.ExitCode}}": "false 0\n",
 		infoCmd: string(raw),
-		"docker exec pgforge-pitr /usr/lib/postgresql/18/bin/psql -h /restore -p 5499 -U postgres -d postgres -X -A -t -c SELECT pg_is_in_recovery()": "f\n",
-		"docker exec pgforge-pitr /usr/lib/postgresql/18/bin/psql -h /restore -p 5499 -U postgres -d postgres -X -A -t -c SELECT count(*)":            "3 databases, 80 MB\n",
+		"docker exec pgfort-pitr /usr/lib/postgresql/18/bin/psql -h /restore -p 5499 -U postgres -d postgres -X -A -t -c SELECT pg_is_in_recovery()": "f\n",
+		"docker exec pgfort-pitr /usr/lib/postgresql/18/bin/psql -h /restore -p 5499 -U postgres -d postgres -X -A -t -c SELECT count(*)":            "3 databases, 80 MB\n",
 	}}
 	p := &PITR{B: newBackup(t, x)}
 	tg := PITRTarget{Type: TargetName, Name: "before_migration"}
@@ -201,7 +201,7 @@ func TestPITRSide(t *testing.T) {
 	for _, want := range []string{
 		"--network none --user 999:999 -v /app/pgbackrest/config/restore-test.conf:/etc/pgbackrest/pgbackrest.conf:ro",
 		"--set=20261220-010000F --type=name --target=before_migration --target-action=promote restore",
-		"run -d --name pgforge-pitr --network host",
+		"run -d --name pgfort-pitr --network host",
 		"-c listen_addresses=127.0.0.1 -c port=5499",
 		"-c archive_mode=off",
 	} {
@@ -225,8 +225,8 @@ func TestPITRSide(t *testing.T) {
 
 	// Recovery stops (restore point not found): failed, cleaned up.
 	x2 := &fakeExec{
-		fail: map[string]error{"docker exec pgforge-pitr": errors.New("no connection")},
-		out:  map[string]string{"docker inspect -f {{.State.Running}} {{.State.ExitCode}}": "false 0\n", infoCmd: string(raw), "docker inspect -f {{.State.Running}} pgforge-pitr": "false\n"},
+		fail: map[string]error{"docker exec pgfort-pitr": errors.New("no connection")},
+		out:  map[string]string{"docker inspect -f {{.State.Running}} {{.State.ExitCode}}": "false 0\n", infoCmd: string(raw), "docker inspect -f {{.State.Running}} pgfort-pitr": "false\n"},
 	}
 	p2 := &PITR{B: newBackup(t, x2)}
 	p2.B.Statfs = p.B.Statfs
@@ -253,12 +253,12 @@ func waitRun(t *testing.T, f func() *PITRRun) *PITRRun {
 
 func TestPITRInPlace(t *testing.T) {
 	x := &fakeExec{out: map[string]string{
-		"docker inspect -f {{.State.Running}} {{.State.ExitCode}}":                                                                                "false 0\n",
-		"docker exec pgforge-pitr-recover /usr/lib/postgresql/18/bin/psql -h /tmp -U postgres -d postgres -X -A -t -c SELECT pg_is_in_recovery()": "f\n",
-		"docker exec pgforge-pitr-recover /usr/lib/postgresql/18/bin/psql -h /tmp -U postgres -d postgres -X -A -t -c SELECT timeline_id":         "3\n",
+		"docker inspect -f {{.State.Running}} {{.State.ExitCode}}":                                                                               "false 0\n",
+		"docker exec pgfort-pitr-recover /usr/lib/postgresql/18/bin/psql -h /tmp -U postgres -d postgres -X -A -t -c SELECT pg_is_in_recovery()": "f\n",
+		"docker exec pgfort-pitr-recover /usr/lib/postgresql/18/bin/psql -h /tmp -U postgres -d postgres -X -A -t -c SELECT timeline_id":         "3\n",
 	}}
 	p := &PITR{B: &Backup{X: x, Root: t.TempDir()}}
-	req := PITRRestoreRequest{Target: PITRTarget{Type: TargetLSN, LSN: "1/5000000"}, Set: "20261220-010000F", Stanza: "pgf-main", Image: "registry.local:5000/pgforge/postgres:18", PGMajor: 18}
+	req := PITRRestoreRequest{Target: PITRTarget{Type: TargetLSN, LSN: "1/5000000"}, Set: "20261220-010000F", Stanza: "pgf-main", Image: "registry.local:5000/pgfort/postgres:18", PGMajor: 18}
 
 	bad := req
 	bad.Image = "evil image; rm -rf /"
@@ -287,10 +287,10 @@ func TestPITRInPlace(t *testing.T) {
 	for _, want := range []string{
 		"-v /app/postgres/data/pgdata:/var/lib/postgresql/data/pgdata -v /app/postgres/data/wal:/var/lib/postgresql/wal",
 		"pgbackrest --stanza=pgf-main --delta --link-map=pg_wal=/var/lib/postgresql/wal/pg18 --log-level-console=detail --set=20261220-010000F --type=lsn --target=1/5000000 --target-action=promote restore",
-		"run -d --name pgforge-pitr-recover --network host",
+		"run -d --name pgfort-pitr-recover --network host",
 		"-c listen_addresses= -c unix_socket_directories=/tmp",
-		"docker stop -t 1800 pgforge-pitr-recover",
-		"docker rm -f pgforge-pitr-recover",
+		"docker stop -t 1800 pgfort-pitr-recover",
+		"docker rm -f pgfort-pitr-recover",
 	} {
 		if !strings.Contains(all, want) {
 			t.Errorf("missing %q in\n%s", want, all)

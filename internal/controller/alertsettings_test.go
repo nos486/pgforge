@@ -24,7 +24,7 @@ import (
 func TestAlertSettings(t *testing.T) {
 	ts := monitoringServer(t, MonitoringURLs{})
 	u := ts.URL + "/api/v1/clusters/main/alerts/settings"
-	why := map[string]string{"X-PGForge-Reason": "receivers"}
+	why := map[string]string{"X-PgFort-Reason": "receivers"}
 
 	if resp, _ := req(t, "PUT", u, []byte(`{}`), nil); resp.StatusCode != 400 {
 		t.Errorf("no reason: %d", resp.StatusCode)
@@ -95,14 +95,14 @@ func TestAlertSettingsApply(t *testing.T) {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	body, _ := os.ReadFile("../../examples/standard.yaml")
-	if resp, _ := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"}); resp.StatusCode != 200 {
+	if resp, _ := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"}); resp.StatusCode != 200 {
 		t.Fatal(resp.StatusCode)
 	}
 	if err := st.AddApply(t.Context(), store.Apply{Job: "j1", Cluster: "main", Version: 1, Kind: "apply", Started: time.Now(), Finished: time.Now(), OK: true}); err != nil {
 		t.Fatal(err)
 	}
 	resp, m := req(t, "PUT", ts.URL+"/api/v1/clusters/main/alerts/settings",
-		[]byte(`{"telegram":{"chat_id":-100},"telegram_token":"12:abc","alerts":{"NodeCpuHigh":{"threshold":0.7}}}`), map[string]string{"X-PGForge-Reason": "bot"})
+		[]byte(`{"telegram":{"chat_id":-100},"telegram_token":"12:abc","alerts":{"NodeCpuHigh":{"threshold":0.7}}}`), map[string]string{"X-PgFort-Reason": "bot"})
 	if resp.StatusCode != 202 {
 		t.Fatalf("%d %v", resp.StatusCode, m)
 	}
@@ -130,7 +130,7 @@ func TestAlertSettingsApply(t *testing.T) {
 		}
 		if name != "controller" {
 			for _, f := range r.Files {
-				if !strings.HasPrefix(f.Path, "/app/pgforge-agent/config/watch.") {
+				if !strings.HasPrefix(f.Path, "/app/pgfort-agent/config/watch.") {
 					t.Errorf("%s was written on %s", f.Path, name)
 				}
 			}

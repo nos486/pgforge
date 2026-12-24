@@ -30,11 +30,11 @@ import (
 
 func cmdCatalog(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: pgforge catalog gen|build ...")
+		return errors.New("usage: pgfort catalog gen|build ...")
 	}
 	fs := flag.NewFlagSet("catalog "+args[0], flag.ExitOnError)
-	image := fs.String("image", "", "pgforge/postgres image to dump pg_settings from")
-	dump := fs.String("dump", "", "pg_settings dump JSON (from pgforge-catalog-dump)")
+	image := fs.String("image", "", "pgfort/postgres image to dump pg_settings from")
+	dump := fs.String("dump", "", "pg_settings dump JSON (from pgfort-catalog-dump)")
 	out := fs.String("o", "", "output catalog file, e.g. catalog/pg18.json")
 	fs.Parse(args[1:])
 	if *out == "" {
@@ -47,7 +47,7 @@ func cmdCatalog(args []string) error {
 		if *image == "" {
 			return errors.New("-image is required")
 		}
-		cmd := exec.Command("docker", "run", "--rm", "--network", "none", *image, "pgforge-catalog-dump")
+		cmd := exec.Command("docker", "run", "--rm", "--network", "none", *image, "pgfort-catalog-dump")
 		cmd.Stderr = os.Stderr
 		if raw, err = cmd.Output(); err != nil {
 			return fmt.Errorf("docker run: %w", err)
@@ -83,7 +83,7 @@ func cmdCatalog(args []string) error {
 
 func cmdBundle(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: pgforge bundle keygen|build|verify|upload|list|install-images ...")
+		return errors.New("usage: pgfort bundle keygen|build|verify|upload|list|install-images ...")
 	}
 	switch args[0] {
 	case "keygen":
@@ -104,7 +104,7 @@ func cmdBundle(args []string) error {
 
 func bundleKeygen(args []string) error {
 	fs := flag.NewFlagSet("bundle keygen", flag.ExitOnError)
-	out := fs.String("out", "pgforge-signing", "output prefix (PREFIX.pub, PREFIX.key)")
+	out := fs.String("out", "pgfort-signing", "output prefix (PREFIX.pub, PREFIX.key)")
 	fs.Parse(args)
 	pub, priv, err := bundle.GenerateKey()
 	if err != nil {
@@ -129,7 +129,7 @@ func bundleKeygen(args []string) error {
 func bundleBuild(args []string) error {
 	fs := flag.NewFlagSet("bundle build", flag.ExitOnError)
 	keyPath := fs.String("key", "", "ed25519 signing key (from bundle keygen)")
-	out := fs.String("o", "", "output file (default pgforge-bundle-<version>-<arch>.tar.zst)")
+	out := fs.String("o", "", "output file (default pgfort-bundle-<version>-<arch>.tar.zst)")
 	compatPath := fs.String("compat", "compat.yaml", "compat.yaml")
 	pg := fs.Int("pg", 18, "PostgreSQL major")
 	arch := fs.String("arch", "amd64", "architecture")
@@ -160,11 +160,11 @@ func bundleBuild(args []string) error {
 		return fmt.Errorf("PostgreSQL %d is not in %s", *pg, *compatPath)
 	}
 	if *out == "" {
-		*out = fmt.Sprintf("pgforge-bundle-%s-%s.tar.zst", version.Version, *arch)
+		*out = fmt.Sprintf("pgfort-bundle-%s-%s.tar.zst", version.Version, *arch)
 	}
 	dir := *stageDir
 	if dir == "" {
-		if dir, err = os.MkdirTemp("", "pgforge-bundle-"); err != nil {
+		if dir, err = os.MkdirTemp("", "pgfort-bundle-"); err != nil {
 			return err
 		}
 		defer os.RemoveAll(dir)
@@ -203,7 +203,7 @@ func bundleBuild(args []string) error {
 	}
 
 	m, err := bundle.Seal(dir, bundle.Manifest{
-		Name: "pgforge-bundle", Version: version.Version, Arch: *arch,
+		Name: "pgfort-bundle", Version: version.Version, Arch: *arch,
 		MinControllerVersion: version.Version,
 		Components: map[string]string{
 			"compat_row": row.ID, "postgres": row.Postgres, "timescaledb": row.TimescaleDB,
@@ -282,7 +282,7 @@ func bundleVerify(args []string) error {
 	extract := fs.String("extract", "", "extract verified files into this directory")
 	fs.Parse(args)
 	if fs.NArg() < 1 || *pubs == "" {
-		return errors.New("usage: pgforge bundle verify -pub KEY[,KEY] [-extract DIR] BUNDLE  (or every part of a split bundle, in order)")
+		return errors.New("usage: pgfort bundle verify -pub KEY[,KEY] [-extract DIR] BUNDLE  (or every part of a split bundle, in order)")
 	}
 	var keys []ed25519.PublicKey
 	for _, p := range split(*pubs) {
@@ -318,11 +318,11 @@ func bundleVerify(args []string) error {
 // host, after `bundle verify -extract` checked the files.
 func bundleInstallImages(args []string) error {
 	fs := flag.NewFlagSet("bundle install-images", flag.ExitOnError)
-	data := fs.String("data", "/app/pgforge/data", "state directory of the controller")
+	data := fs.String("data", "/app/pgfort/data", "state directory of the controller")
 	reg := fs.String("registry", "http://127.0.0.1:5001", "internal registry")
 	fs.Parse(args)
 	if fs.NArg() != 1 {
-		return errors.New("usage: pgforge bundle install-images [-data DIR] [-registry URL] BUNDLE_DIR")
+		return errors.New("usage: pgfort bundle install-images [-data DIR] [-registry URL] BUNDLE_DIR")
 	}
 	client := &registry.Client{Base: *reg, HTTP: &http.Client{Transport: &http.Transport{ResponseHeaderTimeout: 5 * time.Minute}}}
 	var err error

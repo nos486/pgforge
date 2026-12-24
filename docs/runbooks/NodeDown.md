@@ -1,6 +1,6 @@
 # NodeDown
 
-> A node is unreachable: neither node_exporter nor the PGForge agent answer.
+> A node is unreachable: neither node_exporter nor the PgFort agent answer.
 
 **Severity:** critical · **Fires when:** both the node exporter and the agent targets of a node are down for 1m; a server behind a weak network has [WeakNodeDown](WeakNodeDown.md) instead · **Plan:** §11.5
 

@@ -133,7 +133,7 @@ type HBARule struct {
 	prefix   netip.Prefix
 }
 
-// ParseHBA reads one pg_hba line in the subset PGForge accepts: no include
+// ParseHBA reads one pg_hba line in the subset PgFort accepts: no include
 // directives, no hostnames, no separate netmask column.
 func ParseHBA(line string) (HBARule, error) {
 	r := HBARule{Text: strings.TrimSpace(line)}
@@ -197,7 +197,7 @@ func (c *Cluster) validateHBA(add func(Severity, string, string, ...any)) {
 		}
 		name := strings.ReplaceAll(f[0], `"`, "")
 		if name == ownMap {
-			add(Blocker, "pg_hba", "extra_ident line %d: the map %s is PGForge's own; use another name", i+1, ownMap)
+			add(Blocker, "pg_hba", "extra_ident line %d: the map %s is PgFort's own; use another name", i+1, ownMap)
 		}
 		maps = append(maps, name)
 	}
@@ -221,10 +221,10 @@ func (c *Cluster) validateHBA(add func(Severity, string, string, ...any)) {
 			add(Warning, "pg_hba", "extra_hba line %d allows connections without TLS; use hostssl", i+1)
 		}
 		if r.Database == "replication" || r.User == "replicator" || r.User == "rewind_user" || r.User == "postgres" || r.User == "pgbouncer_auth" {
-			add(Blocker, "pg_hba", "extra_hba line %d touches a rule PGForge manages (replication, rewind, superuser, PgBouncer)", i+1)
+			add(Blocker, "pg_hba", "extra_hba line %d touches a rule PgFort manages (replication, rewind, superuser, PgBouncer)", i+1)
 		}
 		if m := r.identMap(); m != "" && (m == ownMap || !slices.Contains(maps, m)) {
-			add(Blocker, "pg_hba", "extra_hba line %d uses the user name map %q, which extra_ident does not have. PGForge writes pg_ident.conf: copy the lines of that map from the servers to extra_ident in the cluster's YAML first, or its users cannot log in after the apply", i+1, m)
+			add(Blocker, "pg_hba", "extra_hba line %d uses the user name map %q, which extra_ident does not have. PgFort writes pg_ident.conf: copy the lines of that map from the servers to extra_ident in the cluster's YAML first, or its users cannot log in after the apply", i+1, m)
 		}
 		for _, prev := range parsed {
 			if prev.covers(r) {
@@ -253,10 +253,10 @@ func (c *Cluster) OutsideServers() []Server {
 	return out
 }
 
-// ownMap is the user name map of PGForge's own rule in pg_hba.
-const ownMap = "pgforge"
+// ownMap is the user name map of PgFort's own rule in pg_hba.
+const ownMap = "pgfort"
 
-// IdentMap are the lines of pg_ident.conf, which Patroni overwrites: PGForge's
+// IdentMap are the lines of pg_ident.conf, which Patroni overwrites: PgFort's
 // own and the operator's. Patroni, which runs as the system user postgres,
 // reads its own timeline as replicator before it takes the lead. With a
 // password that fails on data from before a password change (a major upgrade
@@ -270,7 +270,7 @@ func (c *Cluster) IdentMap() []string {
 	return out
 }
 
-// ManagedHBA are PGForge's own pg_hba lines, before and after the operator's.
+// ManagedHBA are PgFort's own pg_hba lines, before and after the operator's.
 func (c *Cluster) ManagedHBA() (head, tail []string) {
 	head = []string{
 		"local   all             postgres                          peer",
@@ -305,7 +305,7 @@ func (c *Cluster) ManagedHBA() (head, tail []string) {
 	return head, append(tail, fmt.Sprintf("hostssl all             all          %-20s scram-sha-256", c.Network.ClusterCIDR))
 }
 
-// HBA returns the effective pg_hba lines: PGForge's rules first, the
+// HBA returns the effective pg_hba lines: PgFort's rules first, the
 // operator's extra rules, then those of other sites and the cluster network.
 func (c *Cluster) HBA() []string {
 	head, tail := c.ManagedHBA()

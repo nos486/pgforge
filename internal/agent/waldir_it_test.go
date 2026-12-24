@@ -11,12 +11,12 @@ import (
 
 // TestWALPlaceLive checks with the real pgBackRest and PostgreSQL that the WAL
 // is on its own disk after an in-place restore and after a move. It needs
-// Docker, root and an image with both programs in PGFORGE_IT_PGBR_IMAGE, and
+// Docker, root and an image with both programs in PGFORT_IT_PGBR_IMAGE, and
 // uses /app/postgres and /app/pgbackrest on this machine.
 func TestWALPlaceLive(t *testing.T) {
-	image := os.Getenv("PGFORGE_IT_PGBR_IMAGE")
+	image := os.Getenv("PGFORT_IT_PGBR_IMAGE")
 	if image == "" {
-		t.Skip("PGFORGE_IT_PGBR_IMAGE is not set")
+		t.Skip("PGFORT_IT_PGBR_IMAGE is not set")
 	}
 	if _, err := os.Stat("/app/postgres"); err == nil {
 		t.Fatal("/app/postgres exists on this machine")
@@ -29,7 +29,7 @@ func TestWALPlaceLive(t *testing.T) {
 		}
 		return strings.TrimSpace(string(out))
 	}
-	const name = "pgforge-it-wal"
+	const name = "pgfort-it-wal"
 	t.Cleanup(func() {
 		sh("docker rm -f " + name + " " + pitrRecoverName + " >/dev/null 2>&1; umount /app/postgres/data/wal || true; rm -rf /app/postgres /app/pgbackrest")
 	})
@@ -56,7 +56,7 @@ chown -R 999:999 /app/postgres /app/pgbackrest; chmod 700 /app/postgres/data/pgd
 		sh("for i in $(seq 100); do docker exec " + name + " " + bin + "psql -h /tmp -U postgres -Atc 'select pg_is_in_recovery()' 2>/dev/null | grep -q f && exit 0; sleep .2; done; docker logs " + name + "; exit 1")
 	}
 	stop := func() { t.Helper(); sh("docker stop -t 60 " + name) }
-	// As an older PGForge made the first server: the WAL is on the mount point itself.
+	// As an older PgFort made the first server: the WAL is on the mount point itself.
 	sh("docker run --rm --user 999:999 --entrypoint " + bin + "initdb" + mounts + image + " -D " + data + " --waldir=/var/lib/postgresql/wal -U postgres --auth=trust -k")
 	sh(`cat >> /app/postgres/data/pgdata/postgresql.conf <<C
 unix_socket_directories='/tmp'
@@ -108,7 +108,7 @@ touch /app/postgres/data/wal/.ballast`)
 	wait(p.StartRestore(context.Background(), req))
 	check("restore over a link to the mount point")
 
-	// A server cloned by an older PGForge.
+	// A server cloned by an older PgFort.
 	inData := func() {
 		sh("cd /app/postgres/data; rm pgdata/pg_wal; mv wal/pg18 pgdata/pg_wal; ls pgdata/pg_wal | head -3")
 		if loc := locateWAL("/"); !loc.InData || !loc.OtherDisk || loc.Dir != "/app/postgres/data/pgdata/pg_wal" {

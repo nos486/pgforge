@@ -2,7 +2,7 @@
 
 > A server runs without its firewall rules.
 
-**Severity:** critical · **Fires when:** PGForge's firewall rules are missing or changed for 2m · **Plan:** §6.4
+**Severity:** critical · **Fires when:** PgFort's firewall rules are missing or changed for 2m · **Plan:** §6.4
 
 ## What it means
 
@@ -16,8 +16,8 @@ Ports such as PostgreSQL, etcd and Patroni may be open to the whole network. The
 
 1. On the server:
    ```sh
-   nft list table inet pgforge | head -20   # nftables backend
-   firewall-cmd --info-policy pgforge        # firewalld backend
+   nft list table inet pgfort | head -20   # nftables backend
+   firewall-cmd --info-policy pgfort        # firewalld backend
    ```
 
 ## Fix

@@ -137,7 +137,7 @@ func TestSaveRefusesTakingYourOwnWayIn(t *testing.T) {
 		req.RemoteAddr = from + ":40000"
 		req.Header.Set("Authorization", "Bearer t0ken")
 		req.Header.Set("If-Match", strconv.Itoa(base))
-		req.Header.Set("X-PGForge-Reason", "test")
+		req.Header.Set("X-PgFort-Reason", "test")
 		rec := httptest.NewRecorder()
 		ts.Config.Handler.ServeHTTP(rec, req)
 		return rec
@@ -179,7 +179,7 @@ func TestOperatorCheckGoesByTheAppliedVersion(t *testing.T) {
 	}
 	put := func(text []byte, base string) {
 		t.Helper()
-		if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", text, map[string]string{"If-Match": base, "X-PGForge-Reason": "test"}); resp.StatusCode != 200 {
+		if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", text, map[string]string{"If-Match": base, "X-PgFort-Reason": "test"}); resp.StatusCode != 200 {
 			t.Fatalf("put: %d %v", resp.StatusCode, out)
 		}
 	}

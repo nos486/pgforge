@@ -50,7 +50,7 @@ async function saveReplication() {
     r.synchronous_strict = $("replStrict").checked;
   }
   try {
-    await api("PUT", base(""), s, { "If-Match": String(cluster.version), "X-PGForge-Reason": why });
+    await api("PUT", base(""), s, { "If-Match": String(cluster.version), "X-PgFort-Reason": why });
   } catch (e) {
     const items = e.data && e.data.findings ? e.data.findings.filter((f) => f.severity === "blocker").map((f) => f.message) : [];
     if (items.length === 0) items.push(e.status === 409 ? "Someone stored a newer version; reload the page and choose again." : e.message);

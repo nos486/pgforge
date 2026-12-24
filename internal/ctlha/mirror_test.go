@@ -113,8 +113,8 @@ func TestMirror(t *testing.T) {
 		Config: &descriptor{Digest: digest(cfg)}, Layers: []descriptor{{Digest: digest(layer)}}})
 	idx, _ := json.Marshal(manifest{MediaType: "application/vnd.oci.image.index.v1+json",
 		Manifests: []descriptor{{Digest: digest(img), MediaType: "application/vnd.oci.image.manifest.v1+json"}}})
-	src.put("pgforge/postgres", digest(img), img, "application/vnd.oci.image.manifest.v1+json")
-	src.put("pgforge/postgres", "18-1", idx, "application/vnd.oci.image.index.v1+json")
+	src.put("pgfort/postgres", digest(img), img, "application/vnd.oci.image.manifest.v1+json")
+	src.put("pgfort/postgres", "18-1", idx, "application/vnd.oci.image.index.v1+json")
 	ss, ds := httptest.NewServer(src), httptest.NewServer(dst)
 	defer ss.Close()
 	defer ds.Close()
@@ -124,10 +124,10 @@ func TestMirror(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Tags != 1 || res.TagsCopied != 1 || res.BlobsCopied != 2 || string(dst.manifests["pgforge/postgres"]["18-1"]) != string(idx) {
+	if res.Tags != 1 || res.TagsCopied != 1 || res.BlobsCopied != 2 || string(dst.manifests["pgfort/postgres"]["18-1"]) != string(idx) {
 		t.Fatalf("%+v", res)
 	}
-	if _, ok := dst.manifests["pgforge/postgres"][digest(img)]; !ok {
+	if _, ok := dst.manifests["pgfort/postgres"][digest(img)]; !ok {
 		t.Fatal("child manifest not copied")
 	}
 	// A second run copies nothing.

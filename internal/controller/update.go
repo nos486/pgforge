@@ -263,7 +263,7 @@ func (s *Server) planUpdate(ctx context.Context, name string, req UpdateRequest)
 		p.check("ok", "no server uses the images that change: only the cluster's configuration names them")
 	}
 	if orchestrator.AgentChanges(p.before, p.after) {
-		p.Steps = append([]string{"the PGForge agents, one server at a time; PostgreSQL keeps running, and an agent that does not start goes back to its previous image"}, p.Steps...)
+		p.Steps = append([]string{"the PgFort agents, one server at a time; PostgreSQL keeps running, and an agent that does not start goes back to its previous image"}, p.Steps...)
 	}
 
 	if kept, err := s.keptServer(ctx, name); err != nil {
@@ -872,7 +872,7 @@ func (s *Server) updateExtensions(w http.ResponseWriter, r *http.Request) {
 	}
 	rp := req.RestorePoint
 	if rp == "" {
-		rp = "pgforge-before-extension-update-" + time.Now().UTC().Format("20060102-150405")
+		rp = "pgfort-before-extension-update-" + time.Now().UTC().Format("20060102-150405")
 	}
 	if _, err := (agent.PITRTarget{Type: agent.TargetName, Name: rp}).Validate(); err != nil {
 		writeErr(w, http.StatusBadRequest, err)

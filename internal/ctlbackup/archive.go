@@ -34,7 +34,7 @@ const MaxFileSize = 64 << 20
 const maxEntry = 8 << 30
 
 // dbFile is the SQLite database inside the state directory.
-const dbFile = "pgforge.db"
+const dbFile = "pgfort.db"
 
 // skipTop are entries of the state directory that are never archived: the
 // live database files (a snapshot is taken instead) and large, re-importable
@@ -88,7 +88,7 @@ type RegistryTag struct {
 type Manifest struct {
 	Format    int           `json:"format"`
 	CreatedAt string        `json:"created_at"`
-	Version   string        `json:"pgforge_version"`
+	Version   string        `json:"pgfort_version"`
 	Host      string        `json:"host"`
 	Clusters  []ClusterInfo `json:"clusters"`
 	AuditID   int64         `json:"audit_head_id"`
@@ -468,7 +468,7 @@ func Restore(ctx context.Context, sealed []byte, k Key, o RestoreOptions) (*Rest
 	if v.HeadID > c.Manifest.AuditID || v.HeadID == c.Manifest.AuditID && v.HeadHash != c.Manifest.AuditHash {
 		res.Warnings = append(res.Warnings, fmt.Sprintf("the newest audit entry is %d, and the archive names %d", v.HeadID, c.Manifest.AuditID))
 	}
-	detail := fmt.Sprintf("archive created %s on %s (pgforge %s), %d clusters", c.Manifest.CreatedAt, c.Manifest.Host, c.Manifest.Version, len(c.Manifest.Clusters))
+	detail := fmt.Sprintf("archive created %s on %s (pgfort %s), %d clusters", c.Manifest.CreatedAt, c.Manifest.Host, c.Manifest.Version, len(c.Manifest.Clusters))
 	if len(res.Warnings) > 0 {
 		detail += "; warning: " + strings.Join(res.Warnings, "; ")
 	}

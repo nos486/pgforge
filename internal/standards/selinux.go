@@ -7,9 +7,9 @@ import (
 	"github.com/nos486/pgforge/internal/spec"
 )
 
-// SELinuxModulePath holds the PGForge policy module in CIL, which semodule
+// SELinuxModulePath holds the PgFort policy module in CIL, which semodule
 // loads without a compiler on the node (plan §5b.3).
-const SELinuxModulePath = "/etc/pgforge/selinux/pgforge.cil"
+const SELinuxModulePath = "/etc/pgfort/selinux/pgfort.cil"
 
 // labels is true when the Standards step manages SELinux: an rpm-family host
 // in enforcing mode (container-selinux is the RHEL policy for containers).
@@ -36,7 +36,7 @@ func selinuxModule(c *spec.Cluster, s spec.Server) string {
 	if len(rules) == 0 {
 		return ""
 	}
-	return "; Rendered by PGForge (plan §5b.3) for " + s.Name + ". Loaded with: semodule -i " + SELinuxModulePath + "\n" +
+	return "; Rendered by PgFort (plan §5b.3) for " + s.Name + ". Loaded with: semodule -i " + SELinuxModulePath + "\n" +
 		strings.Join(rules, "\n") + "\n"
 }
 
@@ -57,9 +57,9 @@ func selinuxScript(c *spec.Cluster, h Host) string {
 
 	b.WriteString("\n# ---- SELinux policy module: only what our containers need ----\n")
 	if selinuxModule(c, s) != "" {
-		fmt.Fprintf(&b, "if ! semodule -l | grep -qx pgforge || ! cmp -s %[1]s %[1]s.loaded; then\n  semodule -i %[1]s && cp %[1]s %[1]s.loaded\nfi\n", SELinuxModulePath)
+		fmt.Fprintf(&b, "if ! semodule -l | grep -qx pgfort || ! cmp -s %[1]s %[1]s.loaded; then\n  semodule -i %[1]s && cp %[1]s %[1]s.loaded\nfi\n", SELinuxModulePath)
 	} else {
-		fmt.Fprintf(&b, "if semodule -l | grep -qx pgforge; then semodule -r pgforge; fi\nrm -f %s.loaded\n", SELinuxModulePath)
+		fmt.Fprintf(&b, "if semodule -l | grep -qx pgfort; then semodule -r pgfort; fi\nrm -f %s.loaded\n", SELinuxModulePath)
 	}
 
 	b.WriteString("\n# ---- SELinux booleans: only for storage that cannot carry labels ----\n")
@@ -75,13 +75,13 @@ func selinuxScript(c *spec.Cluster, h Host) string {
 	return b.String()
 }
 
-// firewalldScript prepares the firewalld backend (plan §5b.4). PGForge never
+// firewalldScript prepares the firewalld backend (plan §5b.4). PgFort never
 // starts, stops or reconfigures firewalld itself; it only adds its policy.
 func firewalldScript(c *spec.Cluster, s spec.Server) string {
 	if c.FirewallOn(s) != spec.FirewallFirewalld {
 		return ""
 	}
-	return "\n# ---- firewalld backend (plan §5b.4): the agent manages policies/pgforge.xml ----\n" +
+	return "\n# ---- firewalld backend (plan §5b.4): the agent manages policies/pgfort.xml ----\n" +
 		"systemctl is-active --quiet firewalld || { echo 'network.firewall is firewalld but firewalld is not running' >&2; exit 1; }\n" +
 		"install -d -m 0750 /etc/firewalld/policies\n"
 }
@@ -102,7 +102,7 @@ func SELinuxProbe(c *spec.Cluster, s spec.Server, image string) string {
 	var b strings.Builder
 	b.WriteString("set -u\nrc=0\n")
 	if len(paths) > 0 {
-		fmt.Fprintf(&b, "docker run --rm --network none --entrypoint /bin/sh %s %s -c 'rc=0; for d in %s; do if touch \"$d/.pgforge-selinux-probe\" 2>/dev/null; then rm -f \"$d/.pgforge-selinux-probe\"; else echo \"cannot write ${d#/probe}\"; rc=1; fi; done; exit $rc' </dev/null || rc=1\n",
+		fmt.Fprintf(&b, "docker run --rm --network none --entrypoint /bin/sh %s %s -c 'rc=0; for d in %s; do if touch \"$d/.pgfort-selinux-probe\" 2>/dev/null; then rm -f \"$d/.pgfort-selinux-probe\"; else echo \"cannot write ${d#/probe}\"; rc=1; fi; done; exit $rc' </dev/null || rc=1\n",
 			strings.Join(mounts, " "), image, strings.Join(paths, " "))
 	}
 	// This script arrives on stdin, which ausearch would read instead of the audit log.

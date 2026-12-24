@@ -145,7 +145,7 @@ func (x *CertReissue) Ready(ctx context.Context) error {
 // restarts or reloads every service, for a cluster whose certificates have
 // already expired: etcd cannot be healthy then, so nothing waits for health
 // before the restart. It goes on past failures and reports them all at the
-// end. Servers it cannot reach need the SSH path (pgforge bootstrap
+// end. Servers it cannot reach need the SSH path (pgfort bootstrap
 // -skip-standards), then a second rescue.
 func (x *CertReissue) Rescue(ctx context.Context) error {
 	r := &Rollout{Cluster: x.Cluster, Nodes: x.Nodes, Probe: x.Probe, Options: x.Options, OnEvent: x.OnEvent}

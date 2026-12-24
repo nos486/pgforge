@@ -2,7 +2,7 @@
 
 > The disk that holds the internal registry is more than 75% full.
 
-**Severity:** warning · **Fires when:** `pgforge_registry_disk_used_ratio > 0.75` for 30m · **Plan:** §13b.4
+**Severity:** warning · **Fires when:** `pgfort_registry_disk_used_ratio > 0.75` for 30m · **Plan:** §13b.4
 
 ## What it means
 
@@ -25,7 +25,7 @@ uploads, pushes and rolling updates fail.
    df -h /app/registry/data
    ```
 3. Old upload directories of the controller also use the same disk:
-   `du -sh /app/pgforge/data/bundles`.
+   `du -sh /app/pgfort/data/bundles`.
 
 ## Fix
 

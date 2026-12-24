@@ -127,14 +127,14 @@ func ltServer(t *testing.T) (string, *ltState) {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	body, _ := os.ReadFile("../../examples/standard.yaml")
-	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "x"})
+	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PgFort-Reason": "x"})
 	return ts.URL, state
 }
 
 func TestLifetimeAPI(t *testing.T) {
 	u, state := ltServer(t)
 	path := u + "/api/v1/clusters/main/timescale/lifetime"
-	why := map[string]string{"X-PGForge-Reason": "keep 30 days"}
+	why := map[string]string{"X-PgFort-Reason": "keep 30 days"}
 	body := func(drop []string, confirm string) []byte {
 		b, _ := json.Marshal(map[string]any{"database": "m", "schema": "public", "table": "cpu", "compress_after": "", "drop_after": "30 days", "drop": drop, "confirm": confirm})
 		return b

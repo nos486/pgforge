@@ -24,7 +24,7 @@ import (
 // command. A restCmd names a route; its flags, query parameters, body,
 // reason and If-Match handling come from the route's OpenAPI metadata
 // (controller.Route), so a command cannot drift from the route it calls.
-// `pgforge routes` lists every route with the command that covers it.
+// `pgfort routes` lists every route with the command that covers it.
 
 type restCmd struct {
 	Use   string            // "cluster status"
@@ -325,7 +325,7 @@ func (rc *restCmd) run(args []string) error {
 	method, path, _ := strings.Cut(rc.Route, " ")
 	fs := flag.NewFlagSet(rc.Use, flag.ExitOnError)
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, "pgforge %s: %s\n  %s\n\n", rc.Use, meta.Summary, rc.Route)
+		fmt.Fprintf(os.Stderr, "pgfort %s: %s\n  %s\n\n", rc.Use, meta.Summary, rc.Route)
 		if meta.Body != "" {
 			fmt.Fprintf(os.Stderr, "Body: %s\n  from -d JSON, -d @FILE, -d - (stdin), or key=value / key:=JSON arguments\n\n", meta.Body)
 		}
@@ -419,7 +419,7 @@ func (rc *restCmd) run(args []string) error {
 	}
 	hdr := map[string]string{}
 	if reason != nil && *reason != "" {
-		hdr["X-PGForge-Reason"] = *reason
+		hdr["X-PgFort-Reason"] = *reason
 	} else if meta.Reason && (dryRun == nil || !*dryRun) {
 		return errors.New("-reason is required")
 	}
@@ -546,17 +546,17 @@ func jsonBody(d string, kv []string) ([]byte, error) {
 	return json.Marshal(obj)
 }
 
-// cmdAPI sends any request: pgforge api METHOD PATH [-d BODY] [-reason R].
+// cmdAPI sends any request: pgfort api METHOD PATH [-d BODY] [-reason R].
 func cmdAPI(args []string) error {
 	fs := flag.NewFlagSet("api", flag.ExitOnError)
 	api := newAPIFlags(fs)
 	data := fs.String("d", "", "body: JSON, @FILE or - for stdin (a YAML file is sent as application/yaml)")
-	reason := fs.String("reason", "", "X-PGForge-Reason")
+	reason := fs.String("reason", "", "X-PgFort-Reason")
 	ifMatch := fs.String("if-match", "", "If-Match")
 	out := fs.String("o", "", "write the answer to this file")
 	pos := parseInterleaved(fs, args)
 	if len(pos) < 2 {
-		return errors.New("usage: pgforge api METHOD PATH [key=value ...] [-d BODY] [-reason R] [-if-match N]")
+		return errors.New("usage: pgfort api METHOD PATH [key=value ...] [-d BODY] [-reason R] [-if-match N]")
 	}
 	method, path := strings.ToUpper(pos[0]), pos[1]
 	if !strings.HasPrefix(path, "/") {
@@ -564,7 +564,7 @@ func cmdAPI(args []string) error {
 	}
 	hdr := map[string]string{}
 	if *reason != "" {
-		hdr["X-PGForge-Reason"] = *reason
+		hdr["X-PgFort-Reason"] = *reason
 	}
 	if *ifMatch != "" {
 		hdr["If-Match"] = *ifMatch
@@ -616,7 +616,7 @@ func cmdRoutes(args []string) error {
 	for _, r := range routes {
 		c, ok := cov[r]
 		if !ok {
-			c = "(none: pgforge api)"
+			c = "(none: pgfort api)"
 			missing++
 		} else if *gaps {
 			continue
@@ -633,16 +633,16 @@ func cmdRoutes(args []string) error {
 	return nil
 }
 
-// cmdLogin signs in and prints a session bearer value for PGFORGE_TOKEN.
+// cmdLogin signs in and prints a session bearer value for PGFORT_TOKEN.
 func cmdLogin(args []string) error {
 	fs := flag.NewFlagSet("login", flag.ExitOnError)
 	api := newAPIFlags(fs)
 	user := fs.String("user", os.Getenv("USER"), "user name")
 	code := fs.String("code", "", "TOTP code")
 	fs.Parse(args)
-	pw := os.Getenv("PGFORGE_PASSWORD")
+	pw := os.Getenv("PGFORT_PASSWORD")
 	if pw == "" {
-		// From stdin (or PGFORGE_PASSWORD), never argv.
+		// From stdin (or PGFORT_PASSWORD), never argv.
 		fmt.Fprint(os.Stderr, "password: ")
 		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 		pw = strings.TrimRight(line, "\r\n")
@@ -658,7 +658,7 @@ func cmdLogin(args []string) error {
 		}
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "signed in as %s (%s) until %s; export the value below as PGFORGE_TOKEN\n", *user, res.Role, res.ExpiresAt)
+	fmt.Fprintf(os.Stderr, "signed in as %s (%s) until %s; export the value below as PGFORT_TOKEN\n", *user, res.Role, res.ExpiresAt)
 	fmt.Println(res.Token)
 	return nil
 }

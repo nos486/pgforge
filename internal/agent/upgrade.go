@@ -128,11 +128,11 @@ type Upgrade struct {
 }
 
 const (
-	upgradeStatePath  = "/app/pgforge-agent/data/upgrade-state.json"
-	upgradeRecover    = "pgforge-upgrade-recover"
-	upgradeRestore    = "pgforge-upgrade-restore"
-	upgradeCopy       = "pgforge-upgrade-copy"
-	upgradeContainer  = "pgforge-upgrade"
+	upgradeStatePath  = "/app/pgfort-agent/data/upgrade-state.json"
+	upgradeRecover    = "pgfort-upgrade-recover"
+	upgradeRestore    = "pgfort-upgrade-restore"
+	upgradeCopy       = "pgfort-upgrade-copy"
+	upgradeContainer  = "pgfort-upgrade"
 	pgDataParentHost  = "/app/postgres/data"
 	upgradeScratchDir = "/data/upgrade-rehearsal"
 	// upgradeRunTimeout limits each step: a restore of terabytes over a slow
@@ -522,7 +522,7 @@ func (u *Upgrade) SetAside(ctx context.Context, oldMajor int, drop bool, stopped
 		return "", fmt.Errorf("could not read the free disk space: %w", err)
 	} else if need := size + size/10; int64(fsu.AvailBytes) < need {
 		if !drop {
-			return "", fmt.Errorf("the disk has no room for a new copy next to the old data: it needs %s and %s is free. The old data may hold rows that exist nowhere else, so PGForge does not delete it: free disk space, or move %s away by hand",
+			return "", fmt.Errorf("the disk has no room for a new copy next to the old data: it needs %s and %s is free. The old data may hold rows that exist nowhere else, so PgFort does not delete it: free disk space, or move %s away by hand",
 				sizeText(need), sizeText(int64(fsu.AvailBytes)), cur)
 		}
 		if err := u.discard(cur); err != nil {

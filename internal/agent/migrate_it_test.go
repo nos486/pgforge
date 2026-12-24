@@ -22,10 +22,10 @@ func TestTrialSetupSetsPath(t *testing.T) {
 
 // TestMigrationTrialLive needs the containers "src" (password "pw") and
 // "postgres" on one Docker network, both with TimescaleDB, and
-// PGFORGE_IT_DOCKER=1.
+// PGFORT_IT_DOCKER=1.
 func TestMigrationTrialLive(t *testing.T) {
-	if os.Getenv("PGFORGE_IT_DOCKER") != "1" {
-		t.Skip("set PGFORGE_IT_DOCKER=1")
+	if os.Getenv("PGFORT_IT_DOCKER") != "1" {
+		t.Skip("set PGFORT_IT_DOCKER=1")
 	}
 	sql := func(container, db, q string) string {
 		t.Helper()

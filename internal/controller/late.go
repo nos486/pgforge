@@ -136,11 +136,11 @@ func (s *Server) keepLateSettings(ctx context.Context, c *spec.Cluster, version,
 	}
 	who := strings.Join(slices.Sorted(maps.Keys(left)), ", ")
 	if runs == base {
-		emit(orchestrator.Event{Stage: "later", Status: orchestrator.Skipped, Detail: who + ": PGForge finishes this by itself when the server is ready"})
+		emit(orchestrator.Event{Stage: "later", Status: orchestrator.Skipped, Detail: who + ": PgFort finishes this by itself when the server is ready"})
 		return s.keepLate(ctx, c, version, base, left, false)
 	}
 	emit(orchestrator.Event{Stage: "later", Status: orchestrator.Skipped, Detail: fmt.Sprintf(
-		"%s: gets the cluster's parameters when it starts, and its files with the next Apply. PGForge does not finish this by itself, because version %d also has saved changes that no Apply brought to the servers", who, version)})
+		"%s: gets the cluster's parameters when it starts, and its files with the next Apply. PgFort does not finish this by itself, because version %d also has saved changes that no Apply brought to the servers", who, version)})
 	return nil
 }
 
@@ -244,7 +244,7 @@ func (s *Server) finishLateOf(ctx context.Context, name string) error {
 		return err
 	}
 	reason := fmt.Sprintf("finish version %d on %s, left out since %s", version, strings.Join(ready, ", "), l.Since.Format(time.RFC3339))
-	_, err = s.launchJob(ctx, "pgforge", "finish-servers", name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+	_, err = s.launchJob(ctx, "pgfort", "finish-servers", name, version, reason, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		primary, err := run(ctx, emit)
 		if err != nil {
 			return primary, errors.Join(err, s.retryLate(ctx, name, err))

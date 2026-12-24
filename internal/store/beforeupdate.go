@@ -14,12 +14,12 @@ import (
 )
 
 // Copies of the database taken before another version of the controller opens
-// it, so that an update has a way back (pgforge undo-update).
+// it, so that an update has a way back (pgfort undo-update).
 
 const (
 	// CopiesDir holds the copies, inside the state directory.
 	CopiesDir   = "before-update"
-	dbName      = "pgforge.db"
+	dbName      = "pgfort.db"
 	versionFile = "version"
 	keepCopies  = 3
 )
@@ -32,7 +32,7 @@ type UpdateCopy struct {
 }
 
 var (
-	copyName   = regexp.MustCompile(`^pgforge-(.+)-(\d{8}T\d{6}Z)\.db$`)
+	copyName   = regexp.MustCompile(`^pgfort-(.+)-(\d{8}T\d{6}Z)\.db$`)
 	notVersion = regexp.MustCompile(`[^A-Za-z0-9._+-]`)
 )
 
@@ -88,7 +88,7 @@ func copyDB(ctx context.Context, dir, version string, now time.Time) (*UpdateCop
 	}
 	version = notVersion.ReplaceAllString(version, "_")
 	c := &UpdateCopy{Version: version, Time: now.UTC().Truncate(time.Second)}
-	c.Path = filepath.Join(d, "pgforge-"+version+"-"+c.Time.Format("20060102T150405Z")+".db")
+	c.Path = filepath.Join(d, "pgfort-"+version+"-"+c.Time.Format("20060102T150405Z")+".db")
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, dbName)+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, err

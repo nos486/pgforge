@@ -4,7 +4,7 @@ What still works depends on the [second repository](backup-repo2.md) (repo2).
 
 ## With repo2
 
-Nothing has to be done for these; PGForge does them by itself:
+Nothing has to be done for these; PgFort does them by itself:
 
 - **WAL** keeps going to repo2. After five minutes of waiting WAL the agent of the primary archives to
   each repository on its own, so the lost one does not hold up the other. PostgreSQL keeps the
@@ -14,7 +14,7 @@ Nothing has to be done for these; PGForge does them by itself:
   full, diff and incr backups from the primary to repo2. They read from the primary. Nothing in
   repo2 expires meanwhile. This needs the controller; the agents alone do not do it.
 - **Never two at once**: whoever writes a backup into repo2 marks that there
-  (`pgforge-writer/<stanza>.json` under the repository's path) and renews the mark. While the mark is
+  (`pgfort-writer/<stanza>.json` under the repository's path) and renews the mark. While the mark is
   fresh, the other server's backup ends with "another server is writing a backup into repo2" and is
   tried again later. After a server died during a backup, its unfinished backup is taken over once
   nothing arrived in it for an hour.

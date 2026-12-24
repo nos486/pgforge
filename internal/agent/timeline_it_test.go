@@ -15,11 +15,11 @@ import (
 
 // TestTimelineLive goes back to a point before an earlier restore, with the
 // real pgBackRest and PostgreSQL. It needs Docker, root and an image with both
-// programs in PGFORGE_IT_PGBR_IMAGE, and uses /app/pgbackrest-tl on this machine.
+// programs in PGFORT_IT_PGBR_IMAGE, and uses /app/pgbackrest-tl on this machine.
 func TestTimelineLive(t *testing.T) {
-	image := os.Getenv("PGFORGE_IT_PGBR_IMAGE")
+	image := os.Getenv("PGFORT_IT_PGBR_IMAGE")
 	if image == "" {
-		t.Skip("PGFORGE_IT_PGBR_IMAGE is not set")
+		t.Skip("PGFORT_IT_PGBR_IMAGE is not set")
 	}
 	b := &Backup{X: OSExec{}, Root: t.TempDir(), Instance: "tl"}
 	p := &PITR{B: b}
@@ -72,7 +72,7 @@ up() { pg_ctl -D $D -w -l /tmp/pg.log start >/dev/null; until [ "$(q 'select pg_
 		}
 		return strings.TrimSpace(string(out))
 	}
-	undo := "pgforge_before_pitr_"
+	undo := "pgfort_before_pitr_"
 	in(`mkdir /tmp/pg; initdb -D $D -U postgres --auth=trust -k >/dev/null
 cat >> $D/postgresql.conf <<C
 listen_addresses=''

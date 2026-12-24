@@ -42,7 +42,7 @@ async function loadRegistry() {
           const r = reason();
           const to = window.prompt("Copy " + im.repo + ":" + im.tag + " into the trusted namespace as tag:", im.tag);
           if (!to) return;
-          const out = await api("POST", "/api/v1/registry/images/trust", { repo: im.repo, tag: im.tag, to_tag: to }, { "X-PGForge-Reason": r });
+          const out = await api("POST", "/api/v1/registry/images/trust", { repo: im.repo, tag: im.tag, to_tag: to }, { "X-PgFort-Reason": r });
           if (out && out.digest) regMsg("Trusted as " + out.repo + ":" + out.tag + " (" + out.digest + ").", "ok");
           loadRegistry();
         });
@@ -51,7 +51,7 @@ async function loadRegistry() {
         act("Delete", async () => {
           const r = reason();
           if (!window.confirm("Delete the tag " + im.repo + ":" + im.tag + "? Other tags of the same image go too.")) return;
-          await api("DELETE", "/api/v1/registry/images?repo=" + encodeURIComponent(im.repo) + "&tag=" + encodeURIComponent(im.tag), undefined, { "X-PGForge-Reason": r });
+          await api("DELETE", "/api/v1/registry/images?repo=" + encodeURIComponent(im.repo) + "&tag=" + encodeURIComponent(im.tag), undefined, { "X-PgFort-Reason": r });
           loadRegistry();
         });
       }
@@ -69,7 +69,7 @@ async function retention(dry) {
   try {
     const r = reason();
     if (!dry && !window.confirm("Delete every tag beyond the newest " + keep + " per repository? Tags a cluster uses stay.")) return;
-    const res = await api("POST", "/api/v1/registry/retention", { keep, dry_run: dry }, { "X-PGForge-Reason": r });
+    const res = await api("POST", "/api/v1/registry/retention", { keep, dry_run: dry }, { "X-PgFort-Reason": r });
     if (!res) return; // waiting for a second approver
     const list = dry ? res.would_delete : res.deleted;
     out.appendChild(el("p", (dry ? "Would delete " : "Deleted ") + list.length + " tag(s)" + (list.length ? ":" : "."), "muted"));
@@ -122,7 +122,7 @@ function initRegistry() {
       const r = reason();
       if (!window.confirm("Run garbage collection now? Pushes are refused until it ends; pulls keep working.")) return;
       regMsg("Garbage collection runs.", "muted");
-      const res = await api("POST", "/api/v1/registry/gc", undefined, { "X-PGForge-Reason": r });
+      const res = await api("POST", "/api/v1/registry/gc", undefined, { "X-PgFort-Reason": r });
       regMsg("Garbage collection finished" + (res.disk ? "; disk " + Math.round(res.disk.ratio * 100) + "%." : "."), "ok");
       $("regOut").replaceChildren(el("pre", res.output || ""));
       loadRegistry();

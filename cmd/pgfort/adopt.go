@@ -28,7 +28,7 @@ func cmdAdopt(args []string) error {
 	user := fs.String("ssh-user", "root", "SSH user (non-root users need passwordless sudo)")
 	key := fs.String("ssh-key", "", "SSH private key")
 	port := fs.Int("ssh-port", 22, "SSH port")
-	data := fs.String("data", "/app/pgforge/data", "controller state directory")
+	data := fs.String("data", "/app/pgfort/data", "controller state directory")
 	cluster := fs.String("cluster", "", "cluster to adopt when the nodes hold several")
 	from := fs.String("from", "", "take the desired state from this node instead of the newest version")
 	reason := fs.String("reason", "", "reason recorded with the adopted version (required unless -dry-run)")
@@ -41,7 +41,7 @@ func cmdAdopt(args []string) error {
 	defer keepOwner(*data)()
 
 	if *hosts == "" || *key == "" {
-		return errors.New("usage: pgforge adopt -hosts IP[,IP...] -ssh-key KEY [-ssh-user U] [-data DIR] -reason TEXT [-dry-run]")
+		return errors.New("usage: pgfort adopt -hosts IP[,IP...] -ssh-key KEY [-ssh-user U] [-data DIR] -reason TEXT [-dry-run]")
 	}
 	if !*dry && strings.TrimSpace(*reason) == "" {
 		return errors.New("-reason is required (or use -dry-run)")
@@ -163,16 +163,16 @@ func caStatus(ctx context.Context, data string, rep *adopt.Report, dial adopt.Di
 		if err != nil {
 			continue
 		}
-		remote, err := r.ReadFile(ctx, "/app/pgforge-agent/config/certs/ca.crt")
+		remote, err := r.ReadFile(ctx, "/app/pgfort-agent/config/certs/ca.crt")
 		r.Close()
 		if err != nil {
 			continue
 		}
 		switch {
 		case lerr != nil:
-			return "this controller has no CA yet: the agents trust the old CA, whose key was lost with the old controller; reissue the node certificates (pgforge bootstrap) before the controller can reach the agents"
+			return "this controller has no CA yet: the agents trust the old CA, whose key was lost with the old controller; reissue the node certificates (pgfort bootstrap) before the controller can reach the agents"
 		case !bytes.Equal(bytes.TrimSpace(local), bytes.TrimSpace(remote)):
-			return "the agents trust a different CA than this controller: reissue the node certificates (pgforge bootstrap) before the controller can reach the agents"
+			return "the agents trust a different CA than this controller: reissue the node certificates (pgfort bootstrap) before the controller can reach the agents"
 		}
 		return ""
 	}

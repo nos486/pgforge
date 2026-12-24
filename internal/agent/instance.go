@@ -18,7 +18,7 @@ import (
 // port, schedule and state. The controller names it in a header; everything
 // else about the server stays shared.
 
-const instanceHeader = "X-PGForge-Backup-Instance"
+const instanceHeader = "X-PgFort-Backup-Instance"
 
 var instanceRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 

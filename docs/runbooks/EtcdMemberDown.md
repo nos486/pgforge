@@ -35,7 +35,7 @@ None while the others are healthy, but no margin is left.
 2. Disk full, expired certificate or clock skew: fix the cause and start it again.
 3. Data directory damaged, or the server is lost: move the member. Under **Nodes and
    components**, tab **Nodes and etcd**, pick three servers without this one; pick it again later
-   the same way. A server that is gone for good is rebuilt with **Replace** on the same page. PGForge removes the broken
+   the same way. A server that is gone for good is rebuilt with **Replace** on the same page. PgFort removes the broken
    member first, adds the new one as a learner, promotes it when it is in sync and gives every
    Patroni the new list. If the change stops in the middle, the Overview page offers to finish it
    or to take it back.

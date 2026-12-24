@@ -125,7 +125,7 @@ func (s *Server) putUpgradeState(ctx context.Context, cluster, who string, st *U
 type upgradeBody struct {
 	To          int    `json:"to"`
 	Bridge      string `json:"bridge_image"` // both majors
-	Image       string `json:"image"`        // the new major's image (default pgforge/postgres:<to>)
+	Image       string `json:"image"`        // the new major's image (default pgfort/postgres:<to>)
 	Mode        string `json:"mode,omitempty"`
 	KeepReplica string `json:"keep_replica,omitempty"`
 	Set         string `json:"set,omitempty"`
@@ -141,10 +141,10 @@ func (b *upgradeBody) defaults(c *spec.Cluster) error {
 		return fmt.Errorf("to must be newer than PostgreSQL %d", c.PGMajor)
 	}
 	if b.Bridge == "" {
-		b.Bridge = fmt.Sprintf("pgforge/postgres:%d-to-%d", c.PGMajor, b.To)
+		b.Bridge = fmt.Sprintf("pgfort/postgres:%d-to-%d", c.PGMajor, b.To)
 	}
 	if b.Image == "" {
-		b.Image = "pgforge/postgres:" + strconv.Itoa(b.To)
+		b.Image = "pgfort/postgres:" + strconv.Itoa(b.To)
 	}
 	return nil
 }

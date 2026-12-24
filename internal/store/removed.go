@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// Removed clusters. A cluster that PGForge no longer manages leaves every
+// Removed clusters. A cluster that PgFort no longer manages leaves every
 // table, so that its name and its servers are free and a new cluster with the
 // name inherits nothing. Its rows are kept together in one record: the
 // passphrases that make its backups readable exist nowhere else once its
@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS removed_clusters (
 );
 `
 
-// RemovedCluster is the record of a cluster that PGForge no longer manages.
+// RemovedCluster is the record of a cluster that PgFort no longer manages.
 type RemovedCluster struct {
 	ID        int64  `json:"id"`
 	Name      string `json:"name"`
@@ -194,7 +194,7 @@ func (s *Store) RemoveCluster(ctx context.Context, name string, version int, own
 	if err != nil {
 		return 0, err
 	}
-	const note = "the cluster was removed from PGForge"
+	const note = "the cluster was removed from PgFort"
 	for _, r := range held {
 		if _, err := tx.ExecContext(ctx, `UPDATE approvals SET status=?, approver=?, note=?, decided_at=? WHERE id=?`,
 			ApprovalCanceled, actor, note, now(), r["id"]); err != nil {

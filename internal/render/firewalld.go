@@ -11,11 +11,11 @@ import (
 )
 
 // FirewalldPath is where the rendered firewalld policy is written; the agent
-// copies it to /etc/firewalld/policies/pgforge.xml and reloads firewalld.
-const FirewalldPath = "/app/pgforge-agent/config/firewalld.xml"
+// copies it to /etc/firewalld/policies/pgfort.xml and reloads firewalld.
+const FirewalldPath = "/app/pgfort-agent/config/firewalld.xml"
 
 // NftablesPath is the rendered nftables ruleset (the default backend).
-const NftablesPath = "/app/pgforge-agent/config/nftables.nft"
+const NftablesPath = "/app/pgfort-agent/config/nftables.nft"
 
 // Rich rule priorities inside the policy: every accept runs before every drop.
 const (
@@ -24,9 +24,9 @@ const (
 )
 
 // FirewalldPolicy is the XML of a firewalld policy object (firewalld >= 0.9).
-// PGForge coexists with the organization's zones (plan §5b.4): the policy
+// PgFort coexists with the organization's zones (plan §5b.4): the policy
 // covers traffic from ANY zone to the HOST, runs before the zones (negative
-// priority) and only ever names PGForge's own ports. SSH, ICMP and anything
+// priority) and only ever names PgFort's own ports. SSH, ICMP and anything
 // else stay with the organization's zones.
 type FirewalldPolicy struct {
 	XMLName     xml.Name        `xml:"policy"`
@@ -85,7 +85,7 @@ type FirewalldLimit struct {
 	Value string `xml:"value,attr"`
 }
 
-// fwService is one PGForge listener and who may reach it.
+// fwService is one PgFort listener and who may reach it.
 type fwService struct {
 	proto string // tcp, udp or an IP protocol such as vrrp
 	port  int    // 0 for an IP protocol
@@ -202,8 +202,8 @@ func firewalldPolicy(d data) ([]byte, error) {
 	pol := FirewalldPolicy{
 		Target:      "CONTINUE",
 		Priority:    -100,
-		Short:       "PGForge",
-		Description: "Rendered by PGForge (plan §5b.4) for " + d.S.Name + ". Only this policy is managed; edits are replaced on the next apply.",
+		Short:       "PgFort",
+		Description: "Rendered by PgFort (plan §5b.4) for " + d.S.Name + ". Only this policy is managed; edits are replaced on the next apply.",
 		Ingress:     []FirewalldZone{{"ANY"}},
 		Egress:      []FirewalldZone{{"HOST"}},
 	}
@@ -242,7 +242,7 @@ func firewalldPolicy(d data) ([]byte, error) {
 	})
 	for _, k := range drops {
 		r := FirewalldRule{Family: "ipv4", Priority: firewalldDropPriority, Drop: &struct{}{},
-			Log: &FirewalldLog{Prefix: "pgforge-drop: ", Level: "info", Limit: &FirewalldLimit{"5/s"}}}
+			Log: &FirewalldLog{Prefix: "pgfort-drop: ", Level: "info", Limit: &FirewalldLimit{"5/s"}}}
 		setMatch(&r, k.proto, k.port)
 		pol.Rules = append(pol.Rules, r)
 	}

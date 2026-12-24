@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// RunningImage is one PGForge-managed container and the image it runs
+// RunningImage is one PgFort-managed container and the image it runs
 // (plan §13b.4: which service on which node still runs an older image).
 type RunningImage struct {
 	Container string `json:"container"`

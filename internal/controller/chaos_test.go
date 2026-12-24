@@ -86,7 +86,7 @@ func newDrillServer(t *testing.T, nonProduction bool) (*httptest.Server, *drillE
 	if nonProduction {
 		text += "\nchaos:\n  non_production: true\n  sla: {rto_seconds: 30, rpo_bytes: 0}\n"
 	}
-	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", []byte(text), map[string]string{"If-Match": "0", "X-PGForge-Reason": "init"}); resp.StatusCode != 200 {
+	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", []byte(text), map[string]string{"If-Match": "0", "X-PgFort-Reason": "init"}); resp.StatusCode != 200 {
 		t.Fatalf("put: %v", out)
 	}
 	return ts, env
@@ -121,7 +121,7 @@ func waitDrill(t *testing.T, url, id string) map[string]any {
 func TestDrillNonProduction(t *testing.T) {
 	ts, env := newDrillServer(t, true)
 	base := ts.URL + "/api/v1/clusters/main/drills"
-	why := map[string]string{"X-PGForge-Reason": "quarterly game day"}
+	why := map[string]string{"X-PgFort-Reason": "quarterly game day"}
 
 	code, out := call(t, "t0ken", "POST", base+"?dry_run=1", map[string]any{"scenario": "kill-postgres"}, nil)
 	if code != 200 || out["four_eyes_required"] != false || out["preflight"].(map[string]any)["target"] != "pg-node1" {
@@ -214,7 +214,7 @@ func mustReq(t *testing.T, url string) *http.Request {
 func TestDrillProductionNeedsFourEyes(t *testing.T) {
 	ts, env := newDrillServer(t, false)
 	base := ts.URL + "/api/v1/clusters/main/drills"
-	why := map[string]string{"X-PGForge-Reason": "game day"}
+	why := map[string]string{"X-PgFort-Reason": "game day"}
 	body := map[string]any{"scenario": "kill-postgres"}
 
 	// No second approver: refused, never run.

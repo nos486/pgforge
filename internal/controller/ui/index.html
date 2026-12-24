@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PGForge</title>
+<title>PgFort</title>
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="browser.css">
 </head>
 <body class="shell">
 <main id="loginWrap">
-  <div class="brand"><span class="logo" aria-hidden="true"></span>PGForge</div>
+  <div class="brand"><span class="logo" aria-hidden="true"></span>PgFort</div>
   <section id="login">
     <form id="loginForm" class="row">
       <label for="loginUser">User</label>
@@ -37,7 +37,7 @@
 <div id="app" hidden>
   <aside class="side">
     <div class="side-head">
-      <a class="brand" href="#/clusters"><span class="logo" aria-hidden="true"></span>PGForge <span id="ver"></span></a>
+      <a class="brand" href="#/clusters"><span class="logo" aria-hidden="true"></span>PgFort <span id="ver"></span></a>
       <button id="menuBtn" type="button" aria-expanded="false" title="Show or hide the menu">Menu</button>
     </div>
 
@@ -123,14 +123,14 @@
         <div class="row"><b id="recTitle"></b><span class="spacer"></span><button id="recCreate" class="primary">Create the recovery key</button></div>
         <p id="recText"></p>
         <div id="recKey" hidden>
-          <p>The key is the file <code id="recFile"></code>. Keep two copies of it away from this server, for example in a password manager and on a USB drive. PGForge does not keep it and cannot show it again; without it no backup can be opened.</p>
+          <p>The key is the file <code id="recFile"></code>. Keep two copies of it away from this server, for example in a password manager and on a USB drive. PgFort does not keep it and cannot show it again; without it no backup can be opened.</p>
           <div class="row"><button id="recAgain">Download again</button><button id="recConfirm" class="primary">I have stored the key</button></div>
         </div>
         <p id="recMsg" class="muted"></p>
       </div>
       <div id="ovEmpty" class="empty" hidden>
         <h3>No cluster yet</h3>
-        <p data-need-all="admin">Name a few servers and PGForge checks them, proposes what runs where and installs everything after one review.</p>
+        <p data-need-all="admin">Name a few servers and PgFort checks them, proposes what runs where and installs everything after one review.</p>
         <a href="setup.html" class="filebtn primary" data-need-all="admin">Set up the first cluster</a>
         <details id="resBox" data-need-all="admin">
           <summary>Or bring back a controller that was lost</summary>
@@ -158,7 +158,7 @@
       <p id="ovMsg" class="muted"></p>
       <details id="rmdBox" data-detail data-need-all="admin" hidden>
         <summary>Removed clusters</summary>
-        <p class="help">Clusters that PGForge no longer manages. Their settings and passwords are kept here, also the passphrases of their backups. Take back puts a cluster into PGForge as it was; it changes nothing on its servers.</p>
+        <p class="help">Clusters that PgFort no longer manages. Their settings and passwords are kept here, also the passphrases of their backups. Take back puts a cluster into PgFort as it was; it changes nothing on its servers.</p>
         <table id="rmdList"><thead><tr><th>Cluster</th><th>Servers</th><th>Removed</th><th>By</th><th>Reason</th><th></th></tr></thead><tbody></tbody></table>
       </details>
       <p id="rmdMsg" class="muted"></p>
@@ -347,12 +347,12 @@
         <table id="cbFiles"><thead><tr><th>Backup</th><th>Written</th><th>Size</th><th></th></tr></thead><tbody></tbody></table>
         <div class="row"><button id="cbNow">Back up now</button><span id="cbMsg" class="muted"></span></div>
         <h3>Controller standby</h3>
-        <p class="muted">A warm standby controller pulls an encrypted archive of this controller's state every 5 minutes and mirrors the registry. Promotion runs on the standby host (<code>pgforge controller promote</code>) with a checklist; it demotes this controller first when it can reach it, so nothing is lost.</p>
+        <p class="muted">A warm standby controller pulls an encrypted archive of this controller's state every 5 minutes and mirrors the registry. Promotion runs on the standby host (<code>pgfort controller promote</code>) with a checklist; it demotes this controller first when it can reach it, so nothing is lost.</p>
         <p id="haRole"></p>
         <table id="haStandbys"><thead><tr><th>Standby</th><th>Key</th><th>Last pull</th><th>From</th><th>Archive</th><th>Registry mirror</th><th>State</th><th></th></tr></thead><tbody></tbody></table>
         <details>
           <summary>Register a standby</summary>
-          <p class="muted">Paste the standby's <code>standby-registration.json</code> from <code>pgforge controller standby init</code>. It holds no secret. A second person approves when four-eyes is on.</p>
+          <p class="muted">Paste the standby's <code>standby-registration.json</code> from <code>pgfort controller standby init</code>. It holds no secret. A second person approves when four-eyes is on.</p>
           <textarea id="haReg" rows="5" cols="70" placeholder='{"name": "ctl2", "public_key": "...", "token_sha256": "..."}'></textarea>
           <div class="row"><button id="haAdd">Register standby</button></div>
         </details>
@@ -453,7 +453,7 @@
         <span class="spacer"></span>
         <button id="psOpen" data-need="ops">A server will be off&hellip;</button>
       </div>
-      <p class="help">Use this before you turn a server off for some hours, for example for a repair or a power cut that was announced. PGForge checks that the database keeps working without it, moves the primary role away if it has it, keeps the alerts of that server quiet and checks at the end that it caught up. It does not turn the server off or on; you do.</p>
+      <p class="help">Use this before you turn a server off for some hours, for example for a repair or a power cut that was announced. PgFort checks that the database keeps working without it, moves the primary role away if it has it, keeps the alerts of that server quiet and checks at the end that it caught up. It does not turn the server off or on; you do.</p>
       <div id="psForm" hidden>
         <div class="row"><b>Which server?</b> <span id="psServers" class="row"></span></div>
         <div class="row">
@@ -559,7 +559,7 @@
       <div class="grid2">
         <label for="alTo">Send to</label><input id="alTo" placeholder="ops@example.com, dba@example.com" autocomplete="off">
         <label for="alHost">Mail server and port</label><input id="alHost" placeholder="mail.internal:587" autocomplete="off">
-        <label for="alFrom">From address</label><input id="alFrom" placeholder="pgforge@example.com" autocomplete="off">
+        <label for="alFrom">From address</label><input id="alFrom" placeholder="pgfort@example.com" autocomplete="off">
         <label for="alTLS">Encryption</label><select id="alTLS">
           <option value="none">None (a relay in your own network)</option>
           <option value="verify">TLS, check the certificate</option>
@@ -578,7 +578,7 @@
 
     <section data-page="c:monitoring" data-tab="Alert settings">
       <h2>Silenced alerts</h2>
-      <p class="help">A silenced alert is not sent, but the panel still shows it. Silence one with its button in the Services tab, for example during planned work. While PGForge itself changes the cluster, warnings are silenced on their own and critical alerts are still sent.</p>
+      <p class="help">A silenced alert is not sent, but the panel still shows it. Silence one with its button in the Services tab, for example during planned work. While PgFort itself changes the cluster, warnings are silenced on their own and critical alerts are still sent.</p>
       <p id="alSilMsg" class="muted"></p>
       <div id="alSilences"></div>
     </section>
@@ -894,7 +894,7 @@
         <span class="spacer"></span>
         <button id="extRefresh">Refresh</button>
       </div>
-      <p class="help">Extensions add features to PostgreSQL, such as maps, vector search or HTTP calls. Find one and press Add: PGForge shows the steps first, downloads the package if the servers lack it, tries it on the side, and gives every server the same files. Extensions marked "at once" need no restart; the others restart one server at a time.</p>
+      <p class="help">Extensions add features to PostgreSQL, such as maps, vector search or HTTP calls. Find one and press Add: PgFort shows the steps first, downloads the package if the servers lack it, tries it on the side, and gives every server the same files. Extensions marked "at once" need no restart; the others restart one server at a time.</p>
       <div class="row">
         <input id="extQ" type="search" placeholder="Name or what it does, for example http or vector" size="44">
         <button id="extFind" class="primary">Search the repositories</button>
@@ -911,14 +911,14 @@
 
     <section data-page="c:extensions" data-need-all="admin">
       <h2>Add from a file</h2>
-      <p class="help">For servers without internet, or for an extension you wrote. Choose a .deb package, a .tar.gz or .zip with the extension's files, or an archive made with "pgforge extension fetch" on a computer that has internet. The file only goes to the library; then press Add above. Its code runs inside PostgreSQL, so use files you trust.</p>
+      <p class="help">For servers without internet, or for an extension you wrote. Choose a .deb package, a .tar.gz or .zip with the extension's files, or an archive made with "pgfort extension fetch" on a computer that has internet. The file only goes to the library; then press Add above. Its code runs inside PostgreSQL, so use files you trust.</p>
       <div class="row">
         <label class="filebtn primary">Choose a file<input type="file" id="extFile" accept=".deb,.zip,.tar,.gz,.tgz,.xz,.zst"></label>
         <span id="extFileMsg" class="muted"></span>
       </div>
       <details data-detail>
         <summary>Fetch packages on another computer</summary>
-        <p class="muted">Download the image description, copy it to a computer with internet and the pgforge program, run the command, and upload the archive here. It holds the extension and every library the servers lack.</p>
+        <p class="muted">Download the image description, copy it to a computer with internet and the pgfort program, run the command, and upload the archive here. It holds the extension and every library the servers lack.</p>
         <button id="extProfile">Download the image description</button>
         <pre id="extFetchCmd"></pre>
       </details>
@@ -983,7 +983,7 @@
         <span class="spacer"></span>
         <button id="mgRefresh">Refresh</button>
       </div>
-      <p class="help">Move a database from another PostgreSQL server, with or without TimescaleDB, into this cluster. Check lists what stands in the way, Run trial measures the speed with a sample, and the full copy brings everything over while the application keeps working on the source. At the end you stop the application for a short time and switch over. PGForge only reads the source.</p>
+      <p class="help">Move a database from another PostgreSQL server, with or without TimescaleDB, into this cluster. Check lists what stands in the way, Run trial measures the speed with a sample, and the full copy brings everything over while the application keeps working on the source. At the end you stop the application for a short time and switch over. PgFort only reads the source.</p>
       <p id="mgMsg" class="muted"></p>
       <div id="mgOut"></div>
       <details id="mgEdit" data-need="config.apply">
@@ -1017,7 +1017,7 @@
       <table id="pgbDBs"><thead><tr><th>Database</th><th>Pool size</th><th>Pool mode</th><th>Max DB connections</th><th></th></tr></thead><tbody></tbody></table>
       <button id="pgbAdd">Add database</button>
       <h3>pg_hba</h3>
-      <p class="muted">Rules are checked top to bottom; the first match decides. PGForge's own rules (grey) cannot be edited.</p>
+      <p class="muted">Rules are checked top to bottom; the first match decides. PgFort's own rules (grey) cannot be edited.</p>
       <p class="help">These rules see only connections that reach PostgreSQL directly: replication, the servers themselves, and tools on the direct port. Applications come through the pooler (PgBouncer) on the cluster address, and the pooler reaches PostgreSQL over a local socket, so PostgreSQL never sees the application's network address. A rule such as "reject user X from network Y" therefore does not stop pooled connections. Which networks may connect at all is set under Configuration, Networks; which users may log in is set under Databases and users.</p>
       <table id="hbaRules"><thead><tr><th>#</th><th>Type</th><th>Database</th><th>User</th><th>Address</th><th>Method</th><th></th></tr></thead><tbody></tbody></table>
       <button id="hbaAdd">Add rule</button>
@@ -1045,7 +1045,7 @@
       <p id="nodesMsg" class="muted"></p>
       <table id="nodesTable"><thead><tr><th>Server</th><th>IP</th><th>Roles</th><th>Agent</th><th>Patroni</th><th>etcd</th><th></th></tr></thead><tbody></tbody></table>
       <h3 id="nodeNewTitle">Add a server</h3>
-      <p class="help">Give the address of the new machine and how to log in to it. PGForge looks at it first and changes nothing. After your confirmation it installs what is missing there (Docker, time sync, the agent) and then brings the machine into the cluster. The machine may be blank. To rebuild a server that broke on a new machine, press Rebuild in its row above.</p>
+      <p class="help">Give the address of the new machine and how to log in to it. PgFort looks at it first and changes nothing. After your confirmation it installs what is missing there (Docker, time sync, the agent) and then brings the machine into the cluster. The machine may be blank. To rebuild a server that broke on a new machine, press Rebuild in its row above.</p>
       <p id="nodeNewFor" class="notice" hidden></p>
       <div class="grid2">
         <label for="nodeNewIP">Address of the machine</label>
@@ -1087,7 +1087,7 @@
       </div>
       <details data-detail>
         <summary>The machine already runs the agent</summary>
-        <p class="muted">For a machine prepared on the command line (pgforge bootstrap). No login is needed.</p>
+        <p class="muted">For a machine prepared on the command line (pgfort bootstrap). No login is needed.</p>
         <div class="row">
           <input id="nodeName" placeholder="name, e.g. pg-node4" size="16">
           <input id="nodeIP" placeholder="IP" size="14">
@@ -1103,13 +1103,13 @@
       </details>
       <div id="nodeNewPlanBox"></div>
       <h3>etcd members</h3>
-      <p class="muted">Pick 3 or 5 servers. PGForge adds new members first (as learners, promoted once in sync) and removes old ones last, one at a time. A member that does not work leaves first.</p>
+      <p class="muted">Pick 3 or 5 servers. PgFort adds new members first (as learners, promoted once in sync) and removes old ones last, one at a time. A member that does not work leaves first.</p>
       <div class="row" id="etcdMembers"></div>
       <button id="etcdPlan">Plan</button>
       <div id="nodePlan"></div>
       <details id="rmBox" data-detail data-need="admin">
-        <summary>Remove from PGForge</summary>
-        <p class="help">For a first installation that failed for good, or a cluster that is retired. PGForge forgets the cluster, so its name and its servers are free for a new one. No server, database or backup is touched. The settings and passwords are kept, and the cluster can be taken back on the Clusters page.</p>
+        <summary>Remove from PgFort</summary>
+        <p class="help">For a first installation that failed for good, or a cluster that is retired. PgFort forgets the cluster, so its name and its servers are free for a new one. No server, database or backup is touched. The settings and passwords are kept, and the cluster can be taken back on the Clusters page.</p>
         <p id="rmMsg" class="muted"></p>
         <ul id="rmBlockers" class="findings"></ul>
         <div id="rmForm" hidden>
@@ -1120,11 +1120,11 @@
           </div>
           <h3>What stays behind</h3>
           <ul id="rmStays" class="findings"></ul>
-          <p id="rmRunBox" hidden><label><input id="rmRunning" type="checkbox"> <span id="rmWhy"></span>. It may go on without PGForge</label></p>
+          <p id="rmRunBox" hidden><label><input id="rmRunning" type="checkbox"> <span id="rmWhy"></span>. It may go on without PgFort</label></p>
           <div class="row">
             <label for="rmConfirm">Type the name of the cluster</label>
             <input id="rmConfirm" size="20" autocomplete="off" spellcheck="false">
-            <button id="rmRun" disabled>Remove from PGForge</button>
+            <button id="rmRun" disabled>Remove from PgFort</button>
           </div>
         </div>
         <p class="muted"><a href="https://github.com/nos486/pgforge/blob/main/docs/remove-cluster.md" target="_blank" rel="noopener">How to empty a server and what to do with the backups</a></p>
@@ -1268,7 +1268,7 @@
         <span class="spacer"></span>
         <button data-backup="repo2-init" id="repo2Init" hidden title="Create the bucket if it does not exist">Prepare storage</button>
       </div>
-      <p class="help">Keep every whole-server backup in a second place too, so that losing the backup server does not lose the backups. It can be any S3 storage, or MinIO, which PGForge installs on a server you choose. Until you have such a place, leave this off.</p>
+      <p class="help">Keep every whole-server backup in a second place too, so that losing the backup server does not lose the backups. It can be any S3 storage, or MinIO, which PgFort installs on a server you choose. Until you have such a place, leave this off.</p>
       <p id="repo2Msg" class="muted"></p>
       <div id="repo2Box" hidden><p id="repo2Info" class="muted"></p></div>
       <div class="grid2" data-need="config.edit">
@@ -1498,7 +1498,7 @@
         <button id="updRefresh">Refresh</button>
       </div>
       <p class="help">Move the cluster to newer images (PostgreSQL minor versions, Patroni, PgBouncer and so on) from a signed bundle, one server at a time, with a rollback path.</p>
-      <p class="muted">The bundle this controller was installed or updated from is already listed. For another one, upload a signed bundle; the controller checks its signature and every checksum, then pushes its images to the internal registry. A rolling update pre-pulls them on every node, then updates the PGForge agents, etcd, the replicas one at a time, switches over and updates the old primary, then the load balancers, and MinIO, the exporters and the logs. A slow or cut link only makes the first step longer: nothing restarts and no new version is saved before every server has its images. The update does not start while a backup, a restore or a table copy runs that it would cut. The previous images stay on the nodes for a rollback.</p>
+      <p class="muted">The bundle this controller was installed or updated from is already listed. For another one, upload a signed bundle; the controller checks its signature and every checksum, then pushes its images to the internal registry. A rolling update pre-pulls them on every node, then updates the PgFort agents, etcd, the replicas one at a time, switches over and updates the old primary, then the load balancers, and MinIO, the exporters and the logs. A slow or cut link only makes the first step longer: nothing restarts and no new version is saved before every server has its images. The update does not start while a backup, a restore or a table copy runs that it would cut. The previous images stay on the nodes for a rollback.</p>
       <div class="row">
         <input id="updFile" type="file" accept=".zst,.tar,.gz">
         <select id="updKind" title="A plain docker save archive is not signed; its images land under unverified/ until an admin trusts them">
@@ -1536,8 +1536,8 @@
         <p class="help">pg_upgrade with a bridge image that holds both majors and the same TimescaleDB version. The rehearsal restores the newest backup on the repository host and upgrades that copy; it is required within 14 days before the upgrade. One replica stays stopped on the old major until Finalize, so Rollback can return to it (writes since the upgrade are lost). Every step is stored: after an error, Continue goes on, and Undo brings the old version back while the new one never started. Type "none" as the kept replica to go without a way back.</p>
         <div class="row">
           <label for="upgTo">Target major</label><input id="upgTo" type="number" min="14" max="99" size="4">
-          <label for="upgBridge">Bridge image</label><input id="upgBridge" size="30" placeholder="pgforge/postgres:18-to-19">
-          <label for="upgImage">New image</label><input id="upgImage" size="24" placeholder="pgforge/postgres:19">
+          <label for="upgBridge">Bridge image</label><input id="upgBridge" size="30" placeholder="pgfort/postgres:18-to-19">
+          <label for="upgImage">New image</label><input id="upgImage" size="24" placeholder="pgfort/postgres:19">
           <label for="upgKeep">Kept replica</label><input id="upgKeep" size="12" placeholder="automatic">
           <label><input id="upgAck" type="checkbox"> Reindex plan is ready (text sort order changes)</label>
           <button id="upgPlan">Plan</button>

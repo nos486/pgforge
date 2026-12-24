@@ -151,7 +151,7 @@ $("rwalCheck").addEventListener("click", async () => {
 $("rwalApply").addEventListener("click", async () => {
   try {
     const ch = rwalChange();
-    const r = await api("PUT", base("/replication"), ch, { "If-Match": String(rwalLast.version), "X-PGForge-Reason": reason() });
+    const r = await api("PUT", base("/replication"), ch, { "If-Match": String(rwalLast.version), "X-PgFort-Reason": reason() });
     rwalMsg("Applying; follow it under Jobs and versions.", "ok");
     followJob(r.job);
   } catch (e) {

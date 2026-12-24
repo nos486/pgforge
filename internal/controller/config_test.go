@@ -87,7 +87,7 @@ func TestConfigChangeSet(t *testing.T) {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	body, _ := os.ReadFile("../../examples/standard.yaml")
-	if resp, _ := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"}); resp.StatusCode != 200 {
+	if resp, _ := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"}); resp.StatusCode != 200 {
 		t.Fatal(resp.StatusCode)
 	}
 	cs := []byte(`{"parameters":{"work_mem":"40MB"}}`)
@@ -100,13 +100,13 @@ func TestConfigChangeSet(t *testing.T) {
 	if len(ch) != 1 || ch[0].(map[string]any)["after"] != "40MB" {
 		t.Fatalf("plan: %v", plan)
 	}
-	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/config/apply", cs, map[string]string{"If-Match": "0", "X-PGForge-Reason": "x"}); resp.StatusCode != 409 {
+	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/config/apply", cs, map[string]string{"If-Match": "0", "X-PgFort-Reason": "x"}); resp.StatusCode != 409 {
 		t.Fatalf("stale base: %d", resp.StatusCode)
 	}
-	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/config/apply", []byte(`{"parameters":{"fsync":"off"}}`), map[string]string{"If-Match": "1", "X-PGForge-Reason": "x"}); resp.StatusCode != 422 {
+	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/config/apply", []byte(`{"parameters":{"fsync":"off"}}`), map[string]string{"If-Match": "1", "X-PgFort-Reason": "x"}); resp.StatusCode != 422 {
 		t.Fatalf("fsync=off: %d", resp.StatusCode)
 	}
-	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/config/apply", cs, map[string]string{"If-Match": "1", "X-PGForge-Reason": "more memory for sorts"})
+	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/config/apply", cs, map[string]string{"If-Match": "1", "X-PgFort-Reason": "more memory for sorts"})
 	if resp.StatusCode != 202 {
 		t.Fatalf("apply: %d %v", resp.StatusCode, out)
 	}
@@ -131,17 +131,17 @@ func TestConfigChangeSet(t *testing.T) {
 	if resp.StatusCode != 200 || out["patroni"] == nil {
 		t.Fatalf("status: %d %v", resp.StatusCode, out)
 	}
-	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/members/nope/restart", nil, map[string]string{"X-PGForge-Reason": "x"}); resp.StatusCode != 404 {
+	if resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/members/nope/restart", nil, map[string]string{"X-PgFort-Reason": "x"}); resp.StatusCode != 404 {
 		t.Fatalf("unknown member: %d", resp.StatusCode)
 	}
-	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/members/pg-node1/restart", nil, map[string]string{"X-PGForge-Reason": "kernel update"})
+	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/members/pg-node1/restart", nil, map[string]string{"X-PgFort-Reason": "kernel update"})
 	if resp.StatusCode != 202 {
 		t.Fatalf("member restart: %d %v", resp.StatusCode, out)
 	}
 	if j := waitJob(t, ts.URL, out["job"].(string)); j["error"] != nil || j["kind"] != "restart" {
 		t.Fatalf("member restart job: %v", j)
 	}
-	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/restart?order=sideways", nil, map[string]string{"X-PGForge-Reason": "x"})
+	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/restart?order=sideways", nil, map[string]string{"X-PgFort-Reason": "x"})
 	if resp.StatusCode != 400 {
 		t.Fatalf("bad order: %d", resp.StatusCode)
 	}

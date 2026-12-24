@@ -98,7 +98,7 @@ func dcsSection(c *spec.Cluster, params map[string]string) omap {
 
 var moveSlots = []any{omap{{"type", "logical"}, {"plugin", "pgoutput"}}}
 
-// StaleDCS names what PGForge put into the DCS for a role or a move that c no
+// StaleDCS names what PgFort put into the DCS for a role or a move that c no
 // longer has: the slots, which hold WAL that nobody reads, and ignore_slots.
 func StaleDCS(c *spec.Cluster, live map[string]any) (slots []string, ignore bool) {
 	names := []string{spec.DefaultDRSlot}
@@ -206,7 +206,7 @@ func Patroni(c *spec.Cluster, s spec.Server) ([]byte, error) {
 
 	doc := omap{
 		{"scope", c.Scope()},
-		{"namespace", "/pgforge/"},
+		{"namespace", "/pgfort/"},
 		{"name", s.Name},
 		{"log", omap{{"level", c.Patroni.LogLevel}, {"dir", "/var/log/patroni"}, {"file_size", 52428800}, {"file_num", 6}}},
 		{"restapi", omap{
@@ -282,14 +282,14 @@ func Patroni(c *spec.Cluster, s spec.Server) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	header := "# Rendered by PGForge. Manual edits are reported as drift (plan §8b.1).\n" +
+	header := "# Rendered by PgFort. Manual edits are reported as drift (plan §8b.1).\n" +
 		"# After bootstrap, bootstrap.dcs is ignored: cluster-wide settings change only via PATCH /config.\n"
 	return append([]byte(header), out...), nil
 }
 
 // CloneMethod copies a running server with pg_basebackup. Unlike Patroni's
 // basebackup it can also replace data whose WAL is on the mount point itself.
-const CloneMethod = "pgforge_basebackup"
+const CloneMethod = "pgfort_basebackup"
 
 const (
 	cloneScript     = "/etc/patroni/callbacks/clone_replica.sh"
@@ -299,7 +299,7 @@ const (
 
 // WithCloneScript adds the script that patroni.yml calls, when some of a
 // server's files are written and patroni.yml is one of them: a server set up
-// by an older PGForge may not have it yet.
+// by an older PgFort may not have it yet.
 func WithCloneScript(some, all []File) []File {
 	has := func(p string) bool {
 		return slices.ContainsFunc(some, func(f File) bool { return f.Path == p })

@@ -1,4 +1,4 @@
-// Package ca is PGForge's internal certificate authority (plan §1, §14). It
+// Package ca is PgFort's internal certificate authority (plan §1, §14). It
 // issues the server and client certificates for mTLS between etcd, Patroni,
 // PostgreSQL, pgBackRest, HAProxy, the agent and the controller.
 package ca
@@ -45,7 +45,7 @@ const (
 // LabLeafValidityEnv, when set to a Go duration such as "2h", shortens the
 // default leaf validity. It exists to test certificate renewal and expiry
 // in a lab; never set it in production.
-const LabLeafValidityEnv = "PGFORGE_LEAF_VALIDITY"
+const LabLeafValidityEnv = "PGFORT_LEAF_VALIDITY"
 
 // DefaultLeafValidity is LeafValidity, or the lab override.
 func DefaultLeafValidity() time.Duration {
@@ -70,7 +70,7 @@ func New(commonName string) (*CA, error) {
 	now := time.Now()
 	tmpl := &x509.Certificate{
 		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: commonName, Organization: []string{"PGForge"}},
+		Subject:               pkix.Name{CommonName: commonName, Organization: []string{"PgFort"}},
 		NotBefore:             now.Add(-5 * time.Minute),
 		NotAfter:              now.Add(RootValidity),
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign | x509.KeyUsageDigitalSignature,
@@ -238,7 +238,7 @@ func (c *CA) Issue(r Request) (*Leaf, error) {
 	}
 	tmpl := &x509.Certificate{
 		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: r.CommonName, Organization: []string{"PGForge"}},
+		Subject:      pkix.Name{CommonName: r.CommonName, Organization: []string{"PgFort"}},
 		NotBefore:    now.Add(-5 * time.Minute),
 		NotAfter:     notAfter,
 		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,

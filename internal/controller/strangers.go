@@ -94,7 +94,7 @@ func (s *Server) strangers(ctx context.Context, c *spec.Cluster, conn *orchestra
 	return bad, s.noteServers(ctx, c, own, clean)
 }
 
-// adoptedServers adds the servers of a cluster that pgforge adopt read from
+// adoptedServers adds the servers of a cluster that pgfort adopt read from
 // them. Its data is in use, and nothing was applied since then.
 func (s *Server) adoptedServers(ctx context.Context, cluster string, own map[string]bool) error {
 	v, err := s.Store.GetVersion(ctx, cluster, 1)

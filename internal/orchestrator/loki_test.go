@@ -42,7 +42,7 @@ func TestRolloutLoki(t *testing.T) {
 			t.Errorf("%s: Alloy at %d, Loki at %d", s.Name, i, loki)
 		}
 		imgs := strings.Join(Images(w.c, s), " ")
-		if !strings.Contains(imgs, "/pgforge/alloy:") || strings.Contains(imgs, "/pgforge/loki:") != s.Has(spec.RoleController) {
+		if !strings.Contains(imgs, "/pgfort/alloy:") || strings.Contains(imgs, "/pgfort/loki:") != s.Has(spec.RoleController) {
 			t.Errorf("%s images %s", s.Name, imgs)
 		}
 	}

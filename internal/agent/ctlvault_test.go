@@ -19,21 +19,21 @@ import (
 func TestControllerVault(t *testing.T) {
 	v := &ControllerVault{Dir: t.TempDir(), Keep: 2}
 	arch := []byte("PGFBAK1\n{}\nsealed")
-	for _, bad := range []string{"../x.pgfbak", "pgforge-controller-1.pgfbak", "pgforge-controller-20261221T023000Z.tar"} {
+	for _, bad := range []string{"../x.pgfbak", "pgfort-controller-1.pgfbak", "pgfort-controller-20261221T023000Z.tar"} {
 		if _, err := v.PutBackup(bad, bytes.NewReader(arch)); err == nil {
 			t.Errorf("name %q accepted", bad)
 		}
 	}
-	if _, err := v.PutBackup("pgforge-controller-20261221T023000Z.pgfbak", bytes.NewReader([]byte("plain text"))); err == nil {
+	if _, err := v.PutBackup("pgfort-controller-20261221T023000Z.pgfbak", bytes.NewReader([]byte("plain text"))); err == nil {
 		t.Error("unencrypted content accepted")
 	}
 	for d := 20; d <= 23; d++ {
-		if _, err := v.PutBackup(fmt.Sprintf("pgforge-controller-202612%dT023000Z.pgfbak", d), bytes.NewReader(arch)); err != nil {
+		if _, err := v.PutBackup(fmt.Sprintf("pgfort-controller-202612%dT023000Z.pgfbak", d), bytes.NewReader(arch)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	files, _ := v.Backups()
-	if len(files) != 2 || files[0].Name != "pgforge-controller-20261223T023000Z.pgfbak" {
+	if len(files) != 2 || files[0].Name != "pgfort-controller-20261223T023000Z.pgfbak" {
 		t.Fatalf("%+v", files)
 	}
 	if fi, _ := os.Stat(filepath.Join(v.Dir, "backups", files[0].Name)); fi.Mode().Perm() != 0o600 {
@@ -66,7 +66,7 @@ func TestVaultRoutes(t *testing.T) {
 	defer ts.Close()
 	c := &Client{BaseURL: ts.URL, HTTP: ts.Client()}
 	ctx := context.Background()
-	if err := c.PutControllerBackup(ctx, "pgforge-controller-20261221T023000Z.pgfbak", []byte("PGFBAK1\n{}\nx")); err != nil {
+	if err := c.PutControllerBackup(ctx, "pgfort-controller-20261221T023000Z.pgfbak", []byte("PGFBAK1\n{}\nx")); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.PutControllerBackup(ctx, "bad", []byte("PGFBAK1\n")); err == nil {

@@ -105,7 +105,7 @@ func (e *extServer) spec(t *testing.T) *spec.Cluster {
 
 func (e *extServer) job(t *testing.T, path, body string) map[string]any {
 	t.Helper()
-	resp, out := req(t, "POST", e.URL+"/api/v1/"+path, []byte(body), map[string]string{"X-PGForge-Reason": "test"})
+	resp, out := req(t, "POST", e.URL+"/api/v1/"+path, []byte(body), map[string]string{"X-PgFort-Reason": "test"})
 	if resp.StatusCode != 202 {
 		t.Fatalf("%s %s: %d %v", path, body, resp.StatusCode, out)
 	}
@@ -123,7 +123,7 @@ func pushImage(t *testing.T, c *registry.Client, tag string, files map[string]st
 	t.Helper()
 	dir := t.TempDir()
 	p := filepath.Join(dir, "i.tar")
-	if err := os.WriteFile(p, exttest.SaveArchive(t, "pgforge/postgres:"+tag, 18, files), 0o600); err != nil {
+	if err := os.WriteFile(p, exttest.SaveArchive(t, "pgfort/postgres:"+tag, 18, files), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	a, err := registry.OpenArchive(p, dir)
@@ -131,7 +131,7 @@ func pushImage(t *testing.T, c *registry.Client, tag string, files map[string]st
 		t.Fatal(err)
 	}
 	defer a.Close()
-	pu, err := c.Push(context.Background(), a, "", "pgforge/postgres", tag)
+	pu, err := c.Push(context.Background(), a, "", "pgfort/postgres", tag)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ func extensionServer(t *testing.T) *extServer {
 	e.base = pushImage(t, reg, "18.7", exttest.ImageFiles(18, repo.Key, installedPackages))
 	raw, _ := os.ReadFile("../../examples/standard.yaml")
 	body := string(raw) + "\nimages:\n  postgres: " + e.base + "\ndatabases:\n  - { name: app }\n"
-	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", []byte(body), map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"}); resp.StatusCode != 200 {
+	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", []byte(body), map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"}); resp.StatusCode != 200 {
 		t.Fatalf("put: %d %v", resp.StatusCode, out)
 	}
 	c := e.spec(t)
@@ -193,7 +193,7 @@ func extensionServer(t *testing.T) *extServer {
 		w.running[sv.Name+"/postgres"] = []string{c.Images.Registry + "/" + c.Images.Postgres}
 	}
 	src, _ := json.Marshal(map[string]any{"mirrors": map[string]string{"pgdg": ds.URL + "/pgdg", "timescale": ds.URL + "/timescale", "debian": ds.URL + "/debian", "debian-security": ds.URL + "/security"}})
-	if resp, out := req(t, "PUT", ts.URL+"/api/v1/extensions/sources", src, map[string]string{"X-PGForge-Reason": "test"}); resp.StatusCode != 200 {
+	if resp, out := req(t, "PUT", ts.URL+"/api/v1/extensions/sources", src, map[string]string{"X-PgFort-Reason": "test"}); resp.StatusCode != 200 {
 		t.Fatalf("sources: %d %v", resp.StatusCode, out)
 	}
 	return e
@@ -255,7 +255,7 @@ func TestAddExtensionFromRepository(t *testing.T) {
 	}
 
 	// Purge: refused while a database uses it, then back to the base image.
-	resp, _ = req(t, "POST", e.URL+"/api/v1/clusters/main/extensions/remove", []byte(`{"name":"http","purge":true,"confirm":"http"}`), map[string]string{"X-PGForge-Reason": "x"})
+	resp, _ = req(t, "POST", e.URL+"/api/v1/clusters/main/extensions/remove", []byte(`{"name":"http","purge":true,"confirm":"http"}`), map[string]string{"X-PgFort-Reason": "x"})
 	if resp.StatusCode != 409 {
 		t.Errorf("purge of a used extension: %d", resp.StatusCode)
 	}
@@ -294,9 +294,9 @@ func TestAddExtensionFailuresChangeNothing(t *testing.T) {
 	for body, want := range map[string]string{
 		`{"name":"nosuch","databases":["app"]}`:    "no package has the extension",
 		`{"name":"http","databases":["nope"]}`:     "does not exist",
-		`{"name":"http","databases":["postgres"]}`: "managed by PGForge",
+		`{"name":"http","databases":["postgres"]}`: "managed by PgFort",
 	} {
-		resp, out := req(t, "POST", e.URL+"/api/v1/clusters/main/extensions", []byte(body), map[string]string{"X-PGForge-Reason": "x"})
+		resp, out := req(t, "POST", e.URL+"/api/v1/clusters/main/extensions", []byte(body), map[string]string{"X-PgFort-Reason": "x"})
 		if resp.StatusCode != 422 || !strings.Contains(fmt.Sprint(out["error"]), want) {
 			t.Errorf("%s: %d %v", body, resp.StatusCode, out["error"])
 		}
@@ -321,7 +321,7 @@ func (e *extServer) upload(t *testing.T, name string, data []byte, major int) ma
 	if resp, out := req(t, "PUT", e.URL+"/api/v1/bundles/"+id+"/data?offset=0", data, nil); resp.StatusCode != 200 {
 		t.Fatalf("data: %d %v", resp.StatusCode, out)
 	}
-	if resp, out := req(t, "POST", e.URL+"/api/v1/bundles/"+id+"/verify", nil, map[string]string{"X-PGForge-Reason": "x"}); resp.StatusCode != 202 {
+	if resp, out := req(t, "POST", e.URL+"/api/v1/bundles/"+id+"/verify", nil, map[string]string{"X-PgFort-Reason": "x"}); resp.StatusCode != 202 {
 		t.Fatalf("verify: %d %v", resp.StatusCode, out)
 	}
 	return waitBundle(t, e.URL, id, BundlePushed, BundleRejected)
@@ -329,7 +329,7 @@ func (e *extServer) upload(t *testing.T, name string, data []byte, major int) ma
 
 func TestUploadedExtensionOffline(t *testing.T) {
 	e := extensionServer(t)
-	if resp, out := req(t, "PUT", e.URL+"/api/v1/extensions/sources", []byte(`{"disabled":true}`), map[string]string{"X-PGForge-Reason": "x"}); resp.StatusCode != 200 {
+	if resp, out := req(t, "PUT", e.URL+"/api/v1/extensions/sources", []byte(`{"disabled":true}`), map[string]string{"X-PgFort-Reason": "x"}); resp.StatusCode != 200 {
 		t.Fatalf("sources: %d %v", resp.StatusCode, out)
 	}
 	tgz := exttest.Tar(t, map[string]string{"ours/ours.control": "default_version='3.1'", "ours/ours--3.1.sql": "select 1;"})
@@ -365,15 +365,15 @@ func (e *extServer) release(t *testing.T) string {
 // releaseOf pushes a bundle with a PostgreSQL image and others.
 func (e *extServer) releaseOf(t *testing.T, version string, files map[string]string, more ...bundle.Image) string {
 	t.Helper()
-	why := map[string]string{"X-PGForge-Reason": version}
+	why := map[string]string{"X-PgFort-Reason": version}
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "images"), 0o755)
-	os.WriteFile(filepath.Join(dir, "images", "pg.tar"), exttest.SaveArchive(t, "pgforge/postgres:"+version, 18, files), 0o600)
+	os.WriteFile(filepath.Join(dir, "images", "pg.tar"), exttest.SaveArchive(t, "pgfort/postgres:"+version, 18, files), 0o600)
 	for _, im := range more {
 		os.WriteFile(filepath.Join(dir, im.File), exttest.SaveArchive(t, im.Ref, 18, map[string]string{"v": im.Ref}), 0o600)
 	}
-	if _, err := bundle.Seal(dir, bundle.Manifest{Name: "pgforge-bundle", Version: "test", Arch: "amd64", Components: map[string]string{"postgres": version},
-		Images: append([]bundle.Image{{Ref: "pgforge/postgres:" + version, File: "images/pg.tar"}}, more...)}, e.priv); err != nil {
+	if _, err := bundle.Seal(dir, bundle.Manifest{Name: "pgfort-bundle", Version: "test", Arch: "amd64", Components: map[string]string{"postgres": version},
+		Images: append([]bundle.Image{{Ref: "pgfort/postgres:" + version, File: "images/pg.tar"}}, more...)}, e.priv); err != nil {
 		t.Fatal(err)
 	}
 	file := filepath.Join(t.TempDir(), "b.tar.zst")

@@ -17,7 +17,7 @@ Applications that use the read-only port get errors. Writes are not affected.
 1. Check [HaproxyRoPoolDegraded](HaproxyRoPoolDegraded.md): with no healthy replica the pool is empty.
 2. The error of the probe, on the controller:
    ```sh
-   docker logs --since 15m pgforge | grep 'clients cannot use'
+   docker logs --since 15m pgfort | grep 'clients cannot use'
    ```
 
 ## Fix

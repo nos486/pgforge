@@ -24,7 +24,7 @@ import (
 // as empty files, so that the backup still has to recover and start, and then
 // reads every file of the backup in the repository and compares its checksum.
 
-const restoreContainer = "pgforge-restore-test"
+const restoreContainer = "pgfort-restore-test"
 
 const (
 	// restoreTestAutoMax is the largest backup the auto mode restores fully.
@@ -353,7 +353,7 @@ func (b *Backup) runRestoreTest(ctx context.Context, j *render.BackupJobSpec, pl
 	args = append(args, j.Image, j.PGBin+"/postgres", "-D", "/restore/pgdata",
 		"-c", "hba_file=/restore/pg_hba.conf", "-c", "listen_addresses=", "-c", "unix_socket_directories=/restore",
 		"-c", "ssl=off", "-c", "archive_mode=off", "-c", "hot_standby=off", "-c", "shared_buffers=128MB",
-		"-c", "huge_pages=off", "-c", "logging_collector=off", "-c", "cluster_name=pgforge-restore-test",
+		"-c", "huge_pages=off", "-c", "logging_collector=off", "-c", "cluster_name=pgfort-restore-test",
 		"-c", "primary_conninfo=", "-c", "primary_slot_name=")
 	if _, err := b.X.Exec(ctx, "docker", args...); err != nil {
 		return fmt.Errorf("could not start PostgreSQL on the restored data: %w", err)

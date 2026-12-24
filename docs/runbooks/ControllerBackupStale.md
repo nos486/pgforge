@@ -16,7 +16,7 @@ The clusters run on. If the controller is lost now, a new one starts from an old
 ## Diagnose
 
 1. Panel **Users and access**, section Controller backup: the last run and its error.
-2. `docker logs --since 24h pgforge | grep -i backup` on the controller.
+2. `docker logs --since 24h pgfort | grep -i backup` on the controller.
 3. `df -h /app` on the controller and on the servers that receive the copies.
 
 ## Fix

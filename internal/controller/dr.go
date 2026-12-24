@@ -309,7 +309,7 @@ func (s *Server) prepareDRSpec(ctx context.Context, c *spec.Cluster, base int) (
 	kept := ""
 	if base > 0 {
 		if prev, _, err := s.loadDRSpec(ctx, c.Name); err == nil {
-			// PGForge's own record; a text from before a role change lacks it.
+			// PgFort's own record; a text from before a role change lacks it.
 			if !slices.Equal(prev.DR.ArchiveGaps, c.DR.ArchiveGaps) || prev.DR.OwnTimeline != c.DR.OwnTimeline {
 				c.DR.ArchiveGaps, c.DR.OwnTimeline = prev.DR.ArchiveGaps, prev.DR.OwnTimeline
 				b, err := yaml.Marshal(c)
@@ -395,7 +395,7 @@ var promoteChecklist = []string{
 	"The primary site is dead, or fenced: its PostgreSQL is stopped and cannot start again by itself (primary_site_down / primary_site_fenced, or fence_primary to stop it now).",
 	"The last lag below is the real RPO: transactions the DR site has not received are lost (accept_rpo_bytes).",
 	"Clients will be redirected to the DR site's VIP (DNS, connection strings, firewalls) (clients_redirect_planned).",
-	"Nobody will start the old primary site's servers until Failback has turned it into a standby. If they come back with a primary, PGForge stops PostgreSQL there; writes they took after the promotion are not merged.",
+	"Nobody will start the old primary site's servers until Failback has turned it into a standby. If they come back with a primary, PgFort stops PostgreSQL there; writes they took after the promotion are not merged.",
 }
 
 // siteLeader returns the leader member of a site and its agent.
@@ -492,7 +492,7 @@ func (s *Server) getDR(w http.ResponseWriter, r *http.Request) {
 			st.SlotInfo = s.slotInfo(ctx, sc, c.DR.SlotName)
 			if m, ok := s.leaderRunning(ctx, sc); ok && m.Role == "standby_leader" && st.Unfinished == nil && !s.jobs.busy(c.Name) {
 				st.Findings = append(st.Findings, spec.Finding{Severity: spec.Blocker, Rule: "dr",
-					Message: "PGForge has this cluster as a primary site, but Patroni runs it as a standby. If the other site is the primary, run Failback here, which stores that"})
+					Message: "PgFort has this cluster as a primary site, but Patroni runs it as a standby. If the other site is the primary, run Failback here, which stores that"})
 			}
 		}
 	}
@@ -521,7 +521,7 @@ func (s *Server) getDR(w http.ResponseWriter, r *http.Request) {
 					st.StandbyLeader = m.Name
 					if m.Role == "leader" && st.Unfinished == nil && !s.jobs.busy(c.Name) {
 						st.Findings = append(st.Findings, spec.Finding{Severity: spec.Blocker, Rule: "dr",
-							Message: "PGForge has this cluster as a DR site, but Patroni runs it as a primary. Promote stores the role it has"})
+							Message: "PgFort has this cluster as a DR site, but Patroni runs it as a primary. Promote stores the role it has"})
 					}
 				}
 			}

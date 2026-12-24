@@ -40,7 +40,7 @@ function silenceButton(a) {
     // A button, because the reason dialog repeats the click.
     const ok = actionButton("Silence for " + AL_TIMES.find((x) => x[0] === box.value)[1], async () => {
       try {
-        await api("POST", base("/silences"), { alert: a.name, node: a.node || "", minutes }, { "X-PGForge-Reason": reason() });
+        await api("POST", base("/silences"), { alert: a.name, node: a.node || "", minutes }, { "X-PgFort-Reason": reason() });
         ok.replaceWith(el("span", "silenced", "badge"));
         delete span.dataset.hold;
       } catch (e) {
@@ -147,7 +147,7 @@ async function alPut(change, msg) {
   const name = cluster.name;
   const why = reason();
   try {
-    const res = await api("PUT", base("/alerts/settings"), { ...alSettings, ...change }, { "X-PGForge-Reason": why });
+    const res = await api("PUT", base("/alerts/settings"), { ...alSettings, ...change }, { "X-PgFort-Reason": why });
     alSay(msg, "Saved. Loading the settings on the controller...");
     for (let i = 0; i < 60; i++) {
       const j = await api("GET", "/api/v1/jobs/" + res.job);

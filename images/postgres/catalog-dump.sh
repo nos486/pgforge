@@ -1,5 +1,5 @@
 #!/bin/sh
-# Dump pg_settings of this image as JSON for the PGForge parameter catalog
+# Dump pg_settings of this image as JSON for the PgFort parameter catalog
 # (plan §8b.2). Starts a throw-away cluster in /tmp with every preload library
 # so that extension GUCs (timescaledb.*, cron.*, pgaudit.*, ...) are included.
 set -eu

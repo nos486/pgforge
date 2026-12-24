@@ -19,14 +19,14 @@ import (
 )
 
 // Credential and certificate rotation (plan §11.26, §11.16): the agent sets
-// the password of a PGForge service role, checks that a role can log in with
+// the password of a PgFort service role, checks that a role can log in with
 // a given password, and lists the certificates under /app/*/config/certs.
 
-// ServiceRoles are the PGForge-owned roles whose password the controller
+// ServiceRoles are the PgFort-owned roles whose password the controller
 // rotates. User roles go through ApplyObjects (set_password) instead.
 var ServiceRoles = map[string]bool{
 	"postgres": true, "replicator": true, "rewind_user": true,
-	"pgbouncer_auth": true, "pgforge_monitor": true,
+	"pgbouncer_auth": true, "pgfort_monitor": true,
 }
 
 // ServicePasswordRequest sets a service role's password on the primary.
@@ -38,7 +38,7 @@ type ServicePasswordRequest struct {
 // ServicePasswordSQL builds the statement. The DO block fails on a standby.
 func ServicePasswordSQL(req ServicePasswordRequest) (string, error) {
 	if !ServiceRoles[req.Role] {
-		return "", fmt.Errorf("role %q is not a PGForge service role", req.Role)
+		return "", fmt.Errorf("role %q is not a PgFort service role", req.Role)
 	}
 	if !scramVerifier.MatchString(req.Verifier) {
 		return "", errors.New("verifier must be a SCRAM-SHA-256 verifier")
@@ -89,7 +89,7 @@ func LoginCheckArgs(req LoginCheckRequest) ([]string, error) {
 		return nil, fmt.Errorf("invalid port %d", req.Port)
 	}
 	if !ServiceRoles[req.User] {
-		return nil, fmt.Errorf("role %q is not a PGForge service role", req.User)
+		return nil, fmt.Errorf("role %q is not a PgFort service role", req.User)
 	}
 	db := req.Database
 	if db == "" {
@@ -257,7 +257,7 @@ func (s *Server) rotateRoutes(mux *http.ServeMux) {
 	})
 }
 
-// SetServicePassword sets a PGForge service role's password on the primary.
+// SetServicePassword sets a PgFort service role's password on the primary.
 func (c *Client) SetServicePassword(ctx context.Context, role, verifier string) error {
 	var out map[string]bool
 	return c.do(ctx, http.MethodPost, "/v1/pg/service-password", ServicePasswordRequest{Role: role, Verifier: verifier}, &out)

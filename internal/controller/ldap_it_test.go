@@ -7,16 +7,16 @@ import (
 
 // TestLDAPLive runs against a real directory (slapd with ldaps):
 //
-//	PGFORGE_IT_LDAP=ldaps://127.0.0.1:1636 PGFORGE_IT_LDAP_CA=/tmp/ldap/cert.pem
+//	PGFORT_IT_LDAP=ldaps://127.0.0.1:1636 PGFORT_IT_LDAP_CA=/tmp/ldap/cert.pem
 //
 // The directory has uid=lena (password lena-secret-pw, description naming
 // the dbas group) and uid=omar (in no group) under ou=people,dc=example,dc=org.
 func TestLDAPLive(t *testing.T) {
-	url := os.Getenv("PGFORGE_IT_LDAP")
+	url := os.Getenv("PGFORT_IT_LDAP")
 	if url == "" {
-		t.Skip("set PGFORGE_IT_LDAP to run against a directory")
+		t.Skip("set PGFORT_IT_LDAP to run against a directory")
 	}
-	ca, err := os.ReadFile(os.Getenv("PGFORGE_IT_LDAP_CA"))
+	ca, err := os.ReadFile(os.Getenv("PGFORT_IT_LDAP_CA"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,7 +1,7 @@
 "use strict";
-// PGForge panel: cluster status and Patroni operations, the parameter
+// PgFort panel: cluster status and Patroni operations, the parameter
 // editor (change set -> Plan -> Apply), job progress and version history.
-const tokenKey = "pgforge.token";
+const tokenKey = "pgfort.token";
 const $ = (id) => document.getElementById(id);
 let selectSeq = 0;
 let cluster = null;       // selected cluster row
@@ -190,13 +190,13 @@ function lateText(l) {
   const why = { agent: "does not answer", copy: "copies the database", etcd: "waits until every etcd member is back", backup: "checks the changed backup settings when the running backup is done",
     down: "does not run PostgreSQL", primary: "became the primary and needs a new container: press Apply, which moves the primary first" };
   return "Version " + l.version + " is not on every server yet: " + l.servers.map((s) => s.name + " " + (why[s.wait] || s.wait)).join(", ") +
-    (l.stopped ? ". Someone stopped finishing them: press Apply to go on." : l.held ? ". This controller came back from a backup or took over, so it does not finish this by itself: check the version, then press Apply." : ". PGForge finishes this by itself as soon as it can.") + (l.error ? " The last attempt failed: " + l.error + ". It is tried again." : "");
+    (l.stopped ? ". Someone stopped finishing them: press Apply to go on." : l.held ? ". This controller came back from a backup or took over, so it does not finish this by itself: check the version, then press Apply." : ". PgFort finishes this by itself as soon as it can.") + (l.error ? " The last attempt failed: " + l.error + ". It is tried again." : "");
 }
 
 // rotationText is about a change of passwords that stopped in the middle.
 function rotationText(r) {
   return "The change of the password " + r.secrets.join(", ") + " is not finished, so some servers may use the old one" + (r.error ? ": " + r.error : "") + ". " +
-    (r.waits ? "Finish it with Rotate under Credentials and certificates, or press Apply." : "PGForge finishes this by itself.");
+    (r.waits ? "Finish it with Rotate under Credentials and certificates, or press Apply." : "PgFort finishes this by itself.");
 }
 
 // serversNote is about a change of servers that stopped in the middle.
@@ -272,7 +272,7 @@ function newerNote(n, ours) {
     ". Take the newer one over before you change anything. ");
   const b = actionButton("Take over version " + n.version, async () => {
     try {
-      const h = { "X-PGForge-Reason": reason() };
+      const h = { "X-PgFort-Reason": reason() };
       if (!window.confirm("Make version " + n.version + " of the servers the newest version here? No server is changed. If you save another change first, the version of the servers is lost.")) return;
       const r = await api("POST", base("/newer-version"), undefined, h);
       report("Taken over as version " + r.version + ". Look at it, then press Apply.", "ok");
@@ -300,7 +300,7 @@ function actionButton(label, fn) {
 
 async function run(method, path, question, body, headers) {
   try {
-    const h = Object.assign({ "X-PGForge-Reason": reason() }, headers || {});
+    const h = Object.assign({ "X-PgFort-Reason": reason() }, headers || {});
     if (question && !window.confirm(question)) return;
     const r = await api(method, path, body, h);
     followJob(r.job);
@@ -383,7 +383,7 @@ function drawJob(j) {
 $("jobStop").addEventListener("click", async () => {
   const b = $("jobStop");
   try {
-    const h = { "X-PGForge-Reason": reason() };
+    const h = { "X-PgFort-Reason": reason() };
     if (!window.confirm("Stop this operation at its next step? What is done stays; an Apply finishes the rest later.")) return;
     await api("POST", base("/jobs/" + b.dataset.job + "/stop"), undefined, h);
     b.hidden = true;
@@ -640,7 +640,7 @@ function showArchiveGap(b) {
     return el("p", a.missing + " change log (WAL) files are missing on " + where + ", because it could not be reached for too long. " +
       (a.until ? "You can restore up to " + new Date(a.until).toLocaleString() + ", but not to a later moment. " : "Restoring to a later moment is not possible. ") +
       ((repo === "2" ? st.running_repo2 : st.running) ? "A backup is running; when it finishes, this is solved from that moment on."
-        : "The next backup solves this from that moment on. PGForge takes one by itself, or press Incr to do it now."), "err");
+        : "The next backup solves this from that moment on. PgFort takes one by itself, or press Incr to do it now."), "err");
   }));
 }
 
@@ -719,7 +719,7 @@ async function loadScheduled() {
       if (o.status === "waiting") {
         td.appendChild(actionButton("Cancel", async () => {
           try {
-            await api("DELETE", base("/scheduled/" + encodeURIComponent(o.id)), undefined, { "X-PGForge-Reason": reason() });
+            await api("DELETE", base("/scheduled/" + encodeURIComponent(o.id)), undefined, { "X-PgFort-Reason": reason() });
             loadScheduled();
           } catch (e) { report(e.message, "err"); }
         }));
@@ -823,7 +823,7 @@ $("applyGo").addEventListener("click", () => { $("applyDlg").close(); run("POST"
 $("rollingBtn").addEventListener("click", () => run("POST", base("/restart"), "Restart every member that has a pending restart, one at a time?"));
 $("rollingWinBtn").addEventListener("click", async () => {
   try {
-    const r = await api("POST", base("/restart?when=window"), undefined, { "X-PGForge-Reason": reason() });
+    const r = await api("POST", base("/restart?when=window"), undefined, { "X-PgFort-Reason": reason() });
     report("Rolling restart scheduled for " + new Date(r.next_window).toLocaleString() + ".", "ok");
     loadScheduled();
   } catch (e) { report(e.message, "err"); }

@@ -185,7 +185,7 @@ func Forget(ctx context.Context, dst pgcopy.DB) error {
 	return err
 }
 
-// StopSQL is what the user runs on the source to stop its writers. PGForge
+// StopSQL is what the user runs on the source to stop its writers. PgFort
 // does not run it. timescale is the extension's version, "" without it.
 func StopSQL(database, timescale string) string {
 	db := pgcopy.Ident(database)
@@ -193,7 +193,7 @@ func StopSQL(database, timescale string) string {
 	if timescale != "" {
 		q += "SELECT " + functions(timescale) + ".stop_background_workers();\n"
 	}
-	return q + "SELECT pg_terminate_backend(pid) FROM pg_stat_activity\n WHERE datname = " + pgcopy.Literal(database) + " AND pid <> pg_backend_pid() AND application_name <> 'pgforge-migration';"
+	return q + "SELECT pg_terminate_backend(pid) FROM pg_stat_activity\n WHERE datname = " + pgcopy.Literal(database) + " AND pid <> pg_backend_pid() AND application_name <> 'pgfort-migration';"
 }
 
 // ResumeSQL gives the source back to its application.

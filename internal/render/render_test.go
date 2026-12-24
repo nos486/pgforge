@@ -39,7 +39,7 @@ func TestRenderStandard(t *testing.T) {
 	for _, p := range []string{
 		"/app/postgres/config/patroni.yml", "/app/postgres/docker-compose.yml",
 		"/app/pgbouncer/config/pgbouncer.ini", "/app/etcd/config/etcd.yml",
-		"/app/pgbackrest/config/pgbackrest.conf", "/app/pgforge-agent/config/nftables.nft",
+		"/app/pgbackrest/config/pgbackrest.conf", "/app/pgfort-agent/config/nftables.nft",
 	} {
 		if find(db, p) == nil {
 			t.Errorf("pg-node1 missing %s", p)
@@ -204,7 +204,7 @@ func TestNftablesPerRole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lb := string(find(all["lb-a"], "/app/pgforge-agent/config/nftables.nft").Content)
+	lb := string(find(all["lb-a"], "/app/pgfort-agent/config/nftables.nft").Content)
 	if !strings.Contains(lb, "ip daddr 10.50.0.100 tcp dport { 5432, 5433 } ip saddr @client_nets accept") ||
 		!strings.Contains(lb, "ip daddr 10.50.0.100 tcp dport { 5432, 5433 } ip saddr @controller accept") {
 		t.Errorf("lb nft:\n%s", lb)
@@ -212,7 +212,7 @@ func TestNftablesPerRole(t *testing.T) {
 	if strings.Contains(lb, "@client_nets accept") && strings.Contains(lb, "database node") {
 		t.Error("lb must not open db ports")
 	}
-	db := string(find(all["pg-node1"], "/app/pgforge-agent/config/nftables.nft").Content)
+	db := string(find(all["pg-node1"], "/app/pgfort-agent/config/nftables.nft").Content)
 	if strings.Contains(db, "ip daddr 10.50.0.100") {
 		t.Error("db node must not accept VIP traffic")
 	}

@@ -138,7 +138,7 @@ func (c *Client) putBack(ctx context.Context, p extpkg.Package, now string, laye
 	if !errors.Is(err, ErrNotFound) {
 		return err
 	}
-	f, err := os.CreateTemp("", "pgforge-layer-*")
+	f, err := os.CreateTemp("", "pgfort-layer-*")
 	if err != nil {
 		return err
 	}

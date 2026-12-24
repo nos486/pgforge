@@ -346,7 +346,7 @@ func (s *Server) peerClusters(r *http.Request, pattern string) ([]string, error)
 }
 
 // checkSpecAccess refuses a new version that reaches into clusters the
-// caller may not change: PGForge would install on a server that belongs to
+// caller may not change: PgFort would install on a server that belongs to
 // one, or copy its secrets to a new DR site. prev is the version before.
 func (s *Server) checkSpecAccess(ctx context.Context, p *Principal, prev, next *spec.Cluster) error {
 	if p == nil || p.Can(PermConfigEdit) {

@@ -1,4 +1,4 @@
-// Command pgforge-agent runs on every node (plan §1b.3): a typed mTLS API that
+// Command pgfort-agent runs on every node (plan §1b.3): a typed mTLS API that
 // writes rendered configuration under /app and reports host facts. It accepts
 // only the controller's client certificate and never runs arbitrary commands.
 package main
@@ -29,7 +29,7 @@ func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "version":
-			fmt.Printf("pgforge-agent %s (%s)\n", version.Version, version.Commit)
+			fmt.Printf("pgfort-agent %s (%s)\n", version.Version, version.Commit)
 			return
 		case "facts":
 			// Used by the standalone check and during bootstrap over SSH.
@@ -45,10 +45,10 @@ func main() {
 
 func run() error {
 	listen := flag.String("listen", ":9443", "listen address (bind to the node's internal IP)")
-	certDir := flag.String("certs", "/app/pgforge-agent/config/certs", "directory with ca.crt, agent.crt, agent.key")
+	certDir := flag.String("certs", "/app/pgfort-agent/config/certs", "directory with ca.crt, agent.crt, agent.key")
 	hostRoot := flag.String("host-root", "/", "where the host's /etc, /proc and /sys are visible (\"/host\" in the agent container)")
 	filesRoot := flag.String("files-root", "/", "root for managed files; /app must be mounted at the same path as on the host")
-	nftTable := flag.String("nft-table", "pgforge", "the only nftables table the agent manages")
+	nftTable := flag.String("nft-table", "pgfort", "the only nftables table the agent manages")
 	vmURL := flag.String("vm-url", "http://127.0.0.1:8428", "VictoriaMetrics on this host, for the controller's metric queries (empty disables; only the controller host has one)")
 	chown := flag.Bool("chown", true, "set file ownership (needs root)")
 	flag.Parse()
@@ -74,15 +74,15 @@ func run() error {
 		Log:     log,
 		Files: &agent.Files{
 			Root: *filesRoot, Allowed: "/app/", Chown: *chown, Keep: 10,
-			History: "/app/pgforge-agent/data/config-history",
+			History: "/app/pgfort-agent/data/config-history",
 		},
 		Ops: &agent.Ops{
 			X:          agent.OSExec{},
 			Root:       *filesRoot,
 			Log:        log,
 			NftTable:   *nftTable,
-			RulesPath:  filepath.Join(*filesRoot, "app/pgforge-agent/config/nftables.nft"),
-			BackupPath: filepath.Join(*filesRoot, "app/pgforge-agent/data/nftables.prev"),
+			RulesPath:  filepath.Join(*filesRoot, "app/pgfort-agent/config/nftables.nft"),
+			BackupPath: filepath.Join(*filesRoot, "app/pgfort-agent/data/nftables.prev"),
 		},
 	}
 	if ok, err := srv.Ops.RestoreFirewallAtStart(context.Background()); err != nil {
@@ -90,8 +90,8 @@ func run() error {
 	} else if ok {
 		log.Info("confirmed firewall ruleset loaded")
 	}
-	srv.Vault = &agent.ControllerVault{Dir: filepath.Join(*filesRoot, "app/pgforge-agent/data/controller")}
-	srv.Epoch = &agent.EpochGuard{Path: filepath.Join(*filesRoot, "app/pgforge-agent/data/controller/epoch")}
+	srv.Vault = &agent.ControllerVault{Dir: filepath.Join(*filesRoot, "app/pgfort-agent/data/controller")}
+	srv.Epoch = &agent.EpochGuard{Path: filepath.Join(*filesRoot, "app/pgfort-agent/data/controller/epoch")}
 	if *vmURL != "" {
 		srv.Metrics = &correlate.Client{URL: *vmURL}
 	}
@@ -127,7 +127,7 @@ func run() error {
 	go srv.Monitor.Loop(ctx)
 	go (&agent.WALRelief{X: agent.OSExec{}, Root: *filesRoot, Log: log}).Loop(ctx)
 	go srv.Watch.Loop(ctx)
-	log.Info("pgforge-agent listening", "addr", *listen, "version", version.Version)
+	log.Info("pgfort-agent listening", "addr", *listen, "version", version.Version)
 	if err := hs.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

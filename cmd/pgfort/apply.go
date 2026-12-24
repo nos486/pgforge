@@ -31,7 +31,7 @@ type apiClient struct {
 }
 
 // controllerData is the data directory of a controller installed on this server.
-var controllerData = "/app/pgforge/data"
+var controllerData = "/app/pgfort/data"
 
 // localServer is the panel of a controller installed on this server.
 const localServer = "https://127.0.0.1"
@@ -45,9 +45,9 @@ func newAPIFlags(fs *flag.FlagSet) *apiClient {
 		server, cacert = localServer, f.Name()
 	}
 	return &apiClient{
-		server: fs.String("server", envOr("PGFORGE_SERVER", server), "controller URL (or PGFORGE_SERVER)"),
-		token:  fs.String("token", "", "API token (default: PGFORGE_TOKEN, or the admin token on the controller server)"), // not as the default: -help prints defaults
-		caFile: fs.String("cacert", envOr("PGFORGE_CACERT", cacert), "CA certificate of the controller's TLS certificate (or PGFORGE_CACERT)"),
+		server: fs.String("server", envOr("PGFORT_SERVER", server), "controller URL (or PGFORT_SERVER)"),
+		token:  fs.String("token", "", "API token (default: PGFORT_TOKEN, or the admin token on the controller server)"), // not as the default: -help prints defaults
+		caFile: fs.String("cacert", envOr("PGFORT_CACERT", cacert), "CA certificate of the controller's TLS certificate (or PGFORT_CACERT)"),
 	}
 }
 
@@ -57,7 +57,7 @@ func (a *apiClient) apiToken() string {
 	if *a.token != "" {
 		return *a.token
 	}
-	if t := os.Getenv("PGFORGE_TOKEN"); t != "" || *a.server != localServer {
+	if t := os.Getenv("PGFORT_TOKEN"); t != "" || *a.server != localServer {
 		return t
 	}
 	b, _ := os.ReadFile(filepath.Join(controllerData, "admin.token"))
@@ -211,7 +211,7 @@ func cmdApply(args []string) error {
 		}
 		fmt.Printf("version %d\n", p.Version)
 		if p.Report.Blocked {
-			fmt.Println("the validation report blocks this version (pgforge validate)")
+			fmt.Println("the validation report blocks this version (pgfort validate)")
 		}
 		if len(p.Steps) == 0 {
 			fmt.Println("no server is added to etcd, removed or rebuilt")
@@ -222,7 +222,7 @@ func cmdApply(args []string) error {
 		return nil
 	}
 	var started jobStarted
-	if err := api.call(http.MethodPost, path, map[string]string{"X-PGForge-Reason": *reason}, nil, &started); err != nil {
+	if err := api.call(http.MethodPost, path, map[string]string{"X-PgFort-Reason": *reason}, nil, &started); err != nil {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "applying %s version %d (job %s)\n", *cluster, started.Version, started.Job)
@@ -231,11 +231,11 @@ func cmdApply(args []string) error {
 
 // cmdConfig is the parameter editor on the command line (plan §8b.9):
 //
-//	pgforge config plan|set -cluster main [-node NAME] work_mem=64MB statement_timeout=
-//	pgforge config rollback -cluster main -to 3
+//	pgfort config plan|set -cluster main [-node NAME] work_mem=64MB statement_timeout=
+//	pgfort config rollback -cluster main -to 3
 func cmdConfig(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: pgforge config plan|set|rollback ...")
+		return errors.New("usage: pgfort config plan|set|rollback ...")
 	}
 	sub := args[0]
 	fs := flag.NewFlagSet("config "+sub, flag.ExitOnError)
@@ -344,7 +344,7 @@ func cmdConfig(args []string) error {
 		path += "?restart=now"
 	}
 	var started jobStarted
-	hdr := map[string]string{"X-PGForge-Reason": *reason, "If-Match": strconv.Itoa(planned.BaseVersion)}
+	hdr := map[string]string{"X-PgFort-Reason": *reason, "If-Match": strconv.Itoa(planned.BaseVersion)}
 	if err := api.call(http.MethodPost, path, hdr, cs, &started); err != nil {
 		return err
 	}
@@ -372,7 +372,7 @@ func cmdRestart(args []string) error {
 		q.Set("order", "primary-first")
 	}
 	var started jobStarted
-	if err := api.call(http.MethodPost, clusterPath(*cluster, "/restart?"+q.Encode()), map[string]string{"X-PGForge-Reason": *reason}, nil, &started); err != nil {
+	if err := api.call(http.MethodPost, clusterPath(*cluster, "/restart?"+q.Encode()), map[string]string{"X-PgFort-Reason": *reason}, nil, &started); err != nil {
 		return err
 	}
 	return api.follow(started.Job)

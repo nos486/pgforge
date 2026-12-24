@@ -20,7 +20,7 @@ func TestControllerFirewallCoversItsOtherClusters(t *testing.T) {
 	ts, s, _, _ := registryServer(t)
 	b, _ := os.ReadFile("../../examples/standard.yaml")
 	text := ownServers(string(b), "second", 1)
-	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/second", []byte(text), map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"}); resp.StatusCode != 200 {
+	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/second", []byte(text), map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"}); resp.StatusCode != 200 {
 		t.Fatalf("put: %d %v", resp.StatusCode, out)
 	}
 	render.SameController = s.SameController
@@ -80,7 +80,7 @@ func TestSharedControllerGoesByWhatRuns(t *testing.T) {
 	b, _ := os.ReadFile("../../examples/standard.yaml")
 	put := func(text, ver string) {
 		t.Helper()
-		if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/second", []byte(text), map[string]string{"If-Match": ver, "X-PGForge-Reason": "test"}); resp.StatusCode != 200 {
+		if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/second", []byte(text), map[string]string{"If-Match": ver, "X-PgFort-Reason": "test"}); resp.StatusCode != 200 {
 			t.Fatalf("put: %d %v", resp.StatusCode, out)
 		}
 	}

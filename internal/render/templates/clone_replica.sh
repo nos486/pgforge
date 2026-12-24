@@ -1,5 +1,5 @@
 #!/bin/sh
-# Rendered by PGForge. Patroni runs this to create a replica
+# Rendered by PgFort. Patroni runs this to create a replica
 # (create_replica_methods). It does what Patroni's own methods do, and keeps
 # pg_wal on the WAL disk: without that, pg_basebackup and pgbackrest both make
 # pg_wal a plain directory on the data disk.
@@ -8,8 +8,8 @@
 #   clone_replica.sh basebackup --connstring=<source> [options Patroni adds]
 set -eu
 umask 077
-DATA="${PGFORGE_DATA:-/var/lib/postgresql/data/pgdata}"
-WAL="${PGFORGE_WAL:-/var/lib/postgresql/wal}"
+DATA="${PGFORT_DATA:-/var/lib/postgresql/data/pgdata}"
+WAL="${PGFORT_WAL:-/var/lib/postgresql/wal}"
 MAJOR={{ .C.PGMajor }}
 
 # The WAL has a directory of its own on that disk, which PostgreSQL's tools can
@@ -37,7 +37,7 @@ run() {
 }
 
 # What the panel shows about a copy (internal/agent/clone.go).
-NOTE="${PGFORGE_CLONE:-/tmp/pgforge-clone}" out=$NOTE.out stops=0
+NOTE="${PGFORT_CLONE:-/tmp/pgfort-clone}" out=$NOTE.out stops=0
 since=$(date +%s)
 note() {
   printf '%s %s %s\n' "$mode" "$since" "$stops" >"$NOTE"

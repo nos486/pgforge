@@ -30,7 +30,7 @@ func firewalldOps(t *testing.T, x *fakeExec) (*Ops, string, []byte) {
 	o := newOps(t, x)
 	dir := t.TempDir()
 	o.FirewalldRules = filepath.Join(dir, "firewalld.xml")
-	o.FirewalldPolicy = filepath.Join(dir, "etc", "pgforge.xml")
+	o.FirewalldPolicy = filepath.Join(dir, "etc", "pgfort.xml")
 	o.FirewalldBackup = filepath.Join(dir, "firewalld.prev")
 	if err := os.WriteFile(o.FirewalldRules, pol, 0o600); err != nil {
 		t.Fatal(err)
@@ -39,7 +39,7 @@ func firewalldOps(t *testing.T, x *fakeExec) (*Ops, string, []byte) {
 }
 
 func loaded() map[string]string {
-	return map[string]string{fwCall + "policy.getPolicies": "method return\n   array [\n      string \"allow-host-ipv6\"\n      string \"pgforge\"\n   ]\n"}
+	return map[string]string{fwCall + "policy.getPolicies": "method return\n   array [\n      string \"allow-host-ipv6\"\n      string \"pgfort\"\n   ]\n"}
 }
 
 func count(lines []string, s string) int {
@@ -54,7 +54,7 @@ func count(lines []string, s string) int {
 
 func TestFirewalldApplyConfirm(t *testing.T) {
 	x := &fakeExec{out: loaded()}
-	x.out["nft list table inet pgforge"] = "table inet pgforge {\n}\n"
+	x.out["nft list table inet pgfort"] = "table inet pgfort {\n}\n"
 	o, policy, pol := firewalldOps(t, x)
 	if err := o.ApplyFirewall(context.Background(), FirewallRequest{ConfirmSeconds: 30, Backend: "firewalld"}); err != nil {
 		t.Fatal(err)
@@ -66,12 +66,12 @@ func TestFirewalldApplyConfirm(t *testing.T) {
 		t.Errorf("policy mode %v", fi.Mode())
 	}
 	l := x.lines()
-	if count(l, fwCall+"reload") != 1 || count(l, "nft delete table inet pgforge") != 1 {
+	if count(l, fwCall+"reload") != 1 || count(l, "nft delete table inet pgfort") != 1 {
 		t.Fatalf("calls %q", l)
 	}
 	for _, c := range l {
 		if strings.Contains(c, "flush ruleset") || strings.Contains(c, "zone") && !strings.Contains(c, "getDefaultZone") {
-			t.Errorf("PGForge touched something that is not its own: %s", c)
+			t.Errorf("PgFort touched something that is not its own: %s", c)
 		}
 	}
 	if !o.ConfirmFirewall() {
@@ -81,7 +81,7 @@ func TestFirewalldApplyConfirm(t *testing.T) {
 
 func TestFirewalldRollbackRemovesNewPolicy(t *testing.T) {
 	x := &fakeExec{out: loaded()}
-	x.out["nft list table inet pgforge"] = "table inet pgforge {\n  chain input {}\n}\n"
+	x.out["nft list table inet pgfort"] = "table inet pgfort {\n  chain input {}\n}\n"
 	o, policy, _ := firewalldOps(t, x)
 	if err := o.ApplyFirewall(context.Background(), FirewallRequest{ConfirmSeconds: 1, Backend: "firewalld"}); err != nil {
 		t.Fatal(err)
@@ -173,7 +173,7 @@ func TestFirewalldRefusals(t *testing.T) {
 		t.Fatal("policy written without firewalld")
 	}
 
-	// A file that is not a PGForge policy is refused before anything runs.
+	// A file that is not a PgFort policy is refused before anything runs.
 	x = &fakeExec{out: loaded()}
 	o, _, _ = firewalldOps(t, x)
 	_ = os.WriteFile(o.FirewalldRules, []byte(`<zone target="ACCEPT"/>`), 0o600)
@@ -197,9 +197,9 @@ func TestFirewalldRefusals(t *testing.T) {
 func TestFirewalldDefaultPaths(t *testing.T) {
 	SetHostRoot("/host")
 	defer SetHostRoot("/")
-	o := &Ops{RulesPath: "/app/pgforge-agent/config/nftables.nft", BackupPath: "/app/pgforge-agent/data/nftables.prev"}
+	o := &Ops{RulesPath: "/app/pgfort-agent/config/nftables.nft", BackupPath: "/app/pgfort-agent/data/nftables.prev"}
 	r, p, b := o.firewalldPaths()
-	if r != render.FirewalldPath || p != "/host/etc/firewalld/policies/pgforge.xml" || b != "/app/pgforge-agent/data/firewalld.prev" {
+	if r != render.FirewalldPath || p != "/host/etc/firewalld/policies/pgfort.xml" || b != "/app/pgfort-agent/data/firewalld.prev" {
 		t.Fatalf("%s %s %s", r, p, b)
 	}
 }

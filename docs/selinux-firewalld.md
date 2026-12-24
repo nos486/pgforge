@@ -1,7 +1,7 @@
 # SELinux and firewalld on RHEL
 
 Plan §5b.3 and §5b.4. Both are supported on RHEL 8.10 and RHEL 9 (and Rocky/Alma).
-PGForge never disables SELinux and never stops, starts or reconfigures firewalld.
+PgFort never disables SELinux and never stops, starts or reconfigures firewalld.
 
 ## SELinux (enforcing)
 
@@ -15,7 +15,7 @@ The Prerequisites Doctor reads `/sys/fs/selinux/enforce` and requires
 - turns on `selinux-enabled` in `/etc/docker/daemon.json`, so every container runs
   confined as `container_t` (the agent alone runs with `label=disable`, because it
   drives Docker and the host firewall);
-- loads `/etc/pgforge/selinux/pgforge.cil` with `semodule -i` when the node needs it:
+- loads `/etc/pgfort/selinux/pgfort.cil` with `semodule -i` when the node needs it:
   Patroni's `/dev/watchdog` on DB nodes, VRRP and VIP management for keepalived on
   load balancers. Nodes that need neither get no module (a stale one is removed);
 - sets `virt_use_nfs` or `virt_use_samba` only when a data directory is on NFS or
@@ -43,11 +43,11 @@ servers:
   - {name: ctl, ip: 10.0.0.5, roles: [controller], firewall: nftables}
 ```
 
-With `firewalld`, each node gets `/app/pgforge-agent/config/firewalld.xml`
-instead of `nftables.nft`. It is a firewalld **policy** named `pgforge`
+With `firewalld`, each node gets `/app/pgfort-agent/config/firewalld.xml`
+instead of `nftables.nft`. It is a firewalld **policy** named `pgfort`
 (firewalld 0.9 or later): ingress zone `ANY`, egress zone `HOST`, priority
 `-100`, so it runs before the zones. It accepts the sources of the port matrix
-(§6.2) and then drops and logs (5/s) everything else on PGForge's own ports.
+(§6.2) and then drops and logs (5/s) everything else on PgFort's own ports.
 SSH, ICMP and every other port stay with the organization's zones.
 
 On the controller, open the panel (443) for the admin network by hand until that
@@ -57,14 +57,14 @@ it for `admin_nets`.
 The bootstrap loads the first policy (unless there is one), because the zones
 would block the agent's port. After that, Apply works like the nftables backend:
 
-1. The agent checks the file, keeps the current `/etc/firewalld/policies/pgforge.xml`
+1. The agent checks the file, keeps the current `/etc/firewalld/policies/pgfort.xml`
    (if any), writes the new one and reloads firewalld over the system bus.
-2. If firewalld does not report the `pgforge` policy after the reload, the
+2. If firewalld does not report the `pgfort` policy after the reload, the
    previous file comes back at once.
 3. The controller confirms over a new connection; without a confirmation within
    60 seconds the previous policy returns and firewalld is reloaded again.
 
-A leftover `inet pgforge` nftables table from the other backend is removed (and
+A leftover `inet pgfort` nftables table from the other backend is removed (and
 restored on rollback), because its drop policy would still filter next to firewalld.
 
 The Doctor fails when `network.firewall` is `nftables` while firewalld runs

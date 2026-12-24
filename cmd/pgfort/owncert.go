@@ -73,7 +73,7 @@ func (c *ownCert) tls() *tls.Config {
 // requested address is missing or when they are not of this CA.
 func issuedCert(dir, name string, req ca.Request) (string, string, error) {
 	caDir := filepath.Join(dir, "ca")
-	root, _, err := ca.LoadOrCreate(caDir, "PGForge Internal CA")
+	root, _, err := ca.LoadOrCreate(caDir, "PgFort Internal CA")
 	if err != nil {
 		return "", "", err
 	}

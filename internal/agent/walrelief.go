@@ -181,7 +181,7 @@ func (r *WALRelief) config(repo int) (path, stanza string, err error) {
 		return "", "", fmt.Errorf("%s names no stanza", src)
 	}
 	other := "repo" + strconv.Itoa(3-repo) + "-"
-	out := []string{"# Written by the PGForge agent: WAL to one repository while the other is away."}
+	out := []string{"# Written by the PgFort agent: WAL to one repository while the other is away."}
 	for _, l := range strings.Split(string(raw), "\n") {
 		if !strings.HasPrefix(l, other) && !strings.HasPrefix(l, "archive-async=") && !strings.HasPrefix(l, "archive-push-queue-max=") {
 			out = append(out, l)

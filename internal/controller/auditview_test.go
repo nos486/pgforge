@@ -109,7 +109,7 @@ func TestAuditViewer(t *testing.T) {
 	mr, _ := http.Get(ts.URL + "/metrics")
 	mb, _ := io.ReadAll(mr.Body)
 	mr.Body.Close()
-	if !strings.Contains(string(mb), `pgforge_audit_export_lag_entries{sink="file",target="`+path+`"} 1`) {
+	if !strings.Contains(string(mb), `pgfort_audit_export_lag_entries{sink="file",target="`+path+`"} 1`) {
 		t.Fatalf("metrics:\n%s", mb)
 	}
 }

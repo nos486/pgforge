@@ -14,8 +14,8 @@ import (
 // source took since. It also checks what the switch carries over: settings
 // and paused policies, and that sessions from before the switch can write.
 func TestMigrateHalfSwitchLive(t *testing.T) {
-	if os.Getenv("PGFORGE_IT_DOCKER") != "1" {
-		t.Skip("set PGFORGE_IT_DOCKER=1")
+	if os.Getenv("PGFORT_IT_DOCKER") != "1" {
+		t.Skip("set PGFORT_IT_DOCKER=1")
 	}
 	const db = "half"
 	drop := func() {
@@ -40,7 +40,7 @@ ALTER TABLE app.m SET (timescaledb.compress, timescaledb.compress_segmentby = 'd
 SELECT public.alter_job(public.add_retention_policy('app.m', interval '1 year'), scheduled => false);
 SELECT public.add_compression_policy('app.m', interval '100 days');
 CREATE FUNCTION app.f() RETURNS int LANGUAGE sql AS 'SELECT 1'; CREATE FUNCTION app.g() RETURNS int LANGUAGE sql AS 'SELECT 1';
-CREATE PUBLICATION pgforge_migration FOR TABLE app.synced;`)
+CREATE PUBLICATION pgfort_migration FOR TABLE app.synced;`)
 
 	// The target's disk is full whenever it should open.
 	engine := func(full, noSource bool) *Engine {

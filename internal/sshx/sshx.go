@@ -1,4 +1,4 @@
-// Package sshx is the SSH transport PGForge uses only for bootstrap and
+// Package sshx is the SSH transport PgFort uses only for bootstrap and
 // break-glass repair (plan §1, §1b.3). Host keys are pinned: the first
 // connection records the fingerprint (shown in the Plan and stored), later
 // connections must match it.
@@ -175,7 +175,7 @@ func Upload(ctx context.Context, r Remote, path string, content []byte, mode fs.
 	if dir == "" {
 		dir = "."
 	}
-	tmp := path + ".pgforge-tmp"
+	tmp := path + ".pgfort-tmp"
 	cmd := fmt.Sprintf("mkdir -p %s && umask 077 && cat > %s && chown %d:%d %s && chmod %04o %s && mv -f %s %s",
 		Quote(dir), Quote(tmp), uid, gid, Quote(tmp), mode.Perm(), Quote(tmp), Quote(tmp), Quote(path))
 	_, err := r.Run(ctx, cmd, content)

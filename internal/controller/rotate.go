@@ -47,9 +47,9 @@ type SecretStatus struct {
 const RotationMaxAgeDays = 90
 
 func needReason(w http.ResponseWriter, r *http.Request) (string, bool) {
-	reason := strings.TrimSpace(r.Header.Get("X-PGForge-Reason"))
+	reason := strings.TrimSpace(r.Header.Get("X-PgFort-Reason"))
 	if reason == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("X-PGForge-Reason is required"))
+		writeErr(w, http.StatusBadRequest, errors.New("X-PgFort-Reason is required"))
 		return "", false
 	}
 	return reason, true
@@ -260,14 +260,14 @@ func (s *Server) finishRotations(ctx context.Context, c *spec.Cluster, conn *orc
 
 func (s *Server) finishThese(ctx context.Context, c *spec.Cluster, conn *orchestrator.Conn, next jobAhead, secrets map[string]string, list []orchestrator.ManagedSecret, emit func(orchestrator.Event)) error {
 	for _, m := range list {
-		if err := s.rotateOne(ctx, c, conn, next, m, "pgforge", "finish the unfinished rotation", emit); err != nil {
+		if err := s.rotateOne(ctx, c, conn, next, m, "pgfort", "finish the unfinished rotation", emit); err != nil {
 			// A rotation that went back to the old password is finished as well.
 			if l, _, perr := s.pendingRotations(ctx, c.Name); perr != nil || slices.ContainsFunc(l, func(x orchestrator.ManagedSecret) bool { return x.Name == m.Name }) {
 				return fmt.Errorf("the change of a password has to be finished first: %w", err)
 			}
 		}
 	}
-	s.rotated(ctx, c.Name, "pgforge")
+	s.rotated(ctx, c.Name, "pgfort")
 	fresh, err := s.Store.Secrets(ctx, c.Name)
 	maps.Copy(secrets, fresh)
 	return err
@@ -354,11 +354,11 @@ func (s *Server) finishRotationOf(ctx context.Context, name string) error {
 	if !pending {
 		why = "take over the password change of " + from
 	}
-	_, err = s.launchJob(ctx, "pgforge", "rotate", name, version, why, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
+	_, err = s.launchJob(ctx, "pgfort", "rotate", name, version, why, func(ctx context.Context, emit func(orchestrator.Event)) (string, error) {
 		err := s.finishThese(ctx, c, conn, jobAhead{}, secrets, list, emit)
 		if left, lerr := s.stillBehind(ctx, name, list); err == nil && !pending {
 			if err = lerr; left {
-				err = errors.New("the change has not arrived yet; PGForge tries again")
+				err = errors.New("the change has not arrived yet; PgFort tries again")
 			}
 		}
 		if err != nil {
@@ -577,7 +577,7 @@ const servedPath = "running service on port "
 
 // staleServices returns the expired certificates that the Patroni API and
 // HAProxy of a server still present. The files can already be new, as after
-// pgforge bootstrap -skip-standards, which reloads no service.
+// pgfort bootstrap -skip-standards, which reloads no service.
 func (s *Server) staleServices(ctx context.Context, c *spec.Cluster, srv spec.Server, now time.Time) []CertStatus {
 	if s.ServedCert == nil {
 		return nil

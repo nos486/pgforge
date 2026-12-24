@@ -56,9 +56,9 @@ func TestDBRoleSettingsAndReset(t *testing.T) {
 }
 
 func TestSandbox(t *testing.T) {
-	x := &fakeExec{out: map[string]string{"docker run": "PGFORGE-SANDBOX check\n2026-01-01 FATAL:  invalid value for parameter \"work_mem\": \"abc\"\n"}}
+	x := &fakeExec{out: map[string]string{"docker run": "PGFORT-SANDBOX check\n2026-01-01 FATAL:  invalid value for parameter \"work_mem\": \"abc\"\n"}}
 	o := &Ops{X: x}
-	res, err := o.Sandbox(context.Background(), SandboxRequest{Image: "registry:5000/pgforge/postgres:18", PGBin: "/usr/lib/postgresql/18/bin",
+	res, err := o.Sandbox(context.Background(), SandboxRequest{Image: "registry:5000/pgfort/postgres:18", PGBin: "/usr/lib/postgresql/18/bin",
 		Params: map[string]string{"work_mem": "abc", "log_line_prefix": "%m [%p] "}, Start: true})
 	if err != nil {
 		t.Fatal(err)
@@ -67,7 +67,7 @@ func TestSandbox(t *testing.T) {
 		t.Fatalf("%+v", res)
 	}
 	cmd := x.calls[0].cmd
-	for _, want := range []string{"--network none", "--user 999:999", "PGFORGE_START=1", "-c log_line_prefix=%m [%p]  -c work_mem=abc"} {
+	for _, want := range []string{"--network none", "--user 999:999", "PGFORT_START=1", "-c log_line_prefix=%m [%p]  -c work_mem=abc"} {
 		if !strings.Contains(cmd, want) {
 			t.Errorf("missing %q in %s", want, cmd)
 		}
@@ -82,7 +82,7 @@ func TestSandbox(t *testing.T) {
 			t.Errorf("accepted %+v", bad)
 		}
 	}
-	if r := ParseSandbox("PGFORGE-SANDBOX ok\n"); !r.OK || r.Stage != "ok" {
+	if r := ParseSandbox("PGFORT-SANDBOX ok\n"); !r.OK || r.Stage != "ok" {
 		t.Fatalf("%+v", r)
 	}
 	if _, err := (&Ops{X: &fakeExec{}}).Sandbox(context.Background(), SandboxRequest{Image: "pg:18", PGBin: "/usr/bin"}); err == nil {

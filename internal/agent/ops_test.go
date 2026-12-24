@@ -58,10 +58,10 @@ func (f *fakeExec) lines() []string {
 func newOps(t *testing.T, x *fakeExec) *Ops {
 	dir := t.TempDir()
 	rules := filepath.Join(dir, "nftables.nft")
-	if err := os.WriteFile(rules, []byte("table inet pgforge {}\n"), 0o600); err != nil {
+	if err := os.WriteFile(rules, []byte("table inet pgfort {}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return &Ops{X: x, NftTable: "pgforge", RulesPath: rules, BackupPath: filepath.Join(dir, "prev.nft")}
+	return &Ops{X: x, NftTable: "pgfort", RulesPath: rules, BackupPath: filepath.Join(dir, "prev.nft")}
 }
 
 func TestComposeAllowList(t *testing.T) {
@@ -98,15 +98,15 @@ func TestPullRejectsBadRefs(t *testing.T) {
 			t.Errorf("accepted %q", bad)
 		}
 	}
-	good := []string{"registry.pgforge.local:5000/pgforge/postgres:18-ts2.30", "pgforge/etcd:3.6.6",
-		"registry.pgforge.local:5000/pgforge/haproxy@sha256:" + strings.Repeat("a", 64)}
+	good := []string{"registry.pgfort.local:5000/pgfort/postgres:18-ts2.30", "pgfort/etcd:3.6.6",
+		"registry.pgfort.local:5000/pgfort/haproxy@sha256:" + strings.Repeat("a", 64)}
 	if err := o.Pull(context.Background(), PullRequest{Images: good}); err != nil {
 		t.Fatal(err)
 	}
 	if len(x.calls) != 4 { // the one with a digest is looked up first
 		t.Fatalf("got %v", x.lines())
 	}
-	x.fail = map[string]error{"docker pull --quiet pgforge/etcd": errors.New("manifest unknown")}
+	x.fail = map[string]error{"docker pull --quiet pgfort/etcd": errors.New("manifest unknown")}
 	if err := o.Pull(context.Background(), PullRequest{Images: good}); err == nil {
 		t.Fatal("pull failure was ignored")
 	}
@@ -174,8 +174,8 @@ func TestFirewallConfirmCancelsRollback(t *testing.T) {
 }
 
 func TestFirewallRollbackRestoresPrevious(t *testing.T) {
-	prev := "table inet pgforge {\n  chain input { type filter hook input priority filter; policy accept; }\n}\n"
-	x := &fakeExec{out: map[string]string{"nft list table inet pgforge": prev}}
+	prev := "table inet pgfort {\n  chain input { type filter hook input priority filter; policy accept; }\n}\n"
+	x := &fakeExec{out: map[string]string{"nft list table inet pgfort": prev}}
 	o := newOps(t, x)
 	if err := o.ApplyFirewall(context.Background(), FirewallRequest{ConfirmSeconds: 1}); err != nil {
 		t.Fatal(err)
@@ -196,7 +196,7 @@ func TestFirewallRollbackRestoresPrevious(t *testing.T) {
 	if restore == nil {
 		t.Fatal("rollback did not run")
 	}
-	if !strings.HasPrefix(restore.input, "table inet pgforge\ndelete table inet pgforge\n") || !strings.Contains(restore.input, "policy accept") {
+	if !strings.HasPrefix(restore.input, "table inet pgfort\ndelete table inet pgfort\n") || !strings.Contains(restore.input, "policy accept") {
 		t.Fatalf("restore script:\n%s", restore.input)
 	}
 	if o.ConfirmFirewall() {
@@ -214,7 +214,7 @@ func TestFirewallFirstApplyRollbackDeletesTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	last := x.calls[len(x.calls)-1]
-	if last.input != "table inet pgforge\ndelete table inet pgforge\n" {
+	if last.input != "table inet pgfort\ndelete table inet pgfort\n" {
 		t.Fatalf("got %q", last.input)
 	}
 	o.ConfirmFirewall()
@@ -241,13 +241,13 @@ func TestPGSettings(t *testing.T) {
 func TestRunningImages(t *testing.T) {
 	x := &fakeExec{out: map[string]string{
 		"docker ps":      "aaa\nbbb\nccc\n",
-		"docker inspect": "/postgres|postgres|reg/pgforge/postgres:18.7@sha256:x|sha256:1|running\n/other|someone|x:1|sha256:2|running\n/etcd|etcd|reg/pgforge/etcd:3.6|sha256:3|exited\n",
+		"docker inspect": "/postgres|postgres|reg/pgfort/postgres:18.7@sha256:x|sha256:1|running\n/other|someone|x:1|sha256:2|running\n/etcd|etcd|reg/pgfort/etcd:3.6|sha256:3|exited\n",
 	}}
 	l, err := (&Ops{X: x}).RunningImages(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(l) != 2 || l[0].Container != "etcd" || l[1].Ref != "reg/pgforge/postgres:18.7@sha256:x" || l[0].State != "exited" {
+	if len(l) != 2 || l[0].Container != "etcd" || l[1].Ref != "reg/pgfort/postgres:18.7@sha256:x" || l[0].State != "exited" {
 		t.Fatalf("%+v", l)
 	}
 }

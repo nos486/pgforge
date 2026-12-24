@@ -1,4 +1,4 @@
-; Rendered by PGForge (plan §9.6).
+; Rendered by PgFort (plan §9.6).
 [databases]
 {{- range .C.PgBouncer.Databases }}
 {{ .Name }} = host=/var/run/postgresql port={{ $.P.Postgres }} auth_user=pgbouncer_auth{{ if .PoolSize }} pool_size={{ .PoolSize }}{{ end }}{{ if .PoolMode }} pool_mode={{ .PoolMode }}{{ end }}{{ if .MaxDBConnections }} max_db_connections={{ .MaxDBConnections }}{{ end }}
@@ -17,7 +17,7 @@ auth_user = pgbouncer_auth
 ; or migrated one, does not have the function
 auth_dbname = postgres
 auth_file = /etc/pgbouncer/userlist.txt
-auth_query = SELECT usename, passwd FROM pgforge.user_lookup($1)
+auth_query = SELECT usename, passwd FROM pgfort.user_lookup($1)
 pool_mode = {{ .PgBouncer.PoolMode }}
 max_client_conn = {{ .PgBouncer.MaxClientConn }}
 default_pool_size = {{ .PgBouncer.DefaultPoolSize }}
@@ -35,5 +35,5 @@ client_tls_cert_file = /etc/pgbouncer/certs/server.crt
 client_tls_key_file = /etc/pgbouncer/certs/server.key
 client_tls_ca_file = /etc/pgbouncer/certs/ca.crt
 ignore_startup_parameters = extra_float_digits,options
-admin_users = pgforge_admin
-stats_users = pgforge_monitor
+admin_users = pgfort_admin
+stats_users = pgfort_monitor

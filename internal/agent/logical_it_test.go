@@ -70,27 +70,27 @@ type logicalIT struct {
 // The TestLogicalLive tests take, check and restore table and database backups
 // for real, over TLS, in Docker:
 //
-//	PGFORGE_IT_PG_IMAGE=pgforge/postgres:18 go test ./internal/agent -run TestLogicalLive
+//	PGFORT_IT_PG_IMAGE=pgfort/postgres:18 go test ./internal/agent -run TestLogicalLive
 //
 // TimescaleDB and PostGIS are covered when the image has them.
 func startLogicalIT(t *testing.T) *logicalIT {
 	t.Helper()
-	image := os.Getenv("PGFORGE_IT_PG_IMAGE")
+	image := os.Getenv("PGFORT_IT_PG_IMAGE")
 	if image == "" {
-		t.Skip("set PGFORGE_IT_PG_IMAGE to run table and database backups in Docker")
+		t.Skip("set PGFORT_IT_PG_IMAGE to run table and database backups in Docker")
 	}
-	// PGFORGE_IT_PORT lets several of these tests run at the same time.
-	itLogicalPort := cmp.Or(os.Getenv("PGFORGE_IT_PORT"), "55439")
+	// PGFORT_IT_PORT lets several of these tests run at the same time.
+	itLogicalPort := cmp.Or(os.Getenv("PGFORT_IT_PORT"), "55439")
 	port, err := strconv.Atoi(itLogicalPort)
 	if err != nil {
 		t.Fatal(err)
 	}
-	logicalContainer = "pgforge-logical-it" + itLogicalPort
+	logicalContainer = "pgfort-logical-it" + itLogicalPort
 	logicalScratch = logicalContainer + "-scratch"
 	root := t.TempDir()
 	certs := filepath.Join(root, "certs")
-	itCerts(t, filepath.Join(root, "app/pgforge-agent/config/certs/ca.crt"), certs)
-	primary := "pgforge-it-primary-" + itLogicalPort
+	itCerts(t, filepath.Join(root, "app/pgfort-agent/config/certs/ca.crt"), certs)
+	primary := "pgfort-it-primary-" + itLogicalPort
 	_ = exec.Command("docker", "rm", "-f", primary).Run()
 	script := `set -e; B=$(pg_config --bindir); echo secret:pw >/tmp/pw
 $B/initdb -D /tmp/d -U postgres --pwfile=/tmp/pw --auth-host=scram-sha-256 --encoding=UTF8 --locale=C.UTF-8 >/dev/null

@@ -155,7 +155,7 @@ async function lbStart() {
   try {
     const b = lbRequest();
     if ($("lbSide").checked) b.side = true;
-    const r = await api("POST", base("/logical"), b, { "X-PGForge-Reason": reason() });
+    const r = await api("POST", base("/logical"), b, { "X-PgFort-Reason": reason() });
     followJob(r.job);
     await loadLogical();
     lbSay("The backup is running. When it is complete it is restored into a separate PostgreSQL and compared.", "ok");
@@ -169,7 +169,7 @@ async function lbStoreSpec(change, done) {
   const s = JSON.parse(JSON.stringify(cluster.spec_json));
   s.backup.logical = change(s.backup.logical || []);
   try {
-    await api("PUT", base(""), s, { "If-Match": String(cluster.version), "X-PGForge-Reason": why });
+    await api("PUT", base(""), s, { "If-Match": String(cluster.version), "X-PgFort-Reason": why });
   } catch (e) {
     const f = ((e.data && e.data.findings) || []).filter((x) => x.severity === "blocker").map((x) => x.message);
     throw new Error(e.status === 409 ? "Someone stored a newer version. Refresh and try again." : f.join("; ") || e.message);
@@ -249,7 +249,7 @@ function lbLast() {
 async function lbCancel(server) {
   try {
     const why = reason();
-    await api("POST", base("/logical/" + encodeURIComponent(server) + "/cancel"), {}, { "X-PGForge-Reason": why });
+    await api("POST", base("/logical/" + encodeURIComponent(server) + "/cancel"), {}, { "X-PgFort-Reason": why });
     lbSay("Cancelled.", "ok");
     lbPoll();
   } catch (e) { lbSay(e.message, "err"); }
@@ -293,7 +293,7 @@ function lbList() {
 
 async function lbTestAgain(path) {
   try {
-    const r = await api("POST", base(path + "/test"), {}, { "X-PGForge-Reason": reason() });
+    const r = await api("POST", base(path + "/test"), {}, { "X-PgFort-Reason": reason() });
     followJob(r.job);
     lbSay("The restore test is running.", "ok");
     lbWasRunning = true;
@@ -305,7 +305,7 @@ async function lbDelete(path, b) {
   try {
     const why = reason();
     if (!window.confirm("Delete the backup of " + lbWhat(b) + " from " + when(b.snapshot) + "? This cannot be undone.")) return;
-    await api("DELETE", base(path), undefined, { "X-PGForge-Reason": why });
+    await api("DELETE", base(path), undefined, { "X-PgFort-Reason": why });
     await loadLogical();
     lbSay("Backup deleted.", "ok");
   } catch (e) { lbSay(e.message, "err"); }
@@ -376,7 +376,7 @@ function lbOpenRestore(s, b) {
       }
       if (mode.value === "replace") { body.confirm = confirm.value.trim(); if (table && over.checked) body.overwrite = true; }
       if (slow.checked) body.slow_ok = true;
-      const r = await api("POST", base("/logical/" + encodeURIComponent(s.server) + "/" + b.id + "/restore"), body, { "X-PGForge-Reason": reason() });
+      const r = await api("POST", base("/logical/" + encodeURIComponent(s.server) + "/" + b.id + "/restore"), body, { "X-PgFort-Reason": reason() });
       followJob(r.job);
       box.replaceChildren();
       lbSay("The restore is running. The restored rows are compared with the backup before anything is replaced.", "ok");

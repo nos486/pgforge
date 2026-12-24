@@ -311,7 +311,7 @@ func TestLogicalSchedules(t *testing.T) {
 	}
 	var m bytes.Buffer
 	l.WriteMetrics(&m, at)
-	if !strings.Contains(m.String(), `pgforge_logical_backup_last_run_ok{schedule="orders"} 0`) {
+	if !strings.Contains(m.String(), `pgfort_logical_backup_last_run_ok{schedule="orders"} 0`) {
 		t.Fatal(m.String())
 	}
 	put(render.LogicalJobs{})

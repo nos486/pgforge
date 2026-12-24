@@ -54,7 +54,7 @@ func Recommend(ramMB int) map[string]string {
 // Starting is Recommend for the memory a server reports: a 64 GB server
 // reports a few percent less and still gets the 64 GB values. The rendered
 // defaults of a cluster without values of its own keep using Recommend, so an
-// upgrade of PGForge does not change them.
+// upgrade of PgFort does not change them.
 func Starting(ramMB int) map[string]string { return Recommend(Nominal(ramMB)) }
 
 // RequiredWorkers is 3 + timescaledb.max_background_workers + max_parallel_workers
@@ -215,7 +215,7 @@ func Validate(p map[string]string, ramMB int) []Issue {
 	}
 	for _, name := range []string{"fsync", "full_page_writes"} {
 		if v := p[name]; v == "off" || v == "false" {
-			add(Blocker, name, "%s=off risks unrecoverable corruption; blocked in PGForge", name)
+			add(Blocker, name, "%s=off risks unrecoverable corruption; blocked in PgFort", name)
 		}
 	}
 	for _, name := range []string{"zero_damaged_pages", "ignore_checksum_failure"} {

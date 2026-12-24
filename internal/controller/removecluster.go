@@ -18,7 +18,7 @@ import (
 	"github.com/nos486/pgforge/internal/store"
 )
 
-// Removing a cluster from PGForge. A first installation that failed for good
+// Removing a cluster from PgFort. A first installation that failed for good
 // and a retired cluster keep their name and their servers until the
 // controller forgets them. Only the controller's own store changes: no server
 // and no backup is touched. The store keeps the settings and secrets of the
@@ -79,7 +79,7 @@ type RemovalServer struct {
 
 type removeBody struct {
 	Confirm string `json:"confirm"` // the cluster's name
-	// AcceptRunning: the cluster may run on without PGForge.
+	// AcceptRunning: the cluster may run on without PgFort.
 	AcceptRunning bool `json:"accept_running"`
 }
 
@@ -133,7 +133,7 @@ func (s *Server) removeCluster(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if v.Running && !b.AcceptRunning {
-		writeJSON(w, http.StatusConflict, map[string]any{"error": v.Why + ". Say that the cluster may run on without PGForge (accept_running) to remove it anyway", "running": true})
+		writeJSON(w, http.StatusConflict, map[string]any{"error": v.Why + ". Say that the cluster may run on without PgFort (accept_running) to remove it anyway", "running": true})
 		return
 	}
 	// The record names what the person accepted.
@@ -193,7 +193,7 @@ func (s *Server) askServers(ctx context.Context, c *spec.Cluster, v *ClusterRemo
 	}
 	sc, err := s.siteContext(ctx, c.Name, nil)
 	if err != nil {
-		v.Running, v.Why = true, "PGForge cannot ask the servers whether the cluster runs: "+err.Error()
+		v.Running, v.Why = true, "PgFort cannot ask the servers whether the cluster runs: "+err.Error()
 		return expires
 	}
 	var nodes []NodeCerts
@@ -225,7 +225,7 @@ func (s *Server) askServers(ctx context.Context, c *spec.Cluster, v *ClusterRemo
 	case state:
 		v.Running, v.Why = true, "Patroni answers on the servers of this cluster"
 	case len(answer) > 0:
-		v.Running, v.Why = true, "PGForge's agent answers on "+strings.Join(answer, ", ")
+		v.Running, v.Why = true, "PgFort's agent answers on "+strings.Join(answer, ", ")
 	}
 	expires, _ = firstExpiry(nodes)
 	return expires
@@ -305,7 +305,7 @@ func (s *Server) removalPairs(ctx context.Context, c *spec.Cluster, other func(s
 	if x, err := s.supersededBy(ctx, name); err != nil {
 		return nil, err
 	} else if x != nil {
-		add("%s took the place of this site, and PGForge stops this one if it comes back. After the removal nothing does that. Make sure that its servers stay off, then choose Release this site on the page Failover and DR", other(x.By))
+		add("%s took the place of this site, and PgFort stops this one if it comes back. After the removal nothing does that. Make sure that its servers stay off, then choose Release this site on the page Failover and DR", other(x.By))
 	}
 	rows, err := s.Store.ListClusters(ctx)
 	if err != nil {
@@ -325,7 +325,7 @@ func (s *Server) removalPairs(ctx context.Context, c *spec.Cluster, other func(s
 		if x, err := s.supersededBy(ctx, o.Name); err != nil {
 			return nil, err
 		} else if x != nil && x.By == name {
-			add("This cluster took the place of %s, and PGForge stops that one if it comes back. Run Failback on it, or release it, on its page Failover and DR", other(o.Name))
+			add("This cluster took the place of %s, and PgFort stops that one if it comes back. Run Failback on it, or release it, on its page Failover and DR", other(o.Name))
 		}
 	}
 	if so := c.DR.StandbyOf; so != nil && so.Source == spec.DRSourceStream {
@@ -379,7 +379,7 @@ func (s *Server) removalRoutes(ctx context.Context, c *spec.Cluster, other func(
 					names = append(names, n)
 				}
 			}
-			out = append(out, "The shared address of this cluster leads to databases of "+strings.Join(names, ", ")+". Turn it off on the page Write distribution, or their applications depend on a server that PGForge does not know")
+			out = append(out, "The shared address of this cluster leads to databases of "+strings.Join(names, ", ")+". Turn it off on the page Write distribution, or their applications depend on a server that PgFort does not know")
 		}
 	}
 	rows, err := s.Store.ListClusters(ctx)
@@ -411,10 +411,10 @@ func (s *Server) gitopsHolds(ctx context.Context, name string) string {
 	}
 	// The last look may be older than the deletion of the file.
 	if _, err := s.CheckGitOps(ctx); err != nil {
-		return "PGForge stores clusters from a git repository and cannot read it now, so it cannot tell whether this cluster would come back: " + err.Error()
+		return "PgFort stores clusters from a git repository and cannot read it now, so it cannot tell whether this cluster would come back: " + err.Error()
 	}
 	if f := s.gitopsFile(name); f != "" {
-		return "The file " + f + " in the git repository describes this cluster, and PGForge would store it again. Delete the file there first"
+		return "The file " + f + " in the git repository describes this cluster, and PgFort would store it again. Delete the file there first"
 	}
 	return ""
 }
@@ -441,11 +441,11 @@ func serverNames(l []spec.Server) string {
 
 // removalWarnings are the consequences for a cluster that runs on.
 func removalWarnings(c *spec.Cluster, shared bool, expires time.Time) []string {
-	when := "PGForge could not read when the first one expires (they last two years)"
+	when := "PgFort could not read when the first one expires (they last two years)"
 	if !expires.IsZero() {
 		when = "The first one expires on " + expires.UTC().Format(time.DateOnly)
 	}
-	out := []string{"PGForge no longer renews the certificates of these servers. " + when + ", and from then on the servers refuse each other and the database stops taking writes. Take the cluster back before that, or stop it"}
+	out := []string{"PgFort no longer renews the certificates of these servers. " + when + ", and from then on the servers refuse each other and the database stops taking writes. Take the cluster back before that, or stop it"}
 	for _, sv := range c.With(spec.RoleController) {
 		var roles []string
 		for _, r := range sv.Roles {
@@ -470,7 +470,7 @@ func removalWarnings(c *spec.Cluster, shared bool, expires time.Time) []string {
 // staysBehind lists what the removal does not touch.
 func (s *Server) staysBehind(ctx context.Context, c *spec.Cluster, others []*spec.Cluster) []string {
 	db := slices.DeleteFunc(slices.Clone(c.Servers), onlyController)
-	out := []string{"The servers " + serverNames(db) + " stay as they are, with their databases, services and PGForge's agent. What runs goes on running, also the scheduled backups. Before a server is used for another cluster, empty it: the check of the server gives the commands"}
+	out := []string{"The servers " + serverNames(db) + " stay as they are, with their databases, services and PgFort's agent. What runs goes on running, also the scheduled backups. Before a server is used for another cluster, empty it: the check of the server gives the commands"}
 	backups := "The backups stay in the repository"
 	if r := c.With(spec.RoleRepo); len(r) > 0 {
 		backups += " on " + serverNames(r) + " (" + c.RepoDir() + "/data/repo)"
@@ -478,7 +478,7 @@ func (s *Server) staysBehind(ctx context.Context, c *spec.Cluster, others []*spe
 	if r := c.Backup.Repo2; r.Enabled() {
 		backups += " and in the bucket " + r.Bucket + " at " + c.Repo2Endpoint()
 	}
-	out = append(out, backups+". PGForge keeps their passphrase together with the settings and passwords of the cluster, so they stay readable and the cluster can be taken back. A new cluster with the same name on the same backup server needs their directories moved away first")
+	out = append(out, backups+". PgFort keeps their passphrase together with the settings and passwords of the cluster, so they stay readable and the cluster can be taken back. A new cluster with the same name on the same backup server needs their directories moved away first")
 	if ctl := c.With(spec.RoleController); len(ctl) > 0 {
 		files := []string{"/app/victoriametrics/config/scrape.d/" + c.Name + ".yml", "/app/vmalert/config/rules/" + c.Name + ".yml"}
 		out = append(out, fmt.Sprintf("The controller's server (%s) goes on watching the cluster and sends its alerts. To end that, delete %s there. It takes effect within a minute", serverNames(ctl), strings.Join(files, " and ")))
@@ -493,7 +493,7 @@ func (s *Server) staysBehind(ctx context.Context, c *spec.Cluster, others []*spe
 		"The audit log keeps every entry. The list of operations, planned restarts, open approvals and the access of users to this one cluster are deleted")
 	if s.gitopsMode() != "store" {
 		if f := s.gitopsFile(c.Name); f != "" {
-			out = append(out, "The file "+f+" in the git repository still describes the cluster: pgforge gitops apply would create it again")
+			out = append(out, "The file "+f+" in the git repository still describes the cluster: pgfort gitops apply would create it again")
 		}
 	}
 	if l, err := s.ldapConfig(ctx); err == nil && slices.ContainsFunc(l.ClusterGroups, func(g LDAPClusterGroup) bool { return g.Cluster == c.Name }) {
@@ -628,7 +628,7 @@ func (s *Server) takeBack(w http.ResponseWriter, r *http.Request) {
 	}
 	s.forgetCluster(ctx, name)
 	// What was open then must not go on by itself now.
-	open, err := s.holdCluster(ctx, name, "PGForge does not go on with this by itself: the cluster was removed on "+l[i].RemovedAt+" and taken back. See what the servers do now, then continue it or drop it")
+	open, err := s.holdCluster(ctx, name, "PgFort does not go on with this by itself: the cluster was removed on "+l[i].RemovedAt+" and taken back. See what the servers do now, then continue it or drop it")
 	if err != nil {
 		s.Log.Warn("a cluster that was taken back", "cluster", name, "err", err)
 	}

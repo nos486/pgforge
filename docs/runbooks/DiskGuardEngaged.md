@@ -2,7 +2,7 @@
 
 > The agent disk guard paused non-essential jobs because a data filesystem is over 90% full.
 
-**Severity:** critical · **Fires when:** `pgforge_diskguard_engaged == 1` on a node · **Plan:** §11.8, §11.11
+**Severity:** critical · **Fires when:** `pgfort_diskguard_engaged == 1` on a node · **Plan:** §11.8, §11.11
 
 ## What it means
 
@@ -33,7 +33,7 @@ filling: the guard buys time, it does not fix the cause.
    Follow [NodeDiskUsageCritical](NodeDiskUsageCritical.md).
 3. Extend the volume, or free non-WAL space (logs, old images, temporary files).
 4. Once usage is below 85% the guard resumes the jobs by itself within a minute. Check that
-   `pgforge_diskguard_paused_jobs` is back to 0.
+   `pgfort_diskguard_paused_jobs` is back to 0.
 
 **Never delete WAL segments by hand.**
 

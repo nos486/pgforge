@@ -197,7 +197,7 @@ async function saveComponents() {
   let why;
   try { why = reason(); } catch (e) { $("compFindings").replaceChildren(el("li", e.message, "err")); return; }
   try {
-    await api("PUT", base(""), draftSpec(), { "If-Match": String(compBase), "X-PGForge-Reason": why });
+    await api("PUT", base(""), draftSpec(), { "If-Match": String(compBase), "X-PgFort-Reason": why });
   } catch (e) {
     if (e.data && e.data.findings) showFindings(e.data);
     else $("compFindings").replaceChildren(el("li", e.status === 409 ? "Someone stored a newer version; press Refresh and redo the edit." : e.message, "err"));

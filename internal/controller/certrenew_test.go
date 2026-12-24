@@ -81,7 +81,7 @@ func TestAutomaticRenewalAndRescue(t *testing.T) {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	body, _ := os.ReadFile("../../examples/standard.yaml")
-	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"})
+	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"})
 	ctx := context.Background()
 
 	// Two-year leaves 600 days old (130 left) on pg-node2: due; others fresh.
@@ -154,7 +154,7 @@ func TestAutomaticRenewalAndRescue(t *testing.T) {
 	clock = now
 
 	// Rescue only when something expired.
-	resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/certs/rescue", nil, map[string]string{"X-PGForge-Reason": "x"})
+	resp, _ := req(t, "POST", ts.URL+"/api/v1/clusters/main/certs/rescue", nil, map[string]string{"X-PgFort-Reason": "x"})
 	if resp.StatusCode != 409 {
 		t.Fatalf("rescue without expired certificates: %d", resp.StatusCode)
 	}
@@ -175,7 +175,7 @@ func TestAutomaticRenewalAndRescue(t *testing.T) {
 	mu.Lock()
 	log = nil
 	mu.Unlock()
-	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/certs/rescue", nil, map[string]string{"X-PGForge-Reason": "x"})
+	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/certs/rescue", nil, map[string]string{"X-PgFort-Reason": "x"})
 	if resp.StatusCode != 202 {
 		t.Fatalf("%d %v", resp.StatusCode, out)
 	}
@@ -200,7 +200,7 @@ func TestAutomaticRenewalAndRescue(t *testing.T) {
 	mu.Lock()
 	log = nil
 	mu.Unlock()
-	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/certs/rescue", nil, map[string]string{"X-PGForge-Reason": "certificates expired"})
+	resp, out = req(t, "POST", ts.URL+"/api/v1/clusters/main/certs/rescue", nil, map[string]string{"X-PgFort-Reason": "certificates expired"})
 	if resp.StatusCode != 202 {
 		t.Fatalf("%d %v", resp.StatusCode, out)
 	}

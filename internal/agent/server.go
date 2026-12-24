@@ -1,4 +1,4 @@
-// Package agent is pgforge-agent: a typed, mTLS-only API on every node (plan
+// Package agent is pgfort-agent: a typed, mTLS-only API on every node (plan
 // §1b.3, §14). It never runs arbitrary shell commands; each operation is a
 // fixed endpoint, and only the controller's client certificate is accepted.
 package agent
@@ -23,7 +23,7 @@ import (
 )
 
 // ControllerCN is the only client certificate common name the agent accepts.
-const ControllerCN = "pgforge-controller"
+const ControllerCN = "pgfort-controller"
 
 // ApplyRequest writes files after substituting secrets.
 type ApplyRequest struct {

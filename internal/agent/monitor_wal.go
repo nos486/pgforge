@@ -70,6 +70,6 @@ func (m *Monitor) databaseWAL(ctx context.Context, p *promText) {
 	}
 	slices.Sort(names)
 	for _, db := range names {
-		p.counter("pgforge_pg_database_wal_bytes_total", "WAL written by the statements of the database since the agent started (pg_stat_statements).", total[db], "datname", db)
+		p.counter("pgfort_pg_database_wal_bytes_total", "WAL written by the statements of the database since the agent started (pg_stat_statements).", total[db], "datname", db)
 	}
 }

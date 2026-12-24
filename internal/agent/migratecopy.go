@@ -141,7 +141,7 @@ const migrationTargetOptions = "-c default_transaction_read_only=off -c session_
 
 func targetTool(ctx context.Context, database, program string, args ...string) *exec.Cmd {
 	return exec.CommandContext(ctx, "docker", append([]string{"exec", "-i", "-u", "postgres", "-e", "PGHOST=/var/run/postgresql", "-e", "PGDATABASE=" + database,
-		"-e", "PGAPPNAME=pgforge-migration", "-e", "PGOPTIONS=" + migrationTargetOptions, "postgres", program}, args...)...)
+		"-e", "PGAPPNAME=pgfort-migration", "-e", "PGOPTIONS=" + migrationTargetOptions, "postgres", program}, args...)...)
 }
 
 const (

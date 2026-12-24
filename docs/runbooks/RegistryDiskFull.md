@@ -2,7 +2,7 @@
 
 > The disk that holds the internal registry is more than 90% full.
 
-**Severity:** critical · **Fires when:** `pgforge_registry_disk_used_ratio > 0.9` for 10m · **Plan:** §13b.4
+**Severity:** critical · **Fires when:** `pgfort_registry_disk_used_ratio > 0.9` for 10m · **Plan:** §13b.4
 
 ## What it means
 

@@ -21,7 +21,7 @@ import (
 )
 
 // GitOps (plan §17 item 7): cluster.yaml files kept in git are planned
-// against the stored desired state. `pgforge gitops plan|apply` sends the
+// against the stored desired state. `pgfort gitops plan|apply` sends the
 // files of a checkout to POST /api/v1/gitops/plan; the optional poller reads
 // a git repository on the controller's own disk. Planning never stores
 // anything; storing a version is `gitops apply` (with a reason) or the
@@ -237,7 +237,7 @@ func (s *Server) storeSecretsFor(ctx context.Context, name string, c *spec.Clust
 	return s.Store.EnsureSecrets(ctx, name, names)
 }
 
-// generatedSecrets are the secrets in the files of c that PGForge generates.
+// generatedSecrets are the secrets in the files of c that PgFort generates.
 func generatedSecrets(c *spec.Cluster) ([]string, error) {
 	files, err := render.Cluster(c)
 	if err != nil {
@@ -428,7 +428,7 @@ func (s *Server) GitOpsLoop(ctx context.Context) {
 // versions of a new commit.
 func (s *Server) CheckGitOps(ctx context.Context) (GitOpsStatus, error) {
 	if s.GitOps == nil || s.GitOps.Repo == "" {
-		return GitOpsStatus{}, errors.New("the git poller is off (pgforge serve -gitops-repo DIR)")
+		return GitOpsStatus{}, errors.New("the git poller is off (pgfort serve -gitops-repo DIR)")
 	}
 	g := &s.gitops
 	g.poll.Lock()
@@ -562,15 +562,15 @@ func (s *Server) gitopsMetrics(w io.Writer) {
 	if st.CheckedAt != nil {
 		checked = st.CheckedAt.Unix()
 	}
-	fmt.Fprintf(w, "# HELP pgforge_gitops_error 1 when the last check of the git repository failed or stored nothing because of an error.\n# TYPE pgforge_gitops_error gauge\npgforge_gitops_error %d\n", errs)
-	fmt.Fprintf(w, "# HELP pgforge_gitops_pending_clusters Clusters whose file in git differs from the stored desired state.\n# TYPE pgforge_gitops_pending_clusters gauge\npgforge_gitops_pending_clusters %d\n", pending)
-	fmt.Fprintf(w, "# HELP pgforge_gitops_checked_timestamp_seconds Time of the last check of the git repository.\n# TYPE pgforge_gitops_checked_timestamp_seconds gauge\npgforge_gitops_checked_timestamp_seconds %d\n", checked)
+	fmt.Fprintf(w, "# HELP pgfort_gitops_error 1 when the last check of the git repository failed or stored nothing because of an error.\n# TYPE pgfort_gitops_error gauge\npgfort_gitops_error %d\n", errs)
+	fmt.Fprintf(w, "# HELP pgfort_gitops_pending_clusters Clusters whose file in git differs from the stored desired state.\n# TYPE pgfort_gitops_pending_clusters gauge\npgfort_gitops_pending_clusters %d\n", pending)
+	fmt.Fprintf(w, "# HELP pgfort_gitops_checked_timestamp_seconds Time of the last check of the git repository.\n# TYPE pgfort_gitops_checked_timestamp_seconds gauge\npgfort_gitops_checked_timestamp_seconds %d\n", checked)
 }
 
 // Markdown renders the plan for a merge request comment.
 func (p GitOpsPlan) Markdown() string {
 	var b strings.Builder
-	title := "PGForge plan"
+	title := "PgFort plan"
 	if p.Source != "" {
 		title += " for " + p.Source
 	}

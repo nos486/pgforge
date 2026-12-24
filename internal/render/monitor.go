@@ -11,7 +11,7 @@ import (
 )
 
 // MonitorJobPath is where an agent reads what it should find on its server.
-const MonitorJobPath = "/app/pgforge-agent/config/monitor.json"
+const MonitorJobPath = "/app/pgfort-agent/config/monitor.json"
 
 // MonitorJob tells the agent what belongs on its server, so that a service
 // that is gone is reported and not just missing from the metrics. The
@@ -46,7 +46,7 @@ func monitorJob(d data, files []File) ([]byte, error) {
 		}
 	}
 	if d.S.Has(spec.RoleController) {
-		j.Projects = append(j.Projects, "pgforge") // installed by install.sh
+		j.Projects = append(j.Projects, "pgfort") // installed by install.sh
 		if len(d.LokiClusters()) > 0 {
 			for _, p := range []string{"loki", "alloy"} {
 				if !slices.Contains(j.Projects, p) {

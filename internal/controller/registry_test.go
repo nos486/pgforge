@@ -59,7 +59,7 @@ func registryServer(t *testing.T) (*httptest.Server, *Server, *registry.Memory, 
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	body, _ := os.ReadFile("../../examples/standard.yaml")
-	if resp, _ := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"}); resp.StatusCode != 200 {
+	if resp, _ := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"}); resp.StatusCode != 200 {
 		t.Fatalf("put: %d", resp.StatusCode)
 	}
 	return ts, s, reg, gc
@@ -67,11 +67,11 @@ func registryServer(t *testing.T) (*httptest.Server, *Server, *registry.Memory, 
 
 func TestRegistryImagesTrustAndConsumers(t *testing.T) {
 	ts, s, reg, gc := registryServer(t)
-	reason := map[string]string{"X-PGForge-Reason": "custom build with an extra extension"}
+	reason := map[string]string{"X-PgFort-Reason": "custom build with an extra extension"}
 
 	// A plain `docker save` upload lands under unverified/.
 	file := filepath.Join(t.TempDir(), "img.tar.zst")
-	imageArchive(t, file, "pgforge/postgres:18", "custom")
+	imageArchive(t, file, "pgfort/postgres:18", "custom")
 	data, _ := os.ReadFile(file)
 	resp, out := req(t, "POST", ts.URL+"/api/v1/bundles", []byte(fmt.Sprintf(`{"file_name":"img.tar.zst","size":%d,"kind":"image"}`, len(data))), nil)
 	if resp.StatusCode != 201 {
@@ -88,10 +88,10 @@ func TestRegistryImagesTrustAndConsumers(t *testing.T) {
 	}
 	req(t, "POST", ts.URL+"/api/v1/bundles/"+id+"/push", nil, reason)
 	waitBundle(t, ts.URL, id, BundlePushed)
-	if _, ok := reg.Manifest("unverified/pgforge/postgres:18"); !ok {
+	if _, ok := reg.Manifest("unverified/pgfort/postgres:18"); !ok {
 		t.Fatal("the upload must be pushed under unverified/")
 	}
-	if _, ok := reg.Manifest("pgforge/postgres:18"); ok {
+	if _, ok := reg.Manifest("pgfort/postgres:18"); ok {
 		t.Fatal("an unsigned upload must not reach the trusted namespace")
 	}
 
@@ -102,23 +102,23 @@ func TestRegistryImagesTrustAndConsumers(t *testing.T) {
 	}
 
 	// Trust copies it; the digest stays the same.
-	if resp, out := req(t, "POST", ts.URL+"/api/v1/registry/images/trust", []byte(`{"repo":"unverified/pgforge/postgres","tag":"18"}`), reason); resp.StatusCode != 200 {
+	if resp, out := req(t, "POST", ts.URL+"/api/v1/registry/images/trust", []byte(`{"repo":"unverified/pgfort/postgres","tag":"18"}`), reason); resp.StatusCode != 200 {
 		t.Fatalf("trust: %d %v", resp.StatusCode, out)
 	}
-	a, _ := reg.Manifest("unverified/pgforge/postgres:18")
-	b, ok := reg.Manifest("pgforge/postgres:18")
+	a, _ := reg.Manifest("unverified/pgfort/postgres:18")
+	b, ok := reg.Manifest("pgfort/postgres:18")
 	if !ok || string(a) != string(b) {
 		t.Fatal("trust must copy the same manifest")
 	}
-	if resp, _ := req(t, "POST", ts.URL+"/api/v1/registry/images/trust", []byte(`{"repo":"unverified/pgforge/postgres","tag":"18"}`), reason); resp.StatusCode != 409 {
+	if resp, _ := req(t, "POST", ts.URL+"/api/v1/registry/images/trust", []byte(`{"repo":"unverified/pgfort/postgres","tag":"18"}`), reason); resp.StatusCode != 409 {
 		t.Fatalf("trust over an existing tag: %d", resp.StatusCode)
 	}
-	if resp, _ := req(t, "POST", ts.URL+"/api/v1/registry/images/trust", []byte(`{"repo":"pgforge/postgres","tag":"18"}`), reason); resp.StatusCode != 400 {
+	if resp, _ := req(t, "POST", ts.URL+"/api/v1/registry/images/trust", []byte(`{"repo":"pgfort/postgres","tag":"18"}`), reason); resp.StatusCode != 400 {
 		t.Fatalf("trust of a trusted image: %d", resp.StatusCode)
 	}
 
-	// The stored cluster uses pgforge/postgres:18: it cannot be deleted.
-	if resp, out := req(t, "DELETE", ts.URL+"/api/v1/registry/images?repo=pgforge/postgres&tag=18", nil, reason); resp.StatusCode != 409 || !strings.Contains(fmt.Sprint(out), "main") {
+	// The stored cluster uses pgfort/postgres:18: it cannot be deleted.
+	if resp, out := req(t, "DELETE", ts.URL+"/api/v1/registry/images?repo=pgfort/postgres&tag=18", nil, reason); resp.StatusCode != 409 || !strings.Contains(fmt.Sprint(out), "main") {
 		t.Fatalf("delete in use: %d %v", resp.StatusCode, out)
 	}
 	if resp, out := req(t, "POST", ts.URL+"/api/v1/registry/retention", []byte(`{"keep":1,"dry_run":true}`), reason); resp.StatusCode != 200 || len(out["would_delete"].([]any)) != 0 {
@@ -138,30 +138,30 @@ func TestRegistryImagesTrustAndConsumers(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	image := regexp.MustCompile(`pgforge/postgres:[^\s"]+`).FindString(row.Spec)
+	image := regexp.MustCompile(`pgfort/postgres:[^\s"]+`).FindString(row.Spec)
 	if image == "" {
 		t.Fatal("the test's spec names no image")
 	}
 	for i := range rollbackVersions + 3 {
-		put(strings.ReplaceAll(row.Spec, image, "pgforge/postgres:19") + fmt.Sprintf("\n# change %d\n", i))
+		put(strings.ReplaceAll(row.Spec, image, "pgfort/postgres:19") + fmt.Sprintf("\n# change %d\n", i))
 	}
 	repo, tag, _ := registry.SplitRef(image)
 	use, err := s.inUse(ctx)
-	if err != nil || len(use[repo+":"+tag]) == 0 || !slices.Contains(use["pgforge/postgres:19"], "main") {
+	if err != nil || len(use[repo+":"+tag]) == 0 || !slices.Contains(use["pgfort/postgres:19"], "main") {
 		t.Fatalf("in use: %v %v", use, err)
 	}
 	// A cluster whose images cannot be read makes every deletion unsafe.
 	put("name: [")
-	for _, x := range [][2]string{{"DELETE", "/api/v1/registry/images?repo=pgforge/other&tag=1"}, {"POST", "/api/v1/registry/retention"}} {
+	for _, x := range [][2]string{{"DELETE", "/api/v1/registry/images?repo=pgfort/other&tag=1"}, {"POST", "/api/v1/registry/retention"}} {
 		if resp, out := req(t, x[0], ts.URL+x[1], []byte(`{"keep":1}`), reason); resp.StatusCode != 500 || !strings.Contains(fmt.Sprint(out), "in use") {
 			t.Fatalf("%s with an unreadable cluster: %d %v", x[0], resp.StatusCode, out)
 		}
 	}
 	put(row.Spec)
-	if resp, _ := req(t, "DELETE", ts.URL+"/api/v1/registry/images?repo=unverified/pgforge/postgres&tag=18", nil, reason); resp.StatusCode != 204 {
+	if resp, _ := req(t, "DELETE", ts.URL+"/api/v1/registry/images?repo=unverified/pgfort/postgres&tag=18", nil, reason); resp.StatusCode != 204 {
 		t.Fatalf("delete: %d", resp.StatusCode)
 	}
-	if _, ok := reg.Manifest("unverified/pgforge/postgres:18"); ok {
+	if _, ok := reg.Manifest("unverified/pgfort/postgres:18"); ok {
 		t.Fatal("deleted")
 	}
 
@@ -223,7 +223,7 @@ func TestRegistryImagesTrustAndConsumers(t *testing.T) {
 	}
 	mb, _ := io.ReadAll(mresp.Body)
 	mresp.Body.Close()
-	if !strings.Contains(string(mb), `pgforge_registry_disk_used_ratio{cluster="main"}`) {
+	if !strings.Contains(string(mb), `pgfort_registry_disk_used_ratio{cluster="main"}`) {
 		t.Fatalf("metrics: %s", mb)
 	}
 }
@@ -233,9 +233,9 @@ func TestRegistryImagesTrustAndConsumers(t *testing.T) {
 func TestDeleteKeepsTheImageOfAUsedTag(t *testing.T) {
 	ts, _, reg, _ := registryServer(t)
 	base := ts.URL + "/api/v1/registry/images"
-	reason := map[string]string{"X-PGForge-Reason": "cleanup"}
+	reason := map[string]string{"X-PgFort-Reason": "cleanup"}
 	put := func(tag, body string) {
-		r := httptest.NewRequest("PUT", "/v2/pgforge/postgres/manifests/"+tag, strings.NewReader(body))
+		r := httptest.NewRequest("PUT", "/v2/pgfort/postgres/manifests/"+tag, strings.NewReader(body))
 		w := httptest.NewRecorder()
 		reg.ServeHTTP(w, r)
 		if w.Code != http.StatusCreated {
@@ -245,10 +245,10 @@ func TestDeleteKeepsTheImageOfAUsedTag(t *testing.T) {
 	put("18", `{"schemaVersion":2}`)
 	put("same", `{"schemaVersion":2}`)
 	put("other", `{"schemaVersion":2, "layers":[]}`)
-	if resp, out := req(t, "DELETE", base+"?repo=pgforge/postgres&tag=same", nil, reason); resp.StatusCode != 409 || !strings.Contains(fmt.Sprint(out), "pgforge/postgres:18") {
+	if resp, out := req(t, "DELETE", base+"?repo=pgfort/postgres&tag=same", nil, reason); resp.StatusCode != 409 || !strings.Contains(fmt.Sprint(out), "pgfort/postgres:18") {
 		t.Fatalf("delete a tag of a used image: %d %v", resp.StatusCode, out)
 	}
-	if resp, out := req(t, "DELETE", base+"?repo=pgforge/postgres&tag=other", nil, reason); resp.StatusCode != 204 {
+	if resp, out := req(t, "DELETE", base+"?repo=pgfort/postgres&tag=other", nil, reason); resp.StatusCode != 204 {
 		t.Fatalf("delete an unused image: %d %v", resp.StatusCode, out)
 	}
 }

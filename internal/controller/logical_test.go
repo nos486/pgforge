@@ -150,7 +150,7 @@ func logicalServer(t *testing.T) (*Server, *logicalWorld, string) {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	body, _ := os.ReadFile("../../examples/standard.yaml")
-	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"}); resp.StatusCode/100 != 2 {
+	if resp, out := req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"}); resp.StatusCode/100 != 2 {
 		t.Fatal(out)
 	}
 	return s, l, ts.URL
@@ -159,7 +159,7 @@ func logicalServer(t *testing.T) (*Server, *logicalWorld, string) {
 func TestLogicalAPI(t *testing.T) {
 	s, w, url := logicalServer(t)
 	u := url + "/api/v1/clusters/main/logical"
-	why := map[string]string{"X-PGForge-Reason": "test"}
+	why := map[string]string{"X-PgFort-Reason": "test"}
 	do := func(want int, method, path, body string) map[string]any {
 		t.Helper()
 		var b []byte

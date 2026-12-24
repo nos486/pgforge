@@ -44,7 +44,7 @@ func TestChaosNetworkCutAndUndo(t *testing.T) {
 	}
 	script := x.calls[1].input
 	for _, want := range []string{
-		"delete table inet pgforge_chaos", "type filter hook input priority -10; policy accept;",
+		"delete table inet pgfort_chaos", "type filter hook input priority -10; policy accept;",
 		"ip saddr { 10.0.0.2, 10.0.0.3 } drop", "ip daddr { 10.0.0.2, 10.0.0.3 } drop", "ip6 saddr { fd00::3 } drop",
 		"chain forward",
 	} {
@@ -52,7 +52,7 @@ func TestChaosNetworkCutAndUndo(t *testing.T) {
 			t.Errorf("script lacks %q:\n%s", want, script)
 		}
 	}
-	if strings.Contains(script, "table inet pgforge ") || strings.Contains(script, "flush ruleset") {
+	if strings.Contains(script, "table inet pgfort ") || strings.Contains(script, "flush ruleset") {
 		t.Fatalf("the cut must not touch the managed table:\n%s", script)
 	}
 	if _, err := c.Inject(ctx, ChaosRequest{Fault: FaultKillContainer, UndoAfterSeconds: 60}, ""); !errors.Is(err, ErrChaosBusy) {
@@ -65,7 +65,7 @@ func TestChaosNetworkCutAndUndo(t *testing.T) {
 		t.Fatalf("recover: %+v", c2.Status())
 	}
 	last := x.calls[len(x.calls)-1]
-	if last.cmd != "nft -f -" || last.input != "table inet pgforge_chaos\ndelete table inet pgforge_chaos\n" {
+	if last.cmd != "nft -f -" || last.input != "table inet pgfort_chaos\ndelete table inet pgfort_chaos\n" {
 		t.Fatalf("undo %+v", last)
 	}
 	c.timer.Stop()
@@ -116,7 +116,7 @@ func TestChaosUndoFailureRetries(t *testing.T) {
 	}
 	var b strings.Builder
 	c.WriteMetrics(&b)
-	if !strings.Contains(b.String(), "pgforge_chaos_fault_active 1") || !strings.Contains(b.String(), "pgforge_chaos_undo_failed 1") {
+	if !strings.Contains(b.String(), "pgfort_chaos_fault_active 1") || !strings.Contains(b.String(), "pgfort_chaos_undo_failed 1") {
 		t.Fatal(b.String())
 	}
 	x.mu.Lock()

@@ -114,7 +114,7 @@ func (s *Standby) Demote(ctx context.Context, epoch int64, reason string, interr
 // Promote turns this standby into the active controller: optionally
 // demote the old one and take a final archive, restore the newest
 // verified archive, raise the epoch and record it in the audit log. The
-// controller process (pgforge serve) restarts itself as active when it
+// controller process (pgfort serve) restarts itself as active when it
 // sees the new role file.
 func (s *Standby) Promote(ctx context.Context, o PromoteOptions) (*PromoteResult, error) {
 	if m := o.Checklist.Missing(); len(m) > 0 {
@@ -136,7 +136,7 @@ func (s *Standby) Promote(ctx context.Context, o PromoteOptions) (*PromoteResult
 	} else if r.Role != RoleStandby {
 		return nil, fmt.Errorf("this controller is already %s", r.Role)
 	}
-	if _, err := os.Stat(filepath.Join(s.DataDir, "pgforge.db")); err == nil {
+	if _, err := os.Stat(filepath.Join(s.DataDir, "pgfort.db")); err == nil {
 		return nil, fmt.Errorf("%s already holds a controller database; a standby must not", s.DataDir)
 	}
 	st, _ := LoadState(s.DataDir)
@@ -226,7 +226,7 @@ func (s *Standby) Promote(ctx context.Context, o PromoteOptions) (*PromoteResult
 	}
 	// The database last: until it is there, a second attempt starts over.
 	slices.SortStableFunc(ents, func(a, b os.DirEntry) int {
-		return cmp.Compare(strings.Count(a.Name(), "pgforge.db"), strings.Count(b.Name(), "pgforge.db"))
+		return cmp.Compare(strings.Count(a.Name(), "pgfort.db"), strings.Count(b.Name(), "pgfort.db"))
 	})
 	aside := ""
 	for _, e := range ents {

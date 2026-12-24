@@ -67,7 +67,7 @@ func TestCorrelation(t *testing.T) {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	body, _ := os.ReadFile("../../examples/standard.yaml")
-	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PGForge-Reason": "initial"})
+	req(t, "PUT", ts.URL+"/api/v1/clusters/main", body, map[string]string{"If-Match": "0", "X-PgFort-Reason": "initial"})
 	u := ts.URL + "/api/v1/clusters/main"
 	ctx := context.Background()
 
@@ -164,7 +164,7 @@ func TestCorrelation(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	s.metrics(w, httptest.NewRequest("GET", "/metrics", nil))
-	for _, want := range []string{`pgforge_config_applied_version{cluster="main"} 1`, `pgforge_config_change_regressions{cluster="main",version="1"} 1`, `pgforge_config_applied_timestamp_seconds{cluster="main"} `} {
+	for _, want := range []string{`pgfort_config_applied_version{cluster="main"} 1`, `pgfort_config_change_regressions{cluster="main",version="1"} 1`, `pgfort_config_applied_timestamp_seconds{cluster="main"} `} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Fatalf("missing %q in\n%s", want, w.Body)
 		}

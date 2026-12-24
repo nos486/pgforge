@@ -15,8 +15,8 @@ import (
 // synchronous replica is behind a link of 20 Mbit/s, and measures how long the
 // commits of an application there wait.
 func TestMigrateSlowReplicaLive(t *testing.T) {
-	if os.Getenv("PGFORGE_IT_DOCKER") != "1" {
-		t.Skip("set PGFORGE_IT_DOCKER=1")
+	if os.Getenv("PGFORT_IT_DOCKER") != "1" {
+		t.Skip("set PGFORT_IT_DOCKER=1")
 	}
 	const db = "slow"
 	drop := func() {

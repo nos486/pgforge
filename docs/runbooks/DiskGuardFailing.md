@@ -2,7 +2,7 @@
 
 > The agent disk guard cannot check the disks, or cannot resume the jobs it paused.
 
-**Severity:** warning · **Fires when:** `pgforge_diskguard_check_errors > 0`, or no check for 10 minutes, for 15m · **Plan:** §11.8, §11.11
+**Severity:** warning · **Fires when:** `pgfort_diskguard_check_errors > 0`, or no check for 10 minutes, for 15m · **Plan:** §11.8, §11.11
 
 ## What it means
 
@@ -27,7 +27,7 @@ paused stay off.
    active = true WHERE jobid IN (...)` for pg_cron and `SELECT alter_job(<id>, scheduled => true)`
    for TimescaleDB, using the ids the panel shows.
 3. If PostgreSQL is down, follow [PgDown](PgDown.md).
-4. If the agent does not check at all, look at `docker logs pgforge-agent` on the node.
+4. If the agent does not check at all, look at `docker logs pgfort-agent` on the node.
 
 ## Prevent
 

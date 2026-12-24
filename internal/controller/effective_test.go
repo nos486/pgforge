@@ -47,7 +47,7 @@ func TestEffective(t *testing.T) {
 		}
 	}
 	layers, nodes, _ := Effective(c, "shared_preload_libraries", "", "", "")
-	if len(layers) != 1 || layers[0].Layer != "pgforge-default" || nodes[0].Source.Layer != "pgforge-default" {
-		t.Fatalf("pgforge default: %+v", layers)
+	if len(layers) != 1 || layers[0].Layer != "pgfort-default" || nodes[0].Source.Layer != "pgfort-default" {
+		t.Fatalf("pgfort default: %+v", layers)
 	}
 }

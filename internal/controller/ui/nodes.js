@@ -113,7 +113,7 @@ async function nodePlan(method, path, body, title) {
   }
   out.appendChild(actionButton("Confirm and run", async () => {
     try {
-      const r = await api(method, base(path), body, { "X-PGForge-Reason": reason() });
+      const r = await api(method, base(path), body, { "X-PgFort-Reason": reason() });
       nodesMsg("Version " + r.version + " stored; the job shows under Jobs and versions.", "ok");
       out.replaceChildren();
       followJob(r.job);
@@ -195,7 +195,7 @@ function showMachine(p) {
   nodeNewMsg("");
   const size = [p.cpus ? p.cpus + " CPUs" : "", p.ram_mb ? Math.round(p.ram_mb / 1024) + " GB memory" : "", p.disk_free_gb ? p.disk_free_gb + " GB disk free" : ""].filter(Boolean).join(", ");
   $("nodeFacts").textContent = (p.name || p.ip) + " answers: " + [p.os, size].filter(Boolean).join(", ") + ". " +
-    ((p.installs || []).length ? "PGForge will install: " + p.installs.join(", ") + ", and its agent." : "PGForge will install its agent.");
+    ((p.installs || []).length ? "PgFort will install: " + p.installs.join(", ") + ", and its agent." : "PgFort will install its agent.");
   $("nodeProblems").replaceChildren(...(p.problems || []).map((c) => el("li", c.title + ": " + c.detail + (c.fix ? " Fix: " + c.fix : ""), "err")));
   $("nodeAs").hidden = !!nodeRebuild;
   $("nodeSmallBox").hidden = true;
@@ -251,7 +251,7 @@ async function planMachine() {
   nodeNewMsg("");
   out.appendChild(el("h3", q.title));
   const ol = el("ol");
-  ol.appendChild(el("li", "Prepare " + nodeProbe.ip + " over SSH: " + ((nodeProbe.installs || []).length ? "install " + nodeProbe.installs.join(", ") + ", " : "") + "make the directories, issue its certificate and start the PGForge agent. The cluster does not change in this step."));
+  ol.appendChild(el("li", "Prepare " + nodeProbe.ip + " over SSH: " + ((nodeProbe.installs || []).length ? "install " + nodeProbe.installs.join(", ") + ", " : "") + "make the directories, issue its certificate and start the PgFort agent. The cluster does not change in this step."));
   for (const s of plan.steps) ol.appendChild(el("li", s));
   out.appendChild(ol);
   const findings = (plan.report && plan.report.findings) || [];
@@ -289,7 +289,7 @@ async function runMachine(q) {
     if ($("nodeSmallOK").checked) body.small = true;
     let r;
     try {
-      r = await api("POST", base("/nodes/prepare"), body, { "X-PGForge-Reason": why });
+      r = await api("POST", base("/nodes/prepare"), body, { "X-PgFort-Reason": why });
     } catch (e) {
       if (e.data && e.data.small) { $("nodeSmallBox").hidden = false; nodeNewMsg(e.message, "err"); return; }
       throw e;
@@ -300,7 +300,7 @@ async function runMachine(q) {
     const j = await jobEnd(r.job);
     if (!cluster || cluster.name !== name) return;
     if (j.error) { nodeNewMsg("The machine could not be prepared: " + j.error, "err"); return; }
-    const c = await api(q.method, base(q.path), q.body, { "X-PGForge-Reason": why });
+    const c = await api(q.method, base(q.path), q.body, { "X-PgFort-Reason": why });
     $("nodeSSHPass").value = "";
     $("nodeSSHKey").value = "";
     if (!c.job) { nodeNewMsg("The machine is prepared. The change waits for a second person's approval (Access, Approvals).", "ok"); return; }

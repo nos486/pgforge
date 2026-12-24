@@ -104,7 +104,7 @@ func newAccessWorld(t *testing.T) *accessWorld {
 		if c == "zebra" {
 			w.zJob = id
 		}
-		code, out := call(t, login(t, ts.URL, "boss", ""), "POST", ts.URL+"/api/v1/clusters/"+c+"/members/db1/reinit", nil, map[string]string{"X-PGForge-Reason": "broken " + c})
+		code, out := call(t, login(t, ts.URL, "boss", ""), "POST", ts.URL+"/api/v1/clusters/"+c+"/members/db1/reinit", nil, map[string]string{"X-PgFort-Reason": "broken " + c})
 		if code != 202 {
 			t.Fatalf("held: %d %v", code, out)
 		}
@@ -112,10 +112,10 @@ func newAccessWorld(t *testing.T) *accessWorld {
 			w.zebra = out["approval"].(map[string]any)["id"].(string)
 		}
 	}
-	if code, out := call(t, "t0ken", "PUT", ts.URL+"/api/v1/templates/oltp", []byte(`{"pg_major":18,"parameters":{"work_mem":"32MB"}}`), map[string]string{"If-Match": "0", "X-PGForge-Reason": "x"}); code != 200 {
+	if code, out := call(t, "t0ken", "PUT", ts.URL+"/api/v1/templates/oltp", []byte(`{"pg_major":18,"parameters":{"work_mem":"32MB"}}`), map[string]string{"If-Match": "0", "X-PgFort-Reason": "x"}); code != 200 {
 		t.Fatal(out)
 	}
-	if code, out := call(t, "t0ken", "PUT", ts.URL+"/api/v1/templates/oltp/shared", []byte(`{"shared":true}`), map[string]string{"X-PGForge-Reason": "x"}); code != 200 {
+	if code, out := call(t, "t0ken", "PUT", ts.URL+"/api/v1/templates/oltp/shared", []byte(`{"shared":true}`), map[string]string{"X-PgFort-Reason": "x"}); code != 200 {
 		t.Fatal(out)
 	}
 	s.gitops.status = GitOpsStatus{Error: "store zebra: failed", Stored: []string{"alpha v2", "zebra v2"},
@@ -142,7 +142,7 @@ func (w *accessWorld) spec(t *testing.T, name string) string {
 
 func (w *accessWorld) put(t *testing.T, tok, name, text string, base, want int) map[string]any {
 	t.Helper()
-	code, out := call(t, tok, "PUT", w.ts.URL+"/api/v1/clusters/"+name, []byte(text), map[string]string{"If-Match": fmt.Sprint(base), "X-PGForge-Reason": "test"})
+	code, out := call(t, tok, "PUT", w.ts.URL+"/api/v1/clusters/"+name, []byte(text), map[string]string{"If-Match": fmt.Sprint(base), "X-PgFort-Reason": "test"})
 	if code != want {
 		t.Fatalf("PUT %s: %d, want %d: %v", name, code, want, out)
 	}
@@ -153,7 +153,7 @@ func (w *accessWorld) raw(t *testing.T, tok, method, path, body string) (int, st
 	t.Helper()
 	r, _ := http.NewRequest(method, w.ts.URL+path, strings.NewReader(body))
 	r.Header.Set("Authorization", "Bearer "+tok)
-	r.Header.Set("X-PGForge-Reason", "test")
+	r.Header.Set("X-PgFort-Reason", "test")
 	r.Header.Set("If-Match", "1")
 	resp, err := http.DefaultClient.Do(r)
 	if err != nil {
@@ -395,7 +395,7 @@ func TestDRNeedsBothSites(t *testing.T) {
 
 func TestApprovalsPerCluster(t *testing.T) {
 	w := newAccessWorld(t)
-	why := map[string]string{"X-PGForge-Reason": "broken"}
+	why := map[string]string{"X-PgFort-Reason": "broken"}
 	dan, ada, zoe := login(t, w.ts.URL, "dan", ""), login(t, w.ts.URL, "ada", ""), login(t, w.ts.URL, "zoe", "")
 	code, out := call(t, dan, "POST", w.ts.URL+"/api/v1/clusters/alpha/members/db2/reinit", nil, why)
 	if code != 202 {

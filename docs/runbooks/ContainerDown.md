@@ -1,6 +1,6 @@
 # ContainerDown
 
-> A service of PGForge is stopped on one server.
+> A service of PgFort is stopped on one server.
 
 **Severity:** warning · **Fires when:** a container that belongs on the server has not run for 1m · **Plan:** §11.4
 

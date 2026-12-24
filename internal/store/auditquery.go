@@ -61,7 +61,7 @@ func (s *Store) StrictAudit(ctx context.Context) error {
 	if strict, err := s.auditStrict(ctx, head); err != nil || strict {
 		return err
 	}
-	return s.Audit(ctx, "pgforge", strictAudit, "audit log", "from here on every entry follows the one before it")
+	return s.Audit(ctx, "pgfort", strictAudit, "audit log", "from here on every entry follows the one before it")
 }
 
 // Next takes the next entry and reports whether it is as it was written and

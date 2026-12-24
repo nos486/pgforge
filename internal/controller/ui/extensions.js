@@ -29,7 +29,7 @@ async function loadExtPage() {
     $("extRows").querySelector("tbody").replaceChildren();
     extMsg("Loading...");
   }
-  $("extFetchCmd").textContent = "pgforge extension fetch -profile " + cluster.name + "-image.json -o extensions.tar NAME ...";
+  $("extFetchCmd").textContent = "pgfort extension fetch -profile " + cluster.name + "-image.json -o extensions.tar NAME ...";
   try {
     const r = await api("GET", base("/extensions"));
     if (seq !== extSeq) return;
@@ -98,7 +98,7 @@ async function extUpdate(e) {
     const why = reason(), todo = e.databases.filter((d) => d.update);
     if (!window.confirm("Update " + e.name + " to " + todo[0].update + " in " + todo.map((d) => d.database).join(", ") + "? There is no way back to the older version except a restore.")) return;
     for (const d of todo) {
-      const r = await api("POST", base("/extensions/update"), { database: d.database, name: e.name }, { "X-PGForge-Reason": why });
+      const r = await api("POST", base("/extensions/update"), { database: d.database, name: e.name }, { "X-PgFort-Reason": why });
       followJob(r.job);
       if (!await extWatch(r.job, "Updating " + e.name + " in " + d.database, cluster.name)) return;
     }
@@ -191,7 +191,7 @@ function extOpenAdd(name, pkg) {
   adv.append(el("label", "Name in CREATE EXTENSION"), nameIn, el("label", "Library to preload"), preIn);
   go.addEventListener("click", async () => {
     try {
-      const r = await api("POST", base("/extensions"), body(), { "X-PGForge-Reason": reason() });
+      const r = await api("POST", base("/extensions"), body(), { "X-PgFort-Reason": reason() });
       extFollow(r, "Adding " + nameIn.value.trim());
     } catch (e) { extNote(steps, e); }
   });
@@ -264,7 +264,7 @@ function extOpenRemove(e, own) {
   const go = el("button", "Remove " + e.name, "primary");
   go.addEventListener("click", async () => {
     try {
-      const r = await api("POST", base("/extensions/remove"), { name: e.name, databases: checks.filter(([, i]) => i.checked).map(([d]) => d), cascade: cas.checked, purge: pur.checked, confirm: typed.value.trim() }, { "X-PGForge-Reason": reason() });
+      const r = await api("POST", base("/extensions/remove"), { name: e.name, databases: checks.filter(([, i]) => i.checked).map(([d]) => d), cascade: cas.checked, purge: pur.checked, confirm: typed.value.trim() }, { "X-PgFort-Reason": reason() });
       extFollow(r, "Removing " + e.name);
     } catch (err) { extNote(out, err); }
   });
@@ -290,7 +290,7 @@ async function extUpload(file) {
       }
     }
     msg("Reading the packages...");
-    await api("POST", "/api/v1/bundles/" + st.id + "/verify", undefined, { "X-PGForge-Reason": why });
+    await api("POST", "/api/v1/bundles/" + st.id + "/verify", undefined, { "X-PgFort-Reason": why });
     do {
       await new Promise((ok) => setTimeout(ok, 700));
       st = await api("GET", "/api/v1/bundles/" + st.id);

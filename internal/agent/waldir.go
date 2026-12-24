@@ -14,7 +14,7 @@ import (
 
 // Where pg_wal is. The WAL has a mount of its own (/app/postgres/data/wal), and
 // pg_wal in the data directory is a link to a directory on it. Servers made
-// by an older PGForge can have a plain directory instead, or a link to the mount
+// by an older PgFort can have a plain directory instead, or a link to the mount
 // point itself.
 
 // walMountContainer is where the postgres container sees walDir.

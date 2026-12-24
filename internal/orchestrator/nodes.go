@@ -153,7 +153,7 @@ func (m MembershipChange) Steps(before, after *spec.Cluster) []string {
 	}
 	add("all nodes: final files, firewall, pg_hba in the DCS, exporters and monitoring")
 	for _, n := range m.Remove {
-		add("%s: stop the remaining PGForge services on the node", n)
+		add("%s: stop the remaining PgFort services on the node", n)
 	}
 	return out
 }
@@ -569,14 +569,14 @@ func (m *Membership) preflight(ctx context.Context, ch MembershipChange) error {
 		f, err := m.facts(ctx, s.Name)
 		if err != nil {
 			if slices.Contains(ch.Add, s.Name) || slices.Contains(ch.Replace, s.Name) {
-				return fail(s.Name, "the agent on %s (%s) does not answer; run pgforge bootstrap -server %s first: %v", s.Name, s.IP, s.Name, err)
+				return fail(s.Name, "the agent on %s (%s) does not answer; run pgfort bootstrap -server %s first: %v", s.Name, s.IP, s.Name, err)
 			}
 			if s.Has(spec.RoleEtcd) || s.Has(spec.RoleRepo) || s.Has(spec.RoleController) {
 				return fail(s.Name, "the agent on %s does not answer (%v); start it, or replace the node first", s.Name, err)
 			}
 			m.dead[s.Name] = true
 			m.hold(s.Name, WaitAgent, err.Error())
-			m.emit(stage, s.Name, Skipped, "does not answer: "+err.Error()+". The change goes on without it, and PGForge finishes this server by itself when it is back")
+			m.emit(stage, s.Name, Skipped, "does not answer: "+err.Error()+". The change goes on without it, and PgFort finishes this server by itself when it is back")
 			continue
 		}
 		if !slices.Contains(ch.Add, s.Name) && !slices.Contains(ch.Replace, s.Name) {
@@ -852,7 +852,7 @@ const etcdCertDir = "/app/etcd/config/certs/"
 // etcdCerts places the etcd server and peer certificates on a new member.
 func (m *Membership) etcdCerts(ctx context.Context, s spec.Server) error {
 	if m.Certs == nil {
-		m.emit("etcd-certs", s.Name, Skipped, "no CA here; the certificates must come from pgforge bootstrap")
+		m.emit("etcd-certs", s.Name, Skipped, "no CA here; the certificates must come from pgfort bootstrap")
 		return nil
 	}
 	files, err := m.Certs(m.cur, s)

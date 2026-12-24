@@ -19,11 +19,11 @@ import (
 	"github.com/nos486/pgforge/internal/version"
 )
 
-// Controller standby (plan §11.15): pgforge controller standby|promote|demote|activate|status.
+// Controller standby (plan §11.15): pgfort controller standby|promote|demote|activate|status.
 
 func cmdController(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: pgforge controller standby|promote|demote|activate|status ...")
+		return errors.New("usage: pgfort controller standby|promote|demote|activate|status ...")
 	}
 	sub, args := args[0], args[1:]
 	switch sub {
@@ -43,17 +43,17 @@ func cmdController(args []string) error {
 
 func cmdControllerStandby(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: pgforge controller standby init|add|remove|list|sync ...")
+		return errors.New("usage: pgfort controller standby init|add|remove|list|sync ...")
 	}
 	sub, args := args[0], args[1:]
 	switch sub {
 	case "init":
 		fs := flag.NewFlagSet("controller standby init", flag.ExitOnError)
-		data := fs.String("data", "/app/pgforge/data", "state directory of this (standby) controller")
+		data := fs.String("data", "/app/pgfort/data", "state directory of this (standby) controller")
 		name := fs.String("name", "", "name of this standby controller (for example ctl2)")
 		primary := fs.String("primary", "", "URL of the active controller (https://ctl1.example:443)")
-		caFile := fs.String("cacert", "", "the PGForge internal CA certificate (ca.crt of the active controller)")
-		regSrc := fs.String("registry-source", "", "registry of the active controller to mirror (https://registry.pgforge.local:5000); empty: no mirror")
+		caFile := fs.String("cacert", "", "the PgFort internal CA certificate (ca.crt of the active controller)")
+		regSrc := fs.String("registry-source", "", "registry of the active controller to mirror (https://registry.pgfort.local:5000); empty: no mirror")
 		regDst := fs.String("registry-target", "http://127.0.0.1:5001", "this host's registry")
 		force := fs.Bool("force", false, "move an existing (fenced) controller state aside, for failback")
 		fs.Parse(args)
@@ -76,10 +76,10 @@ func cmdControllerStandby(args []string) error {
 		}
 		fmt.Printf("standby %s initialised (key %s)\n\n", *name, res.Key.Fingerprint())
 		fmt.Printf("Next:\n  1. Copy %s to the active controller and register it there\n", filepath.Join(*data, ctlha.RegistrationFile))
-		fmt.Println("     (it holds no secret): pgforge controller standby add -f standby-registration.json -reason \"...\"")
+		fmt.Println("     (it holds no secret): pgfort controller standby add -f standby-registration.json -reason \"...\"")
 		fmt.Println("     A second person approves it when four-eyes is on.")
-		fmt.Println("  2. Start the controller on this host (pgforge serve); it runs as a standby and pulls every 5 minutes.")
-		fmt.Println("  3. Check it: pgforge controller status -data", *data)
+		fmt.Println("  2. Start the controller on this host (pgfort serve); it runs as a standby and pulls every 5 minutes.")
+		fmt.Println("  3. Check it: pgfort controller status -data", *data)
 		return nil
 	case "add":
 		fs := flag.NewFlagSet("controller standby add", flag.ExitOnError)
@@ -96,7 +96,7 @@ func cmdControllerStandby(args []string) error {
 			return fmt.Errorf("%s: %w", *f, err)
 		}
 		var out map[string]any
-		if err := api.call("POST", "/api/v1/controller/standbys", map[string]string{"X-PGForge-Reason": *reason}, reg, &out); err != nil {
+		if err := api.call("POST", "/api/v1/controller/standbys", map[string]string{"X-PgFort-Reason": *reason}, reg, &out); err != nil {
 			return err
 		}
 		fmt.Printf("standby %s registered (key %v); it can pull from now on\n", reg.Name, out["fingerprint"])
@@ -107,7 +107,7 @@ func cmdControllerStandby(args []string) error {
 		name := fs.String("name", "", "standby name")
 		reason := fs.String("reason", "", "why (audited)")
 		fs.Parse(args)
-		if err := api.call("DELETE", "/api/v1/controller/standbys/"+*name, map[string]string{"X-PGForge-Reason": *reason}, nil, nil); err != nil {
+		if err := api.call("DELETE", "/api/v1/controller/standbys/"+*name, map[string]string{"X-PgFort-Reason": *reason}, nil, nil); err != nil {
 			return err
 		}
 		fmt.Printf("standby %s removed; its token no longer works\n", *name)
@@ -119,7 +119,7 @@ func cmdControllerStandby(args []string) error {
 		return printHA(api)
 	case "sync":
 		fs := flag.NewFlagSet("controller standby sync", flag.ExitOnError)
-		data := fs.String("data", "/app/pgforge/data", "state directory of this standby")
+		data := fs.String("data", "/app/pgfort/data", "state directory of this standby")
 		mirror := fs.Bool("registry", false, "also mirror the registry now")
 		fs.Parse(args)
 		defer keepOwner(*data)()
@@ -148,8 +148,8 @@ func cmdControllerStandby(args []string) error {
 
 func cmdControllerPromote(args []string) error {
 	fs := flag.NewFlagSet("controller promote", flag.ExitOnError)
-	data := fs.String("data", "/app/pgforge/data", "state directory of this standby")
-	cfg := fs.String("config", "/app/pgforge/config", "controller config directory (receives compat.yaml and catalogs; empty skips)")
+	data := fs.String("data", "/app/pgfort/data", "state directory of this standby")
+	cfg := fs.String("config", "/app/pgfort/config", "controller config directory (receives compat.yaml and catalogs; empty skips)")
 	reason := fs.String("reason", "", "why (audited)")
 	actorName := fs.String("actor", envOr("SUDO_USER", envOr("USER", "cli")), "name recorded in the audit log")
 	oldStopped := fs.Bool("confirm-old-stopped", false, "the old controller is stopped, cut off from the nodes, or will be demoted now")
@@ -174,7 +174,7 @@ func cmdControllerPromote(args []string) error {
 		fmt.Printf("  %s %s\n", mark, text)
 	}
 	check(*oldStopped, "the old controller is stopped, cut off from the nodes, or demoted now")
-	check(*moved, "the controller name/address (panel URL, registry.pgforge.local, NTP source) moves to this host")
+	check(*moved, "the controller name/address (panel URL, registry.pgfort.local, NTP source) moves to this host")
 	check(*loss, "changes after the newest archive are lost unless the old controller is demoted first")
 	fmt.Printf("\nNewest archive: %s (created %s), last pull %s", st.Archive, st.ArchiveCreated, st.LastSync)
 	if st.LastError != "" {
@@ -218,7 +218,7 @@ func cmdControllerPromote(args []string) error {
 		fmt.Printf("WARNING: %s\n", w)
 	}
 	fmt.Printf("\nThis controller is now ACTIVE with epoch %d.\n", res.Epoch)
-	fmt.Println("A running pgforge serve on this host restarts itself as active within a minute; otherwise start it.")
+	fmt.Println("A running pgfort serve on this host restarts itself as active within a minute; otherwise start it.")
 	fmt.Println("Then: move the controller address if not done, check every agent under Controller standby in the panel")
 	fmt.Println("(each must follow the new epoch), and make the old controller a standby of this one for failback.")
 	return nil
@@ -226,7 +226,7 @@ func cmdControllerPromote(args []string) error {
 
 func cmdControllerDemote(args []string) error {
 	fs := flag.NewFlagSet("controller demote", flag.ExitOnError)
-	data := fs.String("data", "/app/pgforge/data", "state directory of this (stopped) controller")
+	data := fs.String("data", "/app/pgfort/data", "state directory of this (stopped) controller")
 	reason := fs.String("reason", "", "why (recorded in the role file)")
 	epoch := fs.Int64("epoch", 0, "epoch of the controller that supersedes this one (default: this epoch + 1)")
 	fs.Parse(args)
@@ -247,7 +247,7 @@ func cmdControllerDemote(args []string) error {
 		return err
 	}
 	fmt.Printf("controller fenced (superseded by epoch %d): it serves reads only and changes nothing.\n", r.FencedBy)
-	fmt.Println("Make it the standby of the active controller with: pgforge controller standby init -force ...")
+	fmt.Println("Make it the standby of the active controller with: pgfort controller standby init -force ...")
 	return nil
 }
 
@@ -255,7 +255,7 @@ func cmdControllerDemote(args []string) error {
 // that superseded it is gone.
 func cmdControllerActivate(args []string) error {
 	fs := flag.NewFlagSet("controller activate", flag.ExitOnError)
-	data := fs.String("data", "/app/pgforge/data", "state directory of this fenced controller")
+	data := fs.String("data", "/app/pgfort/data", "state directory of this fenced controller")
 	reason := fs.String("reason", "", "why (recorded in the audit log)")
 	stopped := fs.Bool("confirm-other-stopped", false, "no other controller of these clusters runs, or it may turn read-only")
 	who := fs.String("actor", "cli", "your name for the audit log")
@@ -271,7 +271,7 @@ func cmdControllerActivate(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("This controller is active again with epoch %d. Restart it: cd /app/pgforge && docker compose restart pgforge\n", r.Epoch)
+	fmt.Printf("This controller is active again with epoch %d. Restart it: cd /app/pgfort && docker compose restart pgfort\n", r.Epoch)
 	fmt.Println("Every agent follows it from its first call and refuses any controller with a lower epoch.")
 	return nil
 }
@@ -392,7 +392,7 @@ func printHA(api *apiClient) error {
 	return nil
 }
 
-// runStandby is pgforge serve on a standby controller: it pulls and
+// runStandby is pgfort serve on a standby controller: it pulls and
 // verifies the active controller's state and mirrors its registry, and
 // restarts itself as the active controller after a promotion.
 func runStandby(dataDir string, every, mirrorEvery time.Duration, log *slog.Logger) error {
@@ -402,7 +402,7 @@ func runStandby(dataDir string, every, mirrorEvery time.Duration, log *slog.Logg
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	log.Info("pgforge controller running as a standby", "name", sb.Role.Name, "active", sb.Role.Primary, "interval", every.String())
+	log.Info("pgfort controller running as a standby", "name", sb.Role.Name, "active", sb.Role.Primary, "interval", every.String())
 	var promoted bool
 	sb.Run(ctx, every, mirrorEvery, func(r ctlha.Role) {
 		promoted = r.Role == ctlha.RoleActive

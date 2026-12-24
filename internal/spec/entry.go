@@ -51,16 +51,16 @@ const EntryProject = "pgbouncer-entry"
 
 // EntryRolePrefix starts the names of the roles that read password verifiers
 // for the shared address.
-const EntryRolePrefix = "pgforge_entry_"
+const EntryRolePrefix = "pgfort_entry_"
 
 // MoveRole reads a database that moves to another cluster. It exists only
 // during the move.
-const MoveRole = "pgforge_move"
+const MoveRole = "pgfort_move"
 
 var (
 	entryUnsafe  = regexp.MustCompile(`[^a-z0-9_]`)
 	entryDBName  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}$`)
-	entryAliasRE = regexp.MustCompile(`^pgforge_auth_`)
+	entryAliasRE = regexp.MustCompile(`^pgfort_auth_`)
 )
 
 func entrySuffix(cluster string) string {
@@ -81,7 +81,7 @@ func EntrySecret(cluster string) string { return "entry_" + entrySuffix(cluster)
 func EntryRole(cluster string) string { return EntryRolePrefix + entrySuffix(cluster) }
 
 // EntryAlias is the database entry the shared address asks for passwords.
-func EntryAlias(cluster string) string { return "pgforge_auth_" + entrySuffix(cluster) }
+func EntryAlias(cluster string) string { return "pgfort_auth_" + entrySuffix(cluster) }
 
 func (e *Entry) defaults(c *Cluster) {
 	if !e.Enabled {
@@ -146,10 +146,10 @@ func (c *Cluster) validateEntry() []Finding {
 	}
 	if e.OwnHost != "" || e.OwnPort != 0 {
 		if _, err := netip.ParseAddr(e.OwnHost); err != nil || e.OwnPort < 1 || e.OwnPort > 65535 {
-			add("own_host and own_port: %s:%d is not an address; PGForge fills them in", e.OwnHost, e.OwnPort)
+			add("own_host and own_port: %s:%d is not an address; PgFort fills them in", e.OwnHost, e.OwnPort)
 		}
 	} else if c.IsStandbyCluster() {
-		fs = append(fs, Finding{Warning, "entry", "this is a DR standby site, and its own databases cannot be reached behind the shared address until PGForge has the address of the primary site"})
+		fs = append(fs, Finding{Warning, "entry", "this is a DR standby site, and its own databases cannot be reached behind the shared address until PgFort has the address of the primary site"})
 	}
 	p := c.Network.Ports
 	for what, used := range map[string]int{"read-write": p.RW, "read-only": p.RO, "direct": p.RWDirect, "PostgreSQL": p.Postgres,

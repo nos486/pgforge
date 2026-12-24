@@ -1,5 +1,5 @@
 // Package compat loads and evaluates compat.yaml, the single source of truth for
-// which component versions and host operating systems a PGForge release supports
+// which component versions and host operating systems a PgFort release supports
 // (plan §1b). Every combination not listed here is rejected by the wizard.
 package compat
 

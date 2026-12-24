@@ -1,4 +1,4 @@
-# pgforge/haproxy: upstream HAProxy LTS; runs as uid 99 (plan §4.3, §9.3).
+# pgfort/haproxy: upstream HAProxy LTS; runs as uid 99 (plan §4.3, §9.3).
 ARG HAPROXY_VERSION=3.2
 FROM haproxy:${HAPROXY_VERSION}
 USER root

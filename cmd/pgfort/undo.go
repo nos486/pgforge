@@ -20,7 +20,7 @@ import (
 // database the old version cannot use.
 func cmdUndoUpdate(args []string) error {
 	fs := flag.NewFlagSet("undo-update", flag.ExitOnError)
-	data := fs.String("data", "/app/pgforge/data", "controller state directory")
+	data := fs.String("data", "/app/pgfort/data", "controller state directory")
 	to := fs.String("to", "", "version to go back to (default: the one before the last update)")
 	yes := fs.Bool("yes", false, "do it; without this only the plan is shown")
 	fs.Parse(args)
@@ -54,22 +54,22 @@ func cmdUndoUpdate(args []string) error {
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		return cmd.Run()
 	}
-	if out, err := exec.Command("docker", "ps", "-q", "-f", "name=^pgforge$").Output(); err != nil {
+	if out, err := exec.Command("docker", "ps", "-q", "-f", "name=^pgfort$").Output(); err != nil {
 		return fmt.Errorf("docker ps, to see whether the controller runs: %w", err)
 	} else if strings.TrimSpace(string(out)) != "" {
-		if err := docker("stop", "-t", "30", "pgforge"); err != nil {
+		if err := docker("stop", "-t", "30", "pgfort"); err != nil {
 			return fmt.Errorf("stop the controller: %w", err)
 		}
 	}
 	defer keepOwner(*data)()
 	kept, err := store.UndoUpdate(context.Background(), *data, *c, time.Now())
 	if err != nil {
-		return fmt.Errorf("%w (the controller is stopped: docker start pgforge)", err)
+		return fmt.Errorf("%w (the controller is stopped: docker start pgfort)", err)
 	}
 	keepOwner(*data)() // before the controller starts
 	fmt.Println("the database is back; the one that was replaced is kept in", kept.Path)
 	if compose == "" {
-		fmt.Printf("now start version %s: set PGFORGE_VERSION=%s in /app/pgforge/.env and run docker compose up -d in /app/pgforge\n", c.Version, c.Version)
+		fmt.Printf("now start version %s: set PGFORT_VERSION=%s in /app/pgfort/.env and run docker compose up -d in /app/pgfort\n", c.Version, c.Version)
 		return nil
 	}
 	return docker("compose", "-f", compose, "up", "-d")

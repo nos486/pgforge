@@ -277,7 +277,7 @@ func withPrincipal(ctx context.Context, p *Principal) context.Context {
 }
 
 // actor is the name recorded in the audit log. The bootstrap token may act
-// in someone's name with X-PGForge-Actor (break-glass, scripts and tests);
+// in someone's name with X-PgFort-Actor (break-glass, scripts and tests);
 // signed-in users always act as themselves.
 func actor(r *http.Request) string {
 	p := principalOf(r)
@@ -285,7 +285,7 @@ func actor(r *http.Request) string {
 		return "admin"
 	}
 	if p.Kind == "bootstrap" {
-		if a := r.Header.Get("X-PGForge-Actor"); a != "" {
+		if a := r.Header.Get("X-PgFort-Actor"); a != "" {
 			return a
 		}
 	}
@@ -568,7 +568,7 @@ func (s *Server) startTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]string{"secret": totp.Base32(sec), "uri": totp.URI("PGForge", p.User, sec)})
+	writeJSON(w, http.StatusOK, map[string]string{"secret": totp.Base32(sec), "uri": totp.URI("PgFort", p.User, sec)})
 }
 
 // confirmTOTP turns TOTP on once the user proves the app has the secret.
