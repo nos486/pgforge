@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -222,17 +223,23 @@ func imageArchive(t *testing.T, path, tag, layer string) {
 }
 
 // makeBundle seals a bundle with one postgres and one etcd image.
-func makeBundle(t *testing.T, priv ed25519.PrivateKey, pg, base string) string {
+// more are the references of further images.
+func makeBundle(t *testing.T, priv ed25519.PrivateKey, pg, base string, more ...string) string {
 	t.Helper()
 	dir := t.TempDir()
 	imageArchive(t, filepath.Join(dir, "images", "pg.tar.zst"), "pgfort/postgres:"+pg, "pg "+pg)
 	imageArchive(t, filepath.Join(dir, "images", "etcd.tar.zst"), "pgfort/etcd:3.6.9", "etcd")
+	images := []bundle.Image{
+		{Ref: "pgfort/postgres:" + pg, File: "images/pg.tar.zst"},
+		{Ref: "pgfort/etcd:3.6.9", File: "images/etcd.tar.zst"},
+	}
+	for i, ref := range more {
+		file := fmt.Sprintf("images/more%d.tar.zst", i)
+		imageArchive(t, filepath.Join(dir, filepath.FromSlash(file)), ref, ref)
+		images = append(images, bundle.Image{Ref: ref, File: file})
+	}
 	_, err := bundle.Seal(dir, bundle.Manifest{Name: "pgfort-bundle", Version: "test", Arch: "amd64",
-		Components: map[string]string{"postgres": pg, "base_image": base},
-		Images: []bundle.Image{
-			{Ref: "pgfort/postgres:" + pg, File: "images/pg.tar.zst"},
-			{Ref: "pgfort/etcd:3.6.9", File: "images/etcd.tar.zst"},
-		}}, priv)
+		Components: map[string]string{"postgres": pg, "base_image": base}, Images: images}, priv)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -433,6 +440,71 @@ func TestBundleUploadVerifyPushAndUpdate(t *testing.T) {
 	}
 	if resp, _ := req(t, "DELETE", ts.URL+"/api/v1/bundles/"+id, nil, reason); resp.StatusCode != 200 {
 		t.Fatalf("delete: %d", resp.StatusCode)
+	}
+}
+
+// An update and the roll back after it both stopped in the middle. Resume
+// brings every server to the images of the roll back before its version counts
+// as applied. The new agent of the bundle stays, so the applied version and the
+// one to resume differ, but in no service.
+func TestResumeAfterAFailedRollback(t *testing.T) {
+	for name, more := range map[string][]string{"new agent": {"pgfort/pgfort-agent:9.9.9"}, "same agent": nil} {
+		t.Run(name, func(t *testing.T) {
+			pub, priv, _ := bundle.GenerateKey()
+			ts, st, w, _ := updateServer(t, pub)
+			ctx, reason := t.Context(), map[string]string{"X-PgFort-Reason": "release"}
+			run := func(body, noUp string) string {
+				t.Helper()
+				w.mu.Lock()
+				w.noUp = noUp
+				w.mu.Unlock()
+				resp, out := req(t, "POST", ts.URL+"/api/v1/clusters/main/update", []byte(body), reason)
+				if resp.StatusCode != 202 {
+					t.Fatalf("%s: %d %v", body, resp.StatusCode, out)
+				}
+				e, _ := waitJob(t, ts.URL, out["job"].(string))["error"].(string)
+				return e
+			}
+			newer := func() (on []string) { // the servers with the image of the bundle
+				w.mu.Lock()
+				defer w.mu.Unlock()
+				for _, n := range []string{"pg-node1", "pg-node2", "pg-node3"} {
+					if strings.Contains(strings.Join(w.running[n+"/postgres"], " "), "18.9") {
+						on = append(on, n)
+					}
+				}
+				return on
+			}
+			at := time.Now().Add(-time.Hour)
+			if err := st.AddApply(ctx, store.Apply{Job: "j0", Cluster: "main", Version: 1, Kind: "apply", Started: at, Finished: at, OK: true}); err != nil {
+				t.Fatal(err)
+			}
+			id := upload(t, ts.URL, makeBundle(t, priv, "18.9", "debian:13.1", more...))
+			req(t, "POST", ts.URL+"/api/v1/bundles/"+id+"/verify", nil, reason)
+			waitBundle(t, ts.URL, id, BundleVerified)
+			req(t, "POST", ts.URL+"/api/v1/bundles/"+id+"/push", nil, reason)
+			waitBundle(t, ts.URL, id, BundlePushed)
+
+			if e := run(`{"bundle":"`+id+`"}`, "pg-node3/postgres"); !strings.Contains(e, "no space left") {
+				t.Fatal(e)
+			}
+			if e := run(`{"to_version":1}`, "pg-node2/postgres"); !strings.Contains(e, "no space left") {
+				t.Fatal(e)
+			}
+			if on := newer(); !slices.Equal(on, []string{"pg-node2"}) {
+				t.Fatalf("the test needs a server that the roll back did not reach: %v", on)
+			}
+			if e := run(`{"resume":true}`, ""); e != "" {
+				t.Fatal(e)
+			}
+			row, _ := st.GetCluster(ctx, "main")
+			if v, _ := w.server.appliedVersion(ctx, "main"); v != row.Version {
+				t.Fatalf("version %d is stored and %d applied", row.Version, v)
+			}
+			if on := newer(); len(on) > 0 {
+				t.Fatalf("version %d counts as applied and %v still run the image of the update", row.Version, on)
+			}
+		})
 	}
 }
 

@@ -202,9 +202,10 @@ func (s *Server) planUpdate(ctx context.Context, name string, req UpdateRequest)
 		s.keepTimescale(ctx, p)
 		newBase, baseKnown = s.baseImage(ctx, p.after.Images.Postgres)
 	default:
-		// Resume: some servers still run the images of the version that counts
-		// as applied. When that one says nothing, they are those of the last
-		// version before this one with other images.
+		// Resume: some servers still run other images, those of the version that
+		// counts as applied or of a later one that stopped on the way. When these
+		// say nothing, they are those of the last version before this one with
+		// other images.
 		if p.before, p.FromVersion, err = s.updateFrom(ctx, cur, row.Version); err != nil {
 			return nil, err
 		}
@@ -286,7 +287,12 @@ func (s *Server) planUpdate(ctx context.Context, name string, req UpdateRequest)
 	return p, nil
 }
 
-// updateFrom is the applied version when only images differ from cur, else nil.
+// updateFrom is what a server can still run when an update to cur stopped: the
+// applied version, with every image that only a later version has. That one
+// stopped too: after an update and its roll back that both failed, the applied
+// version and cur have the same images, and a server in between has others. The
+// update leaves out what already runs the images of cur. It is nil when there is
+// no such image, or when more than images differs.
 func (s *Server) updateFrom(ctx context.Context, cur *spec.Cluster, version int) (*spec.Cluster, int, error) {
 	applied, err := s.appliedVersion(ctx, cur.Name)
 	if err != nil || applied == 0 || applied >= version {
@@ -297,7 +303,33 @@ func (s *Server) updateFrom(ctx context.Context, cur *spec.Cluster, version int)
 		return nil, 0, err
 	}
 	c, _, err := parseSpec(strings.NewReader(v.Spec))
-	if err != nil || c.Images == cur.Images || orchestrator.OnlyImagesDiffer(c, cur) != nil {
+	if err != nil || orchestrator.OnlyImagesDiffer(c, cur) != nil {
+		return nil, 0, nil
+	}
+	hist, err := s.Store.History(ctx, cur.Name)
+	if err != nil {
+		return nil, 0, err
+	}
+	want := imageFields(&cur.Images)
+	for _, h := range hist { // the newest first
+		if h.Version >= version || h.Version <= applied {
+			continue
+		}
+		v, err := s.Store.GetVersion(ctx, cur.Name, h.Version)
+		if err != nil {
+			return nil, 0, err
+		}
+		tried, _, err := parseSpec(strings.NewReader(v.Spec))
+		if err != nil {
+			continue
+		}
+		for i, f := range imageFields(&c.Images) {
+			if had := *imageFields(&tried.Images)[i].ref; *f.ref == *want[i].ref {
+				*f.ref = had
+			}
+		}
+	}
+	if c.Images == cur.Images {
 		return nil, 0, nil
 	}
 	return c, applied, nil
