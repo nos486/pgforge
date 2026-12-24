@@ -20,7 +20,7 @@ CONTROLLER_IMAGES = pgfort/registry:2,pgfort/victoria-metrics:stable,pgfort/vmal
 
 BUNDLE_IMAGES = $(PG_IMAGE),pgfort/etcd:3.6,pgfort/haproxy:3.2,pgfort/keepalived:2.3,pgfort/pgbouncer:1.26,pgfort/node-exporter:$(NODE_EXPORTER),pgfort/postgres-exporter:$(PG_EXPORTER),pgfort/pgbouncer-exporter:$(PGB_EXPORTER),pgfort/loki:$(LOKI),pgfort/alloy:$(ALLOY),pgfort/minio:$(MINIO),pgfort/pgfort:$(VERSION),pgfort/pgfort-agent:$(VERSION),$(CONTROLLER_IMAGES)
 
-.PHONY: all build test lint render-example check check-rendered smoke images image-postgres image-postgres-bridge images-controller catalog images-services images-app packages bundle print-bundle-images offline clean
+.PHONY: licenses all build test lint render-example check check-rendered smoke images image-postgres image-postgres-bridge images-controller catalog images-services images-app packages bundle print-bundle-images offline clean
 
 all: lint test build
 
@@ -44,6 +44,10 @@ check: lint
 
 check-rendered: render-example
 	scripts/check-rendered.sh rendered
+
+# The licenses of what is compiled in; run it after a change to go.mod.
+licenses:
+	scripts/third-party-licenses.sh
 
 # Build the postgres image and run the extension smoke test locally.
 smoke: image-postgres

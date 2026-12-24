@@ -25,6 +25,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
  && rm -rf /var/lib/apt/lists/* \
  && groupadd -r -g 1010 pgfort && useradd -r -u 1010 -g 1010 -d /app/pgfort -s /usr/sbin/nologin pgfort
 COPY --from=build /out/pgfort /usr/local/bin/pgfort
+COPY LICENSE NOTICE THIRD_PARTY_LICENSES.txt /usr/share/doc/pgfort/
 COPY compat.yaml /app/pgfort/config/compat.yaml
 COPY catalog/ /app/pgfort/config/catalog/
 USER 1010:1010
@@ -42,4 +43,5 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=dockercli /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
 COPY --from=build /out/pgfort-agent /usr/local/bin/pgfort-agent
+COPY LICENSE NOTICE THIRD_PARTY_LICENSES.txt /usr/share/doc/pgfort/
 ENTRYPOINT ["/usr/local/bin/pgfort-agent"]
