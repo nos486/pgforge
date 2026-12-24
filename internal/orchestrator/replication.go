@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/render"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/render"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // RunReplication rolls out a change of the replication policy (weak_network

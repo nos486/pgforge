@@ -20,7 +20,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 // Sink receives audit entries in order.

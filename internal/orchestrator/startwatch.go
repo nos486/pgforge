@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/nos486/pgforge/internal/agent"
+	"github.com/nos486/pgfort/internal/agent"
 )
 
 // startLogger is an agent that finds failed starts in the logs of PostgreSQL.

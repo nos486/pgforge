@@ -12,7 +12,7 @@ ARG VERSION=0.1.0-dev
 ARG COMMIT=unknown
 ARG TARGETOS TARGETARCH
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath \
-      -ldflags "-s -w -X github.com/nos486/pgforge/internal/version.Version=${VERSION} -X github.com/nos486/pgforge/internal/version.Commit=${COMMIT}" \
+      -ldflags "-s -w -X github.com/nos486/pgfort/internal/version.Version=${VERSION} -X github.com/nos486/pgfort/internal/version.Commit=${COMMIT}" \
       -o /out/ ./cmd/...
 
 # The programs alone, for scripts/offline-bundle.sh:

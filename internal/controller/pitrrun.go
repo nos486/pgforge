@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/orchestrator"
-	"github.com/nos486/pgforge/internal/pgconfig"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/orchestrator"
+	"github.com/nos486/pgfort/internal/pgconfig"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // The phases of an in-place restore. Each one can run again after an interruption.

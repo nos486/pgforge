@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 // The archive of a site ends when another site takes the role over, and goes

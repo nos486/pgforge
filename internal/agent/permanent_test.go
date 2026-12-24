@@ -8,8 +8,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/nos486/pgforge/internal/render"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/render"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // The permanent containers of a cluster are not a restore that still runs: the

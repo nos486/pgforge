@@ -14,14 +14,14 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/nos486/pgforge"
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/bootstrap"
-	"github.com/nos486/pgforge/internal/ca"
-	"github.com/nos486/pgforge/internal/compat"
-	"github.com/nos486/pgforge/internal/pki"
-	"github.com/nos486/pgforge/internal/spec"
-	"github.com/nos486/pgforge/internal/sshx"
+	"github.com/nos486/pgfort"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/bootstrap"
+	"github.com/nos486/pgfort/internal/ca"
+	"github.com/nos486/pgfort/internal/compat"
+	"github.com/nos486/pgfort/internal/pki"
+	"github.com/nos486/pgfort/internal/spec"
+	"github.com/nos486/pgfort/internal/sshx"
 )
 
 // hostPackages is where the offline installation keeps the packages; empty

@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // MonitorJobPath is where an agent reads what it should find on its server.

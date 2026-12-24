@@ -20,7 +20,7 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 
-	"github.com/nos486/pgforge/internal/pgcopy"
+	"github.com/nos486/pgfort/internal/pgcopy"
 )
 
 // runTool runs a client program and adds the end of its messages to an error.

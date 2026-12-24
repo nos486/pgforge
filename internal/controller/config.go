@@ -14,12 +14,12 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/orchestrator"
-	"github.com/nos486/pgforge/internal/patroni"
-	"github.com/nos486/pgforge/internal/pgconfig"
-	"github.com/nos486/pgforge/internal/sizing"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/orchestrator"
+	"github.com/nos486/pgfort/internal/patroni"
+	"github.com/nos486/pgfort/internal/pgconfig"
+	"github.com/nos486/pgfort/internal/sizing"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // ChangeSet is a parameter edit (plan §8b.4 step 1). A null value removes

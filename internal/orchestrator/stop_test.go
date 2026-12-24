@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // A stopped Apply finishes the server it works on and touches no other one.

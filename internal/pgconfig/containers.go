@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/nos486/pgforge/internal/orchestrator"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/orchestrator"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // The shared memory of the PostgreSQL container (spec shm_mb) is fixed when

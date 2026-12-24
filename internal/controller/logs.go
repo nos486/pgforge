@@ -17,7 +17,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // LogLine is one line of the central logs.

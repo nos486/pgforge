@@ -21,11 +21,11 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/orchestrator"
-	"github.com/nos486/pgforge/internal/patroni"
-	"github.com/nos486/pgforge/internal/spec"
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/orchestrator"
+	"github.com/nos486/pgfort/internal/patroni"
+	"github.com/nos486/pgfort/internal/spec"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 // storeNames stores empty clusters, for tests of what only needs their names.

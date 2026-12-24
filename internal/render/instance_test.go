@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // Two clusters keep their backups on one controller server: no file of one

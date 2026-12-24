@@ -13,14 +13,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/orchestrator"
-	"github.com/nos486/pgforge/internal/pgconfig"
-	"github.com/nos486/pgforge/internal/pgobjects"
-	"github.com/nos486/pgforge/internal/render"
-	"github.com/nos486/pgforge/internal/scram"
-	"github.com/nos486/pgforge/internal/spec"
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/orchestrator"
+	"github.com/nos486/pgfort/internal/pgconfig"
+	"github.com/nos486/pgfort/internal/pgobjects"
+	"github.com/nos486/pgfort/internal/render"
+	"github.com/nos486/pgfort/internal/scram"
+	"github.com/nos486/pgfort/internal/spec"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 // Users, databases and extensions (plan §7.3 Extensions page, wizard step 8):

@@ -12,10 +12,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/catalog"
-	"github.com/nos486/pgforge/internal/pgconfig"
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/catalog"
+	"github.com/nos486/pgfort/internal/pgconfig"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 // Four-eyes (plan §14): destructive operations wait for a second user with

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/agent"
+	"github.com/nos486/pgfort/internal/agent"
 )
 
 // queriesNode is what the Query insights page needs from an agent. Agent

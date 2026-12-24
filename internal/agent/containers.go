@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // Restartable are the containers the controller may restart one at a time

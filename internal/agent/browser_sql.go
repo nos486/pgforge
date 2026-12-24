@@ -3,7 +3,7 @@ package agent
 import (
 	"strings"
 
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // Catalog queries of the database browser. They run as BrowseReadRole with

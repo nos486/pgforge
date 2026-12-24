@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/extpkg"
-	"github.com/nos486/pgforge/internal/orchestrator"
-	"github.com/nos486/pgforge/internal/registry"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/extpkg"
+	"github.com/nos486/pgfort/internal/orchestrator"
+	"github.com/nos486/pgfort/internal/registry"
 )
 
 // keptLibrary is a TimescaleDB version that databases use and only the

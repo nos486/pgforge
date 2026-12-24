@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/render"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/render"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // newBackupRepo2 is newBackup with backup.repo2 (MinIO) configured.

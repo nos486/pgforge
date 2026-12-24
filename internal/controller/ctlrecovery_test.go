@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/compat"
-	"github.com/nos486/pgforge/internal/ctlbackup"
-	"github.com/nos486/pgforge/internal/ctlha"
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/compat"
+	"github.com/nos486/pgfort/internal/ctlbackup"
+	"github.com/nos486/pgfort/internal/ctlha"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 // The whole way: key and first backup on one controller, restore on another.

@@ -23,19 +23,19 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/nos486/pgforge/internal/ca"
-	"github.com/nos486/pgforge/internal/catalog"
-	"github.com/nos486/pgforge/internal/chaos"
-	"github.com/nos486/pgforge/internal/compat"
-	"github.com/nos486/pgforge/internal/ctlbackup"
-	"github.com/nos486/pgforge/internal/orchestrator"
-	"github.com/nos486/pgforge/internal/pgconfig"
-	"github.com/nos486/pgforge/internal/render"
-	"github.com/nos486/pgforge/internal/siem"
-	"github.com/nos486/pgforge/internal/sizing"
-	"github.com/nos486/pgforge/internal/spec"
-	"github.com/nos486/pgforge/internal/store"
-	"github.com/nos486/pgforge/internal/tune"
+	"github.com/nos486/pgfort/internal/ca"
+	"github.com/nos486/pgfort/internal/catalog"
+	"github.com/nos486/pgfort/internal/chaos"
+	"github.com/nos486/pgfort/internal/compat"
+	"github.com/nos486/pgfort/internal/ctlbackup"
+	"github.com/nos486/pgfort/internal/orchestrator"
+	"github.com/nos486/pgfort/internal/pgconfig"
+	"github.com/nos486/pgfort/internal/render"
+	"github.com/nos486/pgfort/internal/siem"
+	"github.com/nos486/pgfort/internal/sizing"
+	"github.com/nos486/pgfort/internal/spec"
+	"github.com/nos486/pgfort/internal/store"
+	"github.com/nos486/pgfort/internal/tune"
 )
 
 //go:embed ui/*

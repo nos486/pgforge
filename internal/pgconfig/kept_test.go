@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nos486/pgforge/internal/orchestrator"
-	"github.com/nos486/pgforge/internal/render"
+	"github.com/nos486/pgfort/internal/orchestrator"
+	"github.com/nos486/pgfort/internal/render"
 )
 
 // The replica that a major upgrade keeps stopped on the old major does not

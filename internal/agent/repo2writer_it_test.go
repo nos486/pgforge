@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/render"
+	"github.com/nos486/pgfort/internal/render"
 )
 
 // TestRepo2WriterLive: the backup server and the primary start a backup into the same

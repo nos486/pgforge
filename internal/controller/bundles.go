@@ -19,9 +19,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/bundle"
-	"github.com/nos486/pgforge/internal/extpkg"
-	"github.com/nos486/pgforge/internal/registry"
+	"github.com/nos486/pgfort/internal/bundle"
+	"github.com/nos486/pgfort/internal/extpkg"
+	"github.com/nos486/pgfort/internal/registry"
 )
 
 // Offline bundles (plan §13, §13b): a signed bundle is uploaded in chunks

@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/compat"
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/compat"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 func monitoringServer(t *testing.T, u MonitoringURLs) *httptest.Server {

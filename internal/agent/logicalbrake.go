@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/pgcopy"
+	"github.com/nos486/pgfort/internal/pgcopy"
 )
 
 // The brake of a restore into the live cluster. The rows of a large table are

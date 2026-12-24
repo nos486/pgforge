@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/pgcopy"
+	"github.com/nos486/pgfort/internal/pgcopy"
 )
 
 // Plain tables that change can stay in sync through PostgreSQL's logical

@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/orchestrator"
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/orchestrator"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 // Jobs: operations that run in the background, one at a time per cluster.

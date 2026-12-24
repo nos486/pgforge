@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/controller"
-	"github.com/nos486/pgforge/internal/gitops"
+	"github.com/nos486/pgfort/internal/controller"
+	"github.com/nos486/pgfort/internal/gitops"
 )
 
 // cmdGitOps plans or applies the cluster.yaml files of a git checkout

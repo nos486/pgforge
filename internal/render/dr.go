@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nos486/pgforge/internal/spec"
-	"github.com/nos486/pgforge/internal/tune"
+	"github.com/nos486/pgfort/internal/spec"
+	"github.com/nos486/pgfort/internal/tune"
 )
 
 // DRSourceConfig is the pgBackRest configuration on a DR site's database

@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/dialer"
-	"github.com/nos486/pgforge/internal/patroni"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/dialer"
+	"github.com/nos486/pgfort/internal/patroni"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // slowPatroni answers per server; a server without an entry never answers.

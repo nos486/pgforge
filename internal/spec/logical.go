@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/nos486/pgforge/internal/cron"
+	"github.com/nos486/pgfort/internal/cron"
 )
 
 // LogicalBackup is a schedule for one database or for some of its tables. The

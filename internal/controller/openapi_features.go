@@ -1,6 +1,6 @@
 package controller
 
-import "github.com/nos486/pgforge/internal/agent"
+import "github.com/nos486/pgfort/internal/agent"
 
 // Route documentation of the phase 3-4 features that were built next to
 // the public API document: controller backup, rotation, rolling updates

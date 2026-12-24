@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 // An administrator who lost the second factor gets back in on a controller

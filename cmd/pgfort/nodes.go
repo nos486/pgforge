@@ -13,8 +13,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/nos486/pgforge/internal/controller"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/controller"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // cmdNode adds, removes, replaces and lists nodes through the controller

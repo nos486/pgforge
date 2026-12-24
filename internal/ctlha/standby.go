@@ -22,7 +22,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/ctlbackup"
+	"github.com/nos486/pgfort/internal/ctlbackup"
 )
 
 // Headers of the replication protocol.

@@ -11,7 +11,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 // The one-file installation runs the same services as install.sh.

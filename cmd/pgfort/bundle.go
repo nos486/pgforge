@@ -20,12 +20,12 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 
-	"github.com/nos486/pgforge/internal/bundle"
-	"github.com/nos486/pgforge/internal/catalog"
-	"github.com/nos486/pgforge/internal/compat"
-	"github.com/nos486/pgforge/internal/controller"
-	"github.com/nos486/pgforge/internal/registry"
-	"github.com/nos486/pgforge/internal/version"
+	"github.com/nos486/pgfort/internal/bundle"
+	"github.com/nos486/pgfort/internal/catalog"
+	"github.com/nos486/pgfort/internal/compat"
+	"github.com/nos486/pgfort/internal/controller"
+	"github.com/nos486/pgfort/internal/registry"
+	"github.com/nos486/pgfort/internal/version"
 )
 
 func cmdCatalog(args []string) error {

@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/pgcopy"
+	"github.com/nos486/pgfort/internal/pgcopy"
 )
 
 // parts are the pieces of one large plain table. Each is recorded in the

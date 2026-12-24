@@ -1,4 +1,4 @@
-module github.com/nos486/pgforge
+module github.com/nos486/pgfort
 
 go 1.26.0
 

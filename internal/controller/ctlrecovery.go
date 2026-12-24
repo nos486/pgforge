@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/ctlbackup"
-	"github.com/nos486/pgforge/internal/ctlha"
+	"github.com/nos486/pgfort/internal/ctlbackup"
+	"github.com/nos486/pgfort/internal/ctlha"
 )
 
 // The recovery key, the archives and the restore of the controller in the

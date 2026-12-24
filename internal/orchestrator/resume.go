@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // A membership change that stopped halfway leaves the servers between two

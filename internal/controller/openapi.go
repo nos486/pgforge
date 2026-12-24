@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/spec"
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/spec"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 // Public API (plan §17 item 7): an OpenAPI 3.1 document for every route,

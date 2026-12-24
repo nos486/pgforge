@@ -16,8 +16,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nos486/pgforge/internal/controller"
-	"github.com/nos486/pgforge/internal/version"
+	"github.com/nos486/pgfort/internal/controller"
+	"github.com/nos486/pgfort/internal/version"
 )
 
 // Generic API commands (plan §17 item 7): every panel action has a CLI

@@ -12,11 +12,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nos486/pgforge"
-	"github.com/nos486/pgforge/internal/compat"
-	"github.com/nos486/pgforge/internal/doctor"
-	"github.com/nos486/pgforge/internal/spec"
-	"github.com/nos486/pgforge/internal/version"
+	"github.com/nos486/pgfort"
+	"github.com/nos486/pgfort/internal/compat"
+	"github.com/nos486/pgfort/internal/doctor"
+	"github.com/nos486/pgfort/internal/spec"
+	"github.com/nos486/pgfort/internal/version"
 )
 
 // rolePorts are the default ports each role listens on (plan §6.2).

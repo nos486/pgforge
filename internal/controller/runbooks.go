@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/nos486/pgforge/docs/runbooks"
+	"github.com/nos486/pgfort/docs/runbooks"
 )
 
 // runbooks serves the alert runbooks of docs/runbooks without a token, so the

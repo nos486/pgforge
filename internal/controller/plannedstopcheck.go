@@ -8,11 +8,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/patroni"
-	"github.com/nos486/pgforge/internal/render"
-	"github.com/nos486/pgforge/internal/spec"
-	"github.com/nos486/pgforge/internal/tune"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/patroni"
+	"github.com/nos486/pgfort/internal/render"
+	"github.com/nos486/pgfort/internal/spec"
+	"github.com/nos486/pgfort/internal/tune"
 )
 
 // Levels of a finding about a planned stop.

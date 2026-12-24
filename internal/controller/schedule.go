@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/spec"
-	"github.com/nos486/pgforge/internal/store"
-	"github.com/nos486/pgforge/internal/window"
+	"github.com/nos486/pgfort/internal/spec"
+	"github.com/nos486/pgfort/internal/store"
+	"github.com/nos486/pgfort/internal/window"
 )
 
 // restartParams are the options of a scheduled rolling restart.

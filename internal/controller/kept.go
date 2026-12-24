@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/nos486/pgforge/internal/orchestrator"
+	"github.com/nos486/pgfort/internal/orchestrator"
 )
 
 // The replica that a major upgrade keeps stopped on the old major is the way

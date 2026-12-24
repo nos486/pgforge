@@ -18,8 +18,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/correlate"
-	"github.com/nos486/pgforge/internal/render"
+	"github.com/nos486/pgfort/internal/correlate"
+	"github.com/nos486/pgfort/internal/render"
 )
 
 // ControllerCN is the only client certificate common name the agent accepts.

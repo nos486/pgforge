@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nos486/pgforge/internal/orchestrator"
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/orchestrator"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 func TestKeptReplica(t *testing.T) {

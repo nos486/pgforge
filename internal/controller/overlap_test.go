@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // ownServers gives the n-th (1 or 2) copy of examples/standard.yaml its own

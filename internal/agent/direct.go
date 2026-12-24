@@ -10,7 +10,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/nos486/pgforge/internal/render"
+	"github.com/nos486/pgfort/internal/render"
 )
 
 // While the backup server is down, a database server works on the second

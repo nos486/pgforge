@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/render"
+	"github.com/nos486/pgfort/internal/render"
 )
 
 func monitorText(m *Monitor, f func(context.Context, *promText)) string {

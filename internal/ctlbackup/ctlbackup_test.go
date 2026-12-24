@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 func TestSealOpen(t *testing.T) {

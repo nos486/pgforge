@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/siem"
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/siem"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 // Audit viewer (plan §14): the hash-chained audit log filtered by actor,

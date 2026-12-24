@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 // UnsealGate serves a controller whose master key is sealed (plan §11.26,

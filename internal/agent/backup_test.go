@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/render"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/render"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 func newBackup(t *testing.T, x *fakeExec) *Backup {

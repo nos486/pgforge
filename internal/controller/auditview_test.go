@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nos486/pgforge/internal/siem"
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/siem"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 func TestAuditViewer(t *testing.T) {

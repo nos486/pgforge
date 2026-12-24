@@ -7,10 +7,10 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/cron"
-	"github.com/nos486/pgforge/internal/spec"
-	"github.com/nos486/pgforge/internal/tune"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/cron"
+	"github.com/nos486/pgfort/internal/spec"
+	"github.com/nos486/pgfort/internal/tune"
 )
 
 // How much disk the backups need. Measured values come from the backups that

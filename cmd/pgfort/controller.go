@@ -15,8 +15,8 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/nos486/pgforge/internal/ctlha"
-	"github.com/nos486/pgforge/internal/version"
+	"github.com/nos486/pgfort/internal/ctlha"
+	"github.com/nos486/pgfort/internal/version"
 )
 
 // Controller standby (plan §11.15): pgfort controller standby|promote|demote|activate|status.

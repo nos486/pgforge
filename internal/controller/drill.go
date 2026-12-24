@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/cron"
-	"github.com/nos486/pgforge/internal/orchestrator"
-	"github.com/nos486/pgforge/internal/spec"
-	"github.com/nos486/pgforge/internal/tune"
+	"github.com/nos486/pgfort/internal/cron"
+	"github.com/nos486/pgfort/internal/orchestrator"
+	"github.com/nos486/pgfort/internal/spec"
+	"github.com/nos486/pgfort/internal/tune"
 )
 
 // DR drill (plan §11.24 "quarterly DR drill with a report"). Two modes:

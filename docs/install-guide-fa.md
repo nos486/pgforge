@@ -42,7 +42,7 @@
 </div>
 
 ```sh
-git clone https://github.com/nos486/pgforge pgfort && cd pgfort
+git clone https://github.com/nos486/pgfort && cd pgfort
 KIT=docker make offline
 ```
 

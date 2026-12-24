@@ -10,8 +10,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // Item is one line of the comparison.

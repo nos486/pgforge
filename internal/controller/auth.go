@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/ctlha"
-	"github.com/nos486/pgforge/internal/dialer"
-	"github.com/nos486/pgforge/internal/store"
-	"github.com/nos486/pgforge/internal/totp"
+	"github.com/nos486/pgfort/internal/ctlha"
+	"github.com/nos486/pgfort/internal/dialer"
+	"github.com/nos486/pgfort/internal/store"
+	"github.com/nos486/pgfort/internal/totp"
 )
 
 // Panel access (plan §14): users with a role on every cluster and roles on

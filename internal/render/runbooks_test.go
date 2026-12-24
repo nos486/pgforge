@@ -10,7 +10,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/nos486/pgforge/docs/runbooks"
+	"github.com/nos486/pgfort/docs/runbooks"
 )
 
 // TestEveryAlertHasRunbook checks that each alert of the vmalert rules (including

@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/readiness"
+	"github.com/nos486/pgfort/internal/readiness"
 )
 
 // MonitoringURLs are the services next to the controller. Empty fields mean

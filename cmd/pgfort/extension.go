@@ -16,8 +16,8 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/nos486/pgforge/internal/controller"
-	"github.com/nos486/pgforge/internal/extpkg"
+	"github.com/nos486/pgfort/internal/controller"
+	"github.com/nos486/pgfort/internal/extpkg"
 )
 
 func splitList(s string) []string {

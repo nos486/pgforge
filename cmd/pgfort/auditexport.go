@@ -4,8 +4,8 @@ import (
 	"flag"
 	"log/slog"
 
-	"github.com/nos486/pgforge/internal/siem"
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/siem"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 // auditExportFlags are the `serve` flags of the SIEM export (plan §14).

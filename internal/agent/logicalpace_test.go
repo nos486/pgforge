@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/pgcopy"
+	"github.com/nos486/pgfort/internal/pgcopy"
 )
 
 // TestPace plays a restore that writes much faster than the link carries it.

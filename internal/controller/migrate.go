@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/migrate"
-	"github.com/nos486/pgforge/internal/orchestrator"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/migrate"
+	"github.com/nos486/pgfort/internal/orchestrator"
 )
 
 // Migration from other PostgreSQL servers into a cluster: named sources, the

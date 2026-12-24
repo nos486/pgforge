@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // Executor runs a program without a shell. Tests replace it.

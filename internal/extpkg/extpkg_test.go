@@ -15,8 +15,8 @@ import (
 
 	"github.com/klauspost/compress/gzip"
 
-	"github.com/nos486/pgforge/internal/extpkg"
-	"github.com/nos486/pgforge/internal/extpkg/exttest"
+	"github.com/nos486/pgfort/internal/extpkg"
+	"github.com/nos486/pgfort/internal/extpkg/exttest"
 )
 
 func TestCompareVersions(t *testing.T) {

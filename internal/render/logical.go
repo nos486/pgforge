@@ -3,7 +3,7 @@ package render
 import (
 	"encoding/json"
 
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // LogicalJobsPath is where a server's agent reads its table and database

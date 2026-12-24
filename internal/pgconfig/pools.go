@@ -8,12 +8,12 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/orchestrator"
-	"github.com/nos486/pgforge/internal/render"
-	"github.com/nos486/pgforge/internal/spec"
-	"github.com/nos486/pgforge/internal/standards"
-	"github.com/nos486/pgforge/internal/tune"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/orchestrator"
+	"github.com/nos486/pgfort/internal/render"
+	"github.com/nos486/pgfort/internal/spec"
+	"github.com/nos486/pgfort/internal/standards"
+	"github.com/nos486/pgfort/internal/tune"
 )
 
 // Per-server settings that are not PostgreSQL parameters: the PgBouncer

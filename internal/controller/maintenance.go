@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nos486/pgforge/internal/window"
+	"github.com/nos486/pgfort/internal/window"
 	"gopkg.in/yaml.v3"
 )
 

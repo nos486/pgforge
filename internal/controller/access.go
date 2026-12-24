@@ -14,8 +14,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/nos486/pgforge/internal/spec"
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/spec"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 // Access per cluster (plan §14). A user's role holds on every cluster; a

@@ -5,7 +5,7 @@ package spec
 
 import (
 	"fmt"
-	"github.com/nos486/pgforge/internal/cron"
+	"github.com/nos486/pgfort/internal/cron"
 	"net/netip"
 	"os"
 	"sort"
@@ -13,8 +13,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/nos486/pgforge/internal/version"
-	"github.com/nos486/pgforge/internal/window"
+	"github.com/nos486/pgfort/internal/version"
+	"github.com/nos486/pgfort/internal/window"
 )
 
 // Role is a function a server performs in the cluster.

@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/doctor"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/doctor"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // leftoverRemote is a server that answers only the look for old data.

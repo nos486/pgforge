@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // A new firewall on the controller's server can shut out the person who

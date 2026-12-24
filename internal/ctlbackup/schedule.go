@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 // Ext is the archive file extension.

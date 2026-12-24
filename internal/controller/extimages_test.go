@@ -14,11 +14,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/extpkg/exttest"
-	"github.com/nos486/pgforge/internal/orchestrator"
-	"github.com/nos486/pgforge/internal/registry"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/extpkg/exttest"
+	"github.com/nos486/pgfort/internal/orchestrator"
+	"github.com/nos486/pgfort/internal/registry"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // keepNode is a node whose agent keeps images.

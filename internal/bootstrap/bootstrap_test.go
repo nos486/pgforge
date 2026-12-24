@@ -7,9 +7,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nos486/pgforge/internal/ca"
-	"github.com/nos486/pgforge/internal/compat"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/ca"
+	"github.com/nos486/pgfort/internal/compat"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // fakeRemote answers reads for a few files and records uploads and commands.

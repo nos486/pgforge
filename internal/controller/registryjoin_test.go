@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 // The first pull of a server that was just added is not refused.

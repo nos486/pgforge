@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nos486/pgforge/internal/pgcopy"
+	"github.com/nos486/pgfort/internal/pgcopy"
 )
 
 // A database behaves differently under other settings: search_path finds other

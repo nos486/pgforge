@@ -10,15 +10,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/advisor"
-	"github.com/nos486/pgforge/internal/agent"
-	"github.com/nos486/pgforge/internal/chaos"
-	"github.com/nos486/pgforge/internal/ctlbackup"
-	"github.com/nos486/pgforge/internal/orchestrator"
-	"github.com/nos486/pgforge/internal/patroni"
-	"github.com/nos486/pgforge/internal/pgconfig"
-	"github.com/nos486/pgforge/internal/readiness"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/advisor"
+	"github.com/nos486/pgfort/internal/agent"
+	"github.com/nos486/pgfort/internal/chaos"
+	"github.com/nos486/pgfort/internal/ctlbackup"
+	"github.com/nos486/pgfort/internal/orchestrator"
+	"github.com/nos486/pgfort/internal/patroni"
+	"github.com/nos486/pgfort/internal/pgconfig"
+	"github.com/nos486/pgfort/internal/readiness"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // readinessRun is one collection. conn is nil when connErr is set.

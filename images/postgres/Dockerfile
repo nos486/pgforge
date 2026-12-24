@@ -143,7 +143,7 @@ COPY --chmod=0755 catalog-dump.sh /usr/local/bin/pgfort-catalog-dump
 COPY --chmod=0755 smoke-test.sh /usr/local/bin/pgfort-smoke-test
 
 LABEL org.opencontainers.image.title="pgfort/postgres" \
-      org.opencontainers.image.source="https://github.com/nos486/pgforge" \
+      org.opencontainers.image.source="https://github.com/nos486/pgfort" \
       io.pgfort.pg-major="${PG_MAJOR}" \
       io.pgfort.pg-old-major="${PG_OLD_MAJOR}" \
       io.pgfort.pg-version="${PG_VERSION}" \

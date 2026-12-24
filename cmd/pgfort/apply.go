@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/controller"
+	"github.com/nos486/pgfort/internal/controller"
 )
 
 // errHeld means the controller holds the request for a second approver.

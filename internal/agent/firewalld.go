@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/render"
+	"github.com/nos486/pgfort/internal/render"
 )
 
 // firewalld backend (plan §5b.4). On RHEL the organization usually owns

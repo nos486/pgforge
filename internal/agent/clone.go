@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nos486/pgforge/internal/tune"
+	"github.com/nos486/pgfort/internal/tune"
 )
 
 // CloneProgress is how far the copy of the database is that makes this server

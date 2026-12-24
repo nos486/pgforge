@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nos486/pgforge/internal/extpkg"
-	"github.com/nos486/pgforge/internal/extpkg/exttest"
+	"github.com/nos486/pgfort/internal/extpkg"
+	"github.com/nos486/pgfort/internal/extpkg/exttest"
 )
 
 // baseImage pushes a small PostgreSQL image, as docker save writes it.

@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/ca"
-	"github.com/nos486/pgforge/internal/store"
+	"github.com/nos486/pgfort/internal/ca"
+	"github.com/nos486/pgfort/internal/store"
 )
 
 func newStore(t *testing.T, n int) *store.Store {

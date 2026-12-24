@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nos486/pgforge/internal/ca"
+	"github.com/nos486/pgfort/internal/ca"
 )
 
 func TestServicePasswordSQL(t *testing.T) {

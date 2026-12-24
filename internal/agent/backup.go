@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nos486/pgforge/internal/cron"
-	"github.com/nos486/pgforge/internal/render"
-	"github.com/nos486/pgforge/internal/spec"
+	"github.com/nos486/pgfort/internal/cron"
+	"github.com/nos486/pgfort/internal/render"
+	"github.com/nos486/pgfort/internal/spec"
 )
 
 // Backup runs pgBackRest on the repository host: on the controller's
