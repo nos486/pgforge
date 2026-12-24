@@ -8,6 +8,8 @@
 
 The container was stopped, removed, or exits at start.
 
+`pgfort-setup` and `pgfort-images` run once and end; they are reported only when they failed.
+
 ## Impact
 
 It depends on the service. More specific alerts (PgDown, HaproxyDown, EtcdMemberDown) tell the effect.

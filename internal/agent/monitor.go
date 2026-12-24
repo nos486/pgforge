@@ -22,6 +22,8 @@ import (
 	"sync"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/nos486/pgforge/internal/render"
 )
 
@@ -160,6 +162,8 @@ type inspected struct {
 	Name         string `json:"Name"`
 	RestartCount int    `json:"RestartCount"`
 	State        struct {
+		Status     string    `json:"Status"`
+		ExitCode   int       `json:"ExitCode"`
 		Running    bool      `json:"Running"`
 		Restarting bool      `json:"Restarting"`
 		OOMKilled  bool      `json:"OOMKilled"`
@@ -178,9 +182,11 @@ type inspected struct {
 
 var containerNameRE = regexp.MustCompile(`(?m)^\s*container_name:\s*["']?([A-Za-z0-9_.-]+)`)
 
-// expected lists the container names of the projects' compose files.
-func (m *Monitor) expected(projects []string) map[string]string {
-	out := map[string]string{}
+// expected lists the container names of the projects' compose files. once are
+// those that do a job and end (restart: "no"), such as the setup of the
+// controller.
+func (m *Monitor) expected(projects []string) (out map[string]string, once map[string]bool) {
+	out, once = map[string]string{}, map[string]bool{}
 	for _, pr := range projects {
 		b, err := os.ReadFile(filepath.Join(m.Root, "app", pr, "docker-compose.yml"))
 		if err != nil {
@@ -189,8 +195,20 @@ func (m *Monitor) expected(projects []string) map[string]string {
 		for _, x := range containerNameRE.FindAllSubmatch(b, -1) {
 			out[string(x[1])] = pr
 		}
+		var f struct {
+			Services map[string]struct {
+				Name    string `yaml:"container_name"`
+				Restart string `yaml:"restart"`
+			} `yaml:"services"`
+		}
+		_ = yaml.Unmarshal(b, &f) // a broken file: every container counts as a service
+		for _, s := range f.Services {
+			if s.Restart == "no" {
+				once[s.Name] = true
+			}
+		}
 	}
-	return out
+	return out, once
 }
 
 func (m *Monitor) containers(ctx context.Context, p *promText, projects []string) {
@@ -226,9 +244,12 @@ func (m *Monitor) containers(ctx context.Context, p *promText, projects []string
 			}
 		}
 	}
-	names := m.expected(projects)
+	names, once := m.expected(projects)
 	for _, name := range slices.Sorted(maps.Keys(names)) {
 		c, ok := byName[name]
+		if once[name] && (!ok || c.State.Status == "exited" && c.State.ExitCode == 0) {
+			continue // it did its job; afterwards "docker container prune" may remove it
+		}
 		l := []string{"container", name, "project", names[name]}
 		p.gauge("pgfort_container_running", "1 if a container that belongs on this server runs.", b2f(ok && c.State.Running && !c.State.Restarting), l...)
 		if !ok {
