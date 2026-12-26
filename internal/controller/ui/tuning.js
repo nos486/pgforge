@@ -1,5 +1,5 @@
 "use strict";
-// Server settings (plan §8b.5): memory, workers and connections of every
+// Memory and connections (plan §8b.5): memory, workers and connections of every
 // database server, with the cluster value, the server's own value and the one
 // in force. Edits become one change set for config/plan and config/apply.
 
@@ -14,9 +14,12 @@ let tunParams = {};      // server -> parameters as the last check rendered them
 
 const TUN_CLUSTER = "";
 const TUN_PRIO = "failover_priority";
-// Rows for the Detailed view; one shows anyway once a server has its own value or it is edited.
-const TUN_DETAIL = ["autovacuum_work_mem", "huge_pages", "max_parallel_workers_per_gather", "autovacuum_max_workers",
-  "max_worker_processes", "default_pool_size", "reserve_pool_size"];
+// What the Simple view shows; another row shows there too once a server has its
+// own value or it is edited.
+const TUN_SIMPLE = ["shared_buffers", "work_mem", "default_pool_size", "max_client_conn"];
+const TUN_LABEL = { shared_buffers: "Cache of PostgreSQL", work_mem: "Memory for one sort", default_pool_size: "Connections at the same time", max_client_conn: "Connections of applications" };
+let tunPlanned = false;   // the edits on the page were checked and may be applied
+let tunAuto = new Set();  // rows that follow the pool size, not set by hand
 const TUN_PARTS = [["shared_buffers", "shared_buffers"], ["connections", "connections x work_mem"], ["autovacuum", "autovacuum"], ["maintenance", "maintenance"]];
 
 function tunKey(scope, name) { return scope + "|" + name; }
@@ -31,6 +34,7 @@ async function loadTuning(force) {
     tun = r;
     tunFor = id;
     tunDraft = {};
+    tunAuto = new Set();
     tunHardware = null;
     tunParams = {};
     $("tunPlanOut").replaceChildren();
@@ -81,7 +85,10 @@ function tunCards(checks) {
       card.appendChild(legend);
     }
     const n = c.connections;
-    card.appendChild(el("p", "Up to " + n.pool + " connections through PgBouncer" + (n.hard ? "" : " (estimate, no hard limit set)") + ", " + n.max_client + " clients"));
+    card.appendChild(el("p", "Applications can open " + n.max_client + " connections; each user works with up to " + n.per_user + " at the same time in a database."));
+    const all = el("p", "All pools together: up to " + n.pool + " of the " + n.limit + " that max_connections leaves for them.", "muted");
+    all.dataset.detail = "";
+    card.appendChild(all);
     if (s.live && s.live.available_mb) {
       const share = s.live.available_mb / s.live.ram_mb;
       card.appendChild(el("p", "Available now: " + mb(s.live.available_mb) + (s.live.swap_used_mb > 0 ? ", swap in use: " + mb(s.live.swap_used_mb) : ""),
@@ -157,29 +164,48 @@ function tunFinal(row, scope) {
 
 function tunTable() {
   const names = tun.servers.map((s) => s.server);
+  // Alike servers need one column; the others are for the Detailed view.
+  const alike = tunAlike(names);
   const head = el("tr");
-  for (const h of ["Setting", "Cluster"].concat(names)) head.appendChild(el("th", h));
+  for (const h of ["Setting", alike ? "Every server" : "Cluster"].concat(names)) {
+    const th = head.appendChild(el("th", h));
+    if (alike && names.includes(h)) th.dataset.detail = "";
+  }
   $("tunTable").querySelector("thead").replaceChildren(head);
+  $("tunTable").querySelector("tbody").replaceChildren(...tunBody());
+}
+
+function tunAlike(names) { return !tunRows().some((r) => names.some((n) => tunStored(r, n) || tunKey(n, r.name) in tunDraft)); }
+
+function tunBody() {
+  const names = tun.servers.map((s) => s.server), alike = tunAlike(names);
   const rows = [];
-  let group = "";
+  let group = "", top = null;
   for (const row of tunRows()) {
     if (row.group !== group) {
       group = row.group;
-      const g = el("tr"), th = el("th", group);
+      const g = top = el("tr"), th = el("th", group);
       th.colSpan = names.length + 2;
       g.appendChild(th);
+      g.dataset.detail = "";
       rows.push(g);
     }
     const tr = el("tr");
     const td = el("td");
+    if (TUN_LABEL[row.name]) td.append(el("b", TUN_LABEL[row.name]), el("br"));
     td.append(el("code", row.name), el("small", row.help + (row.apply === "restart" ? " Needs a restart." : "")));
     tr.appendChild(td);
-    for (const scope of [TUN_CLUSTER].concat(names)) tr.appendChild(tunCell(row, scope));
+    for (const scope of [TUN_CLUSTER].concat(names)) {
+      const cell = tr.appendChild(tunCell(row, scope));
+      if (alike && scope) cell.dataset.detail = "";
+    }
     const touched = Object.keys(row.own).length > 0 || Object.keys(tunDraft).some((k) => k.endsWith("|" + row.name));
-    if (TUN_DETAIL.includes(row.name) && !touched) tr.dataset.detail = "";
+    if (!TUN_SIMPLE.includes(row.name) && !touched) tr.dataset.detail = "";
+    else delete top.dataset.detail;
+    tr.dataset.row = row.name;
     rows.push(tr);
   }
-  $("tunTable").querySelector("tbody").replaceChildren(...rows);
+  return rows;
 }
 
 function tunCell(row, scope) {
@@ -201,6 +227,8 @@ function tunCell(row, scope) {
   inp.classList.toggle("edited", tunKey(scope, row.name) in tunDraft);
   inp.addEventListener("input", () => {
     tunSet(row, scope, inp.value.trim());
+    if (!scope) tunAuto.delete(row.name);
+    if (!scope && row.name === "default_pool_size") tunFollow();
     inp.classList.toggle("edited", tunKey(scope, row.name) in tunDraft);
     for (const f of $("tunTable").querySelectorAll("[data-final]")) if (f.dataset.final.endsWith("|" + row.name)) tunShowFinal(f, row, f.dataset.final.split("|")[0]);
     tunEdited();
@@ -218,6 +246,33 @@ function tunCell(row, scope) {
     td.appendChild(b);
   }
   return td;
+}
+
+// tunFollow raises the limits that a larger pool of the whole cluster needs, so
+// that one number is enough. max_connections must hold a full pool for each
+// database; when all pools of all users do not fit, max_db_connections keeps
+// PgBouncer below it.
+function tunFollow() {
+  const rows = tunRows(), row = (n) => rows.find((r) => r.name === n), num = (n) => Number(tunValue(row(n), TUN_CLUSTER) || row(n).default) || 0;
+  for (const n of tunAuto) delete tunDraft[tunKey(TUN_CLUSTER, n)];
+  tunAuto = new Set();
+  const p = tun.pools, size = num("default_pool_size") + num("reserve_pool_size");
+  if (Number.isInteger(size) && size > 0) {
+    const put = (n, v) => { if (tunKey(TUN_CLUSTER, n) in tunDraft) return; tunSet(row(n), TUN_CLUSTER, String(v)); tunAuto.add(n); };
+    const need = Math.ceil((size * p.databases + p.fixed + p.reserved) / 10) * 10;
+    if (need > num("max_connections")) put("max_connections", need);
+    const room = Math.floor((num("max_connections") - p.reserved - p.fixed) / p.databases), cap = num("max_db_connections");
+    if (cap ? cap < size : size * p.users > room) put("max_db_connections", Math.max(room, 1));
+  }
+  const tb = $("tunTable").querySelector("tbody"), fresh = tunBody();
+  // The row in use is never taken out of the page, or its field would lose the
+  // cursor; the other rows are drawn again around it.
+  const own = document.activeElement && document.activeElement.closest("#tunTable tbody tr");
+  const at = own ? fresh.findIndex((tr) => tr.dataset.row === own.dataset.row) : -1;
+  if (at < 0) { tb.replaceChildren(...fresh); return; }
+  for (const tr of [...tb.children]) if (tr !== own) tr.remove();
+  own.before(...fresh.slice(0, at));
+  own.after(...fresh.slice(at + 1));
 }
 
 function tunShowFinal(f, row, scope) {
@@ -250,7 +305,8 @@ function tunButtons() {
   const dirty = Object.keys(tunDraft).length > 0 || tunHardware !== null;
   $("tunPlan").disabled = !dirty;
   $("tunReset").disabled = !dirty;
-  $("tunApply").disabled = true;
+  $("tunApply").disabled = !dirty;
+  tunPlanned = false;
 }
 
 // tunEdited checks the edits against every server's memory while typing.
@@ -277,6 +333,7 @@ function tunEdited() {
 function tunRecommend() {
   if (!tun) return;
   tunDraft = {};
+  tunAuto = new Set();
   for (const row of tunRows()) {
     for (const scope of [TUN_CLUSTER].concat(tun.servers.map((s) => s.server))) {
       const want = tunSuggested(row, scope);
@@ -296,7 +353,7 @@ async function tunPlanNow() {
   const out = $("tunPlanOut");
   clearTimeout(tunTimer);
   const seq = ++tunSeq;
-  $("tunApply").disabled = true;
+  tunPlanned = false;
   out.replaceChildren(el("p", "Planning; PostgreSQL checks the values in a sandbox...", "muted"));
   try {
     const r = await api("POST", base("/config/plan?sandbox=1"), tunChangeSet());
@@ -308,6 +365,7 @@ async function tunPlanNow() {
       $("tunRestart").value = "now";
       out.appendChild(el("p", "The higher PgBouncer limits need the new max_connections, so this change is applied with a rolling restart now.", "warn"));
     }
+    tunPlanned = !blocked;
     $("tunApply").disabled = blocked;
   } catch (e) {
     if (seq === tunSeq) out.replaceChildren(el("p", e.message, "err"));
@@ -319,7 +377,10 @@ $("tunReset").addEventListener("click", () => loadTuning(true));
 $("tunRecommend").addEventListener("click", tunRecommend);
 $("tunPlan").addEventListener("click", tunPlanNow);
 $("tunApply").addEventListener("click", async () => {
+  try { reason(); } catch (e) { return; } // the dialog repeats the click
+  if (!tunPlanned) await tunPlanNow();
+  if (!tunPlanned) return;
   const m = $("tunRestart").value;
-  await run("POST", base("/config/apply" + (m ? "?restart=" + m : "")), "Apply these settings?" + (m === "now" ? " If a restart is needed, the servers restart one at a time and the primary role moves." : ""),
+  await run("POST", base("/config/apply" + (m ? "?restart=" + m : "")), "Save these settings and bring them to the servers?" + (m === "now" ? " If a restart is needed, the servers restart one at a time and the primary role moves." : ""),
     tunChangeSet(), { "If-Match": String(tunBase) });
 });

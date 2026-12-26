@@ -217,7 +217,7 @@ function stepVersion() {
 }
 
 function stepParams() {
-  const s = section(STEPS[4].title, "PgFort starts from RAM-based values (plan §10). Anything set here becomes the cluster-wide value; the same editor is the Configuration page after installation.");
+  const s = section(STEPS[4].title, "PgFort starts from RAM-based values (plan §10). Anything set here becomes the cluster-wide value; the same editor is the page Settings, All parameters after installation.");
   const row = el("div", null, "row");
   const btn = el("button", "Show suggested values");
   const out = el("div");

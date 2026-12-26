@@ -165,7 +165,7 @@ func (r *WALReport) AddReplicas(w *ReplicaWALReport) {
 			}
 			r.Findings = append(r.Findings, WALFinding{level, "replica close to the WAL limit",
 				fmt.Sprintf("%s is disconnected and %s behind; %s left before its WAL is removed%s", x.Slot, gib(x.BehindBytes), gib(*x.BytesLeft), eta),
-				"Restore its network, or raise the WAL limit under Server settings if the disk has room."})
+				"Restore its network, or raise the WAL limit under Settings if the disk has room."})
 		}
 	}
 }
@@ -236,12 +236,12 @@ func DiagnoseWAL(r *WALReport) []WALFinding {
 	if r.Settings.MaxSlotWALKeepSize < 0 && len(r.Slots) > 0 {
 		f = append(f, WALFinding{"warning", "WAL kept for replicas has no limit",
 			"max_slot_wal_keep_size is -1: a replica that stays away fills the disk",
-			"Set the WAL limit under Server settings."})
+			"Set the WAL limit under Settings."})
 	}
 	if free, ok := r.Headroom(); ok && free < 0 && len(r.Slots) > 0 {
 		f = append(f, WALFinding{"warning", "the WAL limit does not fit on the disk",
 			fmt.Sprintf("with a replica away, pg_wal can grow until the disk is full: %s is missing", gib(-free)),
-			"Lower the WAL limit under Server settings, or free disk space."})
+			"Lower the WAL limit under Settings, or free disk space."})
 	}
 	if r.PreparedXacts > 0 && r.OldestPrep != nil && r.Now.Sub(*r.OldestPrep) > time.Hour {
 		f = append(f, WALFinding{"warning", "old prepared transaction",

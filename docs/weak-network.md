@@ -2,7 +2,7 @@
 
 For a replica whose link to the primary is slow, loses packets or is cut now and then, for
 example because it stands in another datacenter. Everything here is set in the panel under
-**Server settings → Replication and WAL**.
+**Settings → Replication and WAL**.
 
 ## What happens when a replica is cut off
 

@@ -14,7 +14,7 @@ The replica stays at its old position. It gets no reads and cannot take over.
 
 ## Diagnose
 
-1. Open **Server settings, Replication and WAL**: the replica is marked **needs a rebuild**, or it catches up from the repository.
+1. Open **Settings, Replication and WAL**: the replica is marked **needs a rebuild**, or it catches up from the repository.
 2. On the replica, the PostgreSQL log says `requested WAL segment ... has already been removed` as long as it cannot continue.
 
 ## Fix

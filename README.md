@@ -59,14 +59,15 @@ More in [docs/architecture.md](docs/architecture.md).
 
 Servers run RHEL, Rocky or Alma 9 or 8.10, or Ubuntu 22.04 or 24.04, on x86_64.
 
-1. On a machine with internet and Docker, build the one file that holds everything:
+1. Download the files of the newest version from [Releases](https://github.com/nos486/pgfort/releases); the commands
+   are on that page. Or build them yourself, on a machine with internet and Docker:
 
    ```sh
    git clone https://github.com/nos486/pgfort && cd pgfort
    KIT=docker make offline
    ```
 
-2. Copy the folder `offline/pgfort-VERSION-docker/` to the server that will run the panel, and start it there:
+2. Copy the folder (`offline/pgfort-VERSION-docker/` when you built it) to the server that will run the panel, and start it there:
 
    ```sh
    cd pgfort-VERSION-docker

@@ -309,7 +309,7 @@ func rewindable(old, now []timeline, mark *superseded, name string) error {
 	}
 	last := old[len(old)-1].id
 	if last == now[len(now)-1].id && common != last {
-		return fmt.Errorf("both sites were promoted to timeline %d after they parted, and pg_rewind cannot tell the two apart. Switch over once inside %s (its page Nodes and components), which gives it a new timeline, and run it with the rewind again; or run it without the rewind", last, name)
+		return fmt.Errorf("both sites were promoted to timeline %d after they parted, and pg_rewind cannot tell the two apart. Switch over once inside %s (its page Servers), which gives it a new timeline, and run it with the rewind again; or run it without the rewind", last, name)
 	}
 	// Timeline 1 is from the creation of the database. A later one can be in
 	// both histories because both sites were promoted at the same position: a

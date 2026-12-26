@@ -1,8 +1,7 @@
 "use strict";
 // Replication and failover: synchronous mode and the watchdog, the two
 // settings of spec.replication a person changes after the first setup. The
-// form edits the stored spec and saves it as a new version, like Components.
-// Uses $, el, api, base, reason, cluster and selectCluster of app.js.
+// form edits the stored spec. Uses $, el, cluster and saveAndApply of app.js.
 
 const REPL_MODE_HELP = {
   off: "Writes are confirmed as soon as the leader has them. If the leader crashes, changes of the last moments may be missing on the server that takes over.",
@@ -36,9 +35,6 @@ function loadReplication() {
 }
 
 async function saveReplication() {
-  const out = $("replFindings");
-  let why;
-  try { why = reason(); } catch (e) { out.replaceChildren(el("li", e.message, "err")); return; }
   const s = JSON.parse(JSON.stringify(cluster.spec_json));
   const r = s.replication = s.replication || {};
   r.synchronous_mode = $("replMode").value;
@@ -49,20 +45,7 @@ async function saveReplication() {
     r.synchronous_node_count = Math.max(1, Number($("replCount").value) || 1);
     r.synchronous_strict = $("replStrict").checked;
   }
-  try {
-    await api("PUT", base(""), s, { "If-Match": String(cluster.version), "X-PgFort-Reason": why });
-  } catch (e) {
-    const items = e.data && e.data.findings ? e.data.findings.filter((f) => f.severity === "blocker").map((f) => f.message) : [];
-    if (items.length === 0) items.push(e.status === 409 ? "Someone stored a newer version; reload the page and choose again." : e.message);
-    out.replaceChildren(...items.map((m) => el("li", m, "err")));
-    return;
-  }
-  await selectCluster(cluster.name);
-  const done = el("li", "Stored as version " + cluster.version + ". ", "ok");
-  const a = el("a", "Open the Overview and press Apply version to roll it out.");
-  a.href = pageHref("c:overview");
-  done.appendChild(a);
-  $("replFindings").replaceChildren(done);
+  await saveAndApply(s, (items) => $("replFindings").replaceChildren(...items.map(([text, cls]) => el("li", text, cls))));
 }
 
 $("replMode").addEventListener("change", replHelp);

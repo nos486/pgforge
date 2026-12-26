@@ -21,7 +21,7 @@ off for a while**.
 | Backup server | | more WAL would wait than its limit allows, which leaves a gap for restores |
 
 With a backup repository, a limit that is too small is only a note: the server reads the rest from
-there. The [WAL limit](weak-network.md#choosing-the-limit) is under Server settings.
+there. The [WAL limit](weak-network.md#choosing-the-limit) is under Settings.
 
 A whole DR site can be off too: open the DR cluster and choose its servers. PgFort then looks at the
 WAL limit of the primary site. To turn the **primary** site off, switch to the DR site first

@@ -3,8 +3,12 @@
 PgFort installs from one file: load it into Docker, start it, and the panel comes up with every image
 the clusters need. The other servers get everything from there.
 
-## 1. Build the file (with internet)
+## 1. Get the file (with internet)
 
+**Download it** from [Releases](https://github.com/nos486/pgfort/releases); the commands are on that page.
+Nothing needs to be built.
+
+**Or build it yourself**, for example for a version that is not released.
 A Mac or a Linux machine with Docker, git and make, and about 40 GB of free disk. The result is for
 x86_64 (amd64) servers, also when the Mac has Apple silicon.
 
@@ -57,7 +61,7 @@ otherwise the server puts the old rules back by itself within a minute.
 
 An address that changes from day to day (a home or mobile line) is locked out again the next day when
 only that one address is allowed. Manage through a VPN or a jump host with a fixed address, or allow a
-network wide enough. The networks are changed later under Configuration, Networks.
+network wide enough. The networks are changed later under Settings, Networks.
 
 ### Locked out
 
@@ -69,11 +73,12 @@ in the servers' own network) and take PgFort's rules away on that server:
 On a server that uses firewalld instead: `sudo rm /etc/firewalld/policies/pgfort.xml && sudo firewall-cmd --reload`.
 
 The server is open to its network until the next Apply, which loads the rules again. So first open the
-panel, correct "People who manage" under Configuration, Networks, save, and then press Apply version.
+panel, correct "People who manage" under Settings, Networks, and press Save and apply.
 
 ## Update
 
-1. With internet: `git pull && KIT=docker make offline`, with the same `pgfort-signing.key`.
+1. Get the new version the same way as the first one: download it, or `git pull && KIT=docker make offline`
+   with the same `pgfort-signing.key`.
 2. On the controller server, in the new folder: `docker load` and `docker compose up -d`, as above. Only
    the controller changes; it keeps its clusters, users and settings. The databases are not touched, and
    the agents on the servers keep working with the new controller.

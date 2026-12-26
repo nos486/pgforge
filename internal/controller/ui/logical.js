@@ -165,18 +165,11 @@ async function lbStart() {
 
 // lbStoreSpec stores the cluster with a changed schedule list and rolls it out.
 async function lbStoreSpec(change, done) {
-  const why = reason();
   const s = JSON.parse(JSON.stringify(cluster.spec_json));
   s.backup.logical = change(s.backup.logical || []);
-  try {
-    await api("PUT", base(""), s, { "If-Match": String(cluster.version), "X-PgFort-Reason": why });
-  } catch (e) {
-    const f = ((e.data && e.data.findings) || []).filter((x) => x.severity === "blocker").map((x) => x.message);
-    throw new Error(e.status === 409 ? "Someone stored a newer version. Refresh and try again." : f.join("; ") || e.message);
-  }
-  await selectCluster(cluster.name);
-  lbSay(done + " Press Apply now to put it on the servers.", "warn");
-  $("lbApply").hidden = false;
+  let bad = "";
+  if (!await saveAndApply(s, (items) => { if (items[0][1] === "err") bad = items.map((x) => x[0]).join("; "); })) throw new Error(bad);
+  lbSay(done, "ok");
 }
 
 async function lbSaveSchedule() {
@@ -186,7 +179,7 @@ async function lbSaveSchedule() {
     b.schedule = lbCronText();
     b.keep = Number($("lbKeep").value);
     if (!/^[a-z0-9][a-z0-9_-]{0,39}$/.test(b.name)) throw new Error("Give the schedule a name of lowercase letters, digits, - or _.");
-    await lbStoreSpec((l) => l.filter((x) => x.name !== b.name).concat(b), "Schedule " + b.name + " is stored as a new version.");
+    await lbStoreSpec((l) => l.filter((x) => x.name !== b.name).concat(b), "Schedule " + b.name + " is saved.");
   } catch (e) { lbSay(e.message, "err"); }
 }
 
@@ -194,7 +187,7 @@ async function lbDropSchedule(name) {
   try {
     reason();
     if (!window.confirm("Remove the schedule " + name + "? Its backups stay until you delete them.")) return;
-    await lbStoreSpec((l) => l.filter((x) => x.name !== name), "Schedule " + name + " is removed in a new version.");
+    await lbStoreSpec((l) => l.filter((x) => x.name !== name), "Schedule " + name + " is removed.");
   } catch (e) { lbSay(e.message, "err"); }
 }
 
@@ -397,8 +390,4 @@ $("lbFind").addEventListener("input", lbFilter);
 $("lbTables").addEventListener("change", lbFilter);
 $("lbStart").addEventListener("click", lbStart);
 $("lbSaveSchedule").addEventListener("click", lbSaveSchedule);
-$("lbApply").addEventListener("click", async () => {
-  await applyVersion(cluster.version);
-  $("lbApply").hidden = true;
-});
 lbForm();

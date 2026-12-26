@@ -636,7 +636,7 @@ func Propose(in SetupRequest) (*Proposal, error) {
 			if c.Parameters["huge_pages"] == "on" {
 				c.Parameters["huge_pages"] = "try"
 			}
-			note("Memory settings are sized for %d MB of RAM on every database server. The rest stays for what runs there now; when that is gone, set other_ram_mb of the servers to 0 and take the recommended values under Server settings.", minRAM)
+			note("Memory settings are sized for %d MB of RAM on every database server. The rest stays for what runs there now; when that is gone, set other_ram_mb of the servers to 0 and take the recommended values under Settings.", minRAM)
 		} else {
 			note("Memory settings are sized for %d GB of RAM, the smallest database server.", (tune.Nominal(minRAM)+512)/1024)
 		}
@@ -652,6 +652,21 @@ func Propose(in SetupRequest) (*Proposal, error) {
 		return nil, err
 	}
 	c.ApplyDefaults()
+	// Every server for its own size, and the connections with it: a new
+	// cluster starts with what the Settings page would recommend.
+	if _, err := sizing.Settle(c); err != nil {
+		return nil, err
+	}
+	perUser := 0
+	for _, sv := range c.With(spec.RoleDB) {
+		if len(sv.Overrides) > 0 {
+			note("%s has another size than the smallest server and gets memory and connection settings of its own.", sv.Name)
+		}
+		if n := c.PoolPerUser(sv); perUser == 0 || n < perUser {
+			perUser = n
+		}
+	}
+	note("Applications can open %d connections. PgBouncer shares the real ones among them: each user gets up to %d at the same time in a database, and the rest wait for a moment.", c.PgBouncer.MaxClientConn, perUser)
 	if len(c.Maintenance.Windows) == 0 {
 		c.Maintenance.Windows = []string{spec.DefaultMaintenanceWindow}
 	}
@@ -832,7 +847,7 @@ type installRequest struct {
 type errInstalled struct{ name string }
 
 func (e errInstalled) Error() string {
-	return fmt.Sprintf("a cluster named %q is installed and in use. A first setup would replace its description with a fresh one, without its users, databases and later changes. Choose another name for a new cluster, or open %s and use Nodes and components to add or replace a server, or to remove a cluster that is retired from PgFort", e.name, e.name)
+	return fmt.Sprintf("a cluster named %q is installed and in use. A first setup would replace its description with a fresh one, without its users, databases and later changes. Choose another name for a new cluster, or open %s and use its page Servers to add or replace a server, or to remove a cluster that is retired from PgFort", e.name, e.name)
 }
 
 // tooSmall lists the servers below the size their roles need.

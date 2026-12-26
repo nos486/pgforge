@@ -66,6 +66,8 @@ done
 
 say "5/7 the signed bundle"
 [ -f "$KEY.key" ] || "$PGFORT" bundle keygen -out "$KEY"
+# The public key is the second half of the private one.
+[ -f "$KEY.pub" ] || base64 -d < "$KEY.key" | tail -c 32 | base64 > "$KEY.pub"
 rm -rf "$KIT" "$DKIT" "$STAGE"
 mkdir -p "$KIT" "$STAGE/bundle"
 FILE=pgfort-bundle-$VERSION-amd64.tar.zst

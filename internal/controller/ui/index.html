@@ -51,7 +51,7 @@
       <a href="#/alerts" data-nav="f:alerts">Alerts</a>
       <a href="#/writes" data-nav="f:writes" id="navWrites" hidden>Write distribution</a>
       <a href="#/approvals" data-nav="f:approvals">Approvals <span id="apprCount" class="badge pending" hidden></span></a>
-      <div class="cap">Shared</div>
+      <div class="cap" data-detail>Shared</div>
       <a href="#/registry" data-nav="f:registry" data-detail>Registry</a>
       <a href="#/audit" data-nav="f:audit" data-detail data-need-any="audit.read">Audit log</a>
       <div class="cap">Admin</div>
@@ -70,21 +70,17 @@
       <div class="cap">Observe</div>
       <a data-nav="c:overview">Overview</a>
       <a data-nav="c:monitoring">Monitoring</a>
-      <a data-nav="c:logs" data-need="ops">Logs</a>
-      <a data-nav="c:activity">Activity and locks</a>
-      <a data-nav="c:queries">Query insights</a>
+      <a data-nav="c:activity">Activity and queries</a>
       <div class="cap">Data</div>
       <a data-nav="c:databases">Databases and users</a>
       <a data-nav="c:browser" data-need="data.read">Database browser</a>
-      <a data-nav="c:extensions">Extensions</a>
       <a data-nav="c:storage">Storage and data lifetime</a>
       <a data-nav="c:migration">Migration</a>
-      <div class="cap">Settings</div>
-      <a data-nav="c:tuning">Server settings</a>
-      <a data-nav="c:config">Configuration</a>
-      <a data-nav="c:nodes" data-detail>Nodes and components</a>
+      <div class="cap">Setup</div>
+      <a data-nav="c:config">Settings</a>
+      <a data-nav="c:nodes">Servers</a>
       <a data-nav="c:security" data-detail>Credentials and certificates</a>
-      <a data-nav="c:access" data-need="admin">Access</a>
+      <a data-nav="c:access" data-detail data-need="admin">Access</a>
       <div class="cap">Protect</div>
       <a data-nav="c:readiness">Production readiness</a>
       <a data-nav="c:backups">Backups and restore</a>
@@ -120,6 +116,7 @@
     </div>
     <div id="tabs" class="tabs" hidden></div>
     <div class="content">
+    <div id="pendingBar" class="notice row pending-bar" hidden><span id="pendingText"></span><span class="spacer"></span><button id="pendingApply" class="primary" data-need="config.apply">Apply</button></div>
     <section data-page="f:clusters" id="overview">
       <div class="row">
         <h2>All clusters</h2>
@@ -162,7 +159,7 @@
       </table>
       <div id="ovShared" hidden>
         <h3>Template sync</h3>
-        <p class="muted">A shared template is compared with every cluster of its PostgreSQL major. Plan it onto one cluster or several at once; apply each cluster on its own under Configuration (there is no bulk apply).</p>
+        <p class="muted">A shared template is compared with every cluster of its PostgreSQL major. Plan it onto one cluster or several at once; apply each cluster on its own under Settings, All parameters (there is no bulk apply).</p>
         <table id="ovTemplates"><thead><tr><th>Template</th><th>PostgreSQL</th><th>Clusters</th><th>Differs</th><th>Blocked</th><th></th></tr></thead><tbody></tbody></table>
         <div id="ovSync"></div>
       </div>
@@ -328,7 +325,8 @@
           <input id="newPass" type="password" placeholder="initial password (12+)" autocomplete="new-password">
           <button id="addUser">Add user</button>
         </div>
-        <h3>LDAP / Active Directory</h3>
+        <details id="ldapBox">
+        <summary>Sign in with LDAP / Active Directory</summary>
         <div class="grid2">
           <label><input id="ldapEnabled" type="checkbox"> Allow directory sign-in</label><span></span>
           <label for="ldapURL">URL</label><input id="ldapURL" placeholder="ldaps://dc1.example.com:636">
@@ -349,6 +347,7 @@
           <input id="ldapTestPass" type="password" placeholder="test password" size="16" autocomplete="off">
           <button id="ldapTest">Test</button>
         </div>
+        </details>
         <h3>Bootstrap token</h3>
         <p class="muted">The token from the controller's start-up is a break-glass admin. Once named admin users exist, turn it off; the controller host can turn it back on.</p>
         <label><input id="bootstrapOff" type="checkbox"> Bootstrap token disabled</label>
@@ -357,7 +356,8 @@
         <p id="cbState"></p>
         <table id="cbFiles"><thead><tr><th>Backup</th><th>Written</th><th>Size</th><th></th></tr></thead><tbody></tbody></table>
         <div class="row"><button id="cbNow">Back up now</button><span id="cbMsg" class="muted"></span></div>
-        <h3>Controller standby</h3>
+        <details id="haBox">
+        <summary>Controller standby</summary>
         <p class="muted">A warm standby controller pulls an encrypted archive of this controller's state every 5 minutes and mirrors the registry. Promotion runs on the standby host (<code>pgfort controller promote</code>) with a checklist; it demotes this controller first when it can reach it, so nothing is lost.</p>
         <p id="haRole"></p>
         <table id="haStandbys"><thead><tr><th>Standby</th><th>Key</th><th>Last pull</th><th>From</th><th>Archive</th><th>Registry mirror</th><th>State</th><th></th></tr></thead><tbody></tbody></table>
@@ -369,8 +369,11 @@
         </details>
         <p id="haAgents" class="muted"></p>
         <p id="haMsg" class="muted"></p>
-        <h3>All sessions</h3>
+        </details>
+        <details>
+        <summary>All sessions</summary>
         <table id="allSessions"><thead><tr><th>User</th><th>Kind</th><th>Name</th><th>Created</th><th>Last used</th><th></th></tr></thead><tbody></tbody></table>
+        </details>
         <p id="adminMsg" class="muted"></p>
     </section>
 
@@ -495,7 +498,25 @@
       <table id="connTable"><thead><tr><th>For</th><th>Connect with</th><th></th></tr></thead><tbody></tbody></table>
     </section>
 
-    <section data-page="c:logs" id="logsBox">
+    <section data-page="c:monitoring" data-tab="Services" id="monitoringSlot">
+      <div class="row"><h2>Service health</h2><span class="spacer"></span><span id="monMsg" class="err"></span></div>
+      <p class="help">Shows whether applications can use the cluster and whether every service runs on every server. Start here when something seems wrong: the alerts name the cause. It refreshes every 15 seconds.</p>
+      <div id="monServices"></div>
+    </section>
+
+    <section data-page="c:monitoring" data-tab="Connections">
+      <div class="row"><h2>Live connections</h2><span class="spacer"></span><span id="monRange-connections"></span></div>
+      <p class="help">Who is connected to which database, how many connections each user has and how long they last. Applications connect to PgBouncer, which shares a smaller number of PostgreSQL sessions among them. The buttons change the time span of the charts.</p>
+      <div id="monConnections"></div>
+    </section>
+
+    <section data-page="c:monitoring" data-tab="Servers">
+      <div class="row"><h2>Server load</h2><span class="spacer"></span><span id="monRange-servers"></span></div>
+      <p class="help">CPU, memory, disk and replication of every server over time. Use it to find a server that is overloaded or runs full. The Detailed view adds disk speed, network, WAL and memory per service.</p>
+      <div id="monServers"></div>
+    </section>
+
+    <section data-page="c:monitoring" data-tab="Logs" data-need="ops" id="logsBox">
       <div class="row"><h2>Logs</h2><span class="spacer"></span><span id="lgRange"></span></div>
       <p class="help">What PostgreSQL and the other services wrote on every server, in one place. Pick a service and a server, or type a word to look for. Start with "Only problems" when something went wrong.</p>
       <div id="lgOff" hidden>
@@ -526,24 +547,6 @@
         </div>
         <div class="row"><button id="lgSave" data-need="config.edit">Save</button> <button id="lgStop" data-need="config.edit">Turn off the logs</button></div>
       </details>
-    </section>
-
-    <section data-page="c:monitoring" data-tab="Services" id="monitoringSlot">
-      <div class="row"><h2>Service health</h2><span class="spacer"></span><span id="monMsg" class="err"></span></div>
-      <p class="help">Shows whether applications can use the cluster and whether every service runs on every server. Start here when something seems wrong: the alerts name the cause. It refreshes every 15 seconds.</p>
-      <div id="monServices"></div>
-    </section>
-
-    <section data-page="c:monitoring" data-tab="Connections">
-      <div class="row"><h2>Live connections</h2><span class="spacer"></span><span id="monRange-connections"></span></div>
-      <p class="help">Who is connected to which database, how many connections each user has and how long they last. Applications connect to PgBouncer, which shares a smaller number of PostgreSQL sessions among them. The buttons change the time span of the charts.</p>
-      <div id="monConnections"></div>
-    </section>
-
-    <section data-page="c:monitoring" data-tab="Servers">
-      <div class="row"><h2>Server load</h2><span class="spacer"></span><span id="monRange-servers"></span></div>
-      <p class="help">CPU, memory, disk and replication of every server over time. Use it to find a server that is overloaded or runs full. The Detailed view adds disk speed, network, WAL and memory per service.</p>
-      <div id="monServers"></div>
     </section>
 
     <section data-page="c:monitoring" data-tab="Alert history">
@@ -620,7 +623,7 @@
       <table id="corrApplies"><thead><tr><th>Version</th><th>Kind</th><th>Finished</th><th>By</th><th>Reason</th><th>Effect</th><th></th></tr></thead><tbody></tbody></table>
     </section>
 
-    <section data-page="c:activity" id="activity">
+    <section data-page="c:activity" data-tab="Activity and locks" id="activity">
       <div class="row">
         <h2>Activity and locks</h2>
         <label>Node <select id="actNode"></select></label>
@@ -643,7 +646,7 @@
       <table id="guardNodes"><thead><tr><th>Node</th><th>State</th><th>Fullest path</th><th>Paused jobs</th><th>Problems</th></tr></thead><tbody></tbody></table>
     </section>
 
-    <section data-page="c:queries" id="queries">
+    <section data-page="c:activity" data-tab="Query insights" id="queries">
       <div class="row">
         <h2>Query insights</h2>
         <label>Node <select id="qiNode"></select></label>
@@ -674,9 +677,56 @@
       </div>
     </section>
 
-    <section data-page="c:config" data-tab="Parameters">
-      <h2>Configuration</h2>
-      <p class="help">PostgreSQL settings. Add the parameters you want to change, press Plan to see the effect and whether a restart is needed, then Apply. Nothing changes before Apply, and every applied change becomes a new version you can roll back to.</p>
+    <section data-page="c:config" data-tab="Memory and connections" id="tuningBox">
+      <div class="row">
+        <h2>Memory, workers and connections</h2>
+        <span class="spacer"></span>
+        <button id="tunRefresh">Refresh</button>
+        <button id="tunRecommend" data-need="config.edit" title="Fill in the values that fit each server's memory and CPUs">Use recommended values</button>
+      </div>
+      <p class="help">PgFort sized these for your servers when it set the cluster up, so most people never change them. After you change the memory or CPUs of a server, press Use recommended values. Nothing changes on the servers before Save and apply. The Detailed view has every setting, and values for single servers.</p>
+      <p id="tunMsg" class="muted"></p>
+      <div id="tunServers" class="tun-servers"></div>
+      <div id="tunNotes"></div>
+      <table id="tunTable"><thead></thead><tbody></tbody></table>
+      <div class="row">
+        <button id="tunReset" disabled>Discard edits</button>
+        <span class="spacer"></span>
+        <label>If a restart is needed
+          <select id="tunRestart">
+            <option value="now">rolling restart now</option>
+            <option value="window">in the maintenance window</option>
+            <option value="">leave it pending</option>
+          </select></label>
+        <button id="tunPlan" disabled>Check</button>
+        <button id="tunApply" class="primary" data-need="config.apply" disabled>Save and apply</button>
+      </div>
+      <div id="tunPlanOut"></div>
+    </section>
+
+    <section data-page="c:config" data-tab="Networks" id="netBox">
+      <div class="row">
+        <h2>Networks</h2>
+        <span class="spacer"></span>
+        <button id="netCheck" title="Check the change without storing it">Check</button>
+        <button id="netSave" class="primary" data-need="config.edit">Save and apply</button>
+      </div>
+      <p class="help">Who may reach this cluster. The servers' firewall answers only the networks listed here; from anywhere else a connection gets no answer at all. Write each network with its size, like 10.50.0.0/16, or one address as 10.50.3.7/32.</p>
+      <div class="grid2">
+        <label for="netClient">Applications</label>
+        <textarea id="netClient" rows="2" spellcheck="false"></textarea>
+        <span></span><span class="muted">Networks whose programs connect to the database address. A new application in another network must be added here first.</span>
+        <label for="netAdmin">People who manage</label>
+        <textarea id="netAdmin" rows="2" spellcheck="false"></textarea>
+        <span></span><span class="muted">Networks that reach SSH on every server and this panel. Take a network out only from a machine in a network that stays: the panel refuses a change that would shut out the address you are using, and at Apply the new rules on the panel's server are kept only if this browser still gets through. Keep this page or the Overview open during that Apply.</span>
+      </div>
+      <p id="netCidr" class="muted"></p>
+      <ul id="netFindings" class="findings"></ul>
+    </section>
+
+    <section data-page="c:config" data-tab="All parameters">
+      <h2>All parameters</h2>
+      <p class="help">Every setting of PostgreSQL, for those who know its name. The usual ones are on the first tab. Check shows the effect and whether a restart is needed; Save and apply brings it to the servers. Every change becomes a version you can roll back to.</p>
       <div class="row">
         <input id="paramSearch" placeholder="Search parameters (needs the catalog)" size="30">
         <span id="paramHint" class="muted"></span>
@@ -694,12 +744,12 @@
         <span class="spacer"></span>
         <label>If a restart is needed
           <select id="restartMode">
-            <option value="">leave it pending</option>
             <option value="now">rolling restart now</option>
             <option value="window">in the maintenance window</option>
+            <option value="">leave it pending</option>
           </select></label>
-        <button id="planBtn">Plan</button>
-        <button id="cfgApplyBtn" disabled>Apply change set</button>
+        <button id="planBtn">Check</button>
+        <button class="primary" id="cfgApplyBtn" disabled>Save and apply</button>
       </div>
       <div id="suggestOut"></div>
       <details id="effBox">
@@ -715,94 +765,7 @@
       <div id="planOut"></div>
     </section>
 
-    <section data-detail data-page="c:config" data-tab="Templates">
-      <div class="row">
-        <h2>Templates and export</h2>
-        <span class="spacer"></span>
-        <button id="exportCluster" title="Download the stored desired state (no secrets)">Export cluster.yaml</button>
-      </div>
-      <p class="help">A template is a saved set of parameters you can reuse on other clusters. Export downloads the full description of this cluster as a file.</p>
-      <p class="muted">A template is a named parameter set for one PostgreSQL major. Pick it under Configuration to plan it onto this cluster. A shared template is compared with every cluster of its major under All clusters. Exports are signed by this controller; an import checks the signature.</p>
-      <table id="templates"><thead><tr><th>Template</th><th>PostgreSQL</th><th>Description</th><th>Parameters</th><th>Updated</th><th>Shared</th><th></th></tr></thead><tbody></tbody></table>
-      <div class="row">
-        <input id="tplName" placeholder="template name, e.g. timeseries-64g" size="30">
-        <input id="tplDesc" placeholder="description" size="30">
-        <button id="tplSave">Save this cluster's parameters as template</button>
-        <span class="spacer"></span>
-        <label class="filebtn">Import template file <input id="tplImport" type="file" accept=".yaml,.yml"></label>
-      </div>
-      <p id="tplMsg" class="muted"></p>
-    </section>
-
-    <section data-page="c:config" data-tab="Networks" id="netBox">
-      <div class="row">
-        <h2>Networks</h2>
-        <span class="spacer"></span>
-        <button id="netCheck" title="Check the change without storing it">Check</button>
-        <button id="netSave" class="primary" data-need="config.edit" title="Store the networks as a new version; Apply version loads the firewall">Save as new version</button>
-      </div>
-      <p class="help">Who may reach this cluster. The servers' firewall answers only the networks listed here; from anywhere else a connection gets no answer at all. Write each network with its size, like 10.50.0.0/16, or one address as 10.50.3.7/32. Save, then press Apply version on the Overview page: the firewall changes at Apply.</p>
-      <div class="grid2">
-        <label for="netClient">Applications</label>
-        <textarea id="netClient" rows="2" spellcheck="false"></textarea>
-        <span></span><span class="muted">Networks whose programs connect to the database address. A new application in another network must be added here first.</span>
-        <label for="netAdmin">People who manage</label>
-        <textarea id="netAdmin" rows="2" spellcheck="false"></textarea>
-        <span></span><span class="muted">Networks that reach SSH on every server and this panel. Take a network out only from a machine in a network that stays: the panel refuses a change that would shut out the address you are using, and at Apply the new rules on the panel's server are kept only if this browser still gets through. Keep this page or the Overview open during that Apply.</span>
-      </div>
-      <p id="netCidr" class="muted"></p>
-      <ul id="netFindings" class="findings"></ul>
-    </section>
-
-    <section data-page="c:config" data-tab="Drift">
-      <div class="row">
-        <h2>Drift</h2>
-        <span class="spacer"></span>
-        <button id="driftCheck" title="Compare the DCS, postgresql.auto.conf, rendered files and database/role settings with the desired state">Check now</button>
-        <button id="driftRevert">Revert selected</button>
-        <button id="driftAdopt" title="Store the live values as a new version">Adopt selected</button>
-      </div>
-      <p class="help">Drift is anything on the servers that differs from what this panel stored, for example a setting changed by hand. Revert puts the stored value back; Adopt keeps the live value and stores it.</p>
-      <p id="driftMsg" class="muted"></p>
-      <table id="driftItems"><thead><tr><th></th><th>Kind</th><th>Node</th><th>Setting or file</th><th>Desired</th><th>Live</th><th></th></tr></thead><tbody></tbody></table>
-    </section>
-
-    <section data-detail data-page="c:config" data-tab="Parameters">
-      <h2>RAM-based tuning suggestion</h2>
-      <p class="help">Starting values for the main memory settings, calculated from the RAM of a database server.</p>
-      <input id="ram" type="number" value="65536" min="1024" step="1024"> MB
-      <button id="tune">Calculate</button>
-      <pre id="tuneOut"></pre>
-    </section>
-
-    <section data-page="c:tuning" data-tab="Memory and connections" id="tuningBox">
-      <div class="row">
-        <h2>Memory, workers and connections</h2>
-        <span class="spacer"></span>
-        <button id="tunRefresh">Refresh</button>
-        <button id="tunRecommend" data-need="config.edit" title="Fill in the values that fit each server's memory and CPUs">Use recommended values</button>
-      </div>
-      <p class="help">A value under Cluster applies to every server. A value under a server applies to that server only and wins over the cluster value, also while it is the primary. Leave a field empty to inherit. Use recommended values fills the table for the real memory and CPUs of each server; nothing changes before you press Plan and then Apply.</p>
-      <p id="tunMsg" class="muted"></p>
-      <div id="tunServers" class="tun-servers"></div>
-      <div id="tunNotes"></div>
-      <table id="tunTable"><thead></thead><tbody></tbody></table>
-      <div class="row">
-        <button id="tunReset" disabled>Discard edits</button>
-        <span class="spacer"></span>
-        <label>If a restart is needed
-          <select id="tunRestart">
-            <option value="now">rolling restart now</option>
-            <option value="window">in the maintenance window</option>
-            <option value="">leave it pending</option>
-          </select></label>
-        <button id="tunPlan" disabled>Plan</button>
-        <button id="tunApply" class="primary" data-need="config.apply" disabled>Apply</button>
-      </div>
-      <div id="tunPlanOut"></div>
-    </section>
-
-    <section data-page="c:tuning" data-tab="Replication and WAL" id="replicaWAL">
+    <section data-page="c:config" data-tab="Replication and WAL" id="replicaWAL">
       <h2>Replication and WAL</h2>
       <p class="help">When a replica loses its network, the primary keeps the changes (WAL) it missed, so it can continue where it stopped. The limit below decides how much is kept. Below the limit the replica returns on its own; above it the primary protects its disk and drops the WAL.</p>
       <p id="rwalMsg" class="muted"></p>
@@ -820,7 +783,7 @@
       <ul id="rwalFindings" class="findings"></ul>
       <div class="row">
         <button id="rwalCheck">Check</button>
-        <button id="rwalApply" class="primary" data-need="config.apply">Apply</button>
+        <button id="rwalApply" class="primary" data-need="config.apply">Save and apply</button>
         <button id="rwalRefresh">Refresh</button>
       </div>
       <details>
@@ -839,14 +802,46 @@
       </details>
     </section>
 
-    <section data-page="c:databases">
+    <section data-detail data-page="c:config" data-tab="Templates">
+      <div class="row">
+        <h2>Templates and export</h2>
+        <span class="spacer"></span>
+        <button id="exportCluster" title="Download the stored desired state (no secrets)">Export cluster.yaml</button>
+      </div>
+      <p class="help">A template is a saved set of parameters you can reuse on other clusters. Export downloads the full description of this cluster as a file.</p>
+      <p class="muted">A template is a named parameter set for one PostgreSQL major. Pick it under Settings, All parameters to plan it onto this cluster. A shared template is compared with every cluster of its major under All clusters. Exports are signed by this controller; an import checks the signature.</p>
+      <table id="templates"><thead><tr><th>Template</th><th>PostgreSQL</th><th>Description</th><th>Parameters</th><th>Updated</th><th>Shared</th><th></th></tr></thead><tbody></tbody></table>
+      <div class="row">
+        <input id="tplName" placeholder="template name, e.g. timeseries-64g" size="30">
+        <input id="tplDesc" placeholder="description" size="30">
+        <button id="tplSave">Save this cluster's parameters as template</button>
+        <span class="spacer"></span>
+        <label class="filebtn">Import template file <input id="tplImport" type="file" accept=".yaml,.yml"></label>
+      </div>
+      <p id="tplMsg" class="muted"></p>
+    </section>
+
+    <section data-page="c:config" data-tab="Drift">
+      <div class="row">
+        <h2>Drift</h2>
+        <span class="spacer"></span>
+        <button id="driftCheck" title="Compare the DCS, postgresql.auto.conf, rendered files and database/role settings with the desired state">Check now</button>
+        <button id="driftRevert">Revert selected</button>
+        <button id="driftAdopt" title="Store the live values as a new version">Adopt selected</button>
+      </div>
+      <p class="help">Drift is anything on the servers that differs from what this panel stored, for example a setting changed by hand. Revert puts the stored value back; Adopt keeps the live value and stores it.</p>
+      <p id="driftMsg" class="muted"></p>
+      <table id="driftItems"><thead><tr><th></th><th>Kind</th><th>Node</th><th>Setting or file</th><th>Desired</th><th>Live</th><th></th></tr></thead><tbody></tbody></table>
+    </section>
+
+    <section data-page="c:databases" data-tab="Users and databases">
       <div class="row">
         <h2>Users, databases and extensions</h2>
         <span class="spacer"></span>
         <button id="objRefresh">Refresh</button>
-        <button id="objSync" title="Create or align the declared users, databases and extensions on the primary (Apply version does this too)">Sync now</button>
+        <button id="objSync" title="Create or align the declared users, databases and extensions on the primary">Sync now</button>
       </div>
-      <p class="help">The database users, databases and extensions this cluster should have. Edit the list, save it as a new version, and Sync creates what is missing. Nothing is dropped unless you drop it here by name.</p>
+      <p class="help">The users, databases and extensions of this cluster. Open the editor below, add what you need, and Save and apply creates it. Nothing is dropped unless you drop it here by name.</p>
       <p id="objMsg" class="muted"></p>
       <table id="objItems"><thead><tr><th>Kind</th><th>Database</th><th>Name</th><th>State</th><th>Detail</th><th></th></tr></thead><tbody></tbody></table>
       <p id="objSecret" class="secret" hidden></p>
@@ -860,13 +855,13 @@
         <div class="row">
           <button id="dbAdd">Add database</button>
           <span class="spacer"></span>
-          <button id="objSave">Save as new version</button>
+          <button class="primary" id="objSave">Save and apply</button>
         </div>
         <ul id="objFindings" class="findings"></ul>
       </details>
     </section>
 
-    <section data-detail data-page="c:databases">
+    <section data-detail data-page="c:databases" data-tab="TimescaleDB">
       <div class="row">
         <h2>TimescaleDB</h2>
         <span class="spacer"></span>
@@ -899,7 +894,7 @@
       </details>
     </section>
 
-    <section data-page="c:extensions" id="extBox">
+    <section data-page="c:databases" data-tab="Extensions" id="extBox">
       <div class="row">
         <h2>Extensions</h2>
         <span class="spacer"></span>
@@ -920,7 +915,7 @@
       </div>
     </section>
 
-    <section data-page="c:extensions" data-need-all="admin">
+    <section data-page="c:databases" data-tab="Extensions" data-need-all="admin">
       <h2>Add from a file</h2>
       <p class="help">For servers without internet, or for an extension you wrote. Choose a .deb package, a .tar.gz or .zip with the extension's files, or an archive made with "pgfort extension fetch" on a computer that has internet. The file only goes to the library; then press Add above. Its code runs inside PostgreSQL, so use files you trust.</p>
       <div class="row">
@@ -935,7 +930,7 @@
       </details>
     </section>
 
-    <section data-detail data-page="c:extensions" data-need-all="admin">
+    <section data-detail data-page="c:databases" data-tab="Extensions" data-need-all="admin">
       <h2>Where packages come from</h2>
       <p class="help">Packages are downloaded from the PostgreSQL, Timescale and Debian repositories, and their signatures are checked with the keys inside the PostgreSQL image. Use a proxy or your own mirrors if the controller cannot reach them. The settings hold for all clusters.</p>
       <div class="grid" id="extSources"></div>
@@ -1014,55 +1009,8 @@
       </details>
     </section>
 
-    <section data-page="c:nodes" data-tab="Components">
-      <div class="row">
-        <h2>Components</h2>
-        <span class="spacer"></span>
-        <button id="compValidate">Validate</button>
-        <button id="compSave" title="Store the edits as a new version; Apply version rolls it out">Save as new version</button>
-      </div>
-      <p class="help">Settings of the services around PostgreSQL: the connection pooler (PgBouncer), the load balancer and the access rules (pg_hba). Changes are stored as a new version and rolled out with Apply version.</p>
-      <p class="muted">Settings of Patroni, PgBouncer, HAProxy, etcd, pgBackRest and pg_hba. Saving stores a new version and shows what Apply version will change and how each file is rolled out.</p>
-      <div id="compForms" class="comp-grid"></div>
-      <h3>PgBouncer per-database pools</h3>
-      <table id="pgbDBs"><thead><tr><th>Database</th><th>Pool size</th><th>Pool mode</th><th>Max DB connections</th><th></th></tr></thead><tbody></tbody></table>
-      <button id="pgbAdd">Add database</button>
-      <h3>pg_hba</h3>
-      <p class="muted">Rules are checked top to bottom; the first match decides. PgFort's own rules (grey) cannot be edited.</p>
-      <p class="help">These rules see only connections that reach PostgreSQL directly: replication, the servers themselves, and tools on the direct port. Applications come through the pooler (PgBouncer) on the cluster address, and the pooler reaches PostgreSQL over a local socket, so PostgreSQL never sees the application's network address. A rule such as "reject user X from network Y" therefore does not stop pooled connections. Which networks may connect at all is set under Configuration, Networks; which users may log in is set under Databases and users.</p>
-      <table id="hbaRules"><thead><tr><th>#</th><th>Type</th><th>Database</th><th>User</th><th>Address</th><th>Method</th><th></th></tr></thead><tbody></tbody></table>
-      <button id="hbaAdd">Add rule</button>
-      <div class="row sim">
-        <strong>Test a connection</strong>
-        <input id="simDB" placeholder="database" size="12">
-        <input id="simUser" placeholder="user" size="12">
-        <input id="simAddr" placeholder="client IP or local" size="16">
-        <label><input id="simSSL" type="checkbox" checked> TLS</label>
-        <button id="simRun">Test</button>
-        <span id="simOut"></span>
-        <span class="muted">The test answers for a direct connection to PostgreSQL. Type "local" as the client to see what a pooled connection meets.</span>
-      </div>
-      <ul id="compFindings" class="findings"></ul>
-      <div id="compDiff"></div>
-    </section>
-
-    <section data-page="c:nodes" data-tab="Read servers" id="readServers">
-      <div class="row">
-        <h2>Read servers</h2>
-        <span class="spacer"></span>
-        <button id="rsCheck">Check</button>
-        <button id="rsSave" class="primary" data-need="config.edit">Save and show the rollout</button>
-      </div>
-      <p class="help">Which server answers which reads. Normally all replicas share the reads of all databases. A server can also be set apart for a few databases, for example for someone with heavy queries: it gets its own port on the cluster address, opens only those databases, and its load does not touch the other servers. If it is off, only that port stops.</p>
-      <table id="rsServers"><thead><tr><th>Server</th><th>Reads</th><th>Databases</th><th>Only for users</th><th>Port</th><th>Never primary</th></tr></thead><tbody></tbody></table>
-      <p id="rsKnown" class="muted"></p>
-      <p class="muted">Users named here can log in on this port only, not on the normal ports. What they may read inside the database is set under Databases and users. To give the role to another server, set this one back to all databases, then choose the other one: the port and the names move along.</p>
-      <label><input id="rsFallback" type="checkbox"> Send the general reads to the primary when no replica is left</label>
-      <ul id="rsFindings" class="findings"></ul>
-    </section>
-
-    <section data-page="c:nodes" data-tab="Nodes and etcd">
-      <h2>Nodes and etcd members</h2>
+    <section data-page="c:nodes" data-tab="Servers">
+      <h2>Servers of this cluster</h2>
       <p class="help">Add, remove or rebuild a server of this cluster, all from here. etcd is the small store the cluster uses to agree on who the leader is; it needs an odd number of members.</p>
       <div class="row">
         <button id="nodesRefresh">Refresh</button>
@@ -1128,10 +1076,12 @@
         </div>
       </details>
       <div id="nodeNewPlanBox"></div>
+      <div data-detail>
       <h3>etcd members</h3>
       <p class="muted">Pick 3 or 5 servers. PgFort adds new members first (as learners, promoted once in sync) and removes old ones last, one at a time. A member that does not work leaves first.</p>
       <div class="row" id="etcdMembers"></div>
       <button id="etcdPlan">Plan</button>
+      </div>
       <div id="nodePlan"></div>
       <details id="rmBox" data-detail data-need="admin">
         <summary>Remove from PgFort</summary>
@@ -1155,6 +1105,53 @@
         </div>
         <p class="muted"><a href="https://github.com/nos486/pgfort/blob/main/docs/remove-cluster.md" target="_blank" rel="noopener">How to empty a server and what to do with the backups</a></p>
       </details>
+    </section>
+
+    <section data-page="c:nodes" data-tab="Read servers" id="readServers">
+      <div class="row">
+        <h2>Read servers</h2>
+        <span class="spacer"></span>
+        <button id="rsCheck">Check</button>
+        <button id="rsSave" class="primary" data-need="config.edit">Save and apply</button>
+      </div>
+      <p class="help">Which server answers which reads. Normally all replicas share the reads of all databases. A server can also be set apart for a few databases, for example for someone with heavy queries: it gets its own port on the cluster address, opens only those databases, and its load does not touch the other servers. If it is off, only that port stops.</p>
+      <table id="rsServers"><thead><tr><th>Server</th><th>Reads</th><th>Databases</th><th>Only for users</th><th>Port</th><th>Never primary</th></tr></thead><tbody></tbody></table>
+      <p id="rsKnown" class="muted"></p>
+      <p class="muted">Users named here can log in on this port only, not on the normal ports. What they may read inside the database is set under Databases and users. To give the role to another server, set this one back to all databases, then choose the other one: the port and the names move along.</p>
+      <label><input id="rsFallback" type="checkbox"> Send the general reads to the primary when no replica is left</label>
+      <ul id="rsFindings" class="findings"></ul>
+    </section>
+
+    <section data-detail data-page="c:nodes" data-tab="Components">
+      <div class="row">
+        <h2>Components</h2>
+        <span class="spacer"></span>
+        <button id="compValidate">Check</button>
+        <button class="primary" id="compSave">Save and apply</button>
+      </div>
+      <p class="help">Settings of the services around PostgreSQL: the connection pooler (PgBouncer), the load balancer and the access rules (pg_hba). The defaults suit almost every cluster.</p>
+      <p class="muted">Settings of Patroni, PgBouncer, HAProxy, etcd, pgBackRest and pg_hba. Save and apply first shows which files change on which server.</p>
+      <div id="compForms" class="comp-grid"></div>
+      <h3>PgBouncer per-database pools</h3>
+      <table id="pgbDBs"><thead><tr><th>Database</th><th>Pool size</th><th>Pool mode</th><th>Max DB connections</th><th></th></tr></thead><tbody></tbody></table>
+      <button id="pgbAdd">Add database</button>
+      <h3>pg_hba</h3>
+      <p class="muted">Rules are checked top to bottom; the first match decides. PgFort's own rules (grey) cannot be edited.</p>
+      <p class="help">These rules see only connections that reach PostgreSQL directly: replication, the servers themselves, and tools on the direct port. Applications come through the pooler (PgBouncer) on the cluster address, and the pooler reaches PostgreSQL over a local socket, so PostgreSQL never sees the application's network address. A rule such as "reject user X from network Y" therefore does not stop pooled connections. Which networks may connect at all is set under Settings, Networks; which users may log in is set under Databases and users.</p>
+      <table id="hbaRules"><thead><tr><th>#</th><th>Type</th><th>Database</th><th>User</th><th>Address</th><th>Method</th><th></th></tr></thead><tbody></tbody></table>
+      <button id="hbaAdd">Add rule</button>
+      <div class="row sim">
+        <strong>Test a connection</strong>
+        <input id="simDB" placeholder="database" size="12">
+        <input id="simUser" placeholder="user" size="12">
+        <input id="simAddr" placeholder="client IP or local" size="16">
+        <label><input id="simSSL" type="checkbox" checked> TLS</label>
+        <button id="simRun">Test</button>
+        <span id="simOut"></span>
+        <span class="muted">The test answers for a direct connection to PostgreSQL. Type "local" as the client to see what a pooled connection meets.</span>
+      </div>
+      <ul id="compFindings" class="findings"></ul>
+      <div id="compDiff"></div>
     </section>
 
     <section data-page="c:security" id="rotation">
@@ -1235,7 +1232,6 @@
       <div class="row">
         <h2>Tables and databases</h2>
         <span class="spacer"></span>
-        <button id="lbApply" data-need="config.apply" hidden>Apply now</button>
         <button id="lbRefresh">Refresh</button>
       </div>
       <p class="help">Back up only some tables, or one database, so you can bring them back without touching the rest. Every backup is checked at once: it is restored into a separate PostgreSQL and compared row by row. Tables of TimescaleDB are backed up completely, with all their chunks.</p>
@@ -1280,7 +1276,7 @@
         </details>
         <p id="lbBig" class="warn" hidden></p>
         <button id="lbStart">Back up now</button>
-        <button id="lbSaveSchedule" data-need="config.edit">Save schedule</button>
+        <button class="primary" id="lbSaveSchedule" data-need="config.edit">Save and apply</button>
       </div>
       <h3>Schedules</h3>
       <div id="lbSchedules"></div>
@@ -1311,8 +1307,7 @@
         <label for="r2Full" data-r2="s3 minio">Full backups to keep</label><input id="r2Full" data-r2="s3 minio" type="number" min="1" max="999">
         <label for="r2Diff" data-r2="s3 minio">Differential backups to keep</label><input id="r2Diff" data-r2="s3 minio" type="number" min="1" max="999">
       </div>
-      <button id="r2Save" data-need="config.edit">Save</button>
-      <button id="r2Apply" data-need="config.apply" hidden>Apply now</button>
+      <button class="primary" id="r2Save" data-need="config.edit">Save and apply</button>
       <div id="repo2Creds" data-need="config.apply" hidden>
         <h3>Access key</h3>
         <div class="row">
@@ -1376,9 +1371,9 @@
       <div class="row">
         <h2>Failover safety</h2>
         <span class="spacer"></span>
-        <button id="replSave" class="primary" data-need="config.edit" title="Store the choices as a new version; Apply version rolls it out">Save as new version</button>
+        <button id="replSave" class="primary" data-need="config.edit">Save and apply</button>
       </div>
-      <p class="help">How safely changes are copied to the other database servers, and what protects the cluster when the leading server hangs. Choose, save as a new version, then press Apply version on the Overview page. Nothing changes on the servers before Apply.</p>
+      <p class="help">How safely changes are copied to the other database servers, and what protects the cluster when the leading server hangs.</p>
       <div class="grid2">
         <label for="replMode">Confirmed changes</label>
         <select id="replMode">
@@ -1616,10 +1611,13 @@
   <table id="applyVersions" hidden><thead><tr><th>Version</th><th>Saved by</th><th>When</th><th>Reason</th></tr></thead><tbody></tbody></table>
   <ul id="applySteps" class="findings"></ul>
   <p id="applyDcs"></p>
-  <table id="applyFiles" hidden><thead><tr><th>Server</th><th>File</th><th>What happens</th></tr></thead><tbody></tbody></table>
+  <details id="applyFilesBox" hidden>
+    <summary>Files that change</summary>
+    <table id="applyFiles"><thead><tr><th>Server</th><th>File</th><th>What happens</th></tr></thead><tbody></tbody></table>
+  </details>
   <div class="row">
     <span class="spacer"></span>
-    <button type="button" id="applyCancel">Cancel</button>
+    <button type="button" id="applyCancel">Not now</button>
     <button type="button" class="primary" id="applyGo" data-replay>Roll out</button>
   </div>
 </dialog>

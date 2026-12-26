@@ -156,7 +156,7 @@ func clashes(c, o *spec.Cluster, named bool) []clash {
 				}
 			}
 		} else {
-			x.msg = fmt.Sprintf("server %q (%s) already belongs to %s; installing a second cluster there would overwrite it. If that one is gone for good, remove it first: its page Nodes and components, Remove from PgFort (detailed view)", s.Name, s.IP, other)
+			x.msg = fmt.Sprintf("server %q (%s) already belongs to %s; installing a second cluster there would overwrite it. If that one is gone for good, remove it first: its page Servers, Remove from PgFort (detailed view)", s.Name, s.IP, other)
 		}
 		out = append(out, x)
 	}

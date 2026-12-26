@@ -37,3 +37,15 @@ Colours are the variables at the top of `ui/app.css`, once for light and once fo
 
 Every request shows the bar at the top (`ui/busy.js`), and the button that started it shows that it works. Wrap an
 action of several requests in `whileBusy(button, action)`.
+
+## Release
+
+`release.yml` builds the ready-made download on GitHub. It needs the signing key once, as the repository secret
+`PGFORT_SIGNING_KEY` (Settings > Secrets and variables > Actions): the content of `pgfort-signing.key`. Use the key
+that the panels in use were installed with, and keep a copy of the file in a safe place. Without one yet:
+`go run ./cmd/pgfort bundle keygen -out pgfort-signing`. Whoever may change workflows in the repository can use the
+key, so give write access only to people who may sign a release.
+
+1. Actions > release > Run workflow, with the version, for example `0.2.0`.
+2. The files wait in a draft under Releases, which only maintainers see. Try them on a test server.
+3. Publish the draft. This creates the tag `v0.2.0` and makes the download public.

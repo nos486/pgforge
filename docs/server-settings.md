@@ -2,9 +2,15 @@
 
 Servers of one cluster may have different hardware. With one 128 GB server and
 two of 64 GB, a single set of values either wastes half of the big server or
-overloads the small ones. The **Server settings** page of a cluster gives every
+overloads the small ones. The page **Settings**, tab **Memory and connections**, of a cluster gives every
 database server values that fit its own memory and CPUs. They stay with the
 server: they are in force while it is a replica and while it is the primary.
+
+PgFort sizes a new cluster from the real memory and CPUs of its servers, so
+there is nothing to tune after the setup. When every server is the same, the
+page shows one column with the four settings that matter most; the Detailed
+view has all of them, and a column for each server. Press **Use recommended
+values** after a server got more memory or CPUs.
 
 ## Layers
 
@@ -38,6 +44,11 @@ server, and the PgBouncer of each server limits how many of them are used
 there. `max_db_connections` counts per database, so the limit of a server is
 the sum over its databases. 20 connections stay free for administration,
 Patroni, monitoring and backups.
+
+`default_pool_size` is the number people usually look for: how many connections
+one user gets at the same time in one database. Raise it on the page, and
+`max_connections` and `max_db_connections` rise with it when they would stand
+in the way. The rest of the clients (`max_client_conn`) wait in PgBouncer.
 
 With the direct read-write port enabled (`network.enable_rw_direct`), clients
 can go around PgBouncer. The recommendation then keeps `max_connections` at

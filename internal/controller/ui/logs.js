@@ -80,7 +80,8 @@ async function lgStore(enabled, days, rate) {
     lgFor = "";
     await selectCluster(cluster.name); // the new version
     await lgLoad();
-    lgSay("Saved as version " + r.version + ". Press Apply version on the Overview page to " + (enabled ? "start it on every server." : "stop sending logs."), "ok");
+    lgSay("Saved as version " + r.version + ".", "ok");
+    if (can("config.apply", cluster.name)) applyVersion(cluster.version, why);
   } catch (e) {
     lgSay(e.message, "err");
   }

@@ -8,8 +8,7 @@ Go to **Databases and users** in the menu and open **Edit users and databases**.
 
 - [1] Press **Add user** and enter a name, for example `reports`.
 - [2] Press **Add database**, enter its name, and put that user in the column **Owner**.
-- [3] Press **Save as new version**. The panel asks for a short reason for every change.
-- [4] Press **Sync now**, so that the user and the database are really created.
+- [3] Press **Save and apply**. The panel asks for a short reason and then creates the user and the database.
 
 ![Adding a user and a database](database-add)
 
@@ -36,6 +35,6 @@ Port 5432 is for writing and for reading the newest data. Port 5433 is only for 
 
 ## If it does not connect
 
-- **No answer:** the application's network is not allowed. Add it under **Configuration**, tab **Networks**.
+- **No answer:** the application's network is not allowed. Add it under **Settings**, tab **Networks**.
 - **Wrong password:** get a **New password**.
 - **Always use the shared address,** not the address of one server. The shared address keeps working after a server fails.

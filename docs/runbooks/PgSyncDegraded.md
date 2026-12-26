@@ -32,7 +32,7 @@ Either a silent loss of the zero-data-loss guarantee, or a write outage in stric
 
 1. Bring a replica back to streaming; Patroni makes it synchronous again within one `loop_wait`.
 2. If a replica cannot return soon and writes are blocked in strict mode, the operator may
-   disable strict mode temporarily from the panel Configuration (with a reason; it is audited).
+   disable strict mode temporarily from the panel, under Settings (with a reason; it is audited).
    Re-enable it once a standby is back.
 3. If a replica is damaged, **Reinit** it from the panel.
 

@@ -14,7 +14,7 @@ None yet. Past the limit the replica can only continue from the backup repositor
 
 ## Diagnose
 
-1. Open **Server settings, Replication and WAL**: it shows how far each replica is and how long the WAL lasts.
+1. Open **Settings, Replication and WAL**: it shows how far each replica is and how long the WAL lasts.
 2. Check that the replica runs (**Monitoring, Services**) and that the link to it works.
 3. If the replica is streaming but falls further behind, its link or disk is slower than the write rate.
 
@@ -22,7 +22,7 @@ None yet. Past the limit the replica can only continue from the backup repositor
 
 1. Start the replica, or repair the link. It continues by itself.
 2. If the repair takes longer than the time left, raise the WAL limit on the same page. This needs no restart, but every server needs the disk space; the panel checks it.
-3. If the replica will not come back, remove the server in **Nodes and components**, so that its WAL is released.
+3. If the replica will not come back, remove the server in **Servers**, so that its WAL is released.
 
 ## Prevent
 

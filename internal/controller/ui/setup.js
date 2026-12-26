@@ -213,9 +213,16 @@ function showProposal() {
   // These networks are only used for firewall rules.
   if ($("suFirewall").value === "none") $("adminBox").hidden = true;
   firewallHint();
-  const ports = (p.spec.network && p.spec.network.ports) || {}, usual = p.default_ports || {};
+  // On blank servers the usual firewall and ports are right, so the simple view
+  // asks for them only where it matters: servers in use, a choice made before,
+  // or a port that had to move.
+  const moved = PORTS.some(([k]) => (p.default_ports || {})[k] && ((p.spec.network || {}).ports || {})[k] !== p.default_ports[k]);
+  for (const [id, matters] of [["fwBox", inUse() || $("suFirewall").value !== "nftables"], ["portsBox", inUse() || moved]]) {
+    if (matters) delete $(id).dataset.detail; else $(id).dataset.detail = "";
+  }
+  const ports = (p.spec.network && p.spec.network.ports) || {};
   for (const [k] of PORTS) $("suPort_" + k).placeholder = ports[k] || "";
-  if (PORTS.some(([k]) => usual[k] && ports[k] !== usual[k])) $("portsBox").open = true;
+  if (moved) $("portsBox").open = true;
   const nets = (p.spec.network && p.spec.network.admin_nets) || [];
   $("suFrom").textContent = (p.from ? "You are at " + p.from + ". " : "") + (nets.length ? "Allowed after the install: " + nets.join(", ") + "." : "");
   $("layout").querySelector("tbody").replaceChildren(...p.spec.servers.map((s) => {
@@ -248,7 +255,7 @@ function showProposal() {
   m.className = "muted";
   if (needsVIP) m.textContent = "Enter the address for applications to continue.";
   else if ((p.needs || []).length) { m.className = "err"; m.textContent = "The servers are not in one network. Use Change the details to finish the layout by hand."; }
-  else if (p.installed) { m.className = "err"; m.textContent = "A cluster with this name is installed and in use. A first setup would replace its description, so it is not offered here. Go back and choose another name, or open that cluster and use Nodes and components to add or replace a server."; }
+  else if (p.installed) { m.className = "err"; m.textContent = "A cluster with this name is installed and in use. A first setup would replace its description, so it is not offered here. Go back and choose another name, or open that cluster and use its page Servers to add or replace a server."; }
   else if (p.exists) m.textContent = "A setup of a cluster with this name was started before and did not finish; Install continues it.";
   else m.textContent = "";
   installState();

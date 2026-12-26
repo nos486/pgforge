@@ -31,5 +31,5 @@ engaged on the repository host, or when every backup schedule is off.
 
 ## Prevent
 
-- Raise `archive_push_queue_max` (Server settings, Replication and WAL) if the disk of the database
+- Raise `archive_push_queue_max` (Settings, Replication and WAL) if the disk of the database
   servers has room, or find out why the repository was unreachable.

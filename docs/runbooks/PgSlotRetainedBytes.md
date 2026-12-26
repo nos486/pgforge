@@ -46,7 +46,7 @@ a repository it must be rebuilt. See [weak-network.md](../weak-network.md).
 
 ## Fix
 
-0. To win time, raise the limit under **Server settings → Replication and WAL**. The panel shows
+0. To win time, raise the limit under **Settings → Replication and WAL**. The panel shows
    how long the WAL still lasts and refuses a limit that does not fit the disks.
 1. Restore the link or start the DR site; the slot drains once the standby_leader streams again.
 2. If the DR site is intentionally down for longer than the budget allows, accept that the slot

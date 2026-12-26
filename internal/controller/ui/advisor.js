@@ -32,7 +32,7 @@ async function loadSuggestions() {
       const add = actionButton("Add selected to the change set", () => {
         const picked = [...tb.querySelectorAll("input:checked")].map((c) => changes[Number(c.dataset.i)]);
         for (const s of picked) addChangeRow(s.name, s.suggested, s.scope === "db_role" ? DBROLE : s.scope, s.database || "", s.role || "");
-        if (picked.length) { $("cfgApplyBtn").disabled = true; out.appendChild(el("p", picked.length + " added to the change set above; press Plan.", "ok")); }
+        if (picked.length) { cfgStale(); out.appendChild(el("p", picked.length + " added to the change set above; press Save and apply.", "ok")); }
       });
       parts.push(add);
     }

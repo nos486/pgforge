@@ -108,6 +108,7 @@ async function selectCluster(name, keepTyped) {
   catalog = cat;
   $("clusterVer").textContent = "version " + cluster.version + ", updated " + new Date(cluster.updated_at).toLocaleString();
   $("paramHint").textContent = hint;
+  pendingBar();
   forgetReads(keepTyped && same);
   findRunningJob(cluster.name);
   await loadPage();
@@ -213,16 +214,53 @@ function serversNote(c) {
   }
 }
 
+// pendingBar says on every page of a cluster that a saved change is not on the
+// servers yet, with the button that brings it there.
+function pendingBar() {
+  const c = cluster, waits = !!c && c.applied_version > 0 && c.applied_version < c.version;
+  $("pendingBar").hidden = !waits;
+  if (waits) $("pendingText").textContent = "Version " + c.version + " is saved, but the servers still run version " + c.applied_version + ".";
+}
+$("pendingApply").addEventListener("click", () => applyVersion(cluster.version));
+
+// saveAndApply stores a changed description of the cluster and shows what it
+// changes on the servers; one more click there rolls it out. Every page that
+// edits the description saves this way. show gets the messages, as a list of
+// [text, class]; later leaves the rollout to a next step of the page. It
+// returns true when the change is stored.
+async function saveAndApply(spec, show, version, later) {
+  let why;
+  try { why = reason(); } catch (e) { show([[e.message, "err"]]); return false; }
+  try {
+    await api("PUT", base(""), spec, { "If-Match": String(version || cluster.version), "X-PgFort-Reason": why });
+  } catch (e) {
+    const items = netFindingsOf(e.data).filter((x) => x[1] === "err");
+    show(items.length ? items : [[e.status === 409 && !(e.data && e.data.job) ? "Someone stored a newer version. Reload the page and enter the change again." : e.message, "err"]]);
+    return false;
+  }
+  await selectCluster(cluster.name);
+  if (later) return true;
+  if (can("config.apply", cluster.name)) {
+    show([["Saved as version " + cluster.version + ".", "ok"]]);
+    applyVersion(cluster.version, why);
+  } else {
+    show([["Saved as version " + cluster.version + ". Someone who may apply changes has to bring it to the servers.", "ok"]]);
+  }
+  return true;
+}
+
 // applyVersion rolls a version out. It rolls out everything that was saved
 // since the last rollout, maybe by other people on other days, so it first
 // shows which versions and files that is, and whether servers are added,
 // removed or rebuilt.
 let applyAsked = 0;
-async function applyVersion(version) {
+let applyWhy = "";        // the reason that was given when the change was saved
+async function applyVersion(version, why) {
   applyAsked = version;
+  applyWhy = why || "";
   $("applyTitle").textContent = "Roll out version " + version + " of " + cluster.name;
   $("applyLead").textContent = "Reading what this changes...";
-  $("applyVersions").hidden = $("applyFiles").hidden = true;
+  $("applyVersions").hidden = $("applyFilesBox").hidden = true;
   $("applyDcs").textContent = "";
   $("applySteps").replaceChildren();
   $("applyGo").disabled = true;
@@ -248,7 +286,7 @@ async function applyVersion(version) {
       tr.append(el("td", f.node), el("td", f.path + (f.status === "changed" ? "" : " (" + f.status + ")")), el("td", f.action || ""));
       return tr;
     }));
-    $("applyFiles").hidden = d.files.length === 0;
+    $("applyFilesBox").hidden = d.files.length === 0;
     const servers = new Set(d.files.map((f) => f.node)).size;
     $("applyLead").textContent = d.from === 0 ? "Nothing was rolled out to this cluster yet: this is its first rollout, to every server."
       : d.from === version ? "The servers already run version " + version + ". Rolling it out again writes the same files and checks every service."
@@ -300,7 +338,7 @@ function actionButton(label, fn) {
 
 async function run(method, path, question, body, headers) {
   try {
-    const h = Object.assign({ "X-PgFort-Reason": reason() }, headers || {});
+    const h = Object.assign({ "X-PgFort-Reason": (headers && headers["X-PgFort-Reason"]) || reason() }, headers || {});
     if (question && !window.confirm(question)) return;
     const r = await api(method, path, body, h);
     followJob(r.job);
@@ -444,7 +482,7 @@ function addChangeRow(name, value, scope, database, role) {
   const extra = el("span", null, "dbrole");
   extra.append(db, rl);
   extra.hidden = sc.value !== DBROLE;
-  sc.addEventListener("change", () => { extra.hidden = sc.value !== DBROLE; $("cfgApplyBtn").disabled = true; });
+  sc.addEventListener("change", () => { extra.hidden = sc.value !== DBROLE; });
   const nm = el("input"); nm.value = name || ""; nm.size = 28;
   const val = el("input"); val.value = value || ""; val.size = 18;
   if (catalog && name && catalog.params[name]) {
@@ -457,12 +495,23 @@ function addChangeRow(name, value, scope, database, role) {
   tr.appendChild(scopeTd);
   for (const c of [nm, val]) { const td = el("td"); td.appendChild(c); tr.appendChild(td); }
   const td = el("td");
-  td.appendChild(actionButton("Remove", () => { tr.remove(); $("cfgApplyBtn").disabled = true; }));
+  td.appendChild(actionButton("Remove", () => { tr.remove(); cfgStale(); }));
   tr.appendChild(td);
   tr._f = { sc, db, rl, nm, val };
   $("changes").querySelector("tbody").appendChild(tr);
-  $("cfgApplyBtn").disabled = true;
+  cfgStale();
 }
+
+// cfgStale: what is on the page has not been checked yet. Save and apply
+// checks it first.
+let cfgChecked = false;
+function cfgStale() {
+  cfgChecked = false;
+  rollbackTo = 0;
+  $("cfgApplyBtn").disabled = !$("changes").querySelector("tbody tr") && !$("cfgTemplate").value;
+}
+$("changes").addEventListener("input", cfgStale);
+$("cfgTemplate").addEventListener("change", cfgStale);
 
 function dbNodes() {
   return (cluster.servers || []).filter((s) => (s.roles || []).includes("db")).map((s) => s.name);
@@ -524,10 +573,12 @@ function planView(res, out) {
 function showPlan(res) {
   const blocked = planView(res, $("planOut"));
   plannedBase = res.base_version;
+  cfgChecked = !blocked;
   $("cfgApplyBtn").disabled = blocked;
 }
 
 async function doPlan(cs) {
+  cfgChecked = false;
   try {
     $("planOut").replaceChildren(el("p", "Planning; PostgreSQL checks the values in a sandbox...", "muted"));
     showPlan(await api("POST", base("/config/plan?sandbox=1"), cs || changeSet()));
@@ -537,10 +588,12 @@ async function doPlan(cs) {
 }
 
 async function doApplyConfig() {
+  try { reason(); } catch (e) { return; } // the dialog repeats the click
+  if (!cfgChecked) await doPlan();
+  if (!cfgChecked) return;
   const m = $("restartMode").value;
   const q = m ? "?restart=" + m : "";
-  await run("POST", base("/config/apply" + q), "Apply this change set to every node?", changeSet(), { "If-Match": String(plannedBase) });
-  $("cfgApplyBtn").disabled = true;
+  await run("POST", base("/config/apply" + q), "Save these settings and bring them to the servers?" + (m === "now" ? " If a restart is needed, the servers restart one at a time and the primary role moves." : ""), changeSet(), { "If-Match": String(plannedBase) });
 }
 
 function searchParams() {
@@ -823,7 +876,7 @@ $("cluster").addEventListener("change", (e) => selectCluster(e.target.value));
 $("refresh").addEventListener("click", () => selectCluster(cluster.name));
 $("applyBtn").addEventListener("click", () => applyVersion(cluster.version));
 $("applyCancel").addEventListener("click", () => $("applyDlg").close());
-$("applyGo").addEventListener("click", () => { $("applyDlg").close(); run("POST", base("/apply?version=" + applyAsked)); });
+$("applyGo").addEventListener("click", () => { $("applyDlg").close(); run("POST", base("/apply?version=" + applyAsked), "", undefined, applyWhy ? { "X-PgFort-Reason": applyWhy } : {}); });
 $("rollingBtn").addEventListener("click", () => run("POST", base("/restart"), "Restart every member that has a pending restart, one at a time?"));
 $("rollingWinBtn").addEventListener("click", async () => {
   try {
@@ -840,8 +893,6 @@ $("cfgApplyBtn").addEventListener("click", () => {
     const m = $("restartMode").value;
     const q = m ? "?restart=" + m : "";
     run("POST", base("/config/apply" + q), "Roll the parameters back to version " + rollbackTo + "?", { rollback_to: rollbackTo }, { "If-Match": String(plannedBase) });
-    rollbackTo = 0;
-    $("cfgApplyBtn").disabled = true;
   } else {
     doApplyConfig();
   }
@@ -850,11 +901,5 @@ $("paramSearch").addEventListener("input", searchParams);
 $("driftCheck").addEventListener("click", () => loadDrift(true));
 $("driftRevert").addEventListener("click", () => resolveDrift("revert"));
 $("driftAdopt").addEventListener("click", () => resolveDrift("adopt"));
-$("tune").addEventListener("click", async () => {
-  try {
-    const r = await api("GET", "/api/v1/tune?ram_mb=" + encodeURIComponent($("ram").value));
-    $("tuneOut").textContent = JSON.stringify(r, null, 2);
-  } catch (e) { $("tuneOut").textContent = e.message; }
-});
 // Every script of the page is there by then: the first page needs its own.
 document.addEventListener("DOMContentLoaded", start);

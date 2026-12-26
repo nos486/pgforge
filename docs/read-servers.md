@@ -2,7 +2,7 @@
 
 All replicas share the reads of all databases on the read-only port (5433). A server can also be
 set apart, for example for a person or a report that runs heavy queries on one database. In the
-panel: **Nodes and components → Read servers**. In `cluster.yaml`:
+panel: **Servers → Read servers**. In `cluster.yaml`:
 
 ```yaml
 servers:

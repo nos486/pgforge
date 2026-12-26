@@ -48,6 +48,6 @@ The page **Production readiness** checks everything and says what is missing, wh
 | --- | --- |
 | What happened last night? | **Monitoring**, tab **Alert history** |
 | Who is connected? | **Monitoring**, tab **Connections** |
-| Which query is slow? | **Query insights** |
-| What is locked? | **Activity and locks** |
+| Which query is slow? | **Activity and queries**, tab **Query insights** |
+| What is locked? | **Activity and queries**, tab **Activity and locks** |
 | The state of all clusters together | **Clusters** and **Alerts** |

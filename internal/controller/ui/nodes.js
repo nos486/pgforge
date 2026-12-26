@@ -1,5 +1,5 @@
 "use strict";
-// Nodes and etcd members (plan §11.25, §11.12): the live membership view,
+// Servers of this cluster (plan §11.25, §11.12): the live membership view,
 // add / remove / replace a node, and the etcd member set. Every change is
 // planned first (dry_run=1); Confirm stores the new version and starts the job.
 // Uses the helpers of app.js ($, el, api, base, reason, report, followJob, cluster).

@@ -99,6 +99,29 @@ func (c *Cluster) SharedPoolDatabases() (n, fixed int) {
 	return max(n, 1), fixed
 }
 
+// PoolUsers counts the known users that can log in (at least 1). PgBouncer
+// keeps a pool for each of them in every database.
+func (c *Cluster) PoolUsers() int {
+	n := 0
+	for _, u := range c.Users {
+		if !u.NoLogin {
+			n++
+		}
+	}
+	return max(n, 1)
+}
+
+// PoolPerUser is how many connections one user gets in one database on s at
+// the same time: its pool with the reserve, within the limit of the database.
+func (c *Cluster) PoolPerUser(s Server) int {
+	b := c.PgBouncerFor(s)
+	n := b.DefaultPoolSize + b.ReservePoolSize
+	if b.MaxDBConnections > 0 {
+		n = min(n, b.MaxDBConnections)
+	}
+	return n
+}
+
 // ConnectionCap is the most connections PgBouncer on s opens to PostgreSQL.
 // PgBouncer has no total limit, only one per database, so it is hard only
 // when max_db_connections is set; otherwise the pools of the known users and
@@ -106,13 +129,7 @@ func (c *Cluster) SharedPoolDatabases() (n, fixed int) {
 // are not counted.
 func (c *Cluster) ConnectionCap(s Server) (total int, hard bool) {
 	b := c.PgBouncerFor(s)
-	users := 0
-	for _, u := range c.Users {
-		if !u.NoLogin {
-			users++
-		}
-	}
-	users = max(users, 1)
+	users := c.PoolUsers()
 	dbs := c.pooledDatabases()
 	shared := false
 	for _, d := range dbs {

@@ -16,7 +16,7 @@ No direct impact on the cluster; unreviewed changes may go unnoticed.
 
 ## Diagnose
 
-1. Panel **Configuration**, tab Drift and **Check now**: the error names the node or the source that failed.
+1. Panel **Settings**, tab Drift and **Check now**: the error names the node or the source that failed.
 2. Is a node down (`NodeDown`) or is PostgreSQL down (`PgDown`)? Those explain it.
 3. Controller logs:
    ```sh

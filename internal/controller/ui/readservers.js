@@ -94,20 +94,7 @@ async function checkReadServers() {
   } catch (e) { rsShow([[e.message, "err"]]); }
 }
 
-async function saveReadServers() {
-  let why;
-  try { why = reason(); } catch (e) { rsShow([[e.message, "err"]]); return; }
-  try {
-    await api("PUT", base(""), rsDraft(), { "If-Match": String(cluster.version), "X-PgFort-Reason": why });
-  } catch (e) {
-    const items = netFindingsOf(e.data).filter((x) => x[1] === "err");
-    rsShow(items.length ? items : [[e.status === 409 ? "Someone stored a newer version; reload the page and enter the change again." : e.message, "err"]]);
-    return;
-  }
-  await selectCluster(cluster.name);
-  rsShow([["Stored as version " + cluster.version + ". Nothing changes on the servers before you roll it out.", "ok"]]);
-  applyVersion(cluster.version);
-}
+const saveReadServers = () => saveAndApply(rsDraft(), rsShow);
 
 $("rsCheck").addEventListener("click", checkReadServers);
 $("rsSave").addEventListener("click", saveReadServers);

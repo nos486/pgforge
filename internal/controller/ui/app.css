@@ -192,6 +192,7 @@ details > summary { cursor: pointer; color: var(--accent); margin: .6rem 0; }
 .secret { font-family: var(--mono); background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 8px; padding: .5rem; }
 /* A warning a person must read and confirm, in the text font (.secret is for values to copy). */
 .notice { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 8px; padding: .6rem .8rem; margin: .6rem 0; max-width: 52rem; }
+.pending-bar { max-width: none; }
 .notice p { margin: 0 0 .3rem; }
 
 /* Status chips. Every state also carries its word, never colour alone. */
