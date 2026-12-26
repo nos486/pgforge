@@ -3,8 +3,12 @@
 PgFort installs from one file: load it into Docker, start it, and the panel comes up with every image
 the clusters need. The other servers get everything from there.
 
-## 1. Build the file (with internet)
+## 1. Get the file (with internet)
 
+**Download it** from [Releases](https://github.com/nos486/pgfort/releases); the commands are on that page.
+Nothing needs to be built.
+
+**Or build it yourself**, for example for a version that is not released.
 A Mac or a Linux machine with Docker, git and make, and about 40 GB of free disk. The result is for
 x86_64 (amd64) servers, also when the Mac has Apple silicon.
 
@@ -73,7 +77,8 @@ panel, correct "People who manage" under Settings, Networks, and press Save and 
 
 ## Update
 
-1. With internet: `git pull && KIT=docker make offline`, with the same `pgfort-signing.key`.
+1. Get the new version the same way as the first one: download it, or `git pull && KIT=docker make offline`
+   with the same `pgfort-signing.key`.
 2. On the controller server, in the new folder: `docker load` and `docker compose up -d`, as above. Only
    the controller changes; it keeps its clusters, users and settings. The databases are not touched, and
    the agents on the servers keep working with the new controller.

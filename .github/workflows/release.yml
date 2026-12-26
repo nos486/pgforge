@@ -1,0 +1,54 @@
+# Builds the ready-made download (docs/offline.md) and puts it into a draft
+# release. Runs only by hand: Actions > release > Run workflow. Nobody sees the
+# draft before a maintainer publishes it, which also creates the tag.
+#
+# Needs the repository secret PGFORT_SIGNING_KEY: the content of
+# pgfort-signing.key. Every release must be signed with the same key.
+name: release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version without the v, for example 0.2.0"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+
+jobs:
+  kit:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: check the version and the key
+        env:
+          SIGNING_KEY: ${{ secrets.PGFORT_SIGNING_KEY }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::the version looks like 0.2.0"; exit 1; }
+          if gh release view "v$VERSION" >/dev/null 2>&1; then echo "::error::release v$VERSION exists already"; exit 1; fi
+          [ -n "$SIGNING_KEY" ] || { echo "::error::add the secret PGFORT_SIGNING_KEY first (docs/development.md, Release)"; exit 1; }
+          (umask 077; printf '%s\n' "$SIGNING_KEY" > pgfort-signing.key)
+      - name: make room on the disk
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache /usr/share/swift
+          docker system prune -af >/dev/null
+          df -h /
+      - name: build the kit
+        run: KIT=docker make offline VERSION="$VERSION"
+      - name: remove the key
+        if: always()
+        run: rm -f pgfort-signing.key
+      - name: write the draft release
+        run: |
+          scripts/release-files.sh "$VERSION" "offline/pgfort-$VERSION-docker" > notes.md
+          gh release create "v$VERSION" --draft --target "$GITHUB_SHA" --title "PgFort $VERSION" --notes-file notes.md \
+            "offline/pgfort-$VERSION-docker"/*
+          echo "The draft is ready: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases" >> "$GITHUB_STEP_SUMMARY"
