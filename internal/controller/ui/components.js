@@ -194,18 +194,7 @@ async function validateComponents() {
 }
 
 async function saveComponents() {
-  let why;
-  try { why = reason(); } catch (e) { $("compFindings").replaceChildren(el("li", e.message, "err")); return; }
-  try {
-    await api("PUT", base(""), draftSpec(), { "If-Match": String(compBase), "X-PgFort-Reason": why });
-  } catch (e) {
-    if (e.data && e.data.findings) showFindings(e.data);
-    else $("compFindings").replaceChildren(el("li", e.status === 409 ? "Someone stored a newer version; press Refresh and redo the edit." : e.message, "err"));
-    return;
-  }
-  await selectCluster(cluster.name);
-  $("compFindings").replaceChildren(el("li", "Stored as version " + cluster.version + ".", "ok"));
-  await showDiff();
+  if (await saveAndApply(draftSpec(), (items) => $("compFindings").replaceChildren(...items.map(([text, cls]) => el("li", text, cls))), compBase)) await showDiff();
 }
 
 function dcsSummary(patch) {
@@ -249,7 +238,6 @@ async function showDiff() {
       tb.appendChild(tr);
     }
     out.appendChild(t);
-    out.appendChild(el("p", "Press Apply version at the top to roll it out.", "muted"));
   } catch (e) { out.replaceChildren(el("p", e.message, "err")); }
 }
 

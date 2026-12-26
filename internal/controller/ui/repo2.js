@@ -49,7 +49,6 @@ function loadRepo2() {
   $("r2Style").value = r.uri_style || "path";
   $("r2Full").value = r.retention_full || s.backup.retention_full;
   $("r2Diff").value = r.retention_diff || s.backup.retention_diff;
-  $("r2Apply").hidden = true;
   r2Say("");
   r2Form();
 }
@@ -65,7 +64,7 @@ function r2Spec() {
   if (type === "s3") Object.assign(r, { endpoint: $("r2Endpoint").value.trim(), bucket: $("r2Bucket").value.trim(), region: $("r2Region").value.trim(), uri_style: $("r2Style").value });
   else {
     const sv = s.servers.find((x) => x.name === $("r2Server").value);
-    if (!sv) throw new Error("MinIO needs a server that does not run PostgreSQL. Add one under Nodes and components, or use S3 storage.");
+    if (!sv) throw new Error("MinIO needs a server that does not run PostgreSQL. Add one under Servers, or use S3 storage.");
     sv.roles.push("minio");
     if (old.type === type && old.bucket) r.bucket = old.bucket;
   }
@@ -75,34 +74,32 @@ function r2Spec() {
 
 async function r2Save() {
   try {
-    const spec = r2Spec(), why = reason();
+    const spec = r2Spec();
+    reason(); // asked before the question below
     if (!$("r2Type").value && cluster.spec_json.backup.repo2 && !window.confirm("Stop using the second location? The backups already there are not deleted.")) return;
-    await api("PUT", base(""), spec, { "If-Match": String(cluster.version), "X-PgFort-Reason": why });
-    await selectCluster(cluster.name);
     const type = $("r2Type").value;
-    r2Say("Stored as version " + cluster.version + ". " + (type === "s3" ? "Save the access key below, press Apply now, then Prepare storage and take a full backup." :
-      type === "minio" ? "Press Apply now, then Prepare storage and take a full backup." : "Press Apply now to stop writing there."), "warn");
-    $("r2Apply").hidden = false;
-  } catch (e) {
-    const f = ((e.data && e.data.findings) || []).filter((x) => x.severity === "blocker").map((x) => x.message);
-    r2Say(e.status === 409 ? "Someone stored a newer version. Reload the page and try again." : f.join("; ") || e.message, "err");
-  }
+    // S3 needs its access key before the servers can use it.
+    const needsKey = type === "s3" && (cluster.spec_json.backup.repo2 || {}).type !== "s3";
+    if (!await saveAndApply(spec, (items) => r2Say(items.map((x) => x[0]).join("; "), items[0][1]), 0, needsKey)) return;
+    if (needsKey) r2Say("Saved as version " + cluster.version + ". Now save the access key below; the servers get both together.", "warn");
+    else if (type) r2Say("Saved as version " + cluster.version + ". When it is applied, press Prepare storage and take a full backup.", "ok");
+  } catch (e) { r2Say(e.message, "err"); }
 }
 
 $("r2Type").addEventListener("change", r2Form);
 $("r2Server").addEventListener("change", r2Form);
 $("r2Save").addEventListener("click", r2Save);
-$("r2Apply").addEventListener("click", () => applyVersion(cluster.version));
 
 $("repo2Save").addEventListener("click", async () => {
   try {
     const key = $("repo2Key").value.trim(), secret = $("repo2Secret").value;
     if (!key || !secret) throw new Error("Enter the access key and the secret key.");
-    await api("PUT", base("/backups/repo2/credentials"), { key, secret }, { "X-PgFort-Reason": reason() });
+    const why = reason();
+    await api("PUT", base("/backups/repo2/credentials"), { key, secret }, { "X-PgFort-Reason": why });
     $("repo2Secret").value = "";
-    $("repo2Msg").textContent = "Access key saved. Press Apply now to write it to the servers.";
+    $("repo2Msg").textContent = "Access key saved. When it is applied, press Prepare storage and take a full backup.";
     $("repo2Msg").className = "ok";
-    $("r2Apply").hidden = false;
+    applyVersion(cluster.version, why);
     await loadBackups();
   } catch (e) {
     r2Say(e.message, "err");

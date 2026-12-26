@@ -172,7 +172,7 @@ const CLUSTER = {
     await page.click("#dbAdd");
     await page.locator("#dbRows tbody tr:last-child input").first().fill("reports");
     await page.locator("#dbRows tbody tr:last-child input").nth(1).fill("reports");
-  }, ["#userAdd", "#dbAdd", "#objSave", "#objSync"], '[data-page="c:databases"]', 1100],
+  }, ["#userAdd", "#dbAdd", "#objSave"], '[data-page="c:databases"]', 1100],
   "password": [async () => {
     await hash("c/main/databases");
     await page.evaluate(() => { reasonOnce = "x"; rotatePassword("shop_app"); });

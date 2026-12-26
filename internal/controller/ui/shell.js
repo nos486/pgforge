@@ -7,15 +7,16 @@
 const PAGES = {
   "f:clusters": "Clusters", "f:alerts": "Alerts", "f:approvals": "Approvals", "f:registry": "Registry", "f:writes": "Write distribution",
   "f:audit": "Audit log", "f:users": "Users and access", "f:account": "My account",
-  "c:overview": "Overview", "c:monitoring": "Monitoring", "c:logs": "Logs", "c:activity": "Activity and locks",
-  "c:queries": "Query insights", "c:config": "Configuration", "c:tuning": "Server settings", "c:databases": "Databases and users",
+  "c:overview": "Overview", "c:monitoring": "Monitoring", "c:activity": "Activity and queries",
+  "c:config": "Settings", "c:databases": "Databases and users",
   "c:browser": "Database browser",
-  "c:extensions": "Extensions",
   "c:storage": "Storage and data lifetime",
-  "c:nodes": "Nodes and components", "c:security": "Credentials and certificates", "c:access": "Access",
+  "c:nodes": "Servers", "c:security": "Credentials and certificates", "c:access": "Access",
   "c:readiness": "Production readiness", "c:backups": "Backups and restore", "c:migration": "Migration", "c:hadr": "Failover and DR", "c:updates": "Updates and upgrades",
   "c:history": "Jobs and versions",
 };
+// Pages that became a tab of another one: saved links still open them.
+const MOVED = { "c:logs": ["monitoring", "logs"], "c:queries": ["activity", "query-insights"], "c:extensions": ["databases", "extensions"], "c:tuning": ["config", ""] };
 let route = { scope: "f", page: "clusters", tab: "" };
 let wanted = "";          // cluster being selected right now
 
@@ -47,6 +48,8 @@ function parseHash() {
 
 function showRoute() {
   route = parseHash();
+  const moved = MOVED[route.scope + ":" + route.page];
+  if (moved) { route.page = moved[0]; route.tab = moved[1] || route.tab; }
   let key = route.scope + ":" + route.page;
   if (!PAGES[key]) { route = { scope: "f", page: "clusters", tab: "" }; key = "f:clusters"; }
 
@@ -62,7 +65,7 @@ function showRoute() {
 
   // In the simple view a tab made only of detail sections is left out.
   const simple = document.body.classList.contains("simple");
-  const mine = [...document.querySelectorAll("[data-page]")].filter((s) => s.dataset.page === key && !(simple && s.hasAttribute("data-detail")));
+  const mine = [...document.querySelectorAll("[data-page]")].filter((s) => s.dataset.page === key && !(simple && s.hasAttribute("data-detail")) && !(s.dataset.tab && s.dataset.need && !can(s.dataset.need, route.cluster)));
   const tabs = [...new Set(mine.map((s) => s.dataset.tab).filter(Boolean))];
   const tab = tabs.find((t) => slug(t) === route.tab) || tabs[0] || "";
   for (const s of document.querySelectorAll("[data-page]")) {
@@ -187,9 +190,9 @@ for (const [box, key] of [["adminBox", "f:users"], ["accountBox", "f:account"]])
   sync();
 }
 
-// A plan shown from another page (template sync, version rollback) opens Configuration.
+// A plan shown from another page (template sync, version rollback) opens the parameters.
 new MutationObserver(() => {
-  if ($("planOut").children.length && $("planOut").offsetParent === null && cluster) go("c:config", "Parameters");
+  if ($("planOut").children.length && $("planOut").offsetParent === null && cluster) go("c:config", "All parameters");
 }).observe($("planOut"), { childList: true });
 
 // ---- simple and detailed view, explanations --------------------------------
@@ -284,7 +287,13 @@ function paletteItems() {
   const items = [];
   for (const o of $("cluster").options) items.push({ label: "Cluster " + o.value, href: pageHref("c:overview", "", o.value) });
   for (const [key, label] of Object.entries(PAGES)) {
-    if (key.startsWith("c:")) { if (cluster && (key !== "c:access" || can("admin", cluster.name))) items.push({ label: cluster.name + " · " + label, href: pageHref(key) }); }
+    if (key.startsWith("c:")) {
+      if (!cluster || (key === "c:access" && !can("admin", cluster.name))) continue;
+      items.push({ label: cluster.name + " · " + label, href: pageHref(key) });
+      // The tabs of the page, by their own name.
+      const tabs = [...document.querySelectorAll('[data-page="' + key + '"][data-tab]')].filter((s) => !(s.dataset.need && !can(s.dataset.need, cluster.name)));
+      for (const t of new Set(tabs.map((s) => s.dataset.tab))) items.push({ label: cluster.name + " · " + t, href: pageHref(key, t) });
+    }
     else if (document.querySelector('[data-nav="' + key + '"]').getAttribute("hidden") === null && (key !== "f:audit" || canAny("audit.read"))) items.push({ label, href: pageHref(key) });
   }
   return items;

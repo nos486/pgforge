@@ -14,7 +14,7 @@ Past the limit the replica continues only from the backup repository. Without a 
 
 ## Diagnose
 
-1. Open **Server settings, Replication and WAL** and read the time left.
+1. Open **Settings, Replication and WAL** and read the time left.
 2. Check the free disk space of the primary in **Monitoring, Servers**.
 
 ## Fix

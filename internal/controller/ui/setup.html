@@ -81,9 +81,9 @@
     <div class="grid" id="clientBox">
       <label for="suClient">Networks of your applications</label>
       <input id="suClient" placeholder="10.50.0.0/16, 10.60.4.0/24" autocomplete="off">
-      <span class="muted hint">Where the programs that use the database run. Only these networks and the servers' own network can connect to the database address; everything else gets no answer. Leave it empty if the applications run in the servers' network. It can be changed later under Configuration, Networks.</span>
+      <span class="muted hint">Where the programs that use the database run. Only these networks and the servers' own network can connect to the database address; everything else gets no answer. Leave it empty if the applications run in the servers' network. It can be changed later under Settings, Networks.</span>
     </div>
-    <div class="grid" id="fwBox">
+    <div class="grid" id="fwBox" data-detail>
       <label for="suFirewall">Firewall of the servers</label>
       <select id="suFirewall">
         <option value="nftables">PgFort manages it</option>
@@ -94,7 +94,7 @@
       <span class="muted hint" data-fw="firewalld">For servers that run firewalld already. Only the ports of the cluster are limited.</span>
       <span class="muted hint" data-fw="none">No rule is added or removed. The servers must reach each other on the ports of the cluster; close those ports for everybody else yourself.</span>
     </div>
-    <details id="portsBox">
+    <details id="portsBox" data-detail>
       <summary>Ports</summary>
       <p class="help">An empty field takes the port shown in it. On servers in use, PgFort shows ports that are free on them. The programs that use the database need the first two.</p>
       <div class="grid" id="suPorts"></div>

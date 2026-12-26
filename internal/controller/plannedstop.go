@@ -532,7 +532,7 @@ func (s *Server) observeStop(ctx context.Context, name string, st *plannedStop) 
 		case !r.Streaming:
 			lack("%s does not receive changes yet, %s behind", who, tune.HumanBytes(r.BehindBytes))
 			if r.SecondsLeft != nil && !allUp && left > 0 && time.Duration(*r.SecondsLeft)*time.Second < left {
-				seen.notes = append(seen.notes, fmt.Sprintf("Much is written: the WAL limit is reached in about %s, before the planned end. %s A higher WAL limit under Server settings avoids that.",
+				seen.notes = append(seen.notes, fmt.Sprintf("Much is written: the WAL limit is reached in about %s, before the planned end. %s A higher WAL limit under Settings avoids that.",
 					humanTime(time.Duration(*r.SecondsLeft)*time.Second), afterLimit(archive)))
 			}
 		case r.BehindBytes > readLag(sc.c):

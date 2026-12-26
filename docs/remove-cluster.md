@@ -9,7 +9,7 @@ instead.
 
 ## Remove it
 
-In the detailed view, open the cluster, **Nodes and components**, tab **Nodes and etcd**, and at the
+In the detailed view, open the cluster, **Servers**, tab **Servers**, and at the
 end **Remove from PgFort**. The page asks the servers, shows what still needs the cluster and what
 stays behind, and wants the name of the cluster typed. It needs the admin role on the cluster, a
 reason, and the approval of a second person where two people can approve. The same from the command
@@ -99,7 +99,7 @@ A cluster with a repository of its own there (`backup.own_instance`) has the dir
 
 **Clusters**, detailed view, **Removed clusters**, **Take back**. The cluster returns with its
 settings, every version, its passwords and the passphrase of its backups. No server is changed. Open
-**Configuration, Drift** to see whether the servers still are as PgFort knows them, then press Apply.
+**Settings, Drift** to see whether the servers still are as PgFort knows them, then press Apply.
 Take back is refused while another cluster has its name or one of its servers. It needs the admin role
 on all clusters.
 

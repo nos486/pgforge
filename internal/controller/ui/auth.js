@@ -251,6 +251,7 @@ async function loadAdmin() {
     sessionRows(sessions, $("allSessions").querySelector("tbody"), (s) => adminCall("DELETE", "/api/v1/sessions/" + s.id, undefined, "End this session of " + s.user + "?"), true);
     const l = await api("GET", "/api/v1/settings/ldap");
     $("ldapEnabled").checked = l.enabled;
+    if (l.enabled) $("ldapBox").open = true;
     $("ldapURL").value = l.url || "";
     $("ldapStartTLS").checked = l.start_tls;
     $("ldapCA").value = l.ca_pem || "";

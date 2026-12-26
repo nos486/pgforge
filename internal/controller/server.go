@@ -417,7 +417,7 @@ func (s *Server) report(ctx context.Context, c *spec.Cluster) ValidationReport {
 	} else {
 		for lib, dbs := range c.PreloadNeeded(params["shared_preload_libraries"]) {
 			rep.Findings = append(rep.Findings, spec.Finding{Severity: spec.Blocker, Rule: "extensions",
-				Message: fmt.Sprintf("%s (databases %s) needs %s in shared_preload_libraries: enable it from the Extensions page, or add it under Configuration first (rolling restart)", lib, strings.Join(dbs, ", "), lib)})
+				Message: fmt.Sprintf("%s (databases %s) needs %s in shared_preload_libraries: enable it from the Extensions page, or add it under Settings, All parameters first (rolling restart)", lib, strings.Join(dbs, ", "), lib)})
 		}
 		if cat := s.Catalogs[c.PGMajor]; cat != nil {
 			for k, v := range c.Parameters {
@@ -512,6 +512,10 @@ func (s *Server) getCluster(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := map[string]any{"name": row.Name, "spec": row.Spec, "version": row.Version, "updated_at": row.UpdatedAt}
+	// 0: nothing was rolled out yet, or it is not known.
+	if applied, err := s.appliedVersion(r.Context(), row.Name); err == nil {
+		out["applied_version"] = applied
+	}
 	if c, _, err := parseSpec(strings.NewReader(row.Spec)); err == nil {
 		out["pg_major"] = c.PGMajor
 		out["servers"] = c.Servers

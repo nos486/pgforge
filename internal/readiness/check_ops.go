@@ -64,14 +64,14 @@ func init() {
 			ID: "capacity.disk", Area: AreaCapacity, Level: Important,
 			Title: "Every disk has free space",
 			Why:   "PostgreSQL stops when its disk is full, and backups stop when the backup disk is full.",
-			Fix:   Fix{Page: "activity", How: "The WAL and disk section shows what fills the disk. Enlarge the disk, or compress and remove old data."},
+			Fix:   Fix{Page: "activity", Tab: "Activity and locks", How: "The WAL and disk section shows what fills the disk. Enlarge the disk, or compress and remove old data."},
 			Eval:  disks,
 		},
 		Check{
 			ID: "capacity.wal_disk", Area: AreaCapacity, Level: Important,
 			Title: "The change log (WAL) is on its own disk",
 			Why:   "A server that keeps the WAL on the data disk leaves the WAL disk unused, and its data disk fills up sooner than planned.",
-			Fix:   Fix{Page: "activity", How: "Choose the server, and use \"Move WAL to its disk\" in the WAL and disk section. The server restarts, so switch over first when it is the primary."},
+			Fix:   Fix{Page: "activity", Tab: "Activity and locks", How: "Choose the server, and use \"Move WAL to its disk\" in the WAL and disk section. The server restarts, so switch over first when it is the primary."},
 			Eval:  walDisk,
 		},
 		Check{
@@ -94,14 +94,14 @@ func init() {
 			ID: "capacity.hardware", Area: AreaCapacity, Level: Important,
 			Title: "The servers are big enough for their work",
 			Why:   "A server below the minimum becomes slow under load, or runs out of memory and restarts.",
-			Fix:   Fix{Page: "nodes", Tab: "Nodes and etcd", How: "Give the server more CPU or memory, or replace it with a bigger one."},
+			Fix:   Fix{Page: "nodes", Tab: "Servers", How: "Give the server more CPU or memory, or replace it with a bigger one."},
 			Eval:  hardware,
 		},
 		Check{
 			ID: "capacity.tuning", Area: AreaCapacity, Level: Advice,
 			Title: "The settings fit the servers",
 			Why:   "Settings made for other hardware waste memory, or run out of it on a busy day.",
-			Fix:   Fix{Page: "config", Tab: "Parameters", How: "Open the suggestions there and take the ones you agree with into a change."},
+			Fix:   Fix{Page: "config", Tab: "All parameters", How: "Open the suggestions there and take the ones you agree with into a change."},
 			Eval: func(e *Evidence) Result {
 				l, ok := e.Tuning.Get()
 				if !ok {
@@ -194,7 +194,7 @@ func init() {
 			ID: "security.encrypted_connections", Area: AreaSecurity, Level: Important,
 			Title: "Connections are encrypted and need a strong password check",
 			Why:   "Without encryption, anybody on the network can read the data. The old md5 check is easy to break.",
-			Fix:   Fix{Page: "nodes", Tab: "Components", How: "Under pg_hba, change the rule to hostssl and scram-sha-256, save it as a new version and apply it."},
+			Fix:   Fix{Page: "nodes", Tab: "Components", How: "Under pg_hba, change the rule to hostssl and scram-sha-256 and press Save and apply."},
 			Eval: func(e *Evidence) Result {
 				var l []string
 				for _, r := range e.Cluster.HBARules() {

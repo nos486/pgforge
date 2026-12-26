@@ -43,7 +43,7 @@ func init() {
 			ID: "ha.any_server", Area: AreaHA, Level: Critical,
 			Title: "The service survives the loss of any one server",
 			Why:   "Servers fail. If one of them is the only one of its kind, the database stops with it until a person repairs it.",
-			Fix:   Fix{Page: "nodes", Tab: "Nodes and etcd", How: "Add the missing server: a second database server, a second load balancer, or etcd members until there are three."},
+			Fix:   Fix{Page: "nodes", Tab: "Servers", How: "Add the missing server: a second database server, a second load balancer, or etcd members until there are three."},
 			Eval:  anyServer,
 		},
 		Check{
@@ -57,14 +57,14 @@ func init() {
 			ID: "ha.no_data_loss", Area: AreaHA, Level: Advice,
 			Title: "A failover does not lose confirmed changes",
 			Why:   "Without synchronous replication, the last changes before a crash can be lost although the application was told they were saved. The price of it is slightly slower writes.",
-			Fix:   Fix{Page: "hadr", Tab: "Failover safety", How: "Set Confirmed changes to Wait for one other server, save it as a new version and press Apply version on the Overview page."},
+			Fix:   Fix{Page: "hadr", Tab: "Failover safety", How: "Set Confirmed changes to Wait for one other server and press Save and apply."},
 			Eval:  noDataLoss,
 		},
 		Check{
 			ID: "ha.watchdog", Area: AreaHA, Level: Advice,
 			Title: "A frozen primary is switched off",
 			Why:   "A server that hangs and wakes up later may still think it is the primary. The watchdog restarts it before two servers accept writes.",
-			Fix:   Fix{Page: "hadr", Tab: "Failover safety", How: "Set Watchdog to Required, after checking that every database server has /dev/watchdog. Save it as a new version and press Apply version on the Overview page."},
+			Fix:   Fix{Page: "hadr", Tab: "Failover safety", How: "Set Watchdog to Required, after checking that every database server has /dev/watchdog, and press Save and apply."},
 			Eval:  watchdog,
 		},
 		Check{

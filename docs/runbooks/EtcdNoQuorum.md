@@ -39,7 +39,7 @@ No failover is possible. The primary stays up only in failsafe mode; otherwise i
    ```
    Leave the line in for no longer than that: each start with it throws the other members out again.
 3. Patroni finds its leader lock again within a minute. Check the primary on the **Overview** page before anything else.
-4. The lost members no longer belong to this cluster. In the panel, **Nodes and components**, take them out of the etcd members, move their old `/app/etcd/data` aside, and add them back one at a time, each after the one before is healthy.
+4. The lost members no longer belong to this cluster. In the panel, **Servers**, take them out of the etcd members, move their old `/app/etcd/data` aside, and add them back one at a time, each after the one before is healthy.
 
 ## Prevent
 

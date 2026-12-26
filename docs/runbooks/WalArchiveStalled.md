@@ -25,5 +25,5 @@ disk from filling. That also ends `PgArchiveFailing`, so this alert takes over.
 
 ## Prevent
 
-- Raise `archive_push_queue_max` (Server settings, Replication and WAL) if the disk of the database
+- Raise `archive_push_queue_max` (Settings, Replication and WAL) if the disk of the database
   servers has room for a longer outage.

@@ -1,8 +1,7 @@
 "use strict";
 // Networks: who may reach the cluster (network.client_nets) and who may
-// manage it (network.admin_nets). The form edits the stored spec and saves it
-// as a new version; the firewall changes at Apply.
-// Uses $, el, api, base, reason, cluster and selectCluster of app.js.
+// manage it (network.admin_nets). The form edits the stored spec; the firewall
+// changes at Apply. Uses $, el, api, cluster and saveAndApply of app.js.
 
 function netList(id) { return $(id).value.split(/[\s,]+/).filter(Boolean); }
 
@@ -40,23 +39,7 @@ async function checkNetworks() {
   } catch (e) { netShow([[e.message, "err"]]); }
 }
 
-async function saveNetworks() {
-  let why;
-  try { why = reason(); } catch (e) { netShow([[e.message, "err"]]); return; }
-  try {
-    await api("PUT", base(""), netDraft(), { "If-Match": String(cluster.version), "X-PgFort-Reason": why });
-  } catch (e) {
-    const items = netFindingsOf(e.data).filter((x) => x[1] === "err");
-    netShow(items.length ? items : [[e.status === 409 ? "Someone stored a newer version; reload the page and enter the change again." : e.message, "err"]]);
-    return;
-  }
-  await selectCluster(cluster.name);
-  const done = el("li", "Stored as version " + cluster.version + ". The firewall still has the old networks. ", "ok");
-  const a = el("a", "Open the Overview and press Apply version.");
-  a.href = pageHref("c:overview");
-  done.appendChild(a);
-  $("netFindings").replaceChildren(done);
-}
+const saveNetworks = () => saveAndApply(netDraft(), netShow);
 
 $("netCheck").addEventListener("click", checkNetworks);
 $("netSave").addEventListener("click", saveNetworks);

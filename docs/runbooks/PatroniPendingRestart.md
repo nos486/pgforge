@@ -29,7 +29,7 @@ with different values in the meantime.
 
 - Use **Rolling restart** in the panel (replicas first, then a switchover and the old primary), or
   **Restart in window** to run it in the next maintenance window.
-- If the change was a mistake, revert it in Configuration and apply; the pending flag clears.
+- If the change was a mistake, revert it in Settings and apply; the pending flag clears.
 
 ## Prevent
 

@@ -95,7 +95,7 @@ async function takeBackCluster(c) {
   await loadClusters();
   loadOverview();
   await loadRemoved();
-  msg("rmdMsg", c.name + " is back, version " + r.version + ". No server was changed. Open it and compare the servers under Configuration, Drift, then press Apply version." +
+  msg("rmdMsg", c.name + " is back, version " + r.version + ". No server was changed. Open it and compare the servers under Settings, Drift, then press Apply version." +
     (r.held.length ? " What was open at the removal does not go on by itself: " + r.held.join("; ") + "." : ""), "ok");
 }
 

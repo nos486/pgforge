@@ -334,12 +334,12 @@ func (s *Server) planWALRoom(p *stopPlan, q walRoom) {
 	}
 	raise := ""
 	if b.SlotLimit >= 0 {
-		raise = fmt.Sprintf(" To avoid that, set the WAL limit to %s or more under Server settings, Replication and WAL.", tune.FormatBytes((busy+busy/5)>>30<<30+1<<30))
+		raise = fmt.Sprintf(" To avoid that, set the WAL limit to %s or more under Settings, Replication and WAL.", tune.FormatBytes((busy+busy/5)>>30<<30+1<<30))
 	}
 	ttl, err := spec.ParsePatroniTime(q.c.Patroni.MemberSlotsTTL)
 	switch {
 	case !q.site && err == nil && q.time >= ttl:
-		p.add(level, "The primary keeps the WAL for an absent server for %s only (time limit under Server settings, Replication and WAL). %s", humanTime(ttl), after)
+		p.add(level, "The primary keeps the WAL for an absent server for %s only (time limit under Settings, Replication and WAL). %s", humanTime(ttl), after)
 	case q.site && b.SlotLimit < 0:
 	case !measured:
 		if q.view.Primary != "" {

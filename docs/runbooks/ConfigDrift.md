@@ -18,7 +18,7 @@ members may differ from each other.
 
 ## Diagnose
 
-Panel **Configuration**, tab Drift: each item with its desired and actual value, the node and the source. The audit
+Panel **Settings**, tab Drift: each item with its desired and actual value, the node and the source. The audit
 log shows whether a PgFort change was in progress at the time.
 
 ## Fix

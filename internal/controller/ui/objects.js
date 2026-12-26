@@ -19,7 +19,8 @@ async function loadObjects() {
     if (r.error) { objMsg("Live state unavailable: " + r.error, "warn"); tb.replaceChildren(); return; }
     const dl = $("extNames");
     dl.replaceChildren(...(r.available || []).map((a) => { const o = el("option"); o.value = a.name; o.label = a.default_version; return o; }));
-    objMsg(r.ops.length ? r.ops.length + " operation(s) pending on the primary " + r.primary + ": press Sync now or Apply version." :
+    $("objSync").hidden = !r.ops.length;
+    objMsg(r.ops.length ? r.ops.length + " operation(s) pending on the primary " + r.primary + ": press Sync now." :
       "The primary " + r.primary + " matches the spec.", r.ops.length ? "warn" : "ok");
     tb.replaceChildren(...r.items.map((it) => {
       const tr = el("tr");
@@ -144,19 +145,24 @@ function objectDraft() {
   return s;
 }
 
+// saveObjects stores the lists and creates what is new. Creating never drops or
+// restarts anything, so it needs no second look.
 async function saveObjects() {
-  const out = $("objFindings");
+  const show = (items) => $("objFindings").replaceChildren(...items.map(([text, cls]) => el("li", text, cls)));
+  let why;
+  try { why = reason(); } catch (e) { show([[e.message, "err"]]); return; }
   try {
-    const why = reason();
     await api("PUT", base(""), objectDraft(), { "If-Match": String(cluster.version), "X-PgFort-Reason": why });
-    await selectCluster(cluster.name);
-    $("objEdit").open = true;
-    out.replaceChildren(el("li", "Stored as version " + cluster.version + ". Press Sync now (or Apply version) to create the objects. A new user gets a password nobody has seen: press New password in its row afterwards to get one for the application.", "ok"));
   } catch (e) {
-    const rep = e.data || {};
-    const items = (rep.findings || []).filter((f) => f.severity !== "info").map((f) => el("li", f.severity + " - " + f.rule + ": " + f.message, f.severity === "blocker" ? "err" : "warn"));
-    out.replaceChildren(...(items.length ? items : [el("li", e.status === 409 ? "Someone stored a newer version; press Refresh and redo the edit." : e.message, "err")]));
+    const items = netFindingsOf(e.data);
+    show(items.length ? items : [[e.status === 409 ? "Someone stored a newer version. Reload the page and enter the change again." : e.message, "err"]]);
+    return;
   }
+  await selectCluster(cluster.name);
+  $("objEdit").open = true;
+  if (!can("config.apply", cluster.name)) { show([["Saved as version " + cluster.version + ". Someone who may apply changes has to bring it to the servers.", "ok"]]); return; }
+  show([["Saved as version " + cluster.version + ". It is created now. A new user has a password nobody has seen: press New password in its row to get one for the application.", "ok"]]);
+  await run("POST", base("/objects/sync"), "", undefined, { "X-PgFort-Reason": why });
 }
 
 $("objRefresh").addEventListener("click", loadObjects);

@@ -16,7 +16,7 @@ says that it did not catch up even once in a day: the link carries less than the
 
 ## Diagnose
 
-1. Panel **Server settings**, section Replication and WAL: how far it is behind, and whether the distance shrinks.
+1. Panel **Settings**, tab Replication and WAL: how far it is behind, and whether the distance shrinks.
 2. Compare the WAL rate on the **Monitoring** page with what the link carries.
 3. On the replica:
    ```sh

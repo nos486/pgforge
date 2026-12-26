@@ -41,7 +41,7 @@ func init() {
 			ID: "backup.second_copy", Area: AreaBackup, Level: Important,
 			Title: "Backups are kept in a second place",
 			Why:   "If the server that holds the backups burns down, is encrypted by an attacker or is wiped by mistake, every backup is gone with it.",
-			Fix:   Fix{Page: "backups", Tab: "Second location", How: "Choose an S3 storage, or a server for MinIO, press Save and then Apply now. Then prepare the storage and take a full backup."},
+			Fix:   Fix{Page: "backups", Tab: "Second location", How: "Choose an S3 storage, or a server for MinIO, and press Save and apply. Then prepare the storage and take a full backup."},
 			Eval:  secondCopy,
 		},
 		Check{

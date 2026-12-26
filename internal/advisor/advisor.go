@@ -107,7 +107,7 @@ func Advise(in Input) []Suggestion {
 					continue
 				}
 				out = append(out, Suggestion{Source: "hardware", Level: "suggest", Scope: n, Name: k, Current: cur, Suggested: rec[k],
-					Reason: fmt.Sprintf("%s has %d MB: a value of its own lets it use them (Server settings shows all of them together)", n, ram)})
+					Reason: fmt.Sprintf("%s has %d MB: a value of its own lets it use them (Settings shows all of them together)", n, ram)})
 			}
 		}
 	}

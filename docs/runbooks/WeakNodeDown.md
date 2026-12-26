@@ -17,7 +17,7 @@ replica catches up from the backup repository, or needs a new copy if there is n
 ## Diagnose
 
 1. Is it the link or the server? Ping the other site's router, and ask whether other services there answer.
-2. Panel **Server settings**, section Replication and WAL: how long the WAL reserve still lasts.
+2. Panel **Settings**, tab Replication and WAL: how long the WAL reserve still lasts.
 
 ## Fix
 

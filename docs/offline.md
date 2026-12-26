@@ -57,7 +57,7 @@ otherwise the server puts the old rules back by itself within a minute.
 
 An address that changes from day to day (a home or mobile line) is locked out again the next day when
 only that one address is allowed. Manage through a VPN or a jump host with a fixed address, or allow a
-network wide enough. The networks are changed later under Configuration, Networks.
+network wide enough. The networks are changed later under Settings, Networks.
 
 ### Locked out
 
@@ -69,7 +69,7 @@ in the servers' own network) and take PgFort's rules away on that server:
 On a server that uses firewalld instead: `sudo rm /etc/firewalld/policies/pgfort.xml && sudo firewall-cmd --reload`.
 
 The server is open to its network until the next Apply, which loads the rules again. So first open the
-panel, correct "People who manage" under Configuration, Networks, save, and then press Apply version.
+panel, correct "People who manage" under Settings, Networks, and press Save and apply.
 
 ## Update
 
