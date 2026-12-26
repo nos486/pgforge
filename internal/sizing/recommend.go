@@ -150,6 +150,14 @@ func (e Changes) apply(c *spec.Cluster) error {
 	return nil
 }
 
+// Settle gives a new cluster the recommended values from the start, so that
+// nobody has to press "Use recommended values" after the first setup. It
+// returns the notes on what was left out.
+func Settle(c *spec.Cluster) ([]string, error) {
+	ch, notes := Recommend(c, SpecHardware(c))
+	return notes, ch.apply(c)
+}
+
 func copyCluster(c *spec.Cluster) *spec.Cluster {
 	out := *c
 	out.Servers = append([]spec.Server(nil), c.Servers...)
@@ -175,8 +183,13 @@ type target struct {
 	hw     tune.Hardware
 	params map[string]string
 	pool   int // max_db_connections of the databases without their own
-	size   int // default_pool_size, 0: leave
+	size   int // default_pool_size
 }
+
+// minPool is the smallest default_pool_size that is recommended: PgBouncer
+// lends a connection for a whole transaction, so fewer than PgFort's default
+// make applications wait although the server has work to spare.
+const minPool = 40
 
 // Recommend sizes every server for its own hardware and returns the edits
 // that lead there, with notes on what was left out. The cluster-wide values
@@ -239,12 +252,12 @@ func Recommend(c *spec.Cluster, hw map[string]tune.Hardware) (Changes, []string)
 		wantMax = max(wantMax, n)
 		t.pool = (n - pgconfig.ReservedConnections - fixed) / dbs
 		if t.hw.CPUs > 0 {
-			t.size = min(t.pool, max(20, 4*t.hw.CPUs))
+			t.size = min(t.pool, max(minPool, 4*t.hw.CPUs))
 		} else {
 			t.size = min(t.pool, c.PgBouncer.DefaultPoolSize)
 		}
 	}
-	pools := base.pool >= 10
+	pools, capped := base.pool >= 10, false
 	if !pools {
 		notes = append(notes, "Connection limits are left out: the databases with a max_db_connections of their own, or the number of databases, leave too few connections for the smallest server.")
 	}
@@ -264,13 +277,19 @@ func Recommend(c *spec.Cluster, hw map[string]tune.Hardware) (Changes, []string)
 			t.pool = min(t.pool, (maxConn-pgconfig.ReservedConnections-fixed)/dbs)
 			t.size = min(t.size, t.pool)
 		}
+		capped = needsCap(c, ts)
+		if !capped {
+			for _, t := range ts {
+				t.pool = 0
+			}
+		}
 		poolEdits(c, &out, ts, base)
 	}
 
 	// Memory must fit with those connections.
 	for _, t := range ts {
 		conns := maxConn
-		if pools && !c.Network.EnableRWDirect {
+		if capped && !c.Network.EnableRWDirect {
 			conns = min(maxConn, t.pool*dbs+fixed+pgconfig.ReservedConnections)
 		}
 		fit(t, conns)
@@ -295,6 +314,9 @@ func Recommend(c *spec.Cluster, hw map[string]tune.Hardware) (Changes, []string)
 	}
 	for _, k := range tune.PerServer {
 		old, has := c.Parameters[k]
+		if has && same(k, old, base.params[k]) {
+			continue // right already, whether it is written down or not
+		}
 		set(out.Parameters, k, old, has, base.params[k], same(k, def[k], base.params[k]))
 	}
 	for _, t := range ts {
@@ -337,6 +359,24 @@ func Recommend(c *spec.Cluster, hw map[string]tune.Hardware) (Changes, []string)
 	}
 	priorities(&out, ts)
 	return out, notes
+}
+
+// needsCap reports whether the servers need a max_db_connections. Without it
+// every user of every database gets a pool of its own, which is simpler to
+// understand and enough while all of them fit into max_connections. The cap is
+// needed when they do not, when the servers differ in what they can carry, and
+// it stays where someone set it.
+func needsCap(c *spec.Cluster, ts []*target) bool {
+	if c.PgBouncer.MaxDBConnections > 0 {
+		return true
+	}
+	for _, t := range ts {
+		reserve := c.PgBouncerFor(t.server).ReservePoolSize
+		if t.server.PgBouncer.MaxDBConnections > 0 || t.pool != ts[0].pool || c.PoolUsers()*(t.size+reserve) > t.pool {
+			return true
+		}
+	}
+	return false
 }
 
 func poolEdits(c *spec.Cluster, out *Changes, ts []*target, base *target) {

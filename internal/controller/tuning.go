@@ -67,7 +67,17 @@ type Tuning struct {
 	Notes       []string        `json:"notes"`
 	Failover    []string        `json:"failover"`
 	RWDirect    bool            `json:"rw_direct"`
+	Pools       TuningPools     `json:"pools"`
 	Errors      []string        `json:"errors"`
+}
+
+// TuningPools is what the panel needs to work out which other limits a larger
+// pool needs: every user has a pool of its own in every database.
+type TuningPools struct {
+	Users     int `json:"users"`
+	Databases int `json:"databases"` // without a limit of their own
+	Fixed     int `json:"fixed"`     // connections of the databases that have one
+	Reserved  int `json:"reserved"`  // kept away from PgBouncer
 }
 
 var tuningRows = []TuningSetting{
@@ -81,11 +91,11 @@ var tuningRows = []TuningSetting{
 	{Name: "max_parallel_workers_per_gather", Group: "Workers", PerServer: true, Help: "Workers one query step may take."},
 	{Name: "autovacuum_max_workers", Group: "Workers", PerServer: true, Help: "Tables vacuumed at the same time."},
 	{Name: "max_worker_processes", Group: "Workers", Help: "Slots for all background workers. Same on every server: a replica with fewer than the primary stops. Follows the server that needs the most unless you set it."},
+	{Name: "default_pool_size", Kind: "pgbouncer", Group: "Connections", PerServer: true, Help: "How many connections one user can use at the same time in one database. More than about four times the CPUs seldom makes anything faster. The other limits follow by themselves."},
+	{Name: "max_client_conn", Kind: "pgbouncer", Group: "Connections", PerServer: true, Help: "Connections that applications may open in total. They are cheap: those without a query to run wait in PgBouncer. Keep it the same on servers that can become primary, or clients are refused after a failover."},
 	{Name: "max_connections", Group: "Connections", Help: "Same on every server: a replica with fewer than the primary stops. Limit a smaller server with the PgBouncer values below."},
 	{Name: "max_db_connections", Kind: "pgbouncer", Group: "Connections", PerServer: true, Help: "The most connections PgBouncer on this server opens to one database. This is the real connection limit of a server."},
-	{Name: "default_pool_size", Kind: "pgbouncer", Group: "Connections", PerServer: true, Help: "Connections for one user in one database."},
 	{Name: "reserve_pool_size", Kind: "pgbouncer", Group: "Connections", PerServer: true, Help: "Extra connections for a pool whose clients wait too long."},
-	{Name: "max_client_conn", Kind: "pgbouncer", Group: "Connections", PerServer: true, Help: "Clients PgBouncer accepts. They are cheap: keep it the same on servers that can become primary, or clients are refused after a failover."},
 }
 
 // tuningSettings fills the rows for a cluster.
@@ -211,6 +221,8 @@ func (s *Server) getTuning(w http.ResponseWriter, r *http.Request) {
 			out.Primary = l.Name
 		}
 	}
+	out.Pools.Users, out.Pools.Reserved = c.PoolUsers(), pgconfig.ReservedConnections
+	out.Pools.Databases, out.Pools.Fixed = c.SharedPoolDatabases()
 	hw := sizing.SpecHardware(c)
 	for name, f := range live {
 		h := hw[name]

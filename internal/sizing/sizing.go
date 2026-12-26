@@ -25,6 +25,8 @@ type Connections struct {
 	// Limit is what max_connections leaves for PgBouncer.
 	Limit     int `json:"limit"`
 	MaxClient int `json:"max_client"`
+	// PerUser is what one user gets in one database at the same time.
+	PerUser int `json:"per_user"`
 	// Counted is the number the worst-case memory is computed with.
 	Counted int `json:"counted"`
 }
@@ -115,7 +117,7 @@ func Check(c *spec.Cluster, hw map[string]tune.Hardware) ([]ServerCheck, error) 
 		pool, hard := c.ConnectionCap(s)
 		sc := ServerCheck{Server: s.Name, Hardware: h, Promotable: s.Promotable(), Priority: priority(s), Params: p, Issues: []tune.Issue{},
 			Connections: Connections{Pool: pool, Hard: hard, Limit: max(maxConn-pgconfig.ReservedConnections, 0),
-				MaxClient: c.PgBouncerFor(s).MaxClientConn, Counted: counted(c, pool, hard, maxConn)}}
+				MaxClient: c.PgBouncerFor(s).MaxClientConn, Counted: counted(c, pool, hard, maxConn), PerUser: c.PoolPerUser(s)}}
 		add := func(l tune.Level, param, f string, a ...any) {
 			sc.Issues = append(sc.Issues, tune.Issue{Level: l, Param: param, Message: fmt.Sprintf(f, a...)})
 		}
